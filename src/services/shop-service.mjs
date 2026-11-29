@@ -1612,10 +1612,14 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
    */
   async function vendorStatement(vendorId) {
     const rows = [];
+    // As on the dashboard: settled means this vendor's share sits on a paid statement. The
+    // order-wide settlementStatus turns 'settled' as soon as any vendor on the order is paid.
+    const paidIds = vendorPaidOrderIds ? await vendorPaidOrderIds(vendorId) : null;
     for (const order of await ordersOfVendor(vendorId)) {
       const amount = ownLines(order, vendorId).reduce((sum, item) => sum + Number(item.priceTzs || 0) * Number(item.qty || 0), 0);
       const at = order.updatedAt || order.createdAt;
-      rows.push([order.id, amount, order.status, order.paymentStatus || 'unknown', order.settlementStatus || 'pending', at instanceof Date ? at.toISOString() : at]);
+      const settlement = paidIds ? (paidIds.has(order.id) ? 'settled' : 'pending') : order.settlementStatus || 'pending';
+      rows.push([order.id, amount, order.status, order.paymentStatus || 'unknown', settlement, at instanceof Date ? at.toISOString() : at]);
     }
     return csvDocument(['order_id', 'amount_tzs', 'order_status', 'payment_status', 'settlement_status', 'date'], rows);
   }
