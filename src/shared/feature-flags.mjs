@@ -806,3 +806,27 @@ export function adminReasonsRequiredOn() {
 export function programmesCatalogueOn() {
   return on('PROGRAMMES_CATALOGUE');
 }
+
+/**
+ * Partner plans · P1 foundation (parent repo docs/plans/partner-monetisation-assessment-2026-11-29.md;
+ * docs/partner-plans-api.md). Off unless PARTNER_PLANS is set: every /partner/plans, /me/partner-plan and
+ * /admin/partner-* route answers 404 feature_disabled before sign-in is checked. On, the routes only READ:
+ * nothing is charged and nothing is refused because of a plan.
+ */
+export function partnerPlansOn() {
+  return on('PARTNER_PLANS');
+}
+
+/**
+ * How plan entitlements are applied (PARTNER_PLANS_ENFORCE), the pattern of orgAuthzMode:
+ *   'off'     entitlements are computed and shown only (default)
+ *   'shadow'  as off; later phases will also log what would have been refused
+ *   'enforce' later phases will refuse what a plan does not include
+ * Needs PARTNER_PLANS. P1 reports this value to admins and does nothing else with it: no route
+ * consults a plan in any mode.
+ */
+export function partnerPlansEnforceMode() {
+  if (!on('PARTNER_PLANS')) return 'off';
+  const value = String(process.env.PARTNER_PLANS_ENFORCE ?? '').trim().toLowerCase();
+  return value === 'shadow' || value === 'enforce' ? value : 'off';
+}

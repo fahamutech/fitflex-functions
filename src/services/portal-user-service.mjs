@@ -29,6 +29,8 @@ export const PORTAL_ACL_SCOPES = [
   'refunds_approve', 'refunds_pay',
   // Security incidents: members' "this check-in was not me" reports (GET/POST /admin/security-incidents*).
   'security_incidents',
+  // Partner plans (PARTNER_PLANS): the plan catalogue and partners' subscriptions, read-only in P1.
+  'partner_plans',
 ];
 
 /** Shortest password accepted when an admin replaces the start password (Firebase's own floor is 6). */

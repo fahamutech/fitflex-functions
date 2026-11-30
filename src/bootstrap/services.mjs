@@ -151,6 +151,7 @@ import { programmesCatalogueOn } from '../shared/feature-flags.mjs';
 import { createProgrammeService } from '../services/training/programme-service.mjs';
 import { createProgrammeCheckinService } from '../services/training/programme-checkin-service.mjs';
 import { createKpiTargetService } from '../services/kpi-target-service.mjs';
+import { createPartnerPlanService } from '../services/partner-plan-service.mjs';
 import { exerciseById } from '../shared/exercise-library.mjs';
 import { createTierHolders } from '../services/tier-holders.mjs';
 import { createB2BFinanceService } from '../services/b2b-finance-service.mjs';
@@ -1869,3 +1870,6 @@ void eventsRunsOn; void eventsMedalArtOn; void eventsResultsPublicOn; void event
 
 // FR-K01: KPI targets admins view and change in the portal (audited).
 export const kpiTargetService = createKpiTargetService({ db, auditLog });
+
+// Partner plans · P1 foundation (PARTNER_PLANS): read-only catalogue, billing subject and entitlements.
+export const partnerPlanService = createPartnerPlanService({ db });

@@ -6,7 +6,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { db } from '../src/infra/knex-store.mjs';
-import { users, gyms, partnerGate, trainers } from '../src/bootstrap/services.mjs';
+import { users, gyms, partnerGate, trainers, shopService } from '../src/bootstrap/services.mjs';
 import { partnerSettlementAccounts } from '../src/bootstrap/collections.mjs';
 import { ensureInit } from '../functions/index.mjs';
 import { createPayoutEligibility } from '../src/services/payout-eligibility.mjs';
@@ -238,4 +238,23 @@ test('voiding releases the orders for the next statement; the database keeps a s
   assert.equal((await svc.list({ status: 'nope' })).error, 'invalid_status');
   assert.ok((await svc.list({ vendorId: c })).statements.some(s => s.status === 'voided'));
   assert.ok(late);
+});
+
+test('the CSV statement shows an order as settled only for the vendor who has been paid for it', async () => {
+  clock = NOW;
+  const buyerId = await user('member');
+  const [paid, waiting] = [await vendor(), await vendor()];
+  const [maker, checker] = [await user('admin'), await user('admin')];
+  const shared = await order({ buyerId, lines: [[paid, 10000, 1], [waiting, 30000, 1]] });
+
+  const [draft] = mine((await svc.prepare({ actorId: maker })).statements, paid);
+  await svc.submit({ id: draft.id, actorId: maker });
+  await svc.approve({ id: draft.id, actorId: checker });
+  await svc.markPayable({ id: draft.id, actorId: checker });
+  assert.equal((await svc.pay({ id: draft.id, paymentReference: 'MPESA-CSV-1', actorId: checker })).statement.status, 'paid');
+  assert.equal((await db('ShopOrder').where({ id: shared }).first()).settlementStatus, 'settled', 'the order-wide status turns settled with the first vendor paid');
+
+  const rowOf = async (vendorId) => (await shopService.vendorStatement(vendorId)).split('\r\n').find(line => line.startsWith(`${shared},`));
+  assert.match(await rowOf(paid), /,10000,delivered,paid,settled,/);
+  assert.match(await rowOf(waiting), /,30000,delivered,paid,pending,/, 'the vendor still waiting for their payout is not told it is settled');
 });
