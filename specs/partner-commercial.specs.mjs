@@ -251,17 +251,38 @@ test('feature registry: existing capabilities are seeded as implemented and incl
     assert.deepEqual((await post('/features', body)).body, { error: 'invalid_feature', field }, field);
   }
   assert.deepEqual((await put(`/features/${key}`, { entitlementType: 'limit' })).body, { error: 'invalid_feature', field: 'entitlementType' }, 'the type is fixed');
-  assert.deepEqual((await put(`/features/${key}`, { defaultAccess: 'included' })).body, { error: 'reason_required' });
+  // What a feature GRANTS is never changed by one person: not when it is made, not afterwards.
+  assert.deepEqual((await put(`/features/${key}`, { defaultAccess: 'included' })).body, { error: 'feature_change_needs_approval', fields: ['defaultAccess'] });
+  assert.deepEqual((await put(`/features/${key}`, { availability: 'implemented', status: 'retired', nameEn: 'x' })).body, { error: 'feature_change_needs_approval', fields: ['availability', 'status'] });
+  assert.deepEqual((await post('/features', { key: `trainer.early_${tag()}`, partnerTypes: ['trainer'], category: 'insight', entitlementType: 'boolean', nameEn: 'Early', defaultAccess: 'included', availability: 'implemented' })).body,
+    { error: 'feature_change_needs_approval', fields: ['defaultAccess', 'availability'] });
+  assert.equal((await db('PartnerFeature').where({ key }).first()).defaultAccess, 'excluded');
   // No circles between features.
   const key2 = `trainer.spec_reports_${tag()}`;
   assert.equal((await post('/features', { key: key2, partnerTypes: ['trainer'], category: 'insight', entitlementType: 'boolean', nameEn: 'Spec reports', dependsOn: [key] })).status, 201);
   made.features.push(key2);
   assert.deepEqual((await put(`/features/${key}`, { dependsOn: [key2] })).body, { error: 'invalid_feature', field: 'dependsOn' });
-  const upd = await put(`/features/${key}`, { nameEn: 'Spec insights (renamed)', availability: 'implemented' });
-  assert.equal(upd.body.feature.nameEn, 'Spec insights (renamed)');
+  const upd = await put(`/features/${key}`, { nameEn: 'Spec insights (renamed)', description: 'Only how it is described' });
+  assert.equal(upd.body.feature.nameEn, 'Spec insights (renamed)', 'descriptions are edited directly');
+  // "Built" is a commercial fact: asked for by one person, approved by another (never by the same one, whoever they are).
+  const built = await ask('feature_change', { key, changes: { availability: 'implemented', nameEn: 'ignored here' } }, { reason: 'Shipped in the test build' });
+  assert.deepEqual(built.payload, { key, changes: { availability: 'implemented' } });
+  assert.equal((await db('PartnerFeature').where({ key }).first()).availability, 'planned', 'asking changes nothing');
+  const ownAsk = await ask('feature_change', { key: key2, changes: { availability: 'implemented' } }, { claims: A.super1, reason: 'Super-admin asks' });
+  assert.deepEqual((await decide(ownAsk.id, 'approve', A.super1)).body, { error: 'own_request' });
+  assert.equal((await decide(ownAsk.id, 'approve', A.super2)).status, 200);
+  const builtDone = (await decide(built.id)).body.request;
+  assert.deepEqual([builtDone.before.availability, builtDone.after.availability], ['planned', 'implemented']);
+  assert.deepEqual((await post('/requests', { kind: 'feature_change', payload: { key, changes: { availability: 'implemented' } }, reason: 'Nothing new' })).body, { error: 'nothing_to_change' });
+  // Covering a feature with "everything" tells the approver which plans it reaches.
+  const widen = await ask('feature_change', { key: key2, changes: { defaultAccess: 'included' } }, { reason: 'Would reach every default plan' });
+  assert.equal(widen.warnings[0].code, 'adds_to_everything_plans');
+  assert.ok(widen.warnings[0].plans.includes('free v1'));
+  assert.equal((await decide(widen.id, 'reject', A.checker, 'Premium features are named, not covered')).body.request.status, 'rejected');
   const audit = await db('AuditLog').where({ target: key }).orderBy('at');
-  assert.deepEqual(audit.map(a => a.action), ['partner_feature_created', 'partner_feature_updated']);
+  assert.deepEqual(audit.map(a => a.action), ['partner_feature_created', 'partner_feature_updated', 'partner_commercial_feature_changed']);
   assert.equal(audit[0].actor, A.maker.sub);
+  assert.equal(audit[2].actor, A.checker.sub);
   P.featExcluded = key; P.featDependent = key2;
 });
 
@@ -401,7 +422,7 @@ test('plans: any key, drafts are checked, publication needs a second person, app
 test('a planned feature can sit in a draft but cannot be published; dependencies must be met', async () => {
   const plan = await post('/plans', { partnerType: 'trainer', key: `spec_${tag()}`, name: 'Spec trainer plan' });
   made.plans.push(plan.body.plan.id);
-  await put(`/features/${P.featExcluded}`, { availability: 'planned' });
+  await approved('feature_change', { key: P.featExcluded, changes: { availability: 'planned' } }, { reason: 'Back to planned for this test' });
   const draft = await post(`/plans/${plan.body.plan.id}/versions`, { entitlements: { features: { [P.featExcluded]: true } } });
   assert.equal(draft.status, 201);
   assert.deepEqual(draft.body.issues.warnings.map(w => w.code), ['feature_not_available']);
@@ -410,7 +431,7 @@ test('a planned feature can sit in a draft but cannot be published; dependencies
   assert.equal(pub.body.error, 'invalid_entitlements');
   const dep = await post(`/plans/${plan.body.plan.id}/versions`, { entitlements: { features: { [P.featDependent]: true } } });
   assert.deepEqual(dep.body.issues.errors.map(e => e.code), ['dependency_missing'], 'a feature needs what it depends on');
-  await put(`/features/${P.featExcluded}`, { availability: 'implemented' });
+  await approved('feature_change', { key: P.featExcluded, changes: { availability: 'implemented' } }, { reason: 'Built again' });
 });
 
 test('the database keeps a usable default plan for every partner type and an append-only history', async () => {
@@ -609,15 +630,20 @@ test('cohorts and arrangements: approved membership, highest plan wins, grants a
 
   // Leaving a cohort ends what the cohort gave; ending an arrangement ends that arrangement.
   const membership = s.cohorts.find(c => c.key === founding.key);
-  const leave = await ask('cohort_member_remove', { memberId: membership.id }, { reason: 'Spec removal' });
-  assert.deepEqual(leave.warnings, [{ code: 'leaves_protected_cohort', cohort: founding.key }], 'the approver is told a commitment is being taken away');
+  assert.deepEqual((await post('/requests', { kind: 'cohort_member_remove', payload: { memberId: membership.id }, reason: 'No paper' })).body, { error: 'supporting_document_required', cohort: founding.key }, 'leaving a protected cohort needs the document that allows it');
+  const leave = await ask('cohort_member_remove', { memberId: membership.id, documentRef: 'FPO-SPEC-007-EXIT' }, { reason: 'Spec removal' });
+  assert.deepEqual(leave.warnings, [{ code: 'leaves_protected_cohort', cohort: founding.key, documentRef: 'FPO-SPEC-007-EXIT' }], 'the approver is told a commitment is being taken away, and on what paper');
   assert.equal((await decide(leave.id)).status, 200);
   s = (await sim('trainer', P.trainer3)).body;
   assert.equal(s.plan.key, low.plan.key, 'only the pilot cohort plan is left');
   assert.equal(s.conflicts.length, 0);
   assert.equal(s.cohorts.find(c => c.key === founding.key).state, 'ended', 'membership history is kept');
-  const endReq = await ask('arrangement_end', { arrangementId: exempt.targetId }, { reason: 'Spec end' });
-  assert.deepEqual(endReq.warnings, [{ code: 'ends_protected_commitment' }]);
+  const noPaper = await post('/requests', { kind: 'arrangement_end', payload: { arrangementId: exempt.targetId, endsAt: inDays(30) }, reason: 'No paper' });
+  assert.deepEqual([noPaper.status, noPaper.body.error, noPaper.body.arrangementTitle], [409, 'supporting_document_required', 'No plan fees']);
+  assert.deepEqual((await post('/requests', { kind: 'arrangement_end', payload: { arrangementId: exempt.targetId, documentRef: 'FPO-SPEC-007-A1' }, reason: 'No date' })).body, { error: 'invalid_request', field: 'endsAt' });
+  const endReq = await ask('arrangement_end', { arrangementId: exempt.targetId, endsAt: inDays(30), documentRef: 'FPO-SPEC-007-A1' }, { reason: 'Spec end' });
+  assert.deepEqual(endReq.warnings.map(w => w.code), ['ends_protected_commitment', 'affected_partners']);
+  assert.equal(endReq.warnings[0].documentRef, 'FPO-SPEC-007-A1');
   const cohortView = await get(`/cohorts/${founding.id}`);
   assert.equal(cohortView.body.members.length, 1);
   assert.equal(cohortView.body.members[0].state, 'ended');
@@ -654,7 +680,7 @@ test('the order between sources is fixed: same inputs, same answer', () => {
   assert.equal(arrangementWindow({ startBasis: 'commercial_launch', durationDays: 30 }, {}).waitingFor, 'commercial_launch_date');
   assert.deepEqual(normaliseArrangementTerms('fee_exemption', {}), { terms: { charges: ['plan', 'addon', 'usage', 'one_time'] } });
   assert.equal(normaliseArrangementTerms('feature_grant', { features: { 'a.b': false } }).error, 'invalid_terms', 'a grant only grants');
-  assert.equal(REQUEST_KINDS.length, 14);
+  assert.equal(REQUEST_KINDS.length, 17);
 });
 
 // ── Overrides ───────────────────────────────────────────────────────────────
@@ -668,20 +694,48 @@ test('overrides: asked for, approved by someone else, scheduled, expiring by dat
   assert.deepEqual((await bad({ key: 'limit:trainer.clients', value: 'many' })).body, { error: 'invalid_request', field: 'value' });
   assert.equal((await bad({ key: 'feature:vendor.reports', value: true })).body.error, 'feature_unknown');
 
-  const req = await ask('override_grant', { ...subject, key: 'limit:trainer.clients', value: 3, expiresAt: inDays(30) }, { reason: 'Temporary cap after a complaint' });
-  assert.deepEqual(req.warnings.map(w => w.code), ['reduces_current_access', 'below_protected_commitment'], 'the approver sees it goes below a protected commitment');
-  assert.equal(feature((await sim('trainer', P.trainer3)).body, 'trainer.clients').value, 100, 'not applied before approval');
+  // A protected commitment (the "Special access" grant: 100 clients) is not undone by an override.
+  let s0 = (await sim('trainer', P.trainer3)).body;
+  const special = s0.arrangements.find(a => a.title === 'Special access');
+  const blocked = await bad({ key: 'limit:trainer.clients', value: 3, expiresAt: inDays(30) });
+  assert.equal(blocked.status, 409);
+  assert.deepEqual(blocked.body, { error: 'protected_commitment', key: 'trainer.clients', committed: 100, requested: 3, arrangementId: special.id, arrangementTitle: 'Special access' }, 'refused, and it says what was promised and where');
+  assert.equal((await bad({ key: `feature:${P.featExcluded}`, value: false })).body.error, 'protected_commitment');
+  assert.equal((await bad({ key: 'limit:trainer.clients', value: 100 })).status, 201, 'the promised value itself is not a reduction');
+  await db('PartnerCommercialRequest').where({ kind: 'override_grant', subjectId: P.trainer3, status: 'pending' }).update({ status: 'withdrawn' });
+  // Changing the promise is its own request: a document, an effective date, a second person.
+  const amend = (payload, extra = {}) => post('/requests', { kind: 'arrangement_amend', payload: { arrangementId: special.id, ...payload }, reason: 'Agreed new terms', effectiveFrom: new Date().toISOString(), ...extra });
+  const terms = { features: { [P.featExcluded]: true }, limits: { 'trainer.clients': 20 } };
+  assert.equal((await amend({ terms })).body.error, 'supporting_document_required');
+  assert.deepEqual((await amend({ terms, documentRef: 'MOU-SPEC-3-A1' }, { effectiveFrom: undefined })).body, { error: 'invalid_request', field: 'effectiveFrom' });
+  assert.equal((await amend({ documentRef: 'MOU-SPEC-3-A1', terms: special.terms })).body.error, 'nothing_to_change');
+  const amendReq = await amend({ terms, documentRef: 'MOU-SPEC-3-A1' });
+  assert.equal(amendReq.status, 201, JSON.stringify(amendReq.body));
+  assert.deepEqual(amendReq.body.request.warnings.map(w => w.code), ['amends_protected_commitment', 'affected_partners']);
+  assert.equal((await decide(amendReq.body.request.id, 'approve', A.maker)).status, 403);
+  const amendDecision = await decide(amendReq.body.request.id);
+  assert.equal(amendDecision.status, 200, JSON.stringify(amendDecision.body));
+  const amended = amendDecision.body.request;
+  assert.deepEqual([amended.before.terms.limits['trainer.clients'], amended.after.terms.limits['trainer.clients'], amended.after.supersedesId, amended.after.documentRef, amended.after.protected], [100, 20, special.id, 'MOU-SPEC-3-A1', true]);
+  s0 = (await sim('trainer', P.trainer3)).body;
+  assert.equal(s0.arrangements.find(a => a.id === special.id).state, 'ended', 'the earlier terms are kept as history');
+  assert.equal(feature(s0, 'trainer.clients').value, 60, 'now the pilot cohort grant (60) is the largest; 20 is what is promised');
+  assert.equal((await bad({ key: 'limit:trainer.clients', value: 3 })).body.committed, 20, 'still nothing below the amended promise');
+
+  const req = await ask('override_grant', { ...subject, key: 'limit:trainer.clients', value: 25, expiresAt: inDays(30) }, { reason: 'Temporary cap after a complaint' });
+  assert.deepEqual(req.warnings.map(w => w.code), ['reduces_current_access'], 'above the promise, below what they have: the approver is told');
+  assert.equal(feature((await sim('trainer', P.trainer3)).body, 'trainer.clients').value, 60, 'not applied before approval');
   const done = (await decide(req.id)).body.request;
   let s = (await sim('trainer', P.trainer3)).body;
-  assert.equal(feature(s, 'trainer.clients').value, 3);
+  assert.equal(feature(s, 'trainer.clients').value, 25);
   assert.deepEqual(feature(s, 'trainer.clients').source, { source: 'override', id: done.targetId });
-  assert.equal(s.conflicts.find(c => c.code === 'override_below_protected_commitment').overrideId, done.targetId, 'and the simulator keeps saying so');
+  assert.equal(s.conflicts.some(c => c.code === 'override_below_protected_commitment'), false);
   assert.equal(s.overrides.find(o => o.id === done.targetId).state, 'in_force');
-  assert.equal((await myPlan(P.trainer3, 'trainer')).body.entitlements.limits['trainer.clients'], 3);
-  assert.equal((await bad({ key: 'limit:trainer.clients', value: 9 })).body.error, 'override_conflict', 'one answer per key at a time');
+  assert.equal((await myPlan(P.trainer3, 'trainer')).body.entitlements.limits['trainer.clients'], 25);
+  assert.equal((await bad({ key: 'limit:trainer.clients', value: 30 })).body.error, 'override_conflict', 'one answer per key at a time');
 
   const past = createPartnerPlanService({ db, now: () => new Date(Date.now() + 31 * DAY) });
-  assert.equal((await past.resolve('trainer', P.trainer3)).features.find(f => f.key === 'trainer.clients').value, 100, 'an expired override is not applied');
+  assert.equal((await past.resolve('trainer', P.trainer3)).features.find(f => f.key === 'trainer.clients').value, 60, 'an expired override is not applied');
   const sched = await approved('override_grant', { ...subject, key: 'feature:trainer.session_bookings', value: false, startsAt: inDays(5), expiresAt: inDays(8) }, { reason: 'Planned pause' });
   s = (await sim('trainer', P.trainer3)).body;
   assert.equal(s.overrides.find(o => o.id === sched.targetId).state, 'scheduled');
@@ -692,11 +746,11 @@ test('overrides: asked for, approved by someone else, scheduled, expiring by dat
   assert.equal(revoke.after.state, 'revoked');
   assert.equal(revoke.after.revokedBy, A.checker.sub);
   s = (await sim('trainer', P.trainer3)).body;
-  assert.equal(feature(s, 'trainer.clients').value, 100, 'a revoked override is not applied');
+  assert.equal(feature(s, 'trainer.clients').value, 60, 'a revoked override is not applied');
   assert.equal(s.overrides.find(o => o.id === done.targetId).state, 'revoked', 'and stays in the history');
   assert.equal((await post('/requests', { kind: 'override_revoke', payload: { overrideId: done.targetId }, reason: 'Again' })).body.error, 'override_revoked');
   assert.ok((await get('/overrides?state=revoked')).body.items.some(o => o.id === done.targetId));
-  assert.equal((await myPlan(P.trainer2, 'trainer')).body.entitlements.limits?.['trainer.clients'] === 3, false, 'another trainer never saw it');
+  assert.deepEqual((await myPlan(P.trainer1, 'trainer')).body.entitlements, { features: { '*': true }, limits: { '*': -1 } }, 'another trainer never saw it');
 });
 
 // ── Simulator ───────────────────────────────────────────────────────────────
@@ -826,6 +880,35 @@ test('gym staff at gyms billed to different owners must name the gym; nothing is
   assert.deepEqual(await svc.entitlementsFor({ sub: staffBoth, userType: 'gym_staff' }), { error: 'gym_context_required', status: 409, gymIds: [g1, g2].sort() }, 'future guards get the same refusal, never a guess');
 });
 
+test('changing a partner type\'s default plan is an approved request, and a usable default always remains', async () => {
+  const next = await publishedPlan('vendor', { rank: 1, entitlements: { features: { 'vendor.reports': true, 'vendor.promotions': true }, limits: { 'vendor.products': -1, 'vendor.staff_seats': -1 } } });
+  const shell = await post('/plans', { partnerType: 'vendor', key: `spec_${tag()}`, name: 'No version yet' });
+  made.plans.push(shell.body.plan.id);
+  assert.deepEqual((await post('/requests', { kind: 'default_plan_set', payload: { planId: shell.body.plan.id }, reason: 'Nothing to fall back on' })).body, { error: 'default_plan_needs_a_version' });
+  assert.deepEqual((await post('/requests', { kind: 'default_plan_set', payload: { planId: 'pplan_vendor_free' }, reason: 'Already is' })).body, { error: 'already_default' });
+  const fresh = await user('vendor');
+  try {
+    const req = await ask('default_plan_set', { planId: next.plan.id }, { reason: 'Explicit operational default' });
+    assert.deepEqual(req.warnings.map(w => w.code), ['default_plan_change', 'affected_partners']);
+    assert.ok(req.warnings[1].count >= 2, 'the approver sees how many partners it reaches');
+    assert.equal((await myPlan(fresh, 'vendor')).body.plan.key, 'free');
+    const done = (await decide(req.id)).body.request;
+    assert.deepEqual([done.before.defaultPlan, done.after.defaultPlan], ['free', next.plan.key]);
+    const mine = await myPlan(fresh, 'vendor');
+    assert.deepEqual([mine.body.plan.key, mine.body.isDefaultPlan, mine.body.plan.isDefault], [next.plan.key, true, true]);
+    assert.equal((await db('PartnerPlan').where({ partnerType: 'vendor', isDefault: true })).length, 1);
+    assert.deepEqual((await post('/requests', { kind: 'plan_retire', payload: { planId: next.plan.id }, reason: 'It is the default now' })).body, { error: 'default_plan_cannot_be_retired' });
+    await approved('default_plan_set', { planId: 'pplan_vendor_free' }, { reason: 'Back to the seeded default' });
+    assert.equal((await myPlan(fresh, 'vendor')).body.plan.key, 'free');
+  } finally {
+    // Whatever happened above, other specs find the seeded default in place.
+    await db.transaction(async (trx) => {
+      await trx('PartnerPlan').where({ partnerType: 'vendor' }).whereNot({ id: 'pplan_vendor_free' }).update({ isDefault: false });
+      await trx('PartnerPlan').where({ id: 'pplan_vendor_free' }).update({ isDefault: true });
+    });
+  }
+});
+
 // ── History, overview, and what never happens ───────────────────────────────
 
 test('approval centre, history and overview; an approval that can no longer be made changes nothing', async () => {
@@ -869,7 +952,7 @@ test('approval centre, history and overview; an approval that can no longer be m
   assert.ok(approvedEvents.every(e => e.approver && e.approver !== e.actor && e.reason && e.requestId), 'every change names two different people and a reason');
   assert.ok(approvedEvents[0].actorName && approvedEvents[0].approverName);
   const kinds = new Set((await get('/events?limit=200')).body.items.map(e => e.kind));
-  for (const k of ['plan_version_published', 'plan_version_retired', 'subscription_granted', 'subscription_extended', 'subscription_cancelled', 'arrangement_approved', 'override_approved', 'override_revoked', 'cohort_member_added', 'cohort_member_removed', 'gym_billing_owner_set', 'commercial_launch_date_set']) {
+  for (const k of ['plan_version_published', 'plan_version_retired', 'subscription_granted', 'subscription_extended', 'subscription_cancelled', 'arrangement_approved', 'override_approved', 'override_revoked', 'cohort_member_added', 'cohort_member_removed', 'gym_billing_owner_set', 'commercial_launch_date_set', 'feature_changed', 'arrangement_amended', 'default_plan_set']) {
     assert.ok(kinds.has(k), `history has ${k}`);
   }
   // Each approved request has exactly one audit row of its own, by the approver.

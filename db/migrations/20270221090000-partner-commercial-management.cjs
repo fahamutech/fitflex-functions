@@ -34,6 +34,8 @@ const REQUEST_KINDS = [
   'override_grant', 'override_revoke',
   'cohort_member_add', 'cohort_member_remove',
   'billing_owner_set', 'launch_date_set',
+  // Changes that used to be possible alone and now need a second person; and the only way to change a protected commitment.
+  'feature_change', 'default_plan_set', 'arrangement_amend',
 ];
 const COHORT_KINDS = ['founding', 'existing', 'pilot', 'early_adopter', 'strategic', 'standard', 'custom'];
 const ARRANGEMENT_KINDS = ['plan_grant', 'grandfather', 'feature_grant', 'fee_exemption', 'discount'];
@@ -328,6 +330,9 @@ exports.up = async function up(knex) {
     t.timestamp('approvedAt', { useTz: true }).notNullable();
     t.text('endedBy');
     t.text('endRequestId');
+    // An approved amendment ends an arrangement and starts this one in its place; the old row is kept.
+    t.text('supersedesId');
+    t.text('documentRef');
     t.timestamp('createdAt', { useTz: true }).notNullable().defaultTo(knex.fn.now());
     t.timestamp('updatedAt', { useTz: true }).notNullable().defaultTo(knex.fn.now());
     t.index(['billingAccountId'], 'partner_commercial_arrangement_account_idx');

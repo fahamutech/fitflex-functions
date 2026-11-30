@@ -54,6 +54,18 @@ then `POST /requests/:id/decision { decision: approve|reject, note }` by someone
 | `cohort_member_remove` | `memberId` | Ends the membership (kept as history). |
 | `billing_owner_set` | `gymId, ownerUserId` | Designates who is billed for a gym. |
 | `launch_date_set` | `date` (or null) | Sets the commercial launch date arrangements can refer to. |
+| `feature_change` | `key, changes: { defaultAccess, defaultLimit, availability, status, partnerTypes, dependsOn }` | Changes what a registry entry grants. Refused while an in-force plan version names a feature being withdrawn (`409 feature_in_use`). |
+| `default_plan_set` | `planId` | Makes another plan the default for its partner type. The plan must have an approved, open-ended version in force. |
+| `arrangement_amend` | `arrangementId, changes (terms, title, endsAt, durationDays), documentRef` + `effectiveFrom` | Ends the arrangement at the effective date and starts an amended one in its place (`supersedesId`). The earlier terms are kept. |
+
+**Protected commitments.** An override below what a live protected arrangement promises is refused: `409 protected_commitment`
+with `committed`, `requested`, `arrangementId` and `arrangementTitle`. Approval cannot waive it. To change a promise: `arrangement_amend`
+(or `arrangement_end`) with a `documentRef` and a date (`409 supporting_document_required` without one), approved by a second person.
+Leaving a protected cohort needs a `documentRef` too.
+
+**Feature registry.** A new entry is always `excluded` and `planned`. Names, description, category, unit and release flag are edited
+directly (audited). Everything that decides what partners get goes through `feature_change` (`409 feature_change_needs_approval` + `fields`
+on a direct attempt).
 
 - A request is validated when made **and again inside the approval transaction**. If it can no longer be made the answer is
   `409 { error, stillPending: true }`, nothing changed, and the request is still pending.

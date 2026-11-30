@@ -51,11 +51,11 @@ export const partnerCommercialFeatures = route('get', '/features',
   'Admin: the feature registry. `{ categories, partnerTypes, features: [{ key, partnerTypes, category, entitlementType: boolean|limit, unit, nameEn, nameSw, description, defaultAccess: included|excluded, defaultLimit, dependsOn, availability: implemented|planned, releaseFlag, availableNow, status }] }`.',
   read('get'), (_req, res) => answer(res, () => svc.listFeatures()));
 export const partnerCommercialFeatureCreate = route('post', '/features',
-  'Admin (`partner_commercial`): register a capability. New entries are `excluded` (not covered by a plan\'s "*") and `planned` unless stated. 400 invalid_feature + field, 409 feature_key_taken. Audited.',
+  'Admin (`partner_commercial`): register a capability. New entries are always `excluded` (not covered by a plan\'s "*") and `planned`; marking one built or included is a `feature_change` request. 400 invalid_feature + field, 409 feature_key_taken. Audited.',
   configure('post'), (req, res) => answer(res, () => svc.createFeature(req.user.sub, body(req)), 201),
   { requestSample: { key: 'gym.example_feature', partnerTypes: ['gym'], category: 'insight', entitlementType: 'boolean', nameEn: 'Example', availability: 'planned' } });
 export const partnerCommercialFeatureUpdate = route('put', '/features/:key',
-  'Admin (`partner_commercial`): change a registry entry (not its type). Changing defaultAccess or status needs `reason`. 404 not_found. Audited.',
+  'Admin (`partner_commercial`): change how a registry entry is DESCRIBED (names, description, category, unit, release flag). What it grants (defaultAccess, defaultLimit, availability, status, partnerTypes, dependsOn) changes only through an approved `feature_change` request: 409 feature_change_needs_approval + fields. 404 not_found. Audited.',
   configure('put'), (req, res) => answer(res, () => svc.updateFeature(req.user.sub, req.params.key, body(req))));
 
 export const partnerCommercialPlans = route('get', '/plans',
@@ -82,7 +82,7 @@ export const partnerCommercialRequests = route('get', '/requests',
   'Admin: the approval centre. Query status (pending|approved|rejected|withdrawn), kind, subjectType + subjectId, limit, cursor. `{ kinds, items, nextCursor }`.',
   read('get'), (req, res) => answer(res, () => svc.listRequests({ status: text(q(req).status), kind: text(q(req).kind), subjectType: text(q(req).subjectType), subjectId: text(q(req).subjectId), limit: q(req).limit, cursor: text(q(req).cursor) })));
 export const partnerCommercialRequestCreate = route('post', '/requests',
-  'Admin (`partner_commercial`): ask for a commercial change. Body `{ kind, payload, reason, effectiveFrom? }`. Kinds: plan_version_publish, plan_version_retire, plan_retire, subscription_grant, subscription_extend, subscription_cancel, arrangement_create, arrangement_end, override_grant, override_revoke, cohort_member_add, cohort_member_remove, billing_owner_set, launch_date_set. Nothing changes until a DIFFERENT admin approves. 400 reason_required / invalid_request + field, 409 request_already_pending.',
+  'Admin (`partner_commercial`): ask for a commercial change. Body `{ kind, payload, reason, effectiveFrom? }`. Kinds: plan_version_publish, plan_version_retire, plan_retire, subscription_grant, subscription_extend, subscription_cancel, arrangement_create, arrangement_end, override_grant, override_revoke, cohort_member_add, cohort_member_remove, billing_owner_set, launch_date_set, feature_change, default_plan_set, arrangement_amend. An override below a protected commitment is refused (409 protected_commitment + what was promised); ending or amending a protected arrangement, or leaving a protected cohort, needs `documentRef` (409 supporting_document_required). Nothing changes until a DIFFERENT admin approves. 400 reason_required / invalid_request + field, 409 request_already_pending.',
   configure('post'), (req, res) => answer(res, () => svc.createRequest(req.user.sub, body(req)), 201),
   { requestSample: { kind: 'subscription_grant', payload: { subjectType: 'trainer', subjectId: 'usr_x', planVersionId: 'ppv_x', source: 'comp', endsAt: '2027-06-30T21:00:00.000Z' }, reason: 'Pilot agreement' } });
 export const partnerCommercialRequestDecision = route('post', '/requests/:id/decision',

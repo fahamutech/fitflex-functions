@@ -12,6 +12,7 @@ export const REQUEST_KINDS = Object.freeze([
   'override_grant', 'override_revoke',
   'cohort_member_add', 'cohort_member_remove',
   'billing_owner_set', 'launch_date_set',
+  'feature_change', 'default_plan_set', 'arrangement_amend',
 ]);
 export const REQUEST_STATUSES = Object.freeze(['pending', 'approved', 'rejected', 'withdrawn']);
 export const COHORT_KINDS = Object.freeze(['founding', 'existing', 'pilot', 'early_adopter', 'strategic', 'standard', 'custom']);
@@ -257,11 +258,13 @@ export function resolveCommercial({
     const [kind, k] = String(key).split(':');
     const v = overrideValue(o);
     if (kind === 'feature' && typeof v === 'boolean') {
-      if (v === false && grantedFeature.get(k)?.protected) conflicts.push({ code: 'override_below_protected_commitment', key, overrideId: o.id, arrangementId: grantedFeature.get(k).id });
+      const floor = protectedFloor(arrangements, k, 'boolean', now);
+      if (belowFloor(floor, v, 'boolean')) conflicts.push({ code: 'override_below_protected_commitment', key, overrideId: o.id, arrangementId: floor.arrangementId });
       features[k] = v; sources[key] = { source: 'override', id: o.id };
     } else if (kind === 'limit' && Number.isInteger(v) && v >= UNLIMITED) {
-      const g = grantedLimit.get(k);
-      if (g?.protected && lower(v, g.value)) conflicts.push({ code: 'override_below_protected_commitment', key, overrideId: o.id, arrangementId: g.id });
+      // Measured against what was PROMISED (protected arrangements only), not against every grant.
+      const floor = protectedFloor(arrangements, k, 'limit', now);
+      if (belowFloor(floor, v, 'limit')) conflicts.push({ code: 'override_below_protected_commitment', key, overrideId: o.id, arrangementId: floor.arrangementId });
       limits[k] = v; sources[key] = { source: 'override', id: o.id };
     }
   }
@@ -312,3 +315,31 @@ export function compareVersions(a, b, registry = []) {
     .map(k => ({ kind, key: k, name: names.get(k) ?? null, a: x[k] ?? null, b: y[k] ?? null }));
   return { fields, entitlements: [...diff(ea.features, eb.features, 'feature'), ...diff(ea.limits, eb.limits, 'limit')] };
 }
+
+/**
+ * What a partner has been PROMISED for one registry key: the most generous value among live protected
+ * arrangements (their own, or their cohort's). Feature grants count for what they name; a protected plan
+ * grant counts for what its plan version names. null = nothing is promised for this key.
+ * An ordinary override may not go below this (P2 governance 2.2): changing a promise takes an approved
+ * amendment to the arrangement itself, with a supporting document.
+ * → null | { value, arrangementId, title }
+ */
+export function protectedFloor(arrangements, key, type, now = new Date()) {
+  let floor = null;
+  const offer = (value, a) => {
+    if (type === 'boolean' ? value !== true : !Number.isInteger(value)) return;
+    if (!floor || (type === 'limit' && lower(floor.value, value))) floor = { value, arrangementId: a.row.id, title: a.row.title };
+  };
+  for (const a of arrangements) {
+    if (!arrangementIsLive(a.row, a.window, now) || !(a.row.protected === true || a.cohort?.protected === true)) continue;
+    if (a.row.kind === 'feature_grant') {
+      offer(type === 'boolean' ? a.row.terms?.features?.[key] : a.row.terms?.limits?.[key], a);
+    } else if ((a.row.kind === 'plan_grant' || a.row.kind === 'grandfather') && a.version) {
+      const e = normaliseEntitlements(a.version.entitlements);
+      offer(type === 'boolean' ? e.features[key] : e.limits[key], a);
+    }
+  }
+  return floor;
+}
+/** Is `value` less than what was promised? */
+export const belowFloor = (floor, value, type) => Boolean(floor) && (type === 'boolean' ? value === false : lower(value, floor.value));

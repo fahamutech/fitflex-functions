@@ -21,7 +21,7 @@ import {
 } from '../shared/partner-plans.mjs';
 import {
   REQUEST_KINDS, REQUEST_STATUSES, COHORT_KINDS, ARRANGEMENT_KINDS, START_BASES, GRANTED_SOURCES, BILLING_PERIODS, FEATURE_CATEGORIES,
-  validateEntitlements, normaliseArrangementTerms, subscriptionApplies, arrangementWindow, arrangementIsLive, membershipIsLive, compareVersions,
+  validateEntitlements, normaliseArrangementTerms, subscriptionApplies, arrangementWindow, arrangementIsLive, membershipIsLive, compareVersions, protectedFloor, belowFloor,
 } from '../shared/partner-commercial.mjs';
 import { partnerPlansEnforceMode as defaultEnforceMode } from '../shared/feature-flags.mjs';
 
@@ -30,6 +30,8 @@ export const PAGE_MAX = 200;
 const MAX_PRICE_TZS = 1_000_000_000;
 const MAX_DAYS = 3660;
 const USER_TYPE_OF_SUBJECT_TYPE = Object.freeze({ gym_owner: 'gym_operator', trainer: 'trainer', vendor: 'vendor' });
+/** Registry fields that decide what partners get. Changed only by an approved feature_change request. */
+const COMMERCIAL_FEATURE_FIELDS = Object.freeze(['defaultAccess', 'defaultLimit', 'availability', 'status', 'partnerTypes', 'dependsOn']);
 const CLOSED_ACCOUNTS = new Set(['suspended', 'closed', 'deleted']);
 const TRUE_VALUES = new Set(['1', 'true', 'on', 'yes']);
 
@@ -44,6 +46,8 @@ const when = (v) => { if (!given(v)) return null; const d = new Date(v); return 
 const later = (a, b) => (a && a > b ? a : b);
 const pageSize = (limit) => { const n = Math.floor(Number(limit)); return Number.isFinite(n) && n > 0 ? Math.min(n, PAGE_MAX) : PAGE_DEFAULT; };
 const isObject = v => v && typeof v === 'object' && !Array.isArray(v);
+/** JSON with keys in order, so two objects that say the same thing compare equal however they were stored. */
+const stable = v => JSON.stringify(v, (_k, x) => (isObject(x) ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x));
 
 const encodeCursor = (at, id) => Buffer.from(JSON.stringify([new Date(at).toISOString(), id])).toString('base64url');
 function decodeCursor(raw) {
@@ -106,6 +110,7 @@ function arrangementShape(a, window, now) {
     startBasis: a.startBasis, startsAt: iso(a.startsAt), startOffsetDays: a.startOffsetDays, durationDays: a.durationDays ?? null, endsAt: iso(a.endsAt),
     agreementRef: a.agreementRef ?? null, protected: a.protected === true, status: a.status, reason: a.reason,
     requestedBy: a.requestedBy, approvedBy: a.approvedBy, approvedAt: iso(a.approvedAt), requestId: a.requestId ?? null, endedBy: a.endedBy ?? null,
+    supersedesId: a.supersedesId ?? null, documentRef: a.documentRef ?? null,
     ...(window ? {
       window: { startsAt: iso(window.startsAt), endsAt: iso(window.endsAt), waitingFor: window.waitingFor },
       state: a.status === 'ended' ? 'ended' : arrangementIsLive(a, window, now) ? 'in_force' : window.waitingFor ? 'waiting' : window.startsAt && window.startsAt > now ? 'scheduled' : 'ended',
@@ -199,7 +204,10 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     if (all.some(f => f.key === key)) return fail('feature_key_taken', 409);
     const v = featureFields({ ...body, key }, null, all);
     if (v.error) return v;
-    // New entries are not covered by any plan's "*" unless someone says they should be.
+    // A new entry starts where it can affect nobody: not covered by any plan's "*", and not yet sellable.
+    // Marking it built, or covered by "everything", changes what partners get: that is a feature_change request.
+    const early = ['defaultAccess', 'availability', 'status'].filter(f => v.fields[f] && v.fields[f] !== { defaultAccess: 'excluded', availability: 'planned', status: 'active' }[f]);
+    if (early.length) return fail('feature_change_needs_approval', 409, { fields: early });
     const row = { key, defaultAccess: 'excluded', availability: 'planned', ...v.fields, createdBy: actor, updatedBy: actor };
     return db.transaction(async (trx) => {
       await trx('PartnerFeature').insert(row);
@@ -217,10 +225,11 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     if (v.error) return v;
     if (!Object.keys(v.fields).length) return fail('nothing_to_change', 400);
     const reason = str(body.reason, 500);
-    // These two decide what plans grant; say why.
-    if ((v.fields.defaultAccess && v.fields.defaultAccess !== existing.defaultAccess) || (v.fields.status && v.fields.status !== existing.status)) {
-      if (!reason) return fail('reason_required', 400);
-    }
+    // Only descriptions are edited directly. Anything that decides what a partner gets needs a second person.
+    const commercial = COMMERCIAL_FEATURE_FIELDS.filter(f => f in v.fields && JSON.stringify(v.fields[f]) !== JSON.stringify(existing[f] ?? (f === 'dependsOn' ? [] : null)));
+    if (commercial.length) return fail('feature_change_needs_approval', 409, { fields: commercial });
+    for (const f of COMMERCIAL_FEATURE_FIELDS) delete v.fields[f];
+    if (!Object.keys(v.fields).length) return fail('nothing_to_change', 400);
     return db.transaction(async (trx) => {
       await trx('PartnerFeature').where({ key }).update({ ...v.fields, updatedBy: actor, updatedAt: now() });
       const saved = await trx('PartnerFeature').where({ key }).first();
@@ -395,6 +404,13 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     return { plan: picked.plan, version };
   }
 
+  /** Who an arrangement reaches, for the approver: one partner, or the live members of its cohort. */
+  async function affected(a, q) {
+    if (a.scope === 'account') return [{ code: 'affected_partners', count: 1 }];
+    const members = await q('PartnerCohortMember').where({ cohortId: a.cohortId });
+    return [{ code: 'affected_partners', count: members.filter(m => membershipIsLive(m, now())).length }];
+  }
+
   const handlers = {
     plan_version_publish: {
       async prepare(p, { q }) {
@@ -410,7 +426,10 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         if (current && (current.priceTzs !== version.priceTzs || (current.billingPeriod ?? null) !== (version.billingPeriod ?? null))) {
           warnings.push({ code: 'price_change', from: { priceTzs: current.priceTzs, billingPeriod: current.billingPeriod ?? null }, to: { priceTzs: version.priceTzs, billingPeriod: version.billingPeriod ?? null } });
         }
-        if (plan.isDefault) warnings.push({ code: 'default_plan_change', key: plan.key });
+        if (plan.isDefault) {
+          const partners = Number((await q('User').where({ userType: USER_TYPE_OF_SUBJECT_TYPE[SUBJECT_TYPE_OF_PARTNER_TYPE[plan.partnerType]] }).count('* as n').first()).n);
+          warnings.push({ code: 'default_plan_change', key: plan.key }, { code: 'affected_partners', count: partners, partnerType: plan.partnerType });
+        }
         return { payload: { versionId: version.id }, targetType: 'plan_version', targetId: version.id, warnings };
       },
       async apply(trx, r, { approver, at }) {
@@ -630,9 +649,14 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         if (end === undefined) return fail('invalid_request', 400, { field: 'endsAt' });
         const account = a.billingAccountId ? await q('PartnerBillingAccount').where({ id: a.billingAccountId }).first() : null;
         const cohort = a.cohortId ? await q('PartnerCohort').where({ id: a.cohortId }).first('protected') : null;
+        const isProtected = a.protected || cohort?.protected;
+        const documentRef = str(p.documentRef, 120);
+        // Ending a promise early needs the paper that allows it and a stated date.
+        if (isProtected && !documentRef) return fail('supporting_document_required', 409, { arrangementId: a.id, arrangementTitle: a.title });
+        if (isProtected && !end) return fail('invalid_request', 400, { field: 'endsAt' });
         return {
-          payload: { arrangementId: a.id, endsAt: iso(end) }, subjectType: account?.subjectType, subjectId: account?.subjectId, targetType: 'arrangement', targetId: a.id,
-          warnings: a.protected || cohort?.protected ? [{ code: 'ends_protected_commitment' }] : [],
+          payload: { arrangementId: a.id, endsAt: iso(end), documentRef }, subjectType: account?.subjectType, subjectId: account?.subjectId, targetType: 'arrangement', targetId: a.id,
+          warnings: isProtected ? [{ code: 'ends_protected_commitment', title: a.title, documentRef }, ...(await affected(a, q))] : await affected(a, q),
         };
       },
       async apply(trx, r, { approver, at }) {
@@ -670,10 +694,12 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         const warnings = [];
         const reduces = row && (m[1] === 'feature' ? row.value === true && p.value === false : row.value === UNLIMITED ? p.value !== UNLIMITED : p.value !== UNLIMITED && p.value < row.value);
         if (reduces) warnings.push({ code: 'reduces_current_access', key: f.key, from: row.value, to: p.value });
-        const protectedGrant = (current.arrangements || []).find(a => arrangementIsLive(a.row, a.window, now()) && (a.row.protected || a.cohort?.protected)
-          && a.row.kind === 'feature_grant' && (f.key in (a.row.terms?.features || {}) || f.key in (a.row.terms?.limits || {})));
-        // The approver sees that this goes below something a partner was promised.
-        if (reduces && protectedGrant) warnings.push({ code: 'below_protected_commitment', key: f.key, arrangementId: protectedGrant.row.id });
+        // A promise is not undone by an override, however many people approve it. It takes an amendment to the
+        // arrangement itself (arrangement_amend), with a supporting document and an effective date.
+        const floor = protectedFloor(current.arrangements || [], f.key, f.entitlementType, now());
+        if (belowFloor(floor, p.value, f.entitlementType)) {
+          return fail('protected_commitment', 409, { key: f.key, committed: floor.value, requested: p.value, arrangementId: floor.arrangementId, arrangementTitle: floor.title });
+        }
         if (!w.end) warnings.push({ code: 'no_end_date' });
         return {
           payload: { subjectType: p.subjectType, subjectId: s.user.id, key: p.key, value: p.value, startsAt: iso(w.start), expiresAt: iso(w.end) },
@@ -749,7 +775,9 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         if (m.endsAt && new Date(m.endsAt) <= now()) return fail('membership_ended', 409);
         const cohort = await q('PartnerCohort').where({ id: m.cohortId }).first();
         const account = await q('PartnerBillingAccount').where({ id: m.billingAccountId }).first();
-        return { payload: { memberId: m.id }, subjectType: account.subjectType, subjectId: account.subjectId, targetType: 'cohort', targetId: cohort.id, warnings: cohort.protected ? [{ code: 'leaves_protected_cohort', cohort: cohort.key }] : [] };
+        const documentRef = str(p.documentRef, 120);
+        if (cohort.protected && !documentRef) return fail('supporting_document_required', 409, { cohort: cohort.key });
+        return { payload: { memberId: m.id, documentRef }, subjectType: account.subjectType, subjectId: account.subjectId, targetType: 'cohort', targetId: cohort.id, warnings: cohort.protected ? [{ code: 'leaves_protected_cohort', cohort: cohort.key, documentRef }] : [] };
       },
       async apply(trx, r, { approver, at }) {
         const before = await trx('PartnerCohortMember').where({ id: r.payload.memberId }).forUpdate().first();
@@ -786,6 +814,116 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         return { before: { ownerUserId: p.previousOwnerId, basis: p.previousBasis }, after: { ownerUserId: p.ownerUserId, basis: 'designated', startsAt: iso(start) }, eventKind: 'gym_billing_owner_set', entityType: 'gym', entityId: p.gymId, effectiveAt: start };
       },
     },
+    feature_change: {
+      async prepare(p, { q }) {
+        const all = await q('PartnerFeature').select('*');
+        const existing = all.find(f => f.key === p.key);
+        if (!existing) return fail('not_found', 404);
+        const asked = isObject(p.changes) ? Object.fromEntries(Object.entries(p.changes).filter(([k]) => COMMERCIAL_FEATURE_FIELDS.includes(k))) : {};
+        const v = featureFields(asked, existing, all);
+        if (v.error) return v;
+        const changes = Object.fromEntries(Object.entries(v.fields).filter(([k, val]) => JSON.stringify(val) !== JSON.stringify(existing[k] ?? (k === 'dependsOn' ? [] : null))));
+        if (!Object.keys(changes).length) return fail('nothing_to_change', 400);
+        const at = now();
+        const versions = await q('PartnerPlanVersion as v').join('PartnerPlan as pl', 'pl.id', 'v.planId').where('v.status', 'approved').where('pl.status', 'active').select('v.*', 'pl.key as planKey', 'pl.partnerType');
+        const inForce = versions.filter(x => new Date(x.effectiveFrom) <= at && (!x.effectiveTo || new Date(x.effectiveTo) > at) && existing.partnerTypes.includes(x.partnerType));
+        const names = inForce.filter((x) => { const e = normaliseEntitlements(x.entitlements); return existing.entitlementType === 'boolean' ? e.features[existing.key] === true : Number.isInteger(e.limits[existing.key]) && e.limits[existing.key] !== 0; });
+        const wild = inForce.filter((x) => { const e = normaliseEntitlements(x.entitlements); return e.features[WILDCARD] === true || Number.isInteger(e.limits[WILDCARD]); });
+        const withdrawing = changes.status === 'retired' || changes.availability === 'planned';
+        // What is being sold today is not withdrawn from under it: retire the plan versions first.
+        if (withdrawing && names.length) return fail('feature_in_use', 409, { plans: names.map(x => `${x.planKey} v${x.version}`) });
+        const warnings = [];
+        if ('defaultAccess' in changes && wild.length) warnings.push({ code: changes.defaultAccess === 'included' ? 'adds_to_everything_plans' : 'removes_from_everything_plans', plans: wild.map(x => `${x.planKey} v${x.version}`) });
+        if ('defaultAccess' in changes && changes.defaultAccess === 'excluded' && wild.length) warnings.push({ code: 'reduces_current_access', key: existing.key });
+        if (names.length) warnings.push({ code: 'feature_named_in_plans', plans: names.map(x => `${x.planKey} v${x.version}`) });
+        return { payload: { key: existing.key, changes }, targetType: 'feature', targetId: existing.key, warnings };
+      },
+      async apply(trx, r, { approver, at }) {
+        const before = await trx('PartnerFeature').where({ key: r.payload.key }).forUpdate().first();
+        await trx('PartnerFeature').where({ key: before.key }).update({ ...r.payload.changes, updatedBy: approver, updatedAt: at });
+        const saved = await trx('PartnerFeature').where({ key: before.key }).first();
+        const pick = f => Object.fromEntries(COMMERCIAL_FEATURE_FIELDS.map(k => [k, f[k] ?? null]));
+        return { before: pick(before), after: pick(saved), eventKind: 'feature_changed', entityType: 'feature', entityId: before.key, effectiveAt: at };
+      },
+    },
+    default_plan_set: {
+      async prepare(p, { q }) {
+        const plan = await q('PartnerPlan').where({ id: p.planId }).first();
+        if (!plan) return fail('not_found', 404);
+        if (plan.status !== 'active') return fail('plan_retired', 409);
+        if (plan.isDefault) return fail('already_default', 409);
+        const versions = await q('PartnerPlanVersion').where({ planId: plan.id, status: 'approved' });
+        // The default must be usable now and have no end, or partners without another plan would have none.
+        if (!currentVersionOf(versions, now()) || !versions.some(v => !v.effectiveTo)) return fail('default_plan_needs_a_version', 409);
+        const current = await q('PartnerPlan').where({ partnerType: plan.partnerType, isDefault: true }).first();
+        const partners = Number((await q('User').where({ userType: USER_TYPE_OF_SUBJECT_TYPE[SUBJECT_TYPE_OF_PARTNER_TYPE[plan.partnerType]] }).count('* as n').first()).n);
+        return {
+          payload: { planId: plan.id, previousPlanId: current?.id ?? null }, targetType: 'plan', targetId: plan.id,
+          warnings: [{ code: 'default_plan_change', key: plan.key, from: current?.key ?? null }, { code: 'affected_partners', count: partners, partnerType: plan.partnerType }],
+        };
+      },
+      async apply(trx, r, { at }) {
+        const plan = await trx('PartnerPlan').where({ id: r.payload.planId }).forUpdate().first();
+        const current = await trx('PartnerPlan').where({ partnerType: plan.partnerType, isDefault: true }).forUpdate().first();
+        // The old default is unset first (one default per type); the database checks at commit that one usable default remains.
+        if (current) await trx('PartnerPlan').where({ id: current.id }).update({ isDefault: false, updatedAt: at });
+        await trx('PartnerPlan').where({ id: plan.id }).update({ isDefault: true, updatedAt: at });
+        return { before: { defaultPlan: current?.key ?? null, planId: current?.id ?? null }, after: { defaultPlan: plan.key, planId: plan.id }, eventKind: 'default_plan_set', entityType: 'plan', entityId: plan.id, effectiveAt: at };
+      },
+    },
+    // The only way to change what an approved arrangement says. The old row is ended and kept; a new one takes its place.
+    arrangement_amend: {
+      async prepare(p, { q, effectiveFrom }) {
+        const a = await q('PartnerCommercialArrangement').where({ id: p.arrangementId }).first();
+        if (!a) return fail('not_found', 404);
+        if (a.status !== 'approved') return fail('arrangement_ended', 409);
+        const documentRef = str(p.documentRef, 120);
+        if (!documentRef) return fail('supporting_document_required', 409, { arrangementId: a.id, arrangementTitle: a.title });
+        if (!effectiveFrom) return fail('invalid_request', 400, { field: 'effectiveFrom' });
+        // Checked again at approval from the stored request, where what was asked for sits under `changes`.
+        const c = isObject(p.changes) ? p.changes : p;
+        const changes = {};
+        if (c.terms !== undefined) {
+          const t = normaliseArrangementTerms(a.kind, c.terms);
+          if (t.error) return fail(t.error, 400, { field: t.field });
+          if (stable(t.terms) !== stable(a.terms)) changes.terms = t.terms;
+        }
+        if (c.title !== undefined) { const title = str(c.title, 120); if (!title) return fail('invalid_request', 400, { field: 'title' }); if (title !== a.title) changes.title = title; }
+        if (c.endsAt !== undefined) { const end = when(c.endsAt); if (end === undefined || (end && end <= later(effectiveFrom, now()))) return fail('invalid_request', 400, { field: 'endsAt' }); if (iso(end) !== iso(a.endsAt)) changes.endsAt = iso(end); }
+        if (c.durationDays !== undefined) { const d = c.durationDays === null ? null : int(c.durationDays, 1, MAX_DAYS); if (c.durationDays !== null && d === null) return fail('invalid_request', 400, { field: 'durationDays' }); if (d !== (a.durationDays ?? null)) changes.durationDays = d; }
+        if (!Object.keys(changes).length) return fail('nothing_to_change', 400);
+        const account = a.billingAccountId ? await q('PartnerBillingAccount').where({ id: a.billingAccountId }).first() : null;
+        const cohort = a.cohortId ? await q('PartnerCohort').where({ id: a.cohortId }).first('protected') : null;
+        // The amended arrangement runs on fixed dates from its effective date. For one partner the present end
+        // date is known; for a cohort whose period is relative to each member's own dates it is not one date.
+        if (a.scope === 'cohort' && a.startBasis !== 'fixed' && !('endsAt' in changes) && !('durationDays' in changes)) return fail('amendment_needs_an_end_date', 409);
+        const subject = account ? await q('User').where({ id: account.subjectId }).first('createdAt') : null;
+        const currentEndsAt = iso(arrangementWindow(a, { onboardedAt: subject?.createdAt ?? null, launchDate: await launchDate(q) }).endsAt);
+        return {
+          payload: { arrangementId: a.id, changes, documentRef, currentEndsAt }, subjectType: account?.subjectType, subjectId: account?.subjectId, targetType: 'arrangement', targetId: a.id,
+          warnings: [...(a.protected || cohort?.protected ? [{ code: 'amends_protected_commitment', title: a.title, documentRef }] : []), ...(await affected(a, q))],
+        };
+      },
+      async apply(trx, r, { approver, at }) {
+        const before = await trx('PartnerCommercialArrangement').where({ id: r.payload.arrangementId }).forUpdate().first();
+        const start = later(r.effectiveFrom ? new Date(r.effectiveFrom) : null, at);
+        const c = r.payload.changes;
+        await trx('PartnerCommercialArrangement').where({ id: before.id }).update({ status: 'ended', endsAt: start, endedBy: approver, endRequestId: r.id, updatedAt: at });
+        const row = {
+          id: uid('parr'), scope: before.scope, billingAccountId: before.billingAccountId, cohortId: before.cohortId, kind: before.kind, title: c.title ?? before.title,
+          terms: json(c.terms ?? before.terms),
+          // The amended terms run from the effective date; an onboarding- or launch-relative start that has already begun is not restarted.
+          startBasis: 'fixed', startsAt: start, startOffsetDays: 0,
+          durationDays: 'durationDays' in c ? c.durationDays : null,
+          endsAt: 'endsAt' in c ? (c.endsAt ? new Date(c.endsAt) : null) : ('durationDays' in c ? null : (r.payload.currentEndsAt ? new Date(r.payload.currentEndsAt) : null)),
+          agreementRef: before.agreementRef, protected: before.protected, status: 'approved', reason: r.reason, requestId: r.id, requestedBy: r.requestedBy,
+          approvedBy: approver, approvedAt: at, supersedesId: before.id, documentRef: r.payload.documentRef,
+        };
+        await trx('PartnerCommercialArrangement').insert(row);
+        const saved = await trx('PartnerCommercialArrangement').where({ id: row.id }).first();
+        return { targetId: row.id, billingAccountId: before.billingAccountId, before: arrangementShape(before), after: arrangementShape(saved), eventKind: 'arrangement_amended', entityType: 'arrangement', entityId: row.id, effectiveAt: start };
+      },
+    },
     launch_date_set: {
       async prepare(p) {
         const d = when(p.date);
@@ -807,7 +945,7 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     if (!reason || reason.length < 3) return fail('reason_required', 400);
     const effectiveFrom = when(body.effectiveFrom);
     if (effectiveFrom === undefined) return fail('invalid_request', 400, { field: 'effectiveFrom' });
-    const prepared = await handlers[body.kind].prepare(isObject(body.payload) ? body.payload : {}, { q: db });
+    const prepared = await handlers[body.kind].prepare(isObject(body.payload) ? body.payload : {}, { q: db, effectiveFrom });
     if (prepared.error) return prepared;
     return db.transaction(async (trx) => {
       // The same change is not asked for twice at once.
@@ -855,7 +993,7 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         return { request: requestShape(await trx('PartnerCommercialRequest').where({ id }).first()) };
       }
       // Checked again now: the world may have moved since it was asked for.
-      const prepared = await handlers[r.kind].prepare(r.payload, { q: trx });
+      const prepared = await handlers[r.kind].prepare(r.payload, { q: trx, effectiveFrom: r.effectiveFrom ? new Date(r.effectiveFrom) : null });
       if (prepared.error) throw Object.assign(new Error('refused'), { refusal: { ...prepared, error: prepared.error, stillPending: true } });
       const done = await handlers[r.kind].apply(trx, r, { approver: actor, at });
       if (done.error) throw Object.assign(new Error('refused'), { refusal: { ...done, stillPending: true } });
@@ -911,10 +1049,11 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     const rows = await q.orderBy([{ column: 'requestedAt', order: 'desc' }, { column: 'id', order: 'desc' }]).limit(n + 1);
     const page = rows.slice(0, n);
     const last = page[page.length - 1];
-    const names = await staffNames([...new Set(page.flatMap(r => [r.requestedBy, r.decidedBy]).filter(Boolean))]);
+    const names = await staffNames([...new Set(page.flatMap(r => [r.requestedBy, r.decidedBy, r.subjectId]).filter(Boolean))]);
     return {
       kinds: [...REQUEST_KINDS],
-      items: page.map(r => ({ ...requestShape(r), requestedByName: names.get(r.requestedBy) ?? null, decidedByName: names.get(r.decidedBy) ?? null })),
+      // Who it is about, by name, so an approver does not have to read ids.
+      items: page.map(r => ({ ...requestShape(r), requestedByName: names.get(r.requestedBy) ?? null, decidedByName: names.get(r.decidedBy) ?? null, subjectName: r.subjectId ? names.get(r.subjectId) ?? null : null })),
       nextCursor: rows.length > n ? encodeCursor(last.requestedAt, last.id) : null,
     };
   }
