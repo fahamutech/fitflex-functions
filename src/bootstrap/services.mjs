@@ -4,7 +4,7 @@ import { createMobileMoneyService } from '../services/mobile-money-service.mjs';
 import { createAzamPayClient, azampaySettings, azampayConfigProblem } from '../integrations/payments/azampay.mjs';
 import { pageReturnTargets, pageReturnUrls } from '../shared/azampay-return.mjs';
 import { promoteStartedSubscriptions } from '../shared/subscription-status.mjs';
-import { sign as signJwt, registerAccountStatusLookup, signPurpose, verifyPurpose, invalidateAccountStatus } from '../auth/jwt.mjs';
+import { sign as signJwt, verify as verifyJwt, registerAccountStatusLookup, signPurpose, verifyPurpose, invalidateAccountStatus } from '../auth/jwt.mjs';
 import { verifyFirebasePassword } from '../auth/firebase-password.mjs';
 import { createPinAuthService } from '../services/pin-auth-service.mjs';
 import { createRegistrationService } from '../services/registration-service.mjs';
@@ -153,6 +153,7 @@ import { createProgrammeCheckinService } from '../services/training/programme-ch
 import { createKpiTargetService } from '../services/kpi-target-service.mjs';
 import { createPartnerPlanService } from '../services/partner-plan-service.mjs';
 import { createPartnerCommercialService } from '../services/partner-commercial-service.mjs';
+import { createPartnerShadowService } from '../services/partner-shadow-service.mjs';
 import { exerciseById } from '../shared/exercise-library.mjs';
 import { createTierHolders } from '../services/tier-holders.mjs';
 import { createB2BFinanceService } from '../services/b2b-finance-service.mjs';
@@ -1888,3 +1889,6 @@ export const partnerPlanService = createPartnerPlanService({ db });
 
 // Partner monetisation · P2 (PARTNER_COMMERCIAL): admin commercial configuration with two-person approval. No charging, no enforcement.
 export const partnerCommercialService = createPartnerCommercialService({ db, plans: partnerPlanService });
+
+// Partner monetisation · P3: shadow observation and commercial insights. Records and reports; never refuses, never charges.
+export const partnerShadowService = createPartnerShadowService({ db, plans: partnerPlanService, verifyToken: verifyJwt });

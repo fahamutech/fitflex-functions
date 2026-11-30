@@ -13,11 +13,27 @@ export const REQUEST_KINDS = Object.freeze([
   'cohort_member_add', 'cohort_member_remove',
   'billing_owner_set', 'launch_date_set',
   'feature_change', 'default_plan_set', 'arrangement_amend',
+  // P3: shadow enforcement rules and approved commercial dates.
+  'enforcement_rule_set', 'enforcement_rule_end', 'commercial_date_set',
 ]);
 export const REQUEST_STATUSES = Object.freeze(['pending', 'approved', 'rejected', 'withdrawn']);
 export const COHORT_KINDS = Object.freeze(['founding', 'existing', 'pilot', 'early_adopter', 'strategic', 'standard', 'custom']);
 export const ARRANGEMENT_KINDS = Object.freeze(['plan_grant', 'grandfather', 'feature_grant', 'fee_exemption', 'discount']);
-export const START_BASES = Object.freeze(['fixed', 'onboarding', 'commercial_launch']);
+/**
+ * What an arrangement's period is counted from (owner decision L-10, 2026-11-30):
+ *   fixed              an explicitly agreed date
+ *   registration       the day the partner's account was created (User.createdAt)
+ *   verification       the day their verification (KYC) was approved
+ *   activation         the day they became operational — the preferred reference for onboarding offers. No single
+ *                      field in the system says this, so it is an approved PartnerCommercialDate record.
+ *   commercial_launch  the approved commercial launch date
+ *   onboarding         P2 name, kept for arrangements approved before P3: it meant the registration date and still
+ *                      does. New arrangements cannot use it; they name the date they mean.
+ * A date that is not known is never replaced by another one: the arrangement waits.
+ */
+export const START_BASES = Object.freeze(['fixed', 'registration', 'verification', 'activation', 'commercial_launch', 'onboarding']);
+export const NEW_START_BASES = Object.freeze(START_BASES.filter(b => b !== 'onboarding'));
+export const COMMERCIAL_DATE_KINDS = Object.freeze(['activation', 'commercial_start']);
 /** What a fee exemption or discount can apply to. Nothing raises these charges yet. */
 export const CHARGE_KINDS = Object.freeze(['plan', 'addon', 'usage', 'one_time']);
 /** Subscriptions FitFlex gives rather than sells. Their end date is binding without any job. */
@@ -53,15 +69,20 @@ export function subscriptionApplies(sub, now = new Date()) {
  * It ends at the earlier of endsAt and start + durationDays (either may be absent).
  * → { startsAt: Date|null, endsAt: Date|null, waitingFor: null|'commercial_launch_date'|'onboarding_date' }
  */
-export function arrangementWindow(a, { onboardedAt = null, launchDate = null } = {}) {
+export function arrangementWindow(a, dates = {}) {
+  // `onboardedAt` is the P2 name for the registration date; both are accepted.
+  const registeredAt = dates.registeredAt ?? dates.onboardedAt ?? null;
+  const from = {
+    onboarding: [registeredAt, 'onboarding_date'], registration: [registeredAt, 'registration_date'],
+    verification: [dates.verifiedAt ?? null, 'verification_date'], activation: [dates.activatedAt ?? null, 'activation_date'],
+    commercial_launch: [dates.launchDate ?? null, 'commercial_launch_date'],
+  }[a.startBasis];
   let start = null;
   let waitingFor = null;
-  if (a.startBasis === 'onboarding') {
-    if (onboardedAt) start = addDays(date(onboardedAt), a.startOffsetDays || 0);
-    else waitingFor = 'onboarding_date';
-  } else if (a.startBasis === 'commercial_launch') {
-    if (launchDate) start = addDays(date(launchDate), a.startOffsetDays || 0);
-    else waitingFor = 'commercial_launch_date';
+  if (from) {
+    // Not known means not started. No other date stands in for it.
+    if (from[0]) start = addDays(date(from[0]), a.startOffsetDays || 0);
+    else waitingFor = from[1];
   } else {
     start = date(a.startsAt);
   }
@@ -343,3 +364,68 @@ export function protectedFloor(arrangements, key, type, now = new Date()) {
 }
 /** Is `value` less than what was promised? */
 export const belowFloor = (floor, value, type) => Boolean(floor) && (type === 'boolean' ? value === false : lower(value, floor.value));
+
+// ── Shadow enforcement (P3) ────────────────────────────────────────────────────
+
+/** The most any configuration can ask for in this phase. Live enforcement does not exist. */
+export const MAX_ENFORCEMENT_MODE = 'shadow';
+export const ENFORCEMENT_MODES = Object.freeze(['off', 'shadow']);
+export const RULE_SCOPES = Object.freeze(['global', 'partner_type', 'feature', 'cohort', 'account']);
+const SCOPE_WEIGHT = Object.freeze({ account: 5, cohort: 4, feature: 3, partner_type: 2, global: 1 });
+const ruleIsLive = (r, now) => date(r.startsAt) <= now && (!r.endsAt || date(r.endsAt) > now);
+
+/**
+ * How commercial evaluation runs for one partner and one feature.
+ *   ceiling  the server setting (PARTNER_PLANS_ENFORCE): off | shadow | enforce. It is a CEILING: no rule can go above it.
+ *   rules    approved PartnerEnforcementRule rows.
+ * The most specific live rule that matches decides: a partner's own rule, then a cohort's (higher cohort priority
+ * first), then the feature's, then the partner type's, then the global one; the later approval wins a tie.
+ * Without a rule the ceiling applies. Whatever anyone configures, the answer is never more than "shadow".
+ * → { mode: 'off' | 'shadow', ruleId: string | null, ceiling }
+ */
+export function effectiveMode({ ceiling = 'off', rules = [], partnerType, featureKey, billingAccountId = null, cohorts = [], now = new Date() }) {
+  const cap = ceiling === 'off' ? 'off' : MAX_ENFORCEMENT_MODE;
+  const priority = new Map(cohorts.map(c => [c.id, c.priority ?? 0]));
+  const matching = rules.filter(r => ruleIsLive(r, now) && (
+    r.scope === 'global'
+    || (r.scope === 'partner_type' && r.partnerType === partnerType && (!r.featureKey || r.featureKey === featureKey))
+    || (r.scope === 'feature' && r.featureKey === featureKey && (!r.partnerType || r.partnerType === partnerType))
+    || (r.scope === 'cohort' && priority.has(r.cohortId) && (!r.featureKey || r.featureKey === featureKey))
+    || (r.scope === 'account' && billingAccountId && r.billingAccountId === billingAccountId && (!r.featureKey || r.featureKey === featureKey))
+  )).sort((a, b) => (SCOPE_WEIGHT[b.scope] - SCOPE_WEIGHT[a.scope])
+    || ((priority.get(b.cohortId) ?? 0) - (priority.get(a.cohortId) ?? 0))
+    || (Number(Boolean(b.featureKey)) - Number(Boolean(a.featureKey)))
+    || (date(b.approvedAt) - date(a.approvedAt)) || String(a.id).localeCompare(String(b.id)));
+  const rule = matching[0] || null;
+  const asked = rule ? rule.mode : cap;
+  return { mode: cap === 'off' || asked === 'off' ? 'off' : 'shadow', ruleId: rule?.id ?? null, ceiling };
+}
+
+/**
+ * What a plan WOULD say about one use of a feature. Nothing acts on the answer.
+ *   row       the resolved registry row for the feature (from resolveCommercial `features`)
+ *   quantity  for a limit: how many the partner has (stock) or has used this period (flow), counting this one
+ * → { outcome, reason, limitValue }
+ *   never_gated         this capability is never restricted (check-in, statements, existing orders, …)
+ *   within_plan         the plan includes it
+ *   protected           the plan alone would not, but an arrangement, cohort or override gives it to this partner
+ *   would_restrict      the plan does not include the feature
+ *   would_exceed_limit  the plan includes it, up to fewer than the partner has
+ */
+export function evaluateShadow(row, { neverGated = false, quantity = null } = {}) {
+  if (neverGated) return { outcome: 'never_gated', reason: 'never_gated', limitValue: null };
+  if (!row) return { outcome: 'unresolved', reason: 'feature_not_resolved', limitValue: null };
+  const exempt = row.source?.source === 'arrangement' || row.source?.source === 'override';
+  if (row.type === 'boolean') {
+    if (row.value === true) return { outcome: exempt ? 'protected' : 'within_plan', reason: exempt ? `granted_by_${row.source.source}` : 'in_plan', limitValue: null };
+    return { outcome: 'would_restrict', reason: 'not_in_plan', limitValue: null };
+  }
+  const limit = row.value;
+  if (limit === UNLIMITED) return { outcome: exempt ? 'protected' : 'within_plan', reason: 'unlimited', limitValue: UNLIMITED };
+  if (limit === 0) return { outcome: 'would_restrict', reason: 'not_in_plan', limitValue: 0 };
+  if (Number.isInteger(quantity) && quantity > limit) return { outcome: 'would_exceed_limit', reason: 'over_limit', limitValue: limit };
+  return { outcome: exempt ? 'protected' : 'within_plan', reason: 'within_limit', limitValue: limit };
+}
+
+/** The calendar day in Dar es Salaam (UTC+3, no daylight saving), as YYYY-MM-DD. */
+export const eatDay = (at = new Date()) => new Date(date(at).getTime() + 3 * 3_600_000).toISOString().slice(0, 10);

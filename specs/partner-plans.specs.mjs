@@ -35,7 +35,18 @@ assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'partner plan specs run only wi
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const express = createRequire(path.join(root, 'package.json'))('express');
 const uid = p => `${p}_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
-const ALL_ACCESS = { features: { '*': true }, limits: { '*': -1 } };
+// What a partner without a commitment has: the default plan of their kind. Since P3 that is an explicit list of
+// every capability that exists (no "*"), read here from the database so the spec follows the registry.
+const DEFAULTS = {};
+const DEFAULT_VERSION = {};
+const TYPE_OF = { gym_operator: 'gym', gym_staff: 'gym', trainer: 'trainer', vendor: 'vendor', vendor_staff: 'vendor' };
+async function loadDefaults() {
+  for (const type of ['gym', 'trainer', 'vendor']) {
+    const v = await db('PartnerPlanVersion').where({ planId: `pplan_${type}_free`, status: 'approved' }).whereNull('effectiveTo').first();
+    DEFAULTS[type] = normaliseEntitlements(v.entitlements);
+    DEFAULT_VERSION[type] = v.version;
+  }
+}
 const ROUTES = ['/partner/plans', '/me/partner-plan', '/admin/partner-plans', '/admin/partner-subscriptions', '/admin/partner-subscriptions/resolve'];
 const FLAGS = ['PARTNER_PLANS', 'PARTNER_PLANS_ENFORCE', 'IDENTITY_V2', 'V2_ORG_AUTHZ'];
 
@@ -107,6 +118,7 @@ async function hit(url, claims) {
 const myPlan = (claims, query = '') => hit(`/me/partner-plan${query}`, claims);
 
 before(async () => {
+  await loadDefaults();
   P.gymA = await gym('Plans Arena');
   P.gymA2 = await gym('Plans Arena Two');
   P.gymB = await gym('Plans Other');
@@ -226,13 +238,17 @@ test('every kind of existing partner resolves to the default Free plan: every fe
     assert.equal(r.body.partnerType, partnerType);
     assert.deepEqual({ type: r.body.billingSubject.type, self: r.body.billingSubject.self }, { type: subjectType, self });
     assert.deepEqual(r.body.plan, { key: 'free', partnerType, name: 'Free', nameSw: '[SW-PENDING] Free', rank: 0, isDefault: true });
-    assert.deepEqual(r.body.version, { version: 1, priceTzs: 0, currency: 'TZS', billingPeriod: null, trialDays: 0, graceDays: 0 });
+    assert.deepEqual(r.body.version, { version: DEFAULT_VERSION[partnerType], priceTzs: 0, currency: 'TZS', billingPeriod: null, trialDays: 0, graceDays: 0 });
     assert.equal(r.body.isDefaultPlan, true);
     assert.equal(r.body.subscription, null);
-    assert.deepEqual(r.body.entitlements, ALL_ACCESS);
+    assert.deepEqual(r.body.entitlements, DEFAULTS[partnerType]);
+    assert.ok(!('*' in r.body.entitlements.features) && !('*' in r.body.entitlements.limits), 'an explicit list, not "everything"');
+    assert.ok(Object.keys(r.body.entitlements.features).length >= 5 && Object.values(r.body.entitlements.features).every(v => v === true));
+    assert.ok(Object.values(r.body.entitlements.limits).every(v => v === -1), 'no limit on anything they have today');
     assert.equal(r.body.restrictionsApplied, false);
-    assert.equal(hasFeature(r.body.entitlements, 'anything.at.all'), true);
-    assert.equal(limitOf(r.body.entitlements, 'any.limit'), Infinity);
+    assert.equal(hasFeature(r.body.entitlements, Object.keys(DEFAULTS[partnerType].features)[0]), true);
+    assert.equal(limitOf(r.body.entitlements, Object.keys(DEFAULTS[partnerType].limits)[0]), Infinity);
+    assert.equal(hasFeature(r.body.entitlements, 'anything.registered.later'), false, 'a feature nobody listed is not inherited');
     // The answer never names an account.
     assert.ok(!JSON.stringify(r.body).includes(P.ownerA) && !JSON.stringify(r.body).includes(P.vendor1));
     assert.ok(!('subjectId' in r.body.billingSubject) && !('billingAccountId' in r.body));
@@ -285,7 +301,7 @@ test('a subscription on the owner\'s account is inherited by that owner\'s staff
   for (const [id, type] of [[P.ownerB, 'gym_operator'], [P.staffB, 'gym_staff'], [P.trainer1, 'trainer'], [P.vendor1, 'vendor']]) {
     const other = await myPlan(claimsOf(id, type));
     assert.equal(other.body.plan.key, 'free', `${type} of another organisation is untouched`);
-    assert.deepEqual(other.body.entitlements, ALL_ACCESS);
+    assert.deepEqual(other.body.entitlements, DEFAULTS[TYPE_OF[type]]);
   }
 
   // The plan is read from the database on every request, never from the token.
@@ -421,12 +437,12 @@ test('an approved, live override replaces one key for one account only; pending,
 
   const t1 = await myPlan(claimsOf(P.trainer1, 'trainer'));
   assert.equal(t1.body.plan.key, 'free', 'an override does not need a subscription');
-  assert.deepEqual(t1.body.entitlements, { features: { '*': true, 'clients.export': false }, limits: { '*': -1, 'clients.active': 3 } });
+  assert.deepEqual(t1.body.entitlements, { features: { ...DEFAULTS.trainer.features, 'clients.export': false }, limits: { ...DEFAULTS.trainer.limits, 'clients.active': 3 } });
   assert.equal(hasFeature(t1.body.entitlements, 'clients.export'), false);
-  assert.equal(hasFeature(t1.body.entitlements, 'ignored.pending'), true);
+  assert.ok(!('ignored.pending' in t1.body.entitlements.features), 'an override nobody approved changes nothing');
   assert.equal(limitOf(t1.body.entitlements, 'clients.active'), 3);
   assert.ok(!('sources' in t1.body), 'partners are not shown override ids');
-  assert.deepEqual((await myPlan(claimsOf(P.trainer2, 'trainer'))).body.entitlements, ALL_ACCESS, 'another trainer is untouched');
+  assert.deepEqual((await myPlan(claimsOf(P.trainer2, 'trainer'))).body.entitlements, DEFAULTS.trainer, 'another trainer is untouched');
 
   const seen = await hit(`/admin/partner-subscriptions/resolve?subjectType=trainer&subjectId=${P.trainer1}`, adminClaims(P.plansAdmin, ['partner_plans']));
   assert.equal(seen.status, 200);
@@ -445,9 +461,9 @@ test('admin catalogue: every plan with its versions, the three seeded defaults, 
   assert.equal(r.body.enforcement, 'off');
   assert.deepEqual(r.body.partnerTypes, ['gym', 'trainer', 'vendor']);
   const defaults = r.body.plans.filter(p => p.isDefault);
-  assert.deepEqual(defaults.map(p => `${p.partnerType}:${p.key}:${p.currentVersion}`).sort(), ['gym:free:1', 'trainer:free:1', 'vendor:free:1']);
+  assert.deepEqual(defaults.map(p => `${p.partnerType}:${p.key}:${p.currentVersion}`).sort(), ['gym', 'trainer', 'vendor'].map(t => `${t}:free:${DEFAULT_VERSION[t]}`));
   for (const d of defaults) {
-    assert.deepEqual(d.versions[0].entitlements, ALL_ACCESS);
+    assert.deepEqual(d.versions[0].entitlements, DEFAULTS[d.partnerType]);
     assert.equal(d.versions[0].priceTzs, 0);
     assert.equal(d.versions[0].status, 'approved');
   }
@@ -538,7 +554,7 @@ test('the service refuses to guess: unknown subject kinds and a missing default 
   assert.deepEqual(await early.resolve('trainer', P.trainer2), { error: 'plan_catalogue_unavailable', status: 503 });
   const mine = await svc.entitlementsFor({ sub: P.vendor2, userType: 'vendor' });
   assert.deepEqual(mine.subject, { partnerType: 'vendor', subjectType: 'vendor', subjectId: P.vendor2, self: true });
-  assert.deepEqual(mine.entitlements, ALL_ACCESS);
+  assert.deepEqual(mine.entitlements, DEFAULTS.vendor);
 });
 
 // ── Database rules ──────────────────────────────────────────────────────────
