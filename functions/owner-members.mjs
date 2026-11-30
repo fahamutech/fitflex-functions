@@ -127,7 +127,7 @@ export const ownerCheckInMember = {
 
 export const ownerRenewMember = {
   created, method: 'post', path: '/owner/members/:memberId/renew',
-  description: 'Owner: renew/extend a member subscription and record the payment.',
+  description: 'Owner: renew/extend a member subscription and record the payment. Optional body.clientRef (8-100 chars of A-Z a-z 0-9 _ -) names this renewal: sent again with the same ref, its payment is recorded once and the answer carries replayed: true. 400 invalid_client_ref for a ref of another shape.',
   onGuard: routeGuard('post', [requireAuth('gym_operator', 'gym_staff'), requireGymAccess('members', 'POST /owner/members/:memberId/renew')]),
   onRequest: async (req, res) => {
     const owner = effectiveOperator(req, await resolveRequestUser(req));
