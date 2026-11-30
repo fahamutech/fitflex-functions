@@ -152,6 +152,7 @@ import { createProgrammeService } from '../services/training/programme-service.m
 import { createProgrammeCheckinService } from '../services/training/programme-checkin-service.mjs';
 import { createKpiTargetService } from '../services/kpi-target-service.mjs';
 import { createPartnerPlanService } from '../services/partner-plan-service.mjs';
+import { createPartnerCommercialService } from '../services/partner-commercial-service.mjs';
 import { exerciseById } from '../shared/exercise-library.mjs';
 import { createTierHolders } from '../services/tier-holders.mjs';
 import { createB2BFinanceService } from '../services/b2b-finance-service.mjs';
@@ -1884,3 +1885,6 @@ export const kpiTargetService = createKpiTargetService({ db, auditLog });
 
 // Partner plans · P1 foundation (PARTNER_PLANS): read-only catalogue, billing subject and entitlements.
 export const partnerPlanService = createPartnerPlanService({ db });
+
+// Partner monetisation · P2 (PARTNER_COMMERCIAL): admin commercial configuration with two-person approval. No charging, no enforcement.
+export const partnerCommercialService = createPartnerCommercialService({ db, plans: partnerPlanService });

@@ -830,3 +830,13 @@ export function partnerPlansEnforceMode() {
   const value = String(process.env.PARTNER_PLANS_ENFORCE ?? '').trim().toLowerCase();
   return value === 'shadow' || value === 'enforce' ? value : 'off';
 }
+
+/**
+ * Partner monetisation · P2 Commercial Management Centre (docs/partner-commercial-api.md). Off unless
+ * PARTNER_COMMERCIAL is set AND PARTNER_PLANS is on: every /admin/partner-commercial* route answers 404
+ * feature_disabled before sign-in is checked. On, admins configure plans, cohorts, arrangements, complimentary
+ * subscriptions and overrides, each approved by a second person. Still nothing is charged and nothing is refused.
+ */
+export function partnerCommercialOn() {
+  return on('PARTNER_PLANS') && on('PARTNER_COMMERCIAL');
+}
