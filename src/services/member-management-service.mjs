@@ -2,7 +2,7 @@
 // Pure DI: receives store collections + helpers via the factory, no direct imports of infra.
 // Backs the Gym Owner app "Members Management Flow".
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { effectiveSubscriptionStatus } from '../shared/subscription-status.mjs';
 import {
   FITFLEX_VISIT_TYPES, daysLeft, directMembershipStatus, latestDirectSubscription, latestDirectSubscriptionsByMember, ownerGymIds,
@@ -12,6 +12,9 @@ import { normalizeEmail, sameEmail } from '../shared/identifiers.mjs';
 import { CHECKIN_STATUS, CHECKIN_SOURCE, currentStatus, isDuplicateVisit, publicCheckin } from '../shared/checkin-status.mjs';
 import { maskContact } from '../shared/gym-pass-rules.mjs';
 import { localDay } from '../shared/member-progress.mjs';
+
+/** A renewal's client reference: 8 to 100 letters, digits, `_` or `-` (a UUID fits). */
+const RENEW_REF_RE = /^[A-Za-z0-9_-]{8,100}$/;
 
 export function createMemberManagementService({
   usernames = null,
@@ -592,8 +595,22 @@ export function createMemberManagementService({
     const sub = await latestDirectSub(memberId, gymIds);
     if (!sub) return { error: 'not_your_member', status: 403 };
 
-    const { tier, paidAmount, startDate, endDate } = body || {};
+    const { tier, paidAmount, startDate, endDate, clientRef } = body || {};
     if (!startDate || !endDate) return { error: 'startDate_and_endDate_required', status: 400 };
+    // Optional: the caller's name for this one renewal. With it, the payment gets an id derived from the membership
+    // and the ref, so the same renewal sent twice (a retry, a second click) records its payment once and the second
+    // answer is the first one's, marked `replayed`. Without it (older apps) the renewal behaves as it always has.
+    if (clientRef !== undefined && (typeof clientRef !== 'string' || !RENEW_REF_RE.test(clientRef))) {
+      return { error: 'invalid_client_ref', status: 400 };
+    }
+    const paying = Boolean(paidAmount && Number(paidAmount) > 0);
+    const refPaymentId = clientRef && paying
+      ? `pay_r_${createHash('sha256').update(`${sub.id}:${clientRef}`).digest('hex').slice(0, 24)}`
+      : null;
+    if (refPaymentId) {
+      const recorded = await paymentRequests.findByIdAsync(refPaymentId);
+      if (recorded) return { subscription: await subscriptions.findByIdAsync(sub.id), payment: recorded, replayed: true };
+    }
 
     const startIso = toIso(startDate);
     const endIso = toIso(endDate);
@@ -608,10 +625,10 @@ export function createMemberManagementService({
     try { await onMembershipActivated(updatedSub); } catch { /* best-effort */ }
 
     let payment = null;
-    if (paidAmount && Number(paidAmount) > 0) {
+    if (paying) {
       const nowIso = new Date().toISOString();
       payment = {
-        id: `pay_${randomUUID().slice(0, 8)}`,
+        id: refPaymentId || `pay_${randomUUID().slice(0, 8)}`,
         memberId,
         subscriptionId: sub.id,
         tier: tier || sub.tier,
@@ -621,7 +638,14 @@ export function createMemberManagementService({
         requestedAt: nowIso,
         decidedAt: nowIso,
       };
-      await paymentRequests.insertAsync(payment);
+      try {
+        await paymentRequests.insertAsync(payment);
+      } catch (err) {
+        // Two copies of the same renewal at once: the other one recorded the payment a moment ago.
+        const recorded = refPaymentId ? await paymentRequests.findByIdAsync(refPaymentId) : null;
+        if (!recorded) throw err;
+        return { subscription: updatedSub, payment: recorded, replayed: true };
+      }
     }
 
     // Renewing re-opens the membership at this gym only. A suspended FitFlex
