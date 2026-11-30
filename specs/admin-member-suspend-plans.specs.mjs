@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../src/infra/knex-store.mjs';
 import { users as dbUsers, subscriptions as dbSubscriptions, paymentRequests as dbPaymentRequests, auditLog as dbAuditLog } from '../src/bootstrap/services.mjs';
 import { createAdminMemberService } from '../src/services/admin-member-service.mjs';
+import { promoteStartedSubscriptions } from '../src/shared/subscription-status.mjs';
 
 const DAY = 86_400_000;
 const at = (days) => new Date(Date.now() + days * DAY).toISOString();
@@ -15,6 +16,7 @@ function store(rows = []) {
   return {
     rows,
     async findAsync(p) { return rows.find(p) || null; },
+    async findByIdAsync(id) { return rows.find((r) => r.id === id) || null; },
     async filterAsync(p) { return rows.filter(p); },
     async filterByColumnAsync(col, v) { return rows.filter((r) => r[col] === v); },
     async updateByIdAsync(id, patch) { const i = rows.findIndex((r) => r.id === id); rows[i] = { ...rows[i], ...patch }; return rows[i]; },
@@ -35,20 +37,48 @@ function setup(subs, { pays = [], audit = store(), accountStatus = 'active' } = 
   const svc = createAdminMemberService({ users, subscriptions, paymentRequests: store(pays), checkins: store(), gyms: [], auditLog: audit });
   const statuses = () => Object.fromEntries(subscriptions.rows.map((s) => [s.id, s.status]));
   const set = (status) => svc.setStatus({ memberId: 'm1', status, actorId: 'adm', reason: 'spec' });
-  return { users, audit, statuses, set };
+  return { users, subscriptions, audit, statuses, set };
 }
 
 test('suspend pauses every running plan and no other; activate gives back exactly those', async () => {
   const { users, audit, statuses, set } = setup([pass(), gymPlan(), unpaid(), refused(), queued(), ended()]);
   assert.equal((await set('suspended')).error, undefined);
-  assert.deepEqual(statuses(), { pass: 'suspended', gym: 'suspended', unpaid: 'payment_pending', refused: 'payment_rejected', queued: 'scheduled', ended: 'active' });
+  assert.deepEqual(statuses(), { pass: 'suspended', gym: 'suspended', unpaid: 'payment_pending', refused: 'payment_rejected', queued: 'suspended', ended: 'active' });
   assert.equal(users.rows[0].accountStatus, 'suspended');
-  assert.deepEqual([...audit.rows[0].after.suspendedPlanIds].sort(), ['gym', 'pass']);
+  assert.deepEqual([...audit.rows[0].after.suspendedPlanIds].sort(), ['gym', 'pass', 'queued']);
+  assert.deepEqual(audit.rows[0].after.suspendedQueuedPlanIds, ['queued']);
 
   assert.equal((await set('active')).error, undefined);
   assert.deepEqual(statuses(), { pass: 'active', gym: 'active', unpaid: 'payment_pending', refused: 'payment_rejected', queued: 'scheduled', ended: 'active' });
   assert.equal(users.rows[0].accountStatus, 'active');
-  assert.deepEqual([...audit.rows[1].after.restoredPlanIds].sort(), ['gym', 'pass']);
+  assert.deepEqual([...audit.rows[1].after.restoredPlanIds].sort(), ['gym', 'pass', 'queued']);
+});
+
+test('a held renewal is not started by the promotion while suspended, and goes back to the queue on reactivation', async () => {
+  const { subscriptions, statuses, set } = setup([pass(), queued()]);
+  await set('suspended');
+  // its start date comes while the account is suspended: the job / check-in promotion only starts 'scheduled' plans
+  subscriptions.rows.find((s) => s.id === 'queued').startedAt = at(-1);
+  const promoted = await promoteStartedSubscriptions(subscriptions, subscriptions.rows, { now: new Date() });
+  assert.equal(promoted.find((s) => s.id === 'queued').status, 'suspended');
+  assert.equal(statuses().queued, 'suspended');
+  await set('active');
+  assert.deepEqual(statuses(), { pass: 'active', queued: 'scheduled' });
+  // back in the queue with its date passed: the next promotion starts it the usual way
+  const started = [];
+  await promoteStartedSubscriptions(subscriptions, subscriptions.rows, { now: new Date(), onStarted: (s) => started.push(s.id) });
+  assert.deepEqual([statuses().queued, started], ['active', ['queued']]);
+});
+
+test('suspending twice keeps a held renewal marked as a renewal', async () => {
+  const { audit, statuses, set } = setup([pass(), queued()]);
+  await set('suspended');
+  await new Promise((r) => setTimeout(r, 5));
+  await set('suspended');
+  assert.deepEqual(audit.rows[1].after.suspendedQueuedPlanIds, ['queued']);
+  await new Promise((r) => setTimeout(r, 5));
+  await set('active');
+  assert.deepEqual(statuses(), { pass: 'active', queued: 'scheduled' });
 });
 
 test('an unpaid newest plan is never made active by suspend then activate', async () => {

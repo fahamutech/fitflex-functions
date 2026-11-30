@@ -172,7 +172,7 @@ export function createAdminMemberService({ users, subscriptions, paymentRequests
   }
 
   /**
-   * The plans the member's latest suspension paused, from its audit row; null when that row does not say
+   * The plans the member's latest suspension paused ({ planIds, queuedIds }), from its audit row; null when that row does not say
    * (a suspension made before plans were recorded, or an audit store that cannot be read back).
    */
   async function pausedBySuspension(memberId) {
@@ -181,7 +181,10 @@ export function createAdminMemberService({ users, subscriptions, paymentRequests
     const last = rows.sort((a, b) => +new Date(b.at) - +new Date(a.at))[0];
     let after = last?.after;
     if (typeof after === 'string') { try { after = JSON.parse(after); } catch { after = null; } }
-    return Array.isArray(after?.suspendedPlanIds) ? after.suspendedPlanIds.filter(id => typeof id === 'string') : null;
+    if (!Array.isArray(after?.suspendedPlanIds)) return null;
+    const strings = list => (Array.isArray(list) ? list.filter(id => typeof id === 'string') : []);
+    // queuedIds: the ones that were paid renewals waiting to start; they go back to the queue, not to 'active'.
+    return { planIds: strings(after.suspendedPlanIds), queuedIds: strings(after.suspendedQueuedPlanIds) };
   }
 
   /**
@@ -207,22 +210,29 @@ export function createAdminMemberService({ users, subscriptions, paymentRequests
     const beforeSub = await latestMemberSubscription(member.id);
     const before = { ...member, subscription: beforeSub };
     const memberSubs = await subscriptions.filterByColumnAsync('memberId', member.id);
-    // Suspending pauses the plans that are running now and nothing else: an unpaid, refused, ended or
-    // queued plan is not touched, so it can never come back 'active' when the account is reactivated.
-    // Reactivating restores exactly the plans the suspension paused.
+    // Suspending pauses the plans that are running now and holds back a paid renewal that is waiting to
+    // start (the job and the check-in would otherwise start it on its date, suspended account or not).
+    // An unpaid, refused or ended plan is not touched, so it can never come back 'active' when the account
+    // is reactivated. Reactivating restores exactly the plans the suspension paused: a running plan to
+    // 'active', a held renewal to 'scheduled' (it then starts the usual way once its date has come).
     let planIds; // the plans this action writes
-    let pausedIds = null; // suspend: every plan this suspension holds paused (carried over when suspended twice)
+    let paused = null; // suspend: every plan this suspension holds paused (carried over when suspended twice)
+    let queuedIds = []; // of those, the ones that were waiting renewals
     if (status === 'suspended') {
-      planIds = memberSubs.filter(s => s.status === 'active' && effectiveSubscriptionStatus(s) === 'active').map(s => s.id);
-      const held = member.accountStatus === 'suspended' ? (await pausedBySuspension(member.id)) || [] : [];
-      pausedIds = [...new Set([...held, ...planIds])];
+      const running = memberSubs.filter(s => s.status === 'active' && effectiveSubscriptionStatus(s) === 'active').map(s => s.id);
+      const queued = memberSubs.filter(s => s.status === SCHEDULED).map(s => s.id);
+      planIds = [...running, ...queued];
+      const held = member.accountStatus === 'suspended' ? await pausedBySuspension(member.id) : null;
+      queuedIds = [...new Set([...(held?.queuedIds || []), ...queued])];
+      paused = [...new Set([...(held?.planIds || []), ...planIds])];
     } else {
-      const paused = await pausedBySuspension(member.id);
-      planIds = paused
-        ? memberSubs.filter(s => s.status === 'suspended' && paused.includes(s.id)).map(s => s.id)
+      const held = await pausedBySuspension(member.id);
+      queuedIds = held?.queuedIds || [];
+      planIds = held
+        ? memberSubs.filter(s => s.status === 'suspended' && held.planIds.includes(s.id)).map(s => s.id)
         : await legacyPlanToRestore(memberSubs);
     }
-    const planStatus = status === 'suspended' ? 'suspended' : 'active';
+    const planStatus = id => (status === 'suspended' ? 'suspended' : queuedIds.includes(id) ? SCHEDULED : 'active');
     // One database transaction: the status change(s) and the audit row commit together or not at all.
     // `transaction` is always wired in production (bootstrap/services.mjs); specs with in-memory stores omit it.
     const write = async (trx) => {
@@ -231,7 +241,8 @@ export function createAdminMemberService({ users, subscriptions, paymentRequests
         () => users.updateByIdAsync(member.id, { accountStatus: status }));
       const written = new Map();
       for (const id of planIds) {
-        written.set(id, await t(x => subscriptions.updateByIdTrxAsync(x, id, { status: planStatus }), () => subscriptions.updateByIdAsync(id, { status: planStatus })));
+        const patch = { status: planStatus(id) };
+        written.set(id, await t(x => subscriptions.updateByIdTrxAsync(x, id, patch), () => subscriptions.updateByIdAsync(id, patch)));
       }
       // The response and the audit snapshot keep showing the member's newest plan, as before.
       const updatedSub = beforeSub ? (written.get(beforeSub.id) || beforeSub) : beforeSub;
@@ -241,7 +252,7 @@ export function createAdminMemberService({ users, subscriptions, paymentRequests
         actor: actorId, action: `member_${status}`,
         target: member.id, before: userAuditSnapshot(before),
         // Which plans were paused (suspend) or given back (activate): reactivation reads the former.
-        after: { ...userAuditSnapshot(result), ...(status === 'suspended' ? { suspendedPlanIds: pausedIds } : { restoredPlanIds: planIds }) },
+        after: { ...userAuditSnapshot(result), ...(status === 'suspended' ? { suspendedPlanIds: paused, suspendedQueuedPlanIds: queuedIds } : { restoredPlanIds: planIds }) },
         reason: checked.reason
       };
       await t(x => auditLog.insertTrxAsync(x, row), () => auditLog.insertAsync(row));
