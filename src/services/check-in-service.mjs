@@ -1,7 +1,7 @@
 // Check-in service: orchestrates BL-012 validation + BL-010/011 visit counting + logging.
 // Pure DI: receives repos via constructor.
 
-import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, visitNeedsVerifiedGym } from '../shared/check-in-rules.mjs';
+import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
 import { CHECKIN_STATUS, sourceForMethod, isDuplicateVisit, isDuplicateIntent } from '../shared/checkin-status.mjs';
 import { localDay } from '../shared/member-progress.mjs';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +10,9 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
   // A visit was recorded: (checkin) → void. Told to the gym; never allowed to fail the check-in.
   onCheckin = async () => {},
   // A renewal paid early becomes active when its start comes: (subs, now) → subs with started ones promoted.
-  promoteStarted = async (subs) => subs }) {
+  promoteStarted = async (subs) => subs,
+  // Is this account suspended (itself, or its Person)? (user) → boolean. The same test sign-in applies.
+  accountSuspended = async (user) => user?.accountStatus === 'suspended' }) {
   const recorded = row => { Promise.resolve().then(() => onCheckin(row)).catch(() => {}); };
   /** T5: the user is an active trainer linked to this gym (trains there free). */
   function homeGymIds(userId) {
@@ -165,6 +167,10 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
     if (!member) return { done: true, result: { ok: false, failure: 'member_not_found' } };
     const gym = gyms.find(g => g.id === gymId);
     if (!gym) return { done: true, result: { ok: false, failure: 'gym_not_found' } };
+    // A suspended account gets no visit by any route: not on its own plan, not on a sponsor's benefit, not as
+    // the gym's home trainer, and not as a repeat of a visit made earlier today. Decided here, before any of
+    // those are looked at. Refused with the code every client already shows ("plan inactive").
+    if (await accountSuspended(member)) return { done: true, result: { ok: false, failure: CHECKIN_FAILURE.SUBSCRIPTION_INACTIVE } };
 
     const subs = await promoteStarted(await subscriptions.filterAsync(s => s.memberId === memberId), now);
     const sub  = pickSubscriptionForGym(

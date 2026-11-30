@@ -776,8 +776,18 @@ export const securityEventService = createSecurityEventService({
 export const programmeCheckins = createProgrammeCheckinService({
   plans: trainingPlans, dayCompletions: programmeDayCompletions, checkins, enabled: programmesCatalogueOn,
 });
+// The gate's account test, the one sign-in applies (registerAccountStatusLookup): the persona is suspended,
+// or its Person is (FitFlex-level; suspends every persona).
+async function accountSuspended(user) {
+  if (!user) return false;
+  if (user.accountStatus === 'suspended') return true;
+  if (!user.personId) return false;
+  const person = await db('Person').where({ id: user.personId }).first('status');
+  return person?.status === 'suspended';
+}
 export const checkInService = createCheckInService({
   users, gyms, subscriptions, checkins, trainers, getTierConfig: settingsService.getTierConfig,
+  accountSuspended,
   // Independent reactions; none can block or fail another or the check-in (S3: web check-in security alert; B3: programme gym day).
   onCheckin: checkin => Promise.allSettled([
     partnerNotifier.gymCheckin(checkin), securityEventService.handleCheckin(checkin), programmeCheckins.recordCheckin(checkin),
@@ -835,6 +845,7 @@ export const memberManagement = createMemberManagementService({
 });
 export const operatorService = createOperatorService({
   users, gyms, subscriptions, checkins, checkInService, publicUserId, settingsService, memberManagement,
+  accountSuspended,
   b2bFunding: b2bConsumptionService,
   settlementSummary: (args) => settlementViewService.ownerDashboard(args),
   // The scanner preview refuses as the check-in would (gym_not_verified).
