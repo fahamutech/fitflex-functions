@@ -3,7 +3,7 @@
 // analytics for the owner/operator Home dashboard.
 import { resolveOperatorGymSelection, operatorGymIds } from '../shared/operator-gym-selection.mjs';
 import { CHECKIN_STATUS, publicCheckin } from '../shared/checkin-status.mjs';
-import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, visitNeedsVerifiedGym } from '../shared/check-in-rules.mjs';
+import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
 import { issue as issueQr, verify as verifyQrToken, issueGymQr, verifyGymQr } from '../auth/qr-token.mjs';
 import { extractQrPayload } from './web-gym-profile-service.mjs';
 import { gymCustomPassesOn } from '../shared/feature-flags.mjs';
@@ -27,6 +27,8 @@ export function createOperatorService({
   gymOpenToPass = null,
   // (purchaseIds) → Map id → { name, category }: the custom pass a visit was made with (GYM_CUSTOM_PASSES), one batched lookup.
   passLabels = null,
+  // Is this account suspended (itself, or its Person)? (user) → boolean. The same check the check-in itself makes.
+  accountSuspended = async (user) => user?.accountStatus === 'suspended',
 }) {
   // B2B lookups must never break scanning: on any error, behave as before.
   const sponsored = async (fn) => {
@@ -88,6 +90,9 @@ export function createOperatorService({
       reason = 'select_gym';
     } else if (!gym) {
       return { status: 400, body: { error: 'operator_not_assigned_to_gym' } };
+    } else if (await accountSuspended(member)) {
+      // The check-in refuses a suspended account before anything else (check-in-service): the preview says the same.
+      reason = CHECKIN_FAILURE.SUBSCRIPTION_INACTIVE;
     } else if (checkInService.isHomeGymTrainer?.(member.id, gym.id)) {
       const validation = validateTrainerHomeEntry({ gym });
       eligible = validation.ok;
