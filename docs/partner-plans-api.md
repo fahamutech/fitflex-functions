@@ -25,7 +25,7 @@ Both are off on every server. Turning `PARTNER_PLANS` on changes nothing for par
 | `vendor` | vendor | the vendor (`User.id` = `Vendor.id`) |
 | `vendor_staff` | vendor | their vendor |
 
-- A gym's billing owner: `Gym.payoutOwnerId` when it names one of the gym's open owner accounts, otherwise the gym's oldest open owner account (by `createdAt`, then id).
+- A gym's billing owner: the owner designated through the Commercial Management Centre (P2, `docs/partner-commercial-api.md` §7) while still an owner of the gym; otherwise, as a temporary fallback, `Gym.payoutOwnerId` when it names one of the gym's open owner accounts, otherwise the gym's oldest open owner account (by `createdAt`, then id).
 - Gyms of a gym account: the stored `gymIds` when `V2_ORG_AUTHZ` is off or `shadow`; ACTIVE `OrgMembership` rows when it is `enforce` (the same rule as `requireGymAccess`).
 - The stored account is re-read on every request. A token for a role the account no longer holds is `403 acl_forbidden`.
 - Staff inherit the plan; they gain no permission from it. Every other route keeps its own role and ACL guard.
@@ -57,7 +57,7 @@ The active plans for my partner type that have an approved version in force, low
 ```
 
 ### `GET /me/partner-plan` — partner roles
-My organisation's plan. Query `gymId` (gym staff of several gyms only; without it the first of their gyms by id).
+My organisation's plan. Query `gymId` for gym staff: required when their gyms are billed to different owners (`409 gym_context_required` + `gymIds` without it); no gym is ever picked for them.
 
 ```json
 { "partnerType": "gym",
@@ -76,6 +76,7 @@ My organisation's plan. Query `gymId` (gym staff of several gyms only; without i
 | 403 | `acl_forbidden` | the stored account no longer holds the role, or vendor staff no longer attached |
 | 404 | `not_found` | `gymId` is not one of the staff member's gyms (same answer if it does not exist) |
 | 404 | `subject_not_found` | vendor staff whose vendor account is closed |
+| 409 | `gym_context_required` | gym staff whose gyms have different billing owners and no `gymId` |
 | 409 | `no_gym` / `billing_owner_not_found` | gym staff with no gym / a gym with no open owner account |
 | 503 | `plan_catalogue_unavailable` | no default plan with an approved version (should never happen after the migration) |
 

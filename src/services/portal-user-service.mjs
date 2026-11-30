@@ -31,6 +31,9 @@ export const PORTAL_ACL_SCOPES = [
   'security_incidents',
   // Partner plans (PARTNER_PLANS): the plan catalogue and partners' subscriptions, read-only in P1.
   'partner_plans',
+  // Commercial Management Centre (PARTNER_COMMERCIAL): preparing commercial changes and approving them are separate grants;
+  // `partner_plans` stays the read-only grant and `audit` reads the history.
+  'partner_commercial', 'partner_commercial_approve',
 ];
 
 /** Shortest password accepted when an admin replaces the start password (Firebase's own floor is 6). */
