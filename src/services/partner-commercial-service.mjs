@@ -20,7 +20,7 @@ import {
   normaliseEntitlements, currentVersionOf, overrideIsLive, WILDCARD, UNLIMITED,
 } from '../shared/partner-plans.mjs';
 import {
-  REQUEST_KINDS, REQUEST_STATUSES, COHORT_KINDS, ARRANGEMENT_KINDS, START_BASES, GRANTED_SOURCES, BILLING_PERIODS, FEATURE_CATEGORIES,
+  REQUEST_KINDS, REQUEST_STATUSES, COHORT_KINDS, ARRANGEMENT_KINDS, START_BASES, NEW_START_BASES, COMMERCIAL_DATE_KINDS, RULE_SCOPES, ENFORCEMENT_MODES, GRANTED_SOURCES, BILLING_PERIODS, FEATURE_CATEGORIES,
   validateEntitlements, normaliseArrangementTerms, subscriptionApplies, arrangementWindow, arrangementIsLive, membershipIsLive, compareVersions, protectedFloor, belowFloor,
 } from '../shared/partner-commercial.mjs';
 import { partnerPlansEnforceMode as defaultEnforceMode } from '../shared/feature-flags.mjs';
@@ -61,7 +61,7 @@ const featureShape = (f, env = process.env) => ({
   key: f.key, partnerTypes: f.partnerTypes, category: f.category, entitlementType: f.entitlementType, unit: f.unit ?? null,
   nameEn: f.nameEn, nameSw: f.nameSw ?? null, description: f.description ?? null,
   defaultAccess: f.defaultAccess, defaultLimit: f.defaultLimit ?? null, dependsOn: f.dependsOn || [],
-  availability: f.availability, releaseFlag: f.releaseFlag ?? null,
+  availability: f.availability, releaseFlag: f.releaseFlag ?? null, limitKind: f.limitKind ?? null, neverGated: f.neverGated === true,
   // Built, and not waiting behind a switch that is still off on this server.
   availableNow: f.availability === 'implemented' && (!f.releaseFlag || TRUE_VALUES.has(String(env[f.releaseFlag] ?? '').trim().toLowerCase())),
   status: f.status, updatedAt: iso(f.updatedAt), updatedBy: f.updatedBy ?? null,
@@ -72,7 +72,7 @@ const versionShape = v => ({
   effectiveFrom: iso(v.effectiveFrom), effectiveTo: iso(v.effectiveTo), reason: v.reason ?? null,
   createdBy: v.createdBy ?? null, approvedBy: v.approvedBy ?? null, approvedAt: iso(v.approvedAt), retiredAt: iso(v.retiredAt), retiredBy: v.retiredBy ?? null,
 });
-const planShape = p => ({ id: p.id, key: p.key, partnerType: p.partnerType, name: p.name, nameSw: p.nameSw ?? null, rank: p.rank, isDefault: p.isDefault === true, status: p.status });
+const planShape = p => ({ id: p.id, key: p.key, partnerType: p.partnerType, name: p.name, nameSw: p.nameSw ?? null, rank: p.rank, isDefault: p.isDefault === true, status: p.status, purpose: p.purpose ?? 'operational' });
 const requestShape = r => ({
   id: r.id, kind: r.kind, status: r.status, subjectType: r.subjectType ?? null, subjectId: r.subjectId ?? null,
   targetType: r.targetType ?? null, targetId: r.targetId ?? null, payload: r.payload, reason: r.reason, effectiveFrom: iso(r.effectiveFrom),
@@ -95,6 +95,11 @@ const overrideShape = (o, now) => ({
   state: o.revokedAt ? 'revoked' : overrideIsLive(o, now) ? 'in_force' : o.startsAt && new Date(o.startsAt) > now ? 'scheduled' : o.expiresAt && new Date(o.expiresAt) <= now ? 'expired' : 'not_approved',
 });
 function safeParse(v) { try { return JSON.parse(v); } catch { return null; } }
+const ruleShape = (r, now) => ({
+  id: r.id, scope: r.scope, partnerType: r.partnerType ?? null, featureKey: r.featureKey ?? null, cohortId: r.cohortId ?? null, billingAccountId: r.billingAccountId ?? null,
+  mode: r.mode, startsAt: iso(r.startsAt), endsAt: iso(r.endsAt), reason: r.reason, requestedBy: r.requestedBy, approvedBy: r.approvedBy, approvedAt: iso(r.approvedAt), requestId: r.requestId ?? null,
+  state: new Date(r.startsAt) > now ? 'scheduled' : r.endsAt && new Date(r.endsAt) <= now ? 'ended' : 'in_force',
+});
 const cohortShape = c => ({
   id: c.id, key: c.key, name: c.name, description: c.description ?? null, kind: c.kind, partnerTypes: c.partnerTypes,
   protected: c.protected === true, priority: c.priority, status: c.status, createdBy: c.createdBy ?? null, createdAt: iso(c.createdAt), updatedAt: iso(c.updatedAt),
@@ -235,7 +240,7 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       const saved = await trx('PartnerFeature').where({ key }).first();
       await audit(trx, { actor, action: 'partner_feature_updated', target: key, before: featureShape(existing, env), after: featureShape(saved, env), reason });
       return { feature: featureShape(saved, env) };
-    });
+    }).then((out) => { plans.invalidate?.(); return out; });
   }
 
   // ── Plans and draft versions ───────────────────────────────────────────────
@@ -419,6 +424,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         if (version.status !== 'draft') return fail('plan_version_not_draft', 409);
         const plan = await q('PartnerPlan').where({ id: version.planId }).first();
         if (plan.status !== 'active') return fail('plan_retired', 409);
+        // A proposal kept for simulation is never offered to partners.
+        if (plan.purpose === 'simulation') return fail('simulation_plan', 409);
         const issues = validateEntitlements(version.entitlements, await q('PartnerFeature').select('*'), plan.partnerType, { forPublish: true });
         if (issues.errors.length) return fail('invalid_entitlements', 409, { issues });
         const current = currentVersionOf(await q('PartnerPlanVersion').where({ planId: plan.id }), now());
@@ -604,7 +611,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
           }
         }
         const basis = p.startBasis ?? 'fixed';
-        if (!START_BASES.includes(basis)) return fail('invalid_request', 400, { field: 'startBasis' });
+        // New arrangements name the date they are counted from; the P2 word "onboarding" is kept only for those already approved.
+        if (!NEW_START_BASES.includes(basis)) return fail('invalid_request', 400, { field: 'startBasis' });
         const startsAt = when(p.startsAt);
         const endsAt = when(p.endsAt);
         if (startsAt === undefined || (basis === 'fixed' && !startsAt)) return fail('invalid_request', 400, { field: 'startsAt' });
@@ -616,6 +624,11 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         const warnings = [];
         if (!endsAt && !duration) warnings.push({ code: 'no_end_date' });
         if (basis === 'commercial_launch' && !(await launchDate(q))) warnings.push({ code: 'waits_for_commercial_launch_date' });
+        // A date that is not known is not replaced by another: the arrangement waits, and the approver is told.
+        if (p.scope === 'account' && (basis === 'activation' || basis === 'verification')) {
+          const r = await plans.resolve(subject.subjectType, subject.subjectId);
+          if (!r.error && !(basis === 'activation' ? r.dates.activatedAt : r.dates.verifiedAt)) warnings.push({ code: `waits_for_${basis}_date` });
+        }
         if (!str(p.agreementRef, 120)) warnings.push({ code: 'no_agreement_reference' });
         return {
           payload: {
@@ -798,7 +811,18 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         if (current.basis === 'designated' && current.ownerId === p.ownerUserId) return fail('already_billing_owner', 409);
         const warnings = [{ code: 'subscriptions_do_not_move' }];
         if (gym.payoutOwnerId && gym.payoutOwnerId !== p.ownerUserId) warnings.push({ code: 'differs_from_payout_owner' });
-        return { payload: { gymId: gym.id, ownerUserId: p.ownerUserId, previousOwnerId: current.ownerId, previousBasis: current.basis }, subjectType: 'gym_owner', subjectId: p.ownerUserId, targetType: 'gym', targetId: gym.id, warnings };
+        // The owner billed until now may hold granted access or protected commitments. They stay with that owner's
+        // account; someone must have looked at them before the gym's billing moves (R-11).
+        if (current.ownerId && current.ownerId !== p.ownerUserId) {
+          const held = await plans.resolve('gym_owner', current.ownerId);
+          const commitments = held.error ? [] : [
+            ...(held.subscription ? [{ kind: 'subscription', id: held.subscription.id }] : []),
+            ...held.arrangements.filter(a => arrangementIsLive(a.row, a.window, now()) && (a.row.protected || a.cohort?.protected)).map(a => ({ kind: 'protected_arrangement', id: a.row.id, title: a.row.title })),
+          ];
+          if (commitments.length && p.commitmentsReviewed !== true) return fail('commitments_need_review', 409, { commitments });
+          if (commitments.length) warnings.push({ code: 'previous_owner_keeps_commitments', count: commitments.length });
+        }
+        return { payload: { gymId: gym.id, ownerUserId: p.ownerUserId, previousOwnerId: current.ownerId, previousBasis: current.basis, ...(p.commitmentsReviewed === true ? { commitmentsReviewed: true } : {}) }, subjectType: 'gym_owner', subjectId: p.ownerUserId, targetType: 'gym', targetId: gym.id, warnings };
       },
       async apply(trx, r, { approver, at }) {
         const p = r.payload;
@@ -852,6 +876,7 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         if (!plan) return fail('not_found', 404);
         if (plan.status !== 'active') return fail('plan_retired', 409);
         if (plan.isDefault) return fail('already_default', 409);
+        if (plan.purpose === 'simulation') return fail('simulation_plan', 409);
         const versions = await q('PartnerPlanVersion').where({ planId: plan.id, status: 'approved' });
         // The default must be usable now and have no end, or partners without another plan would have none.
         if (!currentVersionOf(versions, now()) || !versions.some(v => !v.effectiveTo)) return fail('default_plan_needs_a_version', 409);
@@ -922,6 +947,90 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         await trx('PartnerCommercialArrangement').insert(row);
         const saved = await trx('PartnerCommercialArrangement').where({ id: row.id }).first();
         return { targetId: row.id, billingAccountId: before.billingAccountId, before: arrangementShape(before), after: arrangementShape(saved), eventKind: 'arrangement_amended', entityType: 'arrangement', entityId: row.id, effectiveAt: start };
+      },
+    },
+    // How commercial evaluation runs, by scope. The most it can be is shadow: the database refuses anything else.
+    enforcement_rule_set: {
+      async prepare(p, { q, effectiveFrom }) {
+        if (!RULE_SCOPES.includes(p.scope)) return fail('invalid_request', 400, { field: 'scope' });
+        if (p.mode === 'enforce') return fail('live_enforcement_not_available', 409);
+        if (!ENFORCEMENT_MODES.includes(p.mode)) return fail('invalid_request', 400, { field: 'mode' });
+        const out = { scope: p.scope, mode: p.mode, partnerType: null, featureKey: null, cohortId: null, subjectType: null, subjectId: null };
+        if (given(p.partnerType)) { if (!PARTNER_TYPES.includes(p.partnerType)) return fail('invalid_request', 400, { field: 'partnerType' }); out.partnerType = p.partnerType; }
+        if (given(p.featureKey)) { if (!(await q('PartnerFeature').where({ key: p.featureKey }).first('key'))) return fail('feature_unknown', 400, { key: p.featureKey }); out.featureKey = p.featureKey; }
+        if (p.scope === 'partner_type' && !out.partnerType) return fail('invalid_request', 400, { field: 'partnerType' });
+        if (p.scope === 'feature' && !out.featureKey) return fail('invalid_request', 400, { field: 'featureKey' });
+        if (p.scope === 'global' && (out.partnerType || out.featureKey)) return fail('invalid_request', 400, { field: 'scope' });
+        let subject = {};
+        if (p.scope === 'cohort') {
+          const cohort = await q('PartnerCohort').where({ id: p.cohortId }).first();
+          if (!cohort) return fail('cohort_not_found', 404);
+          out.cohortId = cohort.id;
+        }
+        if (p.scope === 'account') {
+          const s = await partnerSubject(p, q);
+          if (s.error) return s;
+          out.subjectType = p.subjectType; out.subjectId = s.user.id;
+          subject = { subjectType: p.subjectType, subjectId: s.user.id };
+        }
+        const end = when(p.endsAt);
+        if (end === undefined || (end && end <= later(effectiveFrom, now()))) return fail('invalid_request', 400, { field: 'endsAt' });
+        return { payload: { ...out, endsAt: iso(end) }, ...subject, targetType: 'enforcement_rule', targetId: null, warnings: [{ code: 'shadow_only_no_restriction' }] };
+      },
+      async apply(trx, r, { approver, at }) {
+        const p = r.payload;
+        const account = p.scope === 'account' ? await ensureAccount(trx, p.subjectType, p.subjectId, approver, r.id) : null;
+        const row = {
+          id: uid('per'), scope: p.scope, partnerType: p.partnerType, featureKey: p.featureKey, cohortId: p.cohortId, billingAccountId: account?.id ?? null, mode: p.mode,
+          startsAt: later(r.effectiveFrom ? new Date(r.effectiveFrom) : null, at), endsAt: p.endsAt ? new Date(p.endsAt) : null, reason: r.reason,
+          requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, approvedAt: at,
+        };
+        if (row.endsAt && row.endsAt <= row.startsAt) return fail('window_elapsed', 409);
+        await trx('PartnerEnforcementRule').insert(row);
+        return { targetId: row.id, billingAccountId: account?.id ?? null, before: null, after: ruleShape(row, at), eventKind: 'enforcement_rule_set', entityType: 'enforcement_rule', entityId: row.id, effectiveAt: row.startsAt };
+      },
+    },
+    enforcement_rule_end: {
+      async prepare(p, { q }) {
+        const rule = await q('PartnerEnforcementRule').where({ id: p.ruleId }).first();
+        if (!rule) return fail('not_found', 404);
+        if (rule.endsAt && new Date(rule.endsAt) <= now()) return fail('rule_ended', 409);
+        return { payload: { ruleId: rule.id }, targetType: 'enforcement_rule', targetId: rule.id, warnings: [] };
+      },
+      async apply(trx, r, { approver, at }) {
+        const before = await trx('PartnerEnforcementRule').where({ id: r.payload.ruleId }).forUpdate().first();
+        // A rule that has not started yet ends the moment after it would have begun, so its dates stay in order.
+        const end = new Date(Math.max(at.getTime(), new Date(before.startsAt).getTime() + 1));
+        await trx('PartnerEnforcementRule').where({ id: before.id }).update({ endsAt: end, endedBy: approver, endRequestId: r.id });
+        const saved = await trx('PartnerEnforcementRule').where({ id: before.id }).first();
+        return { billingAccountId: before.billingAccountId, before: ruleShape(before, at), after: ruleShape(saved, at), eventKind: 'enforcement_rule_ended', entityType: 'enforcement_rule', entityId: before.id, effectiveAt: at };
+      },
+    },
+    // A partner's operational activation or commercial start date, where the system has no event that says it.
+    commercial_date_set: {
+      async prepare(p, { q }) {
+        if (!COMMERCIAL_DATE_KINDS.includes(p.kind)) return fail('invalid_request', 400, { field: 'kind' });
+        const s = await partnerSubject(p, q);
+        if (s.error) return s;
+        const d = when(p.date);
+        if (!d) return fail('invalid_request', 400, { field: 'date' });
+        // Not before the account existed.
+        if (d < new Date(s.user.createdAt)) return fail('date_before_registration', 409);
+        const current = await q('PartnerCommercialDate').where({ subjectType: p.subjectType, subjectId: s.user.id, kind: p.kind }).whereNull('supersededAt').first();
+        const depends = await q('PartnerCommercialArrangement').where({ status: 'approved', startBasis: p.kind === 'activation' ? 'activation' : '__none__' });
+        return {
+          payload: { subjectType: p.subjectType, subjectId: s.user.id, kind: p.kind, date: iso(d), evidenceRef: str(p.evidenceRef, 120) },
+          subjectType: p.subjectType, subjectId: s.user.id, targetType: 'commercial_date', targetId: null,
+          warnings: [...(current ? [{ code: 'replaces_approved_date', from: iso(current.date) }] : []), ...(depends.length ? [{ code: 'moves_date_relative_arrangements' }] : []), ...(!str(p.evidenceRef, 120) ? [{ code: 'no_supporting_record' }] : [])],
+        };
+      },
+      async apply(trx, r, { approver, at }) {
+        const p = r.payload;
+        const current = await trx('PartnerCommercialDate').where({ subjectType: p.subjectType, subjectId: p.subjectId, kind: p.kind }).whereNull('supersededAt').forUpdate().first();
+        if (current) await trx('PartnerCommercialDate').where({ id: current.id }).update({ supersededAt: at });
+        const row = { id: uid('pcd'), subjectType: p.subjectType, subjectId: p.subjectId, kind: p.kind, date: new Date(p.date), reason: r.reason, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, approvedAt: at };
+        await trx('PartnerCommercialDate').insert(row);
+        return { targetId: row.id, before: current ? { kind: p.kind, date: iso(current.date) } : null, after: { kind: p.kind, date: p.date, evidenceRef: p.evidenceRef ?? null }, eventKind: 'commercial_date_set', entityType: 'commercial_date', entityId: row.id, effectiveAt: row.date };
       },
     },
     launch_date_set: {
@@ -1011,7 +1120,11 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         after: { ...((isObject(done.after) && done.after) || { value: done.after }), requestId: r.id, requestedBy: r.requestedBy, approvedBy: actor, effectiveAt: iso(done.effectiveAt) },
         reason: r.reason,
       });
-      return { request: requestShape(await trx('PartnerCommercialRequest').where({ id }).first()) };
+      return { request: requestShape(await trx('PartnerCommercialRequest').where({ id }).first()), approved: true };
+    }).then((out) => {
+      // Whatever was approved may change what a partner resolves to: cached answers in this process are dropped.
+      if (out?.approved) { plans.invalidate?.(); delete out.approved; }
+      return out;
     }).catch((err) => {
       // A refusal rolls everything back: the request stays pending and nothing was changed.
       if (err?.refusal) return err.refusal;
@@ -1127,7 +1240,7 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       const saved = await trx('PartnerCohort').where({ id }).first();
       await audit(trx, { actor, action: 'partner_cohort_updated', target: id, before: cohortShape(existing), after: cohortShape(saved), reason });
       return { cohort: cohortShape(saved) };
-    });
+    }).then((out) => { plans.invalidate?.(); return out; });
   }
 
   async function cohortDetail(id) {
@@ -1165,7 +1278,7 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     const [launch, users] = await Promise.all([launchDate(), db('User').whereIn('id', rows.map(r => r.subjectId).filter(Boolean)).select('id', 'displayName', 'email', 'createdAt')]);
     const at = now();
     return {
-      kinds: [...ARRANGEMENT_KINDS], startBases: [...START_BASES], launchDate: launch,
+      kinds: [...ARRANGEMENT_KINDS], startBases: [...NEW_START_BASES], legacyStartBases: START_BASES.filter(b => !NEW_START_BASES.includes(b)), launchDate: launch,
       items: rows.map((r) => {
         const u = users.find(x => x.id === r.subjectId);
         return {
@@ -1272,6 +1385,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       overrides: r.overrides.map(o => overrideShape(o, t)),
       pendingRequests: requests.map(requestShape),
       gyms, launchDate: r.launchDate,
+      // The dates an arrangement can be counted from. null = not known: nothing stands in for it.
+      dates: { registration: iso(r.dates.registeredAt), verification: iso(r.dates.verifiedAt), activation: iso(r.dates.activatedAt), commercialStart: iso(r.dates.commercialStartAt), commercialLaunch: r.launchDate ?? null },
     };
   }
 
@@ -1286,6 +1401,20 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       out.push({ gymId: g.id, name: g.name, billedToThisOwner: b.ownerId === owner.id, basis: b.basis, coOwners: b.ownerIds.length - 1, isPayoutOwner: g.payoutOwnerId === owner.id });
     }
     return out;
+  }
+
+  /** GET /enforcement-rules: every rule with its state, and the ceiling the server sets. */
+  async function listRules() {
+    const rows = await db('PartnerEnforcementRule as r').leftJoin('PartnerBillingAccount as a', 'a.id', 'r.billingAccountId').leftJoin('PartnerCohort as c', 'c.id', 'r.cohortId')
+      .select('r.*', 'a.subjectType', 'a.subjectId', 'c.key as cohortKey', 'c.name as cohortName').orderBy('r.approvedAt', 'desc');
+    const at = now();
+    const names = await partnerNames(rows.map(r => r.subjectId).filter(Boolean));
+    return {
+      ceiling: enforceMode(), maxMode: 'shadow', scopes: [...RULE_SCOPES], modes: [...ENFORCEMENT_MODES],
+      // From most to least specific: the first live rule that matches decides.
+      precedence: ['account', 'cohort', 'feature', 'partner_type', 'global'],
+      items: rows.map(r => ({ ...ruleShape(r, at), subjectType: r.subjectType ?? null, subjectId: r.subjectId ?? null, partnerName: names.get(r.subjectId) ?? null, cohortKey: r.cohortKey ?? null, cohortName: r.cohortName ?? null })),
+    };
   }
 
   /** GET /gyms/:gymId/billing-owner: who is billed for a gym, why, who else could be, and the history. */
@@ -1321,6 +1450,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       for (const g of (Array.isArray(o.gymIds) && o.gymIds.length ? o.gymIds : o.gymId ? [o.gymId] : [])) perGym.set(g, (perGym.get(g) || 0) + 1);
     }
     const coOwned = [...perGym.entries()].filter(([, n]) => n > 1).map(([g]) => g);
+    const gymAccounts = await db('PartnerBillingAccount').where({ subjectType: 'gym_owner', status: 'active' }).select('id', 'subjectId');
+    const ownersWithoutGyms = gymAccounts.filter((a) => { const u = operators.find(o => o.id === a.subjectId); return !u || !(Array.isArray(u.gymIds) && u.gymIds.length ? u.gymIds : u.gymId ? [u.gymId] : []).length; }).map(a => ({ billingAccountId: a.id, subjectId: a.subjectId }));
     const designated = coOwned.length ? await db('PartnerGymBillingOwner').whereIn('gymId', coOwned).whereNull('endsAt').pluck('gymId') : [];
     return {
       // The facts an admin must not be in doubt about.
@@ -1343,6 +1474,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         { check: 'wildcard_plans', ok: wildcard.length === 0, detail: wildcard.map(x => ({ partnerType: x.plan.partnerType, plan: x.plan.key, version: x.version.version })) },
         { check: 'co_owned_gyms_have_a_billing_owner', ok: coOwned.length === designated.length, detail: { coOwnedGyms: coOwned.length, designated: designated.length } },
         { check: 'commercial_launch_date_set', ok: Boolean(launch), detail: { date: launch } },
+        // R-11: a gym owner with a billing account and no gym left. The account and its history are kept; someone should look.
+        { check: 'owner_accounts_without_gyms', ok: ownersWithoutGyms.length === 0, detail: { accounts: ownersWithoutGyms } },
       ],
     };
   }
@@ -1350,6 +1483,6 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
   return {
     overview, listFeatures, createFeature, updateFeature, listPlans, createPlan, updatePlan, createDraft, updateDraft, compare,
     createRequest, decide, withdraw, listRequests, listCohorts, createCohort, updateCohort, cohortDetail,
-    listArrangements, listOverrides, listEvents, searchPartners, simulate, gymBillingOwner,
+    listArrangements, listOverrides, listEvents, searchPartners, simulate, gymBillingOwner, listRules,
   };
 }

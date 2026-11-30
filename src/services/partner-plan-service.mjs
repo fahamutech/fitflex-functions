@@ -34,6 +34,14 @@ import { orgAuthzMode as defaultOrgAuthzMode, partnerPlansEnforceMode as default
 
 export const PARTNER_SUBSCRIPTIONS_PAGE_DEFAULT = 50;
 export const PARTNER_SUBSCRIPTIONS_PAGE_MAX = 200;
+/** How long a resolved answer may be reused in one process: the maximum stale window across processes. */
+export const RESOLVE_CACHE_MS = 30_000;
+const RESOLVE_CACHE_MAX = 5_000;
+/** The earliest of the given dates that is still ahead of `at`, or null. */
+function nextChange(dates, at) {
+  const ahead = dates.filter(Boolean).map(d => new Date(d).getTime()).filter(t => t > at.getTime());
+  return ahead.length ? new Date(Math.min(...ahead)) : null;
+}
 
 const CLOSED_ACCOUNTS = new Set(['suspended', 'closed', 'deleted']);
 const USER_TYPE_OF_SUBJECT_TYPE = Object.freeze({ gym_owner: 'gym_operator', trainer: 'trainer', vendor: 'vendor' });
@@ -178,11 +186,14 @@ export function createPartnerPlanService({
     const when = at || now();
     const found = await db('PartnerBillingAccount').where({ subjectType, subjectId }).first();
     const account = found && found.status === 'active' ? found : null;
-    const [registry, defaultPlan, launch, subject] = await Promise.all([
+    const [registry, defaultPlan, launch, subject, kyc, approvedDates] = await Promise.all([
       db('PartnerFeature').select('*'),
       defaultPlanOf(partnerType, when),
       db('PartnerCommercialSetting').where({ key: 'commercial_launch_date' }).first('value'),
       db('User').where({ id: subjectId }).first('createdAt'),
+      // Verification: the day the partner's KYC case was approved (suspended cases were approved first).
+      db('PartnerKycCase').where({ userId: subjectId }).whereIn('status', ['approved', 'suspended']).whereNotNull('decidedAt').orderBy('decidedAt').first('decidedAt'),
+      db('PartnerCommercialDate').where({ subjectType, subjectId }).whereNull('supersededAt').select('kind', 'date'),
     ]);
     let subscription = null;
     let memberships = [];
@@ -202,7 +213,15 @@ export function createPartnerPlanService({
         .where(b => { b.where({ billingAccountId: account.id }); if (cohorts.length) b.orWhereIn('cohortId', cohorts.map(c => c.id)); });
       overrides = await db('PartnerEntitlementOverride').where({ billingAccountId: account.id });
     }
-    const context = { onboardedAt: subject?.createdAt ?? null, launchDate: launch?.value ?? null };
+    // The dates an arrangement can be counted from. One that is not known stays null: it is never replaced by another.
+    const context = {
+      registeredAt: subject?.createdAt ?? null,
+      verifiedAt: kyc?.decidedAt ?? null,
+      // Operational activation has no authoritative field in the system: it is an approved record or it is unknown.
+      activatedAt: approvedDates.find(d => d.kind === 'activation')?.date ?? null,
+      commercialStartAt: approvedDates.find(d => d.kind === 'commercial_start')?.date ?? null,
+      launchDate: launch?.value ?? null,
+    };
     const arrangements = [];
     for (const row of arrangementRows) {
       const grant = row.kind === 'plan_grant' || row.kind === 'grandfather' ? await versionWithPlan(row.terms?.planVersionId) : null;
@@ -216,8 +235,38 @@ export function createPartnerPlanService({
       billingAccountId: account?.id ?? null, partnerType, at: when,
       ...r,
       cohorts: cohorts.map(c => ({ ...c, membership: memberships.find(m => m.cohortId === c.id && membershipIsLive(m, when)) })),
-      arrangements, overrides, launchDate: context.launchDate, onboardedAt: context.onboardedAt,
+      arrangements, overrides, launchDate: context.launchDate, onboardedAt: context.registeredAt, dates: context,
+      // The next moment a date in this answer changes it (something starts or ends). A cached copy is not kept past it.
+      nextChangeAt: nextChange([
+        subscription?.row.currentPeriodStart, subscription?.row.currentPeriodEnd,
+        ...arrangements.flatMap(a => [a.window.startsAt, a.window.endsAt]),
+        ...overrides.flatMap(o => [o.startsAt, o.expiresAt]),
+        ...memberships.flatMap(m => [m.startsAt, m.endsAt]),
+      ], when),
     };
+  }
+
+  // ── Short-lived cache (P3) ─────────────────────────────────────────────────
+  // The shadow guard resolves a partner on every observed request. Answers are kept for at most
+  // RESOLVE_CACHE_MS in THIS process, never past the next start or end date inside them, and are all dropped
+  // when anything commercial is approved here (invalidate()). Other server processes learn of a change when
+  // their own copy runs out: the longest any process can serve a stale answer is RESOLVE_CACHE_MS.
+  const cache = new Map();
+  const cacheStats = { hits: 0, misses: 0, invalidations: 0 };
+  function invalidate() { cache.clear(); cacheStats.invalidations += 1; }
+  async function resolveCached(subjectType, subjectId, { previewVersionId = null } = {}) {
+    const key = `${subjectType}:${subjectId}:${previewVersionId ?? ''}`;
+    const at = now();
+    const hit = cache.get(key);
+    if (hit && hit.until > at.getTime()) { cacheStats.hits += 1; return hit.value; }
+    cacheStats.misses += 1;
+    const value = await resolve(subjectType, subjectId, { previewVersionId });
+    if (!value.error) {
+      const boundary = value.nextChangeAt ? new Date(value.nextChangeAt).getTime() : Infinity;
+      if (cache.size >= RESOLVE_CACHE_MAX) cache.delete(cache.keys().next().value);
+      cache.set(key, { value, until: Math.min(at.getTime() + RESOLVE_CACHE_MS, boundary) });
+    }
+    return value;
   }
 
   /** GET /partner/plans: the plans a partner of this kind can be on, lowest first. */
@@ -352,5 +401,5 @@ export function createPartnerPlanService({
     };
   }
 
-  return { subjectOf, resolve, billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
+  return { subjectOf, resolve, resolveCached, invalidate, cacheStats: () => ({ ...cacheStats, size: cache.size, ttlMs: RESOLVE_CACHE_MS }), billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
 }
