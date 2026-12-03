@@ -136,8 +136,34 @@ export function createPartnerShadowService({
       stats.lastFailure = { at: now().toISOString(), feature: featureKey, message: String(err?.message || err).slice(0, 200) };
       // Ids and the feature only: never a body, a name or a token.
       logger.warn(`[partner-shadow] observation failed feature=${featureKey} user=${claims?.sub ?? '-'}: ${stats.lastFailure.message}`);
+      void countFailure(featureKey, stats.lastFailure.message);
       return { error: 'observation_failed' };
     }
+  }
+
+  /**
+   * P4b.1 (backlog BL-4): a failed observation is counted per day and feature, so that it is seen in Insights
+   * instead of only in a log line. The feature and an error message only: never request content. Best effort.
+   */
+  async function countFailure(featureKey, message) {
+    try {
+      await db.raw(`INSERT INTO "PartnerShadowFailureDaily" (day, "featureKey", count, "lastError", "updatedAt") VALUES (?, ?, 1, ?, now())
+        ON CONFLICT (day, "featureKey") DO UPDATE SET count = "PartnerShadowFailureDaily".count + 1, "lastError" = EXCLUDED."lastError", "updatedAt" = now()`,
+      [eatDay(now()), String(featureKey || 'unknown').slice(0, 80), String(message || '').slice(0, 200)]);
+    } catch { /* counting a failure must never fail a request */ }
+  }
+  /** Failed observations of the last 30 days, and whether today's count is over the alert threshold. */
+  async function failureHealth() {
+    const threshold = Math.max(1, Number.parseInt(process.env.PARTNER_SHADOW_FAILURE_ALERT || '', 10) || 20);
+    try {
+      const since = eatDay(new Date(now().getTime() - 29 * 86_400_000));
+      const rows = await db('PartnerShadowFailureDaily').where('day', '>=', since).orderBy([{ column: 'day', order: 'desc' }, { column: 'count', order: 'desc' }]).limit(300);
+      const today = eatDay(now());
+      const dayOf = r => (typeof r.day === 'string' ? r.day.slice(0, 10) : eatDay(new Date(r.day.getTime() + 12 * 3_600_000)));
+      const list = rows.map(r => ({ day: dayOf(r), featureKey: r.featureKey, count: r.count, lastError: r.lastError ?? null }));
+      const failedToday = list.filter(r => r.day === today).reduce((n, r) => n + r.count, 0);
+      return { failedToday, failedLast30Days: list.reduce((n, r) => n + r.count, 0), alertThreshold: threshold, alert: failedToday >= threshold, byDay: list.slice(0, 60) };
+    } catch { return { failedToday: null, failedLast30Days: null, alertThreshold: threshold, alert: false, byDay: [] }; }
   }
 
   /** Store an observation once. A repeat of the same request (same dedupe key) changes nothing. */
@@ -271,7 +297,7 @@ export function createPartnerShadowService({
         return { cohortId: c.id, key: c.key, name: c.name, protected: c.protected === true, members: ids.size, active: distinct(used.filter(d => ids.has(d.subjectId))) };
       }),
       registry: { features: features.length, planned: features.filter(f => f.availability !== 'implemented').length, neverGated: features.filter(f => f.neverGated).length },
-      health: { ...stats, cache: plans.cacheStats() },
+      health: { ...stats, cache: plans.cacheStats(), observationFailures: await failureHealth() },
     };
   }
 
@@ -446,5 +472,5 @@ export function createPartnerShadowService({
   }
 
   void subscriptionApplies;
-  return { observe, watcher, retention, overview, adoption, impact, revenue, observations, defaultPlanComparison, stats: () => ({ ...stats }), map: SHADOW_MAP };
+  return { observe, watcher, retention, countFailure, failureHealth, overview, adoption, impact, revenue, observations, defaultPlanComparison, stats: () => ({ ...stats }), map: SHADOW_MAP };
 }

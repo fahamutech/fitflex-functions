@@ -155,6 +155,7 @@ import { createPartnerPlanService } from '../services/partner-plan-service.mjs';
 import { createPartnerCommercialService } from '../services/partner-commercial-service.mjs';
 import { createPartnerBillingService } from '../services/partner-billing-service.mjs';
 import { createPartnerBillingLifecycle } from '../services/partner-billing-lifecycle.mjs';
+import { createPartnerAddOnService } from '../services/partner-addon-service.mjs';
 import { createPartnerShadowService } from '../services/partner-shadow-service.mjs';
 import { exerciseById } from '../shared/exercise-library.mjs';
 import { createTierHolders } from '../services/tier-holders.mjs';
@@ -1900,5 +1901,9 @@ export const partnerShadowService = createPartnerShadowService({ db, plans: part
 
 // Partner monetisation · P4 (PARTNER_BILLING and its own switches, all off): charge ledger, TEST invoices, payment notices
 // decided through adminPaymentService, subscription lifecycle. Charges nobody for real and restricts nobody.
-export const partnerBillingService = createPartnerBillingService({ db, plans: partnerPlanService, adminPayments: () => adminPaymentService });
-export const partnerBillingLifecycle = createPartnerBillingLifecycle({ db, plans: partnerPlanService, billing: partnerBillingService });
+export const partnerBillingService = createPartnerBillingService({ db, plans: partnerPlanService, adminPayments: () => adminPaymentService, addOns: () => partnerAddOnService });
+export const partnerBillingLifecycle = createPartnerBillingLifecycle({ db, plans: partnerPlanService, billing: partnerBillingService, addOns: () => partnerAddOnService });
+
+// Partner monetisation · P4b (PARTNER_ADDONS, off): modular add-ons on the same charge, invoice and payment engine.
+// TEST records only; an add-on can only add to what a partner is entitled to, and nothing is restricted.
+export const partnerAddOnService = createPartnerAddOnService({ db, plans: partnerPlanService, billing: partnerBillingService });

@@ -15,8 +15,8 @@ import {
 
 const DAY_MS = 86_400_000;
 
-export function createPartnerBillingLifecycle({ db, plans, billing, logger = console }) {
-  const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, issueIn, accountViews, creditBalance, flags, now, SYSTEM } = billing.internals;
+export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () => null, logger = console }) {
+  const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, flags, now, SYSTEM } = billing.internals;
   const { subShape, chargeShape, invoiceShape, noticeShape, requestShape } = billing.shapes;
 
   async function sellable(planVersionId, billingPeriod, q) {
@@ -279,17 +279,23 @@ export function createPartnerBillingLifecycle({ db, plans, billing, logger = con
             });
             if (created) {
               counts.renewalCharges += 1;
+              // P4b.1: add-ons that follow this subscription are charged for the same period, on the same invoice.
+              const alignedIds = addOns() ? await addOns().raiseAlignedCharges(trx, { subscription: sub, account, periodStart: end, periodEndAt: next, actor: SYSTEM }) : [];
+              if (charge.status !== 'pending' && alignedIds.length) {
+                let extra = (await draftOrJoin(trx, { account, chargeIds: alignedIds, actor: SYSTEM, subscriptionId: sub.id })).invoice;
+                if (flags.invoicing()) { extra = await issueIn(trx, extra, SYSTEM); counts.invoicesIssued += 1; }
+              }
               if (charge.status === 'waived') {
                 // Nothing to pay (exemption, commitment or a full discount): the period simply continues.
-                const patch = { currentPeriodStart: end, currentPeriodEnd: next, updatedAt: at };
-                if (sub.pendingPlanVersionId) Object.assign(patch, { planVersionId: targetVersionId, pendingPlanVersionId: null });
-                await trx('PartnerSubscription').where({ id: sub.id }).update(patch);
+                // Only the end moves now. The period start (and a booked plan change) turns over when that period begins,
+                // exactly as for a renewal paid early: a start date in the future would hide the plan until then.
+                await trx('PartnerSubscription').where({ id: sub.id }).update({ currentPeriodEnd: next, updatedAt: at });
                 await trx('PartnerCharge').where({ id: charge.id }).update({ appliedAt: at, updatedAt: at });
                 await event(trx, { kind: 'subscription_renewed', billingAccountId: sub.billingAccountId, refType: 'subscription', refId: sub.id, actor: SYSTEM, data: { without: 'payment', reason: charge.statusReason, periodEnd: iso(next) } });
                 continue;
               }
               if (charge.status === 'pending') {
-                let invoice = await draftInvoiceIn(trx, { account, chargeIds: [charge.id], actor: SYSTEM, subscriptionId: sub.id });
+                let { invoice } = await draftOrJoin(trx, { account, chargeIds: [charge.id, ...alignedIds], actor: SYSTEM, subscriptionId: sub.id });
                 counts.renewalInvoices += 1;
                 // Issued only while invoice issuance is switched on; otherwise it waits as a draft for a person.
                 if (flags.invoicing()) { invoice = await issueIn(trx, invoice, SYSTEM); counts.invoicesIssued += 1; }
@@ -349,7 +355,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, logger = con
    * subscription is handled in its own transaction under a row lock; a subscription another run holds is
    * skipped, and every step is keyed, so two runs at once or a second run later change nothing twice.
    */
-  async function runLifecycle({ at = now(), subscriptionIds = null } = {}) {
+  async function runLifecycle({ at = now(), subscriptionIds = null, addOnInstanceIds = null } = {}) {
     if (!flags.billing() || !flags.jobs()) return { status: 200, ran: false, reason: 'lifecycle_disabled' };
     if (!(await policyAt(at))) return { status: 200, ran: false, reason: 'billing_policy_missing' };
     const counts = { subscriptions: 0, periodsStarted: 0, trialsEnded: 0, renewalCharges: 0, renewalInvoices: 0, invoicesIssued: 0, pastDue: 0, cancelled: 0, expired: 0, reminders: 0, notifications: 0, failures: 0 };
@@ -383,8 +389,11 @@ export function createPartnerBillingLifecycle({ db, plans, billing, logger = con
         }
       }
     }
+    // P4b: add-ons follow the same run (their own switch, PARTNER_ADDONS). A run narrowed to named subscriptions
+    // touches only the add-ons that are named too.
+    const addOnCounts = addOns() ? await addOns().advanceAll({ at, instanceIds: addOnInstanceIds ?? (Array.isArray(subscriptionIds) ? [] : null) }) : {};
     plans.invalidate?.();
-    return { status: 200, ran: true, at: iso(at), ...counts };
+    return { status: 200, ran: true, at: iso(at), ...counts, ...addOnCounts };
   }
 
   // ── Lists and reports ────────────────────────────────────────────────────

@@ -31,6 +31,8 @@ import {
 } from '../shared/partner-plans.mjs';
 import { resolveCommercial, arrangementWindow, membershipIsLive } from '../shared/partner-commercial.mjs';
 import { orgAuthzMode as defaultOrgAuthzMode, partnerPlansEnforceMode as defaultEnforceMode } from '../shared/feature-flags.mjs';
+import { partnerAddOnsOn as defaultAddOnsOn } from '../shared/feature-flags.mjs';
+import { LIVE_ADDON_STATES } from '../shared/partner-addons.mjs';
 
 export const PARTNER_SUBSCRIPTIONS_PAGE_DEFAULT = 50;
 export const PARTNER_SUBSCRIPTIONS_PAGE_MAX = 200;
@@ -73,6 +75,8 @@ const subscriptionShape = s => (s ? {
 export function createPartnerPlanService({
   db,
   now = () => new Date(),
+  // P4b: do add-ons count in the resolved entitlements? (PARTNER_ADDONS; off = exactly as before)
+  addOnsOn = defaultAddOnsOn,
   orgAuthzMode = defaultOrgAuthzMode,
   enforceMode = defaultEnforceMode,
 }) {
@@ -180,7 +184,9 @@ export function createPartnerPlanService({
    *     commercialTerms, conflicts, cohorts, arrangements, overrides, ... }
    *   | { error: 'plan_catalogue_unavailable', status: 503 } when no default plan is configured.
    */
-  async function resolve(subjectType, subjectId, { at = null, previewVersionId = null } = {}) {
+  // `withoutAddOns`: the plan and arrangements alone (is an add-on redundant?). `extraAddOns`: hypothetical add-ons
+  // merged in for a simulation. Neither writes anything.
+  async function resolve(subjectType, subjectId, { at = null, previewVersionId = null, withoutAddOns = false, extraAddOns = [] } = {}) {
     const partnerType = PARTNER_TYPE_OF_SUBJECT_TYPE[subjectType];
     if (!partnerType || !subjectId) return fail('invalid_subject', 400);
     const when = at || now();
@@ -200,6 +206,7 @@ export function createPartnerPlanService({
     let cohorts = [];
     let arrangementRows = [];
     let overrides = [];
+    let addOns = [];
     if (account) {
       const row = await db('PartnerSubscription').where({ billingAccountId: account.id }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).first();
       const picked = row ? await versionWithPlan(row.planVersionId) : null;
@@ -212,6 +219,14 @@ export function createPartnerPlanService({
       arrangementRows = await db('PartnerCommercialArrangement')
         .where(b => { b.where({ billingAccountId: account.id }); if (cohorts.length) b.orWhereIn('cohortId', cohorts.map(c => c.id)); });
       overrides = await db('PartnerEntitlementOverride').where({ billingAccountId: account.id });
+      // P4b: add-ons the account holds and whose period includes `when`. Ignored unless PARTNER_ADDONS is on.
+      if (addOnsOn() && !withoutAddOns) {
+        const rows = await db('PartnerAddOnInstance as i').join('PartnerAddOnVersion as v', 'v.id', 'i.addOnVersionId').join('PartnerAddOn as a', 'a.id', 'i.addOnId')
+          .where('i.billingAccountId', account.id).whereIn('i.status', LIVE_ADDON_STATES)
+          .select('i.id', 'i.addOnId', 'i.quantity', 'i.status', 'i.currentPeriodStart', 'i.currentPeriodEnd', 'i.graceEndsAt', 'v.grants', 'v.mergeMethod', 'a.key as addOnKey');
+        addOns = rows.filter(i => (!i.currentPeriodStart || new Date(i.currentPeriodStart) <= when)
+          && (i.status === 'grace' ? (!i.graceEndsAt || new Date(i.graceEndsAt) > when) : (!i.currentPeriodEnd || new Date(i.currentPeriodEnd) > when)));
+      }
     }
     // The dates an arrangement can be counted from. One that is not known stays null: it is never replaced by another.
     const context = {
@@ -229,7 +244,8 @@ export function createPartnerPlanService({
     }
     const previewVersion = previewVersionId ? await versionWithPlan(previewVersionId) : null;
     if (previewVersionId && (!previewVersion || previewVersion.plan.partnerType !== partnerType)) return fail('preview_version_not_found', 404);
-    const r = resolveCommercial({ partnerType, defaultPlan, subscription, arrangements, overrides, registry, now: when, previewVersion });
+    if (extraAddOns.length && addOnsOn()) addOns = [...addOns, ...extraAddOns];
+    const r = resolveCommercial({ partnerType, defaultPlan, subscription, arrangements, overrides, registry, now: when, previewVersion, addOns });
     if (r.error) return fail(r.error, 503);
     return {
       billingAccountId: account?.id ?? null, partnerType, at: when,
@@ -242,6 +258,7 @@ export function createPartnerPlanService({
         ...arrangements.flatMap(a => [a.window.startsAt, a.window.endsAt]),
         ...overrides.flatMap(o => [o.startsAt, o.expiresAt]),
         ...memberships.flatMap(m => [m.startsAt, m.endsAt]),
+        ...addOns.flatMap(i => [i.currentPeriodEnd, i.graceEndsAt]),
       ], when),
     };
   }

@@ -185,7 +185,7 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       if (body.defaultLimit !== null && (type !== 'limit' || int(body.defaultLimit, UNLIMITED, 1_000_000_000) === null)) return bad('defaultLimit');
       out.defaultLimit = body.defaultLimit;
     }
-    if (has('availability')) { if (!['implemented', 'planned'].includes(body.availability)) return bad('availability'); out.availability = body.availability; }
+    if (has('availability')) { if (!['implemented', 'partial', 'planned'].includes(body.availability)) return bad('availability'); out.availability = body.availability; }
     if (has('releaseFlag')) { if (body.releaseFlag !== null && !/^[A-Z][A-Z0-9_]{2,60}$/.test(String(body.releaseFlag))) return bad('releaseFlag'); out.releaseFlag = body.releaseFlag; }
     if (has('status')) { if (!['active', 'retired'].includes(body.status)) return bad('status'); out.status = body.status; }
     if (has('dependsOn')) {
