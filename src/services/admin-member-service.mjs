@@ -9,7 +9,7 @@ import { parseDateOfBirthInput } from '../shared/date-of-birth.mjs';
 import { userAuditSnapshot } from '../shared/audit-redact.mjs';
 import { checkReason } from '../shared/admin-reason.mjs';
 import { currentSubscription, effectiveSubscriptionStatus, SCHEDULED } from '../shared/subscription-status.mjs';
-import { productTypeOfPayment } from '../shared/payment-product.mjs';
+import { productTypeOfPayment, isMemberPayment } from '../shared/payment-product.mjs';
 
 export function createAdminMemberService({ users, subscriptions, paymentRequests, checkins, gyms, auditLog, issueQr, transaction = null }) {
   async function latestMemberSubscription(memberId) {
@@ -137,7 +137,7 @@ export function createAdminMemberService({ users, subscriptions, paymentRequests
       target: id, before: userAuditSnapshot(prior), after: userAuditSnapshot(row)
     });
     const enrichedSub = await latestMemberSubscription(id);
-    const enrichedPendingPays = await paymentRequests.filterAsync(p => p.memberId === id && p.status === 'pending');
+    const enrichedPendingPays = await paymentRequests.filterAsync(p => p.memberId === id && p.status === 'pending' && isMemberPayment(p));
     return {
       created: !prior,
       member: {
@@ -149,7 +149,7 @@ export function createAdminMemberService({ users, subscriptions, paymentRequests
   }
 
   async function payments(memberId) {
-    return (await paymentRequests.filterAsync(p => p.memberId === memberId))
+    return (await paymentRequests.filterAsync(p => p.memberId === memberId && isMemberPayment(p)))
       .sort((a, b) => +new Date(b.requestedAt) - +new Date(a.requestedAt));
   }
 

@@ -34,6 +34,14 @@ export const PORTAL_ACL_SCOPES = [
   // Commercial Management Centre (PARTNER_COMMERCIAL): preparing commercial changes and approving them are separate grants;
   // `partner_plans` stays the read-only grant and `audit` reads the history.
   'partner_commercial', 'partner_commercial_approve',
+  // Partner billing (PARTNER_BILLING): finance is separate from commercial configuration, and every maker is separate from its checker.
+  //   partner_billing            billing administrator: subscriptions, charges, draft and issued invoices
+  //   partner_billing_verify     payment verification maker (records that money arrived)
+  //   partner_billing_approve    payment verification checker (approves or rejects a verified payment)
+  //   partner_finance_adjust     financial adjustment maker (voids, credit notes, credits, refund requests, reversals)
+  //   partner_finance_approve    financial adjustment approver
+  //   partner_finance_view       read-only finance
+  'partner_billing', 'partner_billing_verify', 'partner_billing_approve', 'partner_finance_adjust', 'partner_finance_approve', 'partner_finance_view',
 ];
 
 /** Shortest password accepted when an admin replaces the start password (Firebase's own floor is 6). */

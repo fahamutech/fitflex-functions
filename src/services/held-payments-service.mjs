@@ -7,6 +7,7 @@
 // This service reads those rows (no table of its own) and lets staff raise a refund for one. A row is
 // resolved when a live (not rejected) refund exists for its payment request. A request that was approved
 // afterwards is no longer held and is not listed.
+import { isPartnerBillingPayment } from '../shared/payment-product.mjs';
 import { randomUUID } from 'node:crypto';
 
 const ACTIONS = ['payment_mobile_money_orphaned', 'payment_mobile_money_held', 'payment_mobile_money_amount_mismatch'];
@@ -124,6 +125,7 @@ export function createHeldPaymentsService({ auditLog, paymentRequests, refunds, 
     const request = await paymentRequests.findByIdAsync(paymentRequestId);
     if (!request) return fail('payment_not_found', 404);
     if (request.eventOrderId) return fail('use_event_refund', 409); // event money is refunded by the events flow
+    if (isPartnerBillingPayment(request)) return fail('use_partner_billing', 409); // P4: partner billing has its own reversal and credit workflow
     const all = await heldRows();
     const match = all.find(h => h.row.target === request.id && h.transactionId === transactionId);
     if (!match || request.status === 'approved') return fail('not_held', 409);

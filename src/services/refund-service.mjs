@@ -12,6 +12,7 @@
 //
 //   requested ──approve──▶ approved ──paid──▶ paid
 //       └──────reject────▶ rejected
+import { isPartnerBillingPayment } from '../shared/payment-product.mjs';
 import { formatTsh } from '../shared/money-display.mjs';
 import { updateIf } from '../shared/conditional-update.mjs';
 import { randomUUID } from 'node:crypto';
@@ -173,7 +174,8 @@ export function createRefundService({
       request = (await paymentRequests.filterByColumnAsync('subscriptionId', body.subscriptionId))
         .filter(p => p.status === 'approved').sort((a, b) => +new Date(b.decidedAt || 0) - +new Date(a.decidedAt || 0))[0] || null;
     }
-    if (!request || request.memberId !== memberId) return fail('payment_not_found', 404);
+    // P4: a partner's payment for a partner invoice is not refundable through the member refund flow.
+    if (!request || request.memberId !== memberId || isPartnerBillingPayment(request)) return fail('payment_not_found', 404);
     // Sessions and orders are refunded by cancelling them, which applies the right rule.
     if (!request.subscriptionId) return fail('cancel_instead', 409);
     if (request.status !== 'approved') return fail('payment_not_confirmed', 409);
@@ -200,6 +202,7 @@ export function createRefundService({
     if (badEndAccess(body)) return fail('invalid_end_access', 400);
     const request = body.paymentRequestId ? await paymentRequests.findByIdAsync(body.paymentRequestId) : null;
     if (!request) return fail('payment_not_found', 404);
+    if (isPartnerBillingPayment(request)) return fail('use_partner_billing', 409); // P4: credits and refund requests live in partner billing
     if (!held && !request.subscriptionId) return fail('cancel_instead', 409);
     if (!held && request.status !== 'approved') return fail('payment_not_confirmed', 409);
     const amountTzs = body.amountTzs ?? (held ? held.maxAmountTzs : null) ?? request.amountTzs;
