@@ -991,8 +991,14 @@ test('approval centre, history and overview; an approval that can no longer be m
 
 test('nothing was charged and nobody lost anything', async () => {
   assert.equal(Number((await db('PaymentRequest').count('* as n').first()).n), paymentRequestsBefore, 'no payment request was created');
-  const tables = (await db.raw("select table_name from information_schema.tables where table_schema = 'public' and table_name ~ '^Partner(Invoice|Charge|Payment)'")).rows;
-  assert.deepEqual(tables, [], 'there is no partner invoice, charge or payment table');
+  // P4 added the billing tables (all switches off here). Nothing in this module writes to them: no charge, invoice or
+  // payment notice exists for any partner of this file, and there is still no billable-usage table at all.
+  const accountsHere = await db('PartnerBillingAccount').whereIn('subjectId', made.users).pluck('id');
+  for (const table of ['PartnerCharge', 'PartnerInvoice', 'PartnerPaymentNotice', 'PartnerCreditEntry']) {
+    assert.equal(Number((await db(table).whereIn('billingAccountId', accountsHere.length ? accountsHere : ['-']).count('* as n').first()).n), 0, `${table} has no row for these partners`);
+  }
+  const usage = (await db.raw("select table_name from information_schema.tables where table_schema = 'public' and table_name ~ '^PartnerUsage'")).rows;
+  assert.deepEqual(usage, [], 'no billable-usage table exists');
   for (const mode of ['', 'shadow', 'enforce']) {
     process.env.PARTNER_PLANS_ENFORCE = mode;
     for (const [id, type] of [[P.ownerA, 'gym_operator'], [P.ownerB, 'gym_operator'], [P.trainer1, 'trainer']]) {

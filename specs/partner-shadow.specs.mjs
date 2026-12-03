@@ -720,8 +720,14 @@ test('an owner who has left every gym keeps their account and history and is lis
 
 test('nothing was charged, restricted or made billable', async () => {
   assert.equal(Number((await db('PaymentRequest').count('* as n').first()).n), paymentRequestsBefore, 'no payment request was created');
-  const tables = (await db.raw("select table_name from information_schema.tables where table_schema = 'public' and table_name ~ '^Partner(Invoice|Charge|Payment|Usage)'")).rows;
-  assert.deepEqual(tables, [], 'no partner invoice, charge, payment or billable-usage table exists');
+  // P4 added the billing tables (all switches off here). Nothing in this module writes to them: no charge, invoice or
+  // payment notice exists for any partner of this file, and there is still no billable-usage table at all.
+  const accountsHere = await db('PartnerBillingAccount').whereIn('subjectId', made.users).pluck('id');
+  for (const table of ['PartnerCharge', 'PartnerInvoice', 'PartnerPaymentNotice', 'PartnerCreditEntry']) {
+    assert.equal(Number((await db(table).whereIn('billingAccountId', accountsHere.length ? accountsHere : ['-']).count('* as n').first()).n), 0, `${table} has no row for these partners`);
+  }
+  const usage = (await db.raw("select table_name from information_schema.tables where table_schema = 'public' and table_name ~ '^PartnerUsage'")).rows;
+  assert.deepEqual(usage, [], 'no billable-usage table exists');
   const modes = await db('PartnerShadowObservation').distinct('mode');
   assert.deepEqual(modes.map(m => m.mode), ['shadow']);
   assert.equal((await get('/insights/overview')).body.totals.actualRestrictions, 0);

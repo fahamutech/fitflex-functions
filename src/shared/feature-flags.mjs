@@ -840,3 +840,23 @@ export function partnerPlansEnforceMode() {
 export function partnerCommercialOn() {
   return on('PARTNER_PLANS') && on('PARTNER_COMMERCIAL');
 }
+
+/**
+ * Partner monetisation · P4 billing (docs/partner-billing-api.md). Independent switches, ALL OFF by default:
+ *   PARTNER_BILLING                the billing engine and its admin routes (needs PARTNER_PLANS + PARTNER_COMMERCIAL).
+ *   PARTNER_BILLING_INVOICING      issuing an invoice (giving it a number). Off: invoices stay drafts.
+ *   PARTNER_BILLING_PAYMENTS       payment notices, verification and approval.
+ *   PARTNER_BILLING_JOBS           the scheduled lifecycle run (renewals, trial end, grace, expiry).
+ *   PARTNER_BILLING_NOTIFICATIONS  preparing billing notifications. P4 never sends one.
+ *   PARTNER_BILLING_PROVIDER       reserved for a payment provider. P4 reads it and does nothing with it.
+ * None of them restricts a partner: enforcement stays PARTNER_PLANS_ENFORCE, capped at shadow. Every document
+ * made while these are on is a TEST document (the database refuses anything else).
+ */
+export function partnerBillingOn() {
+  return partnerCommercialOn() && on('PARTNER_BILLING');
+}
+export const partnerBillingInvoicingOn = () => partnerBillingOn() && on('PARTNER_BILLING_INVOICING');
+export const partnerBillingPaymentsOn = () => partnerBillingOn() && on('PARTNER_BILLING_PAYMENTS');
+export const partnerBillingJobsOn = () => partnerBillingOn() && on('PARTNER_BILLING_JOBS');
+export const partnerBillingNotificationsOn = () => partnerBillingOn() && on('PARTNER_BILLING_NOTIFICATIONS');
+export const partnerBillingProviderOn = () => partnerBillingOn() && on('PARTNER_BILLING_PROVIDER');

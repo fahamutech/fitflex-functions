@@ -1,6 +1,7 @@
 // Finance service — legacy gym usage/billing summaries, the legacy
 // period-based distribution report (read-only: it no longer creates
 // invoices), and simple book-keeping (money in vs out).
+import { isPartnerBillingPayment } from '../shared/payment-product.mjs';
 import { DELETED_PERSON_LABEL } from '../shared/deleted-person.mjs';
 
 export function createFinanceService({ gyms, checkins, invoices, users, gymPayouts, settingsService }) {
@@ -300,6 +301,7 @@ export function createFinanceService({ gyms, checkins, invoices, users, gymPayou
     for (const p of approvedPayments) {
       if (fromSponsors && p.provider === 'sponsor_invoice') continue;   // counted above, as the organisation's payment
       if (p.eventOrderId) continue;   // event ticket money is the organizer's (settled in a later slice), not subscription income
+      if (isPartnerBillingPayment(p)) continue; // P4: partner billing is reported by its own module (test documents only), never as member income
       const member = memberById.get(p.memberId) || null;
       entries.push({
         id: p.id,

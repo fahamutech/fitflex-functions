@@ -1,0 +1,1047 @@
+// Partner monetisation · P4 Billing and Revenue Management (docs/partner-billing-api.md; parent repo
+// docs/plans/partner-monetisation-assessment-2026-11-29.md §8D; owner authorisation 2026-12-01).
+//
+// DEVELOPMENT AND ISOLATED TESTING ONLY. Every document made here is a TEST document (the database refuses
+// anything else), every switch is off by default, and nothing here restricts a partner: commissions,
+// settlements, payouts and feature access are not read or written.
+//
+//   charge ledger → invoice (draft → issued → partially_paid → paid | void) → payment notice
+//   (submitted → verified → approved | rejected) → allocation → subscription activation (exactly once).
+//
+// Two people: every sensitive financial change is a PartnerFinancialRequest that a DIFFERENT admin
+// approves (super-admins included; the database refuses it too). A payment notice is verified by one
+// person and approved by another, and the approval goes through adminPaymentService.decide (the existing
+// payment decision path) as the isolated product PARTNER_BILLING.
+//
+// One transaction per change: the change, the events, the audit row. Money is integer shillings.
+import { randomUUID } from 'node:crypto';
+import { SUBJECT_TYPES, PARTNER_TYPE_OF_SUBJECT_TYPE, LIVE_SUBSCRIPTION_STATUSES } from '../shared/partner-plans.mjs';
+import {
+  BILLING_PERIODS, CHARGE_SOURCES, CHARGE_KIND_OF_SOURCE, TAX_TREATMENTS, TAX_ROUNDINGS, PAYMENT_METHODS, FINANCIAL_REQUEST_KINDS,
+  CONFIG_REQUEST_KINDS, MAX_AMOUNT_TZS, DOCUMENT_CLASS, TEST_DOCUMENT_NOTICE, NOTIFICATION_TEMPLATES,
+  tzs, priceCharge, invoiceTotals, decideCharge, periodEnd, addDays, eatDayOfMonth, unusedDays, unusedValue, normalisePolicy,
+  invoiceBalance, settledStatus, allocatePayment, referenceKey, invoiceSeries, formatNumber, ageingBucket, displayState, divRound,
+} from '../shared/partner-billing.mjs';
+import {
+  partnerBillingOn, partnerBillingInvoicingOn, partnerBillingPaymentsOn, partnerBillingJobsOn, partnerBillingNotificationsOn, partnerBillingProviderOn, partnerPlansEnforceMode,
+} from '../shared/feature-flags.mjs';
+
+export const PAGE_DEFAULT = 50;
+export const PAGE_MAX = 500;
+const USER_TYPE_OF_SUBJECT_TYPE = Object.freeze({ gym_owner: 'gym_operator', trainer: 'trainer', vendor: 'vendor' });
+const SYSTEM = 'system:partner-billing';
+
+const fail = (error, status, extra = {}) => ({ error, status, ...extra });
+const uid = p => `${p}_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+const iso = v => (v == null ? null : new Date(v).toISOString());
+const json = v => (v === undefined || v === null ? null : JSON.stringify(v));
+const str = (v, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+const n = v => (v == null ? 0 : Number(v));
+const isObject = v => v && typeof v === 'object' && !Array.isArray(v);
+const when = (v) => { if (v === undefined || v === null || v === '') return null; const d = new Date(v); return Number.isNaN(+d) ? undefined : d; };
+const pageSize = (limit) => { const k = Math.floor(Number(limit)); return Number.isFinite(k) && k > 0 ? Math.min(k, PAGE_MAX) : PAGE_DEFAULT; };
+class Refusal extends Error { constructor(out) { super(out.error); this.out = out; } }
+const refuse = (error, status, extra) => { throw new Refusal(fail(error, status, extra)); };
+
+const chargeShape = c => ({
+  id: c.id, billingAccountId: c.billingAccountId, sourceType: c.sourceType, sourceKey: c.sourceKey, subscriptionId: c.subscriptionId ?? null,
+  planVersionId: c.planVersionId ?? null, planPriceId: c.planPriceId ?? null, billingPeriod: c.billingPeriod ?? null, description: c.description,
+  periodStart: iso(c.periodStart), periodEnd: iso(c.periodEnd), quantity: c.quantity, unitPriceTzs: n(c.unitPriceTzs), discountTzs: n(c.discountTzs),
+  netTzs: n(c.netTzs), taxTzs: n(c.taxTzs), grossTzs: n(c.grossTzs), taxRateBps: c.taxRateBps, taxTreatment: c.taxTreatment ?? null,
+  taxPolicyVersionId: c.taxPolicyVersionId ?? null, currency: c.currency, status: c.status, statusReason: c.statusReason ?? null,
+  commercialSource: c.commercialSource, invoiceId: c.invoiceId ?? null, appliedAt: iso(c.appliedAt), requestId: c.requestId ?? null,
+  createdBy: c.createdBy, createdAt: iso(c.createdAt), isTest: c.isTest === true,
+});
+const lineShape = l => ({
+  id: l.id, position: l.position, chargeId: l.chargeId, description: l.description, periodStart: iso(l.periodStart), periodEnd: iso(l.periodEnd),
+  quantity: l.quantity, unitPriceTzs: n(l.unitPriceTzs), discountTzs: n(l.discountTzs), netTzs: n(l.netTzs), taxTzs: n(l.taxTzs), grossTzs: n(l.grossTzs),
+  taxRateBps: l.taxRateBps, taxTreatment: l.taxTreatment ?? null,
+});
+const invoiceShape = (i, at = new Date()) => ({
+  id: i.id, number: i.number ?? null, billingAccountId: i.billingAccountId, subscriptionId: i.subscriptionId ?? null, status: i.status, currency: i.currency,
+  subtotalTzs: n(i.subtotalTzs), discountTzs: n(i.discountTzs), netTzs: n(i.netTzs), taxTzs: n(i.taxTzs), totalTzs: n(i.totalTzs),
+  paidTzs: n(i.paidTzs), creditedTzs: n(i.creditedTzs), balanceTzs: i.status === 'void' || i.status === 'draft' ? 0 : invoiceBalance(i),
+  periodStart: iso(i.periodStart), periodEnd: iso(i.periodEnd), issuedAt: iso(i.issuedAt), dueAt: iso(i.dueAt), lapsedAt: iso(i.lapsedAt),
+  overdue: ['issued', 'partially_paid'].includes(i.status) && i.dueAt != null && new Date(i.dueAt) < at,
+  voidedAt: iso(i.voidedAt), voidReason: i.voidReason ?? null, taxPolicyVersionId: i.taxPolicyVersionId ?? null, policyVersionId: i.policyVersionId ?? null,
+  billTo: i.billTo, taxSnapshot: i.taxSnapshot ?? null, fiscalReceiptRef: i.fiscalReceiptRef ?? null, createdBy: i.createdBy, issuedBy: i.issuedBy ?? null,
+  createdAt: iso(i.createdAt), isTest: i.isTest === true, documentClass: DOCUMENT_CLASS, documentNotice: TEST_DOCUMENT_NOTICE, isFiscalReceipt: false,
+});
+const noticeShape = p => ({
+  id: p.id, invoiceId: p.invoiceId, billingAccountId: p.billingAccountId, amountTzs: n(p.amountTzs), method: p.method, reference: p.reference,
+  paidOn: typeof p.paidOn === 'string' ? p.paidOn.slice(0, 10) : p.paidOn ? new Date(p.paidOn.getTime() - p.paidOn.getTimezoneOffset() * 60000).toISOString().slice(0, 10) : null,
+  evidenceRef: p.evidenceRef ?? null, status: p.status, submittedBy: p.submittedBy, submittedRole: p.submittedRole, submittedAt: iso(p.submittedAt),
+  verifiedBy: p.verifiedBy ?? null, verifiedAt: iso(p.verifiedAt), verificationNote: p.verificationNote ?? null, decidedBy: p.decidedBy ?? null,
+  decidedAt: iso(p.decidedAt), rejectionReason: p.rejectionReason ?? null, paymentRequestId: p.paymentRequestId ?? null,
+  activationStatus: p.activationStatus, activationError: p.activationError ?? null, reversedAt: iso(p.reversedAt), isTest: p.isTest === true,
+});
+const subShape = s => ({
+  id: s.id, billingAccountId: s.billingAccountId, planVersionId: s.planVersionId, status: s.status, displayState: displayState(s), source: s.source,
+  billingPeriod: s.billingPeriod ?? null, anchorDay: s.anchorDay ?? null, currentPeriodStart: iso(s.currentPeriodStart), currentPeriodEnd: iso(s.currentPeriodEnd),
+  trialEndsAt: iso(s.trialEndsAt), graceEndsAt: iso(s.graceEndsAt), pastDueSince: iso(s.pastDueSince), cancelAtPeriodEnd: s.cancelAtPeriodEnd === true,
+  cancelledAt: iso(s.cancelledAt), cancelReason: s.cancelReason ?? null, pendingPlanVersionId: s.pendingPlanVersionId ?? null,
+  replacesSubscriptionId: s.replacesSubscriptionId ?? null, endReason: s.endReason ?? null, policyVersionId: s.policyVersionId ?? null, createdAt: iso(s.createdAt),
+});
+const requestShape = r => ({
+  id: r.id, kind: r.kind, billingAccountId: r.billingAccountId ?? null, payload: r.payload, summary: r.summary ?? null, reason: r.reason, documentRef: r.documentRef ?? null,
+  status: r.status, requestedBy: r.requestedBy, requestedAt: iso(r.requestedAt), decidedBy: r.decidedBy ?? null, decidedAt: iso(r.decidedAt),
+  decisionNote: r.decisionNote ?? null, result: r.result ?? null, area: CONFIG_REQUEST_KINDS.includes(r.kind) ? 'configuration' : 'finance',
+});
+
+export function createPartnerBillingService({
+  db, plans,
+  now = () => new Date(),
+  // The existing payment decision path. A function so the two services can be wired in either order.
+  adminPayments = () => null,
+  flags = {
+    billing: partnerBillingOn, invoicing: partnerBillingInvoicingOn, payments: partnerBillingPaymentsOn, jobs: partnerBillingJobsOn,
+    notifications: partnerBillingNotificationsOn, provider: partnerBillingProviderOn, enforcement: partnerPlansEnforceMode,
+  },
+  logger = console,
+}) {
+  // ── Small pieces ─────────────────────────────────────────────────────────
+  const event = (trx, e) => trx('PartnerBillingEvent').insert({
+    id: uid('pbe'), at: now(), billingAccountId: e.billingAccountId ?? null, kind: e.kind, refType: e.refType ?? null, refId: e.refId ?? null,
+    actorId: e.actor ?? null, dedupeKey: e.dedupeKey ?? null, data: json(e.data ?? null),
+  });
+  const audit = (trx, { actor, action, target, before = null, after = null, reason = null }) =>
+    trx('AuditLog').insert({ id: uid('aud'), at: now(), actor, action, target, before: json(before), after: json(after), reason });
+  /** A notification is PREPARED, never sent, in this phase. One row per dedupe key however often a job runs. */
+  async function notify(trx, { billingAccountId, template, key, payload = {} }) {
+    if (!NOTIFICATION_TEMPLATES.includes(template)) throw new Error(`unknown notification template ${template}`);
+    const rows = await trx('PartnerBillingNotification').insert({
+      id: uid('pbn'), dedupeKey: `${template}:${key}`, billingAccountId, template, payload: json(payload),
+      status: flags.notifications() ? 'prepared' : 'suppressed',
+    }).onConflict('dedupeKey').ignore().returning('id');
+    return rows.length > 0;
+  }
+  async function run(fn) {
+    try { return await db.transaction(fn); } catch (err) {
+      if (err instanceof Refusal) return err.out;
+      throw err;
+    }
+  }
+  const off = () => fail('feature_disabled', 404);
+
+  async function subjectUser(subjectType, subjectId, q = db) {
+    if (!SUBJECT_TYPES.includes(subjectType) || typeof subjectId !== 'string' || !subjectId.trim()) return null;
+    const u = await q('User').where({ id: subjectId.trim() }).first('id', 'userType', 'displayName', 'email');
+    return u && u.userType === USER_TYPE_OF_SUBJECT_TYPE[subjectType] ? u : null;
+  }
+  async function ensureAccount(trx, subjectType, subjectId, actor) {
+    const user = await subjectUser(subjectType, subjectId, trx);
+    if (!user) refuse('partner_not_found', 404);
+    const inserted = await trx('PartnerBillingAccount').insert({ id: uid('pba'), subjectType, subjectId }).onConflict(['subjectType', 'subjectId']).ignore().returning('id');
+    const row = await trx('PartnerBillingAccount').where({ subjectType, subjectId }).forUpdate().first();
+    if (inserted.length) await event(trx, { kind: 'billing_account_created', billingAccountId: row.id, refType: 'billing_account', refId: row.id, actor, data: { subjectType, subjectId } });
+    return row;
+  }
+  /** `{ billingAccountId }` or `{ subjectType, subjectId }` → the account, locked. */
+  async function accountFrom(trx, p, actor) {
+    if (p.billingAccountId) {
+      const row = await trx('PartnerBillingAccount').where({ id: p.billingAccountId }).forUpdate().first();
+      if (!row) refuse('billing_account_not_found', 404);
+      return row;
+    }
+    return ensureAccount(trx, p.subjectType, p.subjectId, actor);
+  }
+  async function names(ids) {
+    const rows = ids.length ? await db('User').whereIn('id', [...new Set(ids)]).select('id', 'displayName', 'email') : [];
+    return new Map(rows.map(u => [u.id, u.displayName || u.email || u.id]));
+  }
+  async function accountViews(accountIds) {
+    const ids = [...new Set(accountIds.filter(Boolean))];
+    const accounts = ids.length ? await db('PartnerBillingAccount').whereIn('id', ids) : [];
+    const who = await names(accounts.map(a => a.subjectId));
+    return new Map(accounts.map(a => [a.id, { billingAccountId: a.id, subjectType: a.subjectType, subjectId: a.subjectId, partnerType: PARTNER_TYPE_OF_SUBJECT_TYPE[a.subjectType], name: who.get(a.subjectId) || a.subjectId, taxJurisdiction: a.taxJurisdiction ?? null }]));
+  }
+
+  // ── Policies, tax, prices ────────────────────────────────────────────────
+  const inForce = (q, at) => q.where('status', 'approved').where('effectiveFrom', '<=', at).where(b => b.whereNull('effectiveTo').orWhere('effectiveTo', '>', at));
+  async function policyAt(at = now(), q = db) {
+    const row = await inForce(q('PartnerBillingPolicyVersion'), at).orderBy('version', 'desc').first();
+    return row ? { id: row.id, version: row.version, rules: row.rules, effectiveFrom: iso(row.effectiveFrom), effectiveTo: iso(row.effectiveTo), isTest: row.isTest === true } : null;
+  }
+  async function taxPolicyFor(account, at = now(), q = db) {
+    if (!account.taxJurisdiction) return null;
+    return (await inForce(q('PartnerTaxPolicyVersion').where({ jurisdiction: account.taxJurisdiction }), at).orderBy('version', 'desc').first()) || null;
+  }
+  async function priceFor(planVersionId, billingPeriod, at = now(), q = db) {
+    return (await q('PartnerPlanPrice').where({ planVersionId, billingPeriod }).where('effectiveFrom', '<=', at)
+      .where(b => b.whereNull('effectiveTo').orWhere('effectiveTo', '>', at)).orderBy('effectiveFrom', 'desc').first()) || null;
+  }
+  async function versionWithPlan(planVersionId, q = db) {
+    const v = await q('PartnerPlanVersion').where({ id: planVersionId }).first();
+    if (!v) return null;
+    const plan = await q('PartnerPlan').where({ id: v.planId }).first();
+    return { version: v, plan };
+  }
+
+  async function configuration() {
+    const at = now();
+    const [policies, taxes, prices] = await Promise.all([
+      db('PartnerBillingPolicyVersion').orderBy('version', 'desc').limit(50),
+      db('PartnerTaxPolicyVersion').orderBy([{ column: 'jurisdiction' }, { column: 'version', order: 'desc' }]).limit(200),
+      db('PartnerPlanPrice as p').join('PartnerPlanVersion as v', 'v.id', 'p.planVersionId').join('PartnerPlan as pl', 'pl.id', 'v.planId')
+        .select('p.*', 'v.version as planVersion', 'pl.key as planKey', 'pl.name as planName', 'pl.partnerType').orderBy('p.createdAt', 'desc').limit(500),
+    ]);
+    return {
+      status: 200,
+      switches: switches(),
+      currentPolicy: await policyAt(at),
+      policies: policies.map(p => ({ id: p.id, version: p.version, status: p.status, rules: p.rules, effectiveFrom: iso(p.effectiveFrom), effectiveTo: iso(p.effectiveTo), requestedBy: p.requestedBy, approvedBy: p.approvedBy, isTest: true })),
+      taxPolicies: taxes.map(t => ({
+        id: t.id, jurisdiction: t.jurisdiction, version: t.version, treatment: t.treatment, rateBps: t.rateBps, pricesIncludeTax: t.pricesIncludeTax, level: t.level, rounding: t.rounding,
+        registration: t.registration ?? null, fiscalReceiptRequired: t.fiscalReceiptRequired, effectiveFrom: iso(t.effectiveFrom), effectiveTo: iso(t.effectiveTo),
+        inForce: new Date(t.effectiveFrom) <= at && (!t.effectiveTo || new Date(t.effectiveTo) > at), requestedBy: t.requestedBy, approvedBy: t.approvedBy, isTest: true,
+      })),
+      prices: prices.map(p => ({
+        id: p.id, planVersionId: p.planVersionId, planKey: p.planKey, planName: p.planName, planVersion: p.planVersion, partnerType: p.partnerType, billingPeriod: p.billingPeriod,
+        priceTzs: n(p.priceTzs), currency: p.currency, effectiveFrom: iso(p.effectiveFrom), effectiveTo: iso(p.effectiveTo),
+        inForce: new Date(p.effectiveFrom) <= at && (!p.effectiveTo || new Date(p.effectiveTo) > at), requestedBy: p.requestedBy, approvedBy: p.approvedBy, isTest: true,
+      })),
+    };
+  }
+  function switches() {
+    return {
+      commercialConfiguration: true, shadowObservation: flags.enforcement() === 'shadow', billingEngine: flags.billing(), invoiceIssuance: flags.invoicing(),
+      manualPaymentVerification: flags.payments(), lifecycleJobs: flags.jobs(), notifications: flags.notifications(), paymentProvider: false,
+      paymentProviderRequested: flags.provider(), featureEnforcement: false, enforcementCeiling: 'shadow', documentClass: DOCUMENT_CLASS,
+      liveCharging: false, notificationsSent: false,
+    };
+  }
+
+  // ── Charge ledger ────────────────────────────────────────────────────────
+  /**
+   * Create one charge, once. The same sourceKey always returns the same row, so a retry or a second job run
+   * cannot create a second obligation. Commercial arrangements are weighed first (decideCharge).
+   */
+  async function createCharge(trx, { account, sourceType, sourceKey, subscription = null, planVersionId = null, planPriceId = null, billingPeriod = null,
+    description, periodStart = null, periodEndAt = null, quantity = 1, unitPriceTzs, actor, requestId = null, planRank = null }) {
+    // Add-ons and usage-based charges are not built: the ledger refuses a source it does not know how to weigh.
+    if (!CHARGE_SOURCES.includes(sourceType)) refuse('charge_source_not_supported', 409, { sourceType });
+    const existing = await trx('PartnerCharge').where({ sourceKey }).first();
+    if (existing) return { charge: existing, created: false };
+    const at = now();
+    const tax = await taxPolicyFor(account, at, trx);
+    if (!tax) refuse('tax_configuration_missing', 409, { billingAccountId: account.id, hint: 'Set the account\'s tax jurisdiction and approve a tax configuration for it.' });
+    const resolved = await plans.resolve(account.subjectType, account.subjectId, { at });
+    const chargeKind = CHARGE_KIND_OF_SOURCE[sourceType];
+    // A live arrangement that already gives this plan or a higher one: charging for it would contradict the commitment.
+    const viaArrangement = resolved?.planSource?.source === 'arrangement';
+    const covered = chargeKind === 'plan' && viaArrangement && planRank != null && n(resolved.plan?.rank) >= planRank ? resolved.planSource.id : null;
+    const decision = decideCharge({ chargeKind, terms: resolved?.commercialTerms || [], conflicts: resolved?.conflicts || [], coveredByCommitment: covered });
+    const zero = unitPriceTzs === 0;
+    const priced = priceCharge({ quantity, unitPriceTzs, discountPercent: decision.outcome === 'waived' ? 100 : decision.discountPercent, policy: tax });
+    const status = decision.outcome === 'waived' || zero ? 'waived' : decision.outcome === 'held' ? 'held' : 'pending';
+    const row = {
+      id: uid('pch'), billingAccountId: account.id, sourceType, sourceKey, subscriptionId: subscription?.id ?? null, planVersionId, planPriceId, billingPeriod,
+      description, periodStart, periodEnd: periodEndAt, quantity, unitPriceTzs, discountTzs: priced.discountTzs, netTzs: priced.netTzs, taxTzs: priced.taxTzs,
+      grossTzs: priced.grossTzs, taxRateBps: priced.taxRateBps, taxTreatment: priced.taxTreatment, taxPolicyVersionId: tax.id, currency: 'TZS', status,
+      statusReason: status === 'waived' ? (zero && decision.outcome !== 'waived' ? 'zero_price' : decision.reason) : status === 'held' ? decision.reason : null,
+      commercialSource: json({ outcome: decision.outcome, reason: decision.reason, discountPercent: decision.discountPercent, decidedBy: decision.decidedBy, weighed: decision.weighed, planSource: resolved?.planSource ?? null, conflicts: resolved?.conflicts ?? [] }),
+      requestId, createdBy: actor, isTest: true, createdAt: at, updatedAt: at,
+    };
+    const inserted = await trx('PartnerCharge').insert(row).onConflict('sourceKey').ignore().returning('*');
+    if (!inserted.length) return { charge: await trx('PartnerCharge').where({ sourceKey }).first(), created: false };
+    await event(trx, { kind: `charge_${status}`, billingAccountId: account.id, refType: 'charge', refId: row.id, actor, data: { sourceType, sourceKey, grossTzs: priced.grossTzs, reason: row.statusReason } });
+    return { charge: inserted[0], created: true };
+  }
+
+  // ── Invoices ─────────────────────────────────────────────────────────────
+  /** A draft invoice from an account's pending charges (all of them, or the ones named). A charge is invoiced once. */
+  async function draftInvoiceIn(trx, { account, chargeIds = null, actor, subscriptionId = null }) {
+    let q = trx('PartnerCharge').where({ billingAccountId: account.id, status: 'pending' }).whereNull('invoiceId').forUpdate().orderBy('createdAt');
+    if (chargeIds) q = q.whereIn('id', chargeIds);
+    const charges = await q;
+    if (!charges.length) refuse('nothing_to_invoice', 409);
+    if (chargeIds && charges.length !== new Set(chargeIds).size) refuse('charge_not_invoiceable', 409);
+    const taxIds = [...new Set(charges.map(c => c.taxPolicyVersionId))];
+    if (taxIds.length !== 1) refuse('mixed_tax_configuration', 409);
+    const tax = await trx('PartnerTaxPolicyVersion').where({ id: taxIds[0] }).first();
+    const policy = await policyAt(now(), trx);
+    if (!policy) refuse('billing_policy_missing', 409);
+    const totals = invoiceTotals(charges.map(c => ({ quantity: c.quantity, unitPriceTzs: n(c.unitPriceTzs), discountTzs: n(c.discountTzs), netTzs: n(c.netTzs), taxTzs: n(c.taxTzs), grossTzs: n(c.grossTzs) })), tax);
+    const user = await subjectUser(account.subjectType, account.subjectId, trx);
+    const at = now();
+    const subIds = [...new Set(charges.map(c => c.subscriptionId).filter(Boolean))];
+    const id = uid('pin');
+    await trx('PartnerInvoice').insert({
+      id, billingAccountId: account.id, subscriptionId: subscriptionId || (subIds.length === 1 ? subIds[0] : null), status: 'draft', currency: 'TZS',
+      subtotalTzs: totals.subtotalTzs, discountTzs: totals.discountTzs, netTzs: totals.netTzs, taxTzs: totals.taxTzs, totalTzs: totals.totalTzs,
+      periodStart: charges.map(c => c.periodStart).filter(Boolean).sort((a, b) => a - b)[0] ?? null,
+      periodEnd: charges.map(c => c.periodEnd).filter(Boolean).sort((a, b) => b - a)[0] ?? null,
+      taxPolicyVersionId: tax.id, policyVersionId: policy.id,
+      billTo: json({ name: user?.displayName || account.subjectId, partnerType: PARTNER_TYPE_OF_SUBJECT_TYPE[account.subjectType], subjectType: account.subjectType, subjectId: account.subjectId }),
+      taxSnapshot: json({ jurisdiction: tax.jurisdiction, version: tax.version, treatment: tax.treatment, rateBps: tax.rateBps, pricesIncludeTax: tax.pricesIncludeTax, level: tax.level, rounding: tax.rounding, registration: tax.registration ?? null, testConfiguration: true }),
+      createdBy: actor, isTest: true, createdAt: at, updatedAt: at,
+    });
+    let position = 0;
+    for (const [i, c] of charges.entries()) {
+      const l = totals.lines[i];
+      position += 1;
+      await trx('PartnerInvoiceLine').insert({
+        id: uid('pil'), invoiceId: id, chargeId: c.id, position, description: c.description, periodStart: c.periodStart, periodEnd: c.periodEnd,
+        quantity: c.quantity, unitPriceTzs: n(c.unitPriceTzs), discountTzs: l.discountTzs, netTzs: l.netTzs, taxTzs: l.taxTzs, grossTzs: l.grossTzs,
+        taxRateBps: c.taxRateBps, taxTreatment: c.taxTreatment,
+      });
+      await trx('PartnerCharge').where({ id: c.id }).update({ status: 'invoiced', invoiceId: id, updatedAt: at });
+    }
+    await event(trx, { kind: 'invoice_drafted', billingAccountId: account.id, refType: 'invoice', refId: id, actor, data: { totalTzs: totals.totalTzs, charges: charges.map(c => c.id) } });
+    return trx('PartnerInvoice').where({ id }).first();
+  }
+  async function draftInvoice({ billingAccountId, chargeIds = null, actor }) {
+    if (!flags.billing()) return off();
+    if (chargeIds != null && !(Array.isArray(chargeIds) && chargeIds.length && chargeIds.every(c => typeof c === 'string'))) return fail('invalid_field', 400, { field: 'chargeIds' });
+    return run(async (trx) => {
+      const account = await accountFrom(trx, { billingAccountId }, actor);
+      const invoice = await draftInvoiceIn(trx, { account, chargeIds, actor });
+      await audit(trx, { actor, action: 'partner_invoice_drafted', target: invoice.id, after: { totalTzs: n(invoice.totalTzs) } });
+      return { status: 201, invoice: invoiceShape(invoice, now()) };
+    });
+  }
+  /** A draft can be thrown away: its charges go back to pending. An issued invoice never can. */
+  async function discardDraft({ id, actor }) {
+    if (!flags.billing()) return off();
+    return run(async (trx) => {
+      const invoice = await trx('PartnerInvoice').where({ id }).forUpdate().first();
+      if (!invoice) refuse('not_found', 404);
+      if (invoice.status !== 'draft') refuse('invoice_already_issued', 409);
+      const lines = await trx('PartnerInvoiceLine').where({ invoiceId: id });
+      await trx('PartnerInvoiceLine').where({ invoiceId: id }).delete();
+      await trx('PartnerCharge').whereIn('id', lines.map(l => l.chargeId)).update({ status: 'pending', invoiceId: null, updatedAt: now() });
+      await trx('PartnerInvoice').where({ id }).delete();
+      await event(trx, { kind: 'invoice_draft_discarded', billingAccountId: invoice.billingAccountId, refType: 'invoice', refId: id, actor });
+      await audit(trx, { actor, action: 'partner_invoice_draft_discarded', target: id, before: { totalTzs: n(invoice.totalTzs) } });
+      return { status: 200, discarded: true };
+    });
+  }
+  /** Take the next number of a series under a row lock: concurrent issues queue, none shares a number. */
+  async function nextNumber(trx, series) {
+    await trx('PartnerInvoiceNumberCounter').insert({ series, lastNumber: 0 }).onConflict('series').ignore();
+    const [row] = await trx('PartnerInvoiceNumberCounter').where({ series }).update({ lastNumber: trx.raw('"lastNumber" + 1'), updatedAt: now() }).returning('lastNumber');
+    return formatNumber(series, n(row.lastNumber));
+  }
+  async function issueIn(trx, invoice, actor) {
+    if (invoice.status !== 'draft') return invoice;
+    const policy = await trx('PartnerBillingPolicyVersion').where({ id: invoice.policyVersionId }).first();
+    const at = now();
+    const number = await nextNumber(trx, invoiceSeries(at));
+    const [issued] = await trx('PartnerInvoice').where({ id: invoice.id, status: 'draft' })
+      .update({ status: 'issued', number, issuedAt: at, dueAt: addDays(at, policy.rules.invoiceDueDays), issuedBy: actor, updatedAt: at }).returning('*');
+    await event(trx, { kind: 'invoice_issued', billingAccountId: invoice.billingAccountId, refType: 'invoice', refId: invoice.id, actor, data: { number, totalTzs: n(invoice.totalTzs), dueAt: iso(issued.dueAt) } });
+    await audit(trx, { actor, action: 'partner_invoice_issued', target: invoice.id, after: { number, totalTzs: n(invoice.totalTzs) } });
+    await notify(trx, { billingAccountId: invoice.billingAccountId, template: 'invoice_issued', key: invoice.id, payload: { invoiceId: invoice.id, number, totalTzs: n(invoice.totalTzs), dueAt: iso(issued.dueAt) } });
+    return issued;
+  }
+  async function issueInvoice({ id, actor }) {
+    if (!flags.billing()) return off();
+    if (!flags.invoicing()) return fail('invoice_issuance_disabled', 409);
+    return run(async (trx) => {
+      const invoice = await trx('PartnerInvoice').where({ id }).forUpdate().first();
+      if (!invoice) refuse('not_found', 404);
+      if (invoice.status !== 'draft') refuse('invoice_already_issued', 409, { number: invoice.number });
+      return { status: 200, invoice: invoiceShape(await issueIn(trx, invoice, actor), now()) };
+    });
+  }
+  async function invoiceDetail(id) {
+    const invoice = await db('PartnerInvoice').where({ id }).first();
+    if (!invoice) return fail('not_found', 404);
+    const [lines, notices, allocations, creditNotes, accounts] = await Promise.all([
+      db('PartnerInvoiceLine').where({ invoiceId: id }).orderBy('position'),
+      db('PartnerPaymentNotice').where({ invoiceId: id }).orderBy('submittedAt'),
+      db('PartnerPaymentAllocation').where({ invoiceId: id }).orderBy('createdAt'),
+      db('PartnerCreditNote').where({ invoiceId: id }).orderBy('issuedAt'),
+      accountViews([invoice.billingAccountId]),
+    ]);
+    return {
+      status: 200, invoice: invoiceShape(invoice, now()), partner: accounts.get(invoice.billingAccountId) || null, lines: lines.map(lineShape),
+      notices: notices.map(noticeShape), allocations: allocations.map(a => ({ id: a.id, noticeId: a.noticeId, amountTzs: n(a.amountTzs), reason: a.reason, createdAt: iso(a.createdAt) })),
+      creditNotes: creditNotes.map(c => ({ id: c.id, number: c.number, totalTzs: n(c.totalTzs), netTzs: n(c.netTzs), taxTzs: n(c.taxTzs), disposition: c.disposition, reason: c.reason, issuedAt: iso(c.issuedAt) })),
+    };
+  }
+
+  async function creditBalance(billingAccountId, q = db) {
+    const row = await q('PartnerCreditEntry').where({ billingAccountId }).sum({ total: 'amountTzs' }).first();
+    return n(row?.total);
+  }
+  /** Use the account's credit against an invoice. Never more than the balance due, never more than the credit held. */
+  async function applyCredit({ invoiceId, amountTzs, actor }) {
+    if (!flags.billing()) return off();
+    const amount = tzs(amountTzs, { min: 1 });
+    if (amount == null) return fail('invalid_field', 400, { field: 'amountTzs' });
+    const out = await run(async (trx) => {
+      const invoice = await trx('PartnerInvoice').where({ id: invoiceId }).forUpdate().first();
+      if (!invoice) refuse('not_found', 404);
+      if (!['issued', 'partially_paid'].includes(invoice.status) || invoice.lapsedAt) refuse('invoice_not_payable', 409, { invoiceStatus: invoice.status });
+      await trx('PartnerBillingAccount').where({ id: invoice.billingAccountId }).forUpdate().first();
+      const held = await creditBalance(invoice.billingAccountId, trx);
+      if (amount > held) refuse('insufficient_credit', 409, { creditTzs: held });
+      if (amount > invoiceBalance(invoice)) refuse('exceeds_balance', 409, { balanceTzs: invoiceBalance(invoice) });
+      const entryId = uid('pce');
+      await trx('PartnerCreditEntry').insert({ id: entryId, billingAccountId: invoice.billingAccountId, amountTzs: -amount, sourceType: 'applied_to_invoice', sourceId: entryId, invoiceId, createdBy: actor });
+      const next = { ...invoice, creditedTzs: n(invoice.creditedTzs) + amount };
+      const [updated] = await trx('PartnerInvoice').where({ id: invoiceId }).update({ creditedTzs: next.creditedTzs, status: settledStatus(next), updatedAt: now() }).returning('*');
+      await event(trx, { kind: 'credit_applied', billingAccountId: invoice.billingAccountId, refType: 'invoice', refId: invoiceId, actor, data: { amountTzs: amount } });
+      await audit(trx, { actor, action: 'partner_credit_applied', target: invoiceId, after: { amountTzs: amount, status: updated.status } });
+      if (updated.status === 'paid') await settleSafely(trx, updated, actor, null);
+      return { status: 200, invoice: invoiceShape(updated, now()), creditTzs: held - amount };
+    });
+    plans.invalidate?.();
+    return out;
+  }
+
+  // ── Activation (exactly once) ────────────────────────────────────────────
+  /**
+   * An invoice has just been settled: make its subscription charges take effect. Each charge is applied
+   * once ("appliedAt" is set under a lock); a second call does nothing.
+   */
+  async function applySettledInvoice(trx, invoice, actor) {
+    const charges = await trx('PartnerCharge').where({ invoiceId: invoice.id }).whereNotNull('subscriptionId').whereNull('appliedAt').forUpdate();
+    const applied = [];
+    for (const c of charges) {
+      const sub = await trx('PartnerSubscription').where({ id: c.subscriptionId }).forUpdate().first();
+      if (!sub) throw new Error(`subscription ${c.subscriptionId} of charge ${c.id} is missing`);
+      const at = now();
+      if (c.sourceType === 'subscription_activation') {
+        if (sub.status !== 'payment_pending') throw new Error(`subscription ${sub.id} is ${sub.status}, not payment_pending`);
+        if (sub.replacesSubscriptionId) {
+          const old = await trx('PartnerSubscription').where({ id: sub.replacesSubscriptionId }).forUpdate().first();
+          if (old && LIVE_SUBSCRIPTION_STATUSES.includes(old.status)) {
+            await trx('PartnerSubscription').where({ id: old.id }).update({ status: 'cancelled', cancelledAt: at, endReason: 'replaced', updatedAt: at });
+            await event(trx, { kind: 'subscription_replaced', billingAccountId: sub.billingAccountId, refType: 'subscription', refId: old.id, actor, data: { by: sub.id } });
+            // Unused prepaid time on the plan that was replaced is never dropped silently: a person reviews it.
+            if (old.status !== 'trialing' && old.currentPeriodEnd && new Date(old.currentPeriodEnd) > at) {
+              const paid = await trx('PartnerCharge').where({ subscriptionId: old.id }).whereNotNull('appliedAt').orderBy('appliedAt', 'desc').first();
+              const days = unusedDays(old.currentPeriodStart, old.currentPeriodEnd, at);
+              await event(trx, { kind: 'unused_prepaid_review', billingAccountId: sub.billingAccountId, refType: 'subscription', refId: old.id, actor: SYSTEM, dedupeKey: `unused_prepaid:${old.id}`,
+                data: { daysLeft: days.left, daysInPeriod: days.total, paidTzs: paid ? n(paid.grossTzs) : 0, suggestedCreditTzs: paid ? unusedValue(n(paid.grossTzs), days) : 0, replacedBy: sub.id } });
+            }
+          }
+        }
+        const anchorDay = eatDayOfMonth(at);
+        await trx('PartnerSubscription').where({ id: sub.id }).update({
+          status: 'active', currentPeriodStart: at, currentPeriodEnd: periodEnd(at, sub.billingPeriod, anchorDay), anchorDay, trialEndsAt: null, updatedAt: at,
+        });
+        await trx('PartnerCharge').where({ id: c.id }).update({ appliedAt: at, periodStart: at, periodEnd: periodEnd(at, sub.billingPeriod, anchorDay), updatedAt: at });
+        await event(trx, { kind: 'subscription_activated', billingAccountId: sub.billingAccountId, refType: 'subscription', refId: sub.id, actor, data: { invoiceId: invoice.id, chargeId: c.id } });
+        await notify(trx, { billingAccountId: sub.billingAccountId, template: 'subscription_changed', key: `activated:${sub.id}`, payload: { subscriptionId: sub.id, change: 'activated' } });
+      } else if (c.sourceType === 'subscription_renewal') {
+        if (!['active', 'past_due', 'grace'].includes(sub.status)) throw new Error(`subscription ${sub.id} is ${sub.status}; a renewal cannot be applied`);
+        // Early or late, the new period starts where the paid one ended: no day is lost and none is given away.
+        // Paid early, the running period (and the plan the partner paid for) carries on untouched until its end;
+        // the lifecycle run turns the period over, and applies a booked plan change, when that day comes.
+        const started = new Date(c.periodStart) <= at;
+        const patch = { status: 'active', currentPeriodEnd: c.periodEnd, graceEndsAt: null, pastDueSince: null, updatedAt: at };
+        if (started) {
+          patch.currentPeriodStart = c.periodStart;
+          if (sub.pendingPlanVersionId && sub.pendingPlanVersionId === c.planVersionId) Object.assign(patch, { planVersionId: c.planVersionId, pendingPlanVersionId: null });
+        }
+        await trx('PartnerSubscription').where({ id: sub.id }).update(patch);
+        await trx('PartnerCharge').where({ id: c.id }).update({ appliedAt: at, updatedAt: at });
+        await event(trx, { kind: 'subscription_renewed', billingAccountId: sub.billingAccountId, refType: 'subscription', refId: sub.id, actor, data: { invoiceId: invoice.id, chargeId: c.id, periodStart: iso(c.periodStart), periodEnd: iso(c.periodEnd) } });
+      }
+      applied.push(c.id);
+    }
+    return applied;
+  }
+  /**
+   * Activation runs in a savepoint. If it fails, the payment, its allocation and the invoice stay exactly as
+   * recorded and the failure is written down for reconciliation; `retryActivation` finishes it later.
+   */
+  async function settleSafely(trx, invoice, actor, noticeId) {
+    // An invoice wiped out by credit notes alone is a correction, not a payment: nothing is activated.
+    const noted = await trx('PartnerCreditNote').where({ invoiceId: invoice.id, disposition: 'reduce_balance' }).sum({ t: 'totalTzs' }).first();
+    if (n(noted?.t) >= n(invoice.totalTzs)) {
+      if (noticeId) await trx('PartnerPaymentNotice').where({ id: noticeId }).update({ activationStatus: 'not_applicable', updatedAt: now() });
+      return { activation: 'not_applicable' };
+    }
+    try {
+      const applied = await trx.transaction(sp => applySettledInvoice(sp, invoice, actor));
+      if (noticeId) {
+        // Nothing left to apply: a notice that had failed is now done; one already done stays done.
+        const q = trx('PartnerPaymentNotice').where({ id: noticeId });
+        if (applied.length) await q.update({ activationStatus: 'done', activationError: null, updatedAt: now() });
+        else {
+          await q.clone().where({ activationStatus: 'failed' }).update({ activationStatus: 'done', activationError: null, updatedAt: now() });
+          await q.clone().where({ activationStatus: 'none' }).update({ activationStatus: 'not_applicable', updatedAt: now() });
+        }
+      }
+      return { activation: applied.length ? 'done' : 'not_applicable' };
+    } catch (err) {
+      const message = String(err?.message || err).slice(0, 300);
+      if (noticeId) await trx('PartnerPaymentNotice').where({ id: noticeId }).update({ activationStatus: 'failed', activationError: message, updatedAt: now() });
+      await event(trx, { kind: 'activation_failed', billingAccountId: invoice.billingAccountId, refType: 'invoice', refId: invoice.id, actor: SYSTEM, data: { error: message, noticeId } });
+      logger.error?.(`[partner-billing] activation failed invoice=${invoice.id}: ${message}`);
+      return { activation: 'failed', error: message };
+    }
+  }
+  /** Finish an activation that failed after the payment was recorded. Safe to repeat. */
+  async function retryActivation({ invoiceId, actor }) {
+    if (!flags.billing()) return off();
+    const out = await run(async (trx) => {
+      const invoice = await trx('PartnerInvoice').where({ id: invoiceId }).forUpdate().first();
+      if (!invoice) refuse('not_found', 404);
+      if (invoice.status !== 'paid') refuse('invoice_not_paid', 409, { invoiceStatus: invoice.status });
+      const notice = await trx('PartnerPaymentNotice').where({ invoiceId, status: 'approved' }).orderBy('decidedAt', 'desc').first();
+      const result = await settleSafely(trx, invoice, actor, notice?.id ?? null);
+      await audit(trx, { actor, action: 'partner_activation_retried', target: invoiceId, after: result });
+      return { status: 200, ...result };
+    });
+    plans.invalidate?.();
+    return out;
+  }
+
+  // ── Payment notices ──────────────────────────────────────────────────────
+  /**
+   * "I have paid": a notice against an invoice, from the partner or from an admin on their behalf. It
+   * activates nothing. It also opens a pending PaymentRequest (product PARTNER_BILLING) so the decision is
+   * taken on the existing payment path.
+   */
+  async function submitNotice({ invoiceId, amountTzs, method, reference, paidOn, evidenceRef, actor, role, billingAccountId = null }) {
+    if (!flags.billing()) return off();
+    if (!flags.payments()) return fail('payment_verification_disabled', 409);
+    const amount = tzs(amountTzs, { min: 1 });
+    if (amount == null) return fail('invalid_field', 400, { field: 'amountTzs' });
+    if (!PAYMENT_METHODS.includes(method)) return fail('invalid_field', 400, { field: 'method', allowed: PAYMENT_METHODS });
+    const ref = str(reference, 120);
+    const key = referenceKey(ref);
+    if (!ref || key.length < 4) return fail('invalid_field', 400, { field: 'reference' });
+    if (typeof paidOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(paidOn) || Number.isNaN(Date.parse(paidOn)) || new Date(paidOn) > addDays(now(), 1)) return fail('invalid_field', 400, { field: 'paidOn' });
+    try {
+      return await run(async (trx) => {
+        const invoice = await trx('PartnerInvoice').where({ id: invoiceId }).forUpdate().first();
+        // A partner only ever sees their own account's invoices.
+        if (!invoice || (billingAccountId && invoice.billingAccountId !== billingAccountId)) refuse('not_found', 404);
+        if (invoice.status === 'draft') refuse('invoice_not_issued', 409);
+        const payable = ['issued', 'partially_paid'].includes(invoice.status) && !invoice.lapsedAt;
+        // Money that really arrived for a void, lapsed or paid invoice is still recorded (by staff) so it is never lost.
+        if (!payable && role !== 'admin') refuse('invoice_not_payable', 409, { invoiceStatus: invoice.status, lapsed: Boolean(invoice.lapsedAt) });
+        const account = await trx('PartnerBillingAccount').where({ id: invoice.billingAccountId }).first();
+        const id = uid('ppn');
+        const requestId = uid('pay');
+        const at = now();
+        await trx('PartnerPaymentNotice').insert({
+          id, invoiceId, billingAccountId: invoice.billingAccountId, amountTzs: amount, method, reference: ref, referenceKey: key, paidOn, evidenceRef: str(evidenceRef, 300),
+          status: 'submitted', submittedBy: actor, submittedRole: role === 'admin' ? 'admin' : 'partner', submittedAt: at, paymentRequestId: requestId, isTest: true, updatedAt: at,
+        });
+        await trx('PaymentRequest').insert({
+          id: requestId, memberId: account.subjectId, subscriptionId: null, tier: null, amountTzs: amount, status: 'pending',
+          provider: 'admin_approved', reference: null, note: `TEST partner billing ${invoice.number}`, requestedAt: at, partnerNoticeId: id,
+        });
+        await event(trx, { kind: 'payment_notice_submitted', billingAccountId: invoice.billingAccountId, refType: 'payment_notice', refId: id, actor, data: { invoiceId, amountTzs: amount, method, role } });
+        await audit(trx, { actor, action: 'partner_payment_notice_submitted', target: id, after: { invoiceId, amountTzs: amount, method } });
+        await notify(trx, { billingAccountId: invoice.billingAccountId, template: 'payment_notice_received', key: id, payload: { noticeId: id, invoiceId, amountTzs: amount } });
+        return { status: 201, notice: noticeShape(await trx('PartnerPaymentNotice').where({ id }).first()) };
+      });
+    } catch (err) {
+      if (err?.code === '23505' && String(err.constraint || err.message).includes('partner_notice_reference_uq')) {
+        const holder = await db('PartnerPaymentNotice').where({ referenceKey: key }).whereIn('status', ['submitted', 'verified', 'approved']).first('id', 'invoiceId', 'status');
+        return fail('reference_already_used', 409, { noticeId: holder?.id ?? null, noticeStatus: holder?.status ?? null });
+      }
+      throw err;
+    }
+  }
+  /** Finance records that the money arrived. A different person then approves it. */
+  async function verifyNotice({ id, note, actor }) {
+    if (!flags.billing()) return off();
+    if (!flags.payments()) return fail('payment_verification_disabled', 409);
+    return run(async (trx) => {
+      const notice = await trx('PartnerPaymentNotice').where({ id }).forUpdate().first();
+      if (!notice) refuse('not_found', 404);
+      if (notice.status !== 'submitted') refuse('notice_not_open', 409, { noticeStatus: notice.status });
+      if (notice.submittedBy === actor) refuse('cannot_verify_own_notice', 403);
+      const at = now();
+      const [updated] = await trx('PartnerPaymentNotice').where({ id }).update({ status: 'verified', verifiedBy: actor, verifiedAt: at, verificationNote: str(note), updatedAt: at }).returning('*');
+      await trx('PaymentRequest').where({ id: notice.paymentRequestId, status: 'pending' }).update({ verifiedBy: actor, verifiedAt: at, reference: notice.reference });
+      await event(trx, { kind: 'payment_notice_verified', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: id, actor });
+      await audit(trx, { actor, action: 'partner_payment_notice_verified', target: id, before: { status: 'submitted' }, after: { status: 'verified' } });
+      await notify(trx, { billingAccountId: notice.billingAccountId, template: 'payment_verified', key: id, payload: { noticeId: id } });
+      return { status: 200, notice: noticeShape(updated) };
+    });
+  }
+  async function withdrawNotice({ id, actor, billingAccountId = null }) {
+    if (!flags.billing()) return off();
+    return run(async (trx) => {
+      const notice = await trx('PartnerPaymentNotice').where({ id }).forUpdate().first();
+      if (!notice || (billingAccountId && notice.billingAccountId !== billingAccountId)) refuse('not_found', 404);
+      if (notice.status !== 'submitted') refuse('notice_not_open', 409, { noticeStatus: notice.status });
+      if (notice.submittedBy !== actor) refuse('not_your_notice', 403);
+      const at = now();
+      const [updated] = await trx('PartnerPaymentNotice').where({ id }).update({ status: 'withdrawn', updatedAt: at }).returning('*');
+      await trx('PaymentRequest').where({ id: notice.paymentRequestId, status: 'pending' }).update({ status: 'cancelled', decidedAt: at, decidedBy: actor });
+      await event(trx, { kind: 'payment_notice_withdrawn', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: id, actor });
+      return { status: 200, notice: noticeShape(updated) };
+    });
+  }
+  /** Approve or reject: the decision is taken by adminPaymentService.decide, which calls writePaymentDecision below. */
+  async function decideNotice({ id, decision, reason, actor }) {
+    if (!flags.billing()) return off();
+    if (!flags.payments()) return fail('payment_verification_disabled', 409);
+    if (!['approve', 'reject'].includes(decision)) return fail('invalid_decision', 400);
+    const why = str(reason);
+    if (decision === 'reject' && (!why || why.length < 5)) return fail('reason_required', 400);
+    const notice = await db('PartnerPaymentNotice').where({ id }).first();
+    if (!notice) return fail('not_found', 404);
+    const payments = adminPayments();
+    if (!payments) return fail('payment_path_unavailable', 503);
+    const out = await payments.decide({ id: notice.paymentRequestId, decision, reference: notice.reference, note: why, actorId: actor, amountTzs: n(notice.amountTzs), channel: 'partner_billing' });
+    plans.invalidate?.();
+    if (out?.error) return fail(out.error, out.status || 409, Object.fromEntries(Object.entries(out).filter(([k]) => !['error', 'status'].includes(k))));
+    const after = await db('PartnerPaymentNotice').where({ id }).first();
+    const invoice = await db('PartnerInvoice').where({ id: notice.invoiceId }).first();
+    return { status: 200, notice: noticeShape(after), invoice: invoiceShape(invoice, now()), paymentRequestId: notice.paymentRequestId };
+  }
+
+  /** adminPaymentService → checkConfirmation: may this PARTNER_BILLING request be approved by this person, this way? */
+  async function beforePaymentDecision(request, { actorId, channel, amountTzs }) {
+    if (channel !== 'partner_billing') return fail('use_partner_billing', 409);
+    if (!flags.billing() || !flags.payments()) return fail('payment_verification_disabled', 409);
+    const notice = await db('PartnerPaymentNotice').where({ id: request.partnerNoticeId }).first();
+    if (!notice) return fail('not_found', 404);
+    if (notice.status !== 'verified') return fail(notice.status === 'submitted' ? 'verification_required' : 'already_decided', 409, { noticeStatus: notice.status });
+    if (notice.verifiedBy === actorId) return fail('cannot_approve_own_verification', 403);
+    if (notice.submittedBy === actorId) return fail('cannot_approve_own_notice', 403);
+    // The amount approved is the amount on the notice: an approval cannot allocate more than was verified.
+    if (amountTzs != null && Number(amountTzs) !== n(notice.amountTzs)) return fail('amount_differs_from_notice', 409);
+    return null;
+  }
+  /**
+   * adminPaymentService → writeDecision for a PARTNER_BILLING request. ONE transaction: the payment request,
+   * the notice, the allocation, the invoice, the account credit, the events and the audit row. Activation
+   * runs inside it in a savepoint (settleSafely).
+   * → the updated PaymentRequest row | null (someone else decided first) | { error, status }
+   */
+  async function writePaymentDecision(request, patch, guard = {}, meta = {}) {
+    const actor = meta.actorId || patch.decidedBy;
+    try {
+      return await db.transaction(async (trx) => {
+        const [updated] = await trx('PaymentRequest').where({ id: request.id, status: request.status, ...guard }).update(patch).returning('*');
+        if (!updated) return null;
+        const notice = await trx('PartnerPaymentNotice').where({ id: request.partnerNoticeId }).forUpdate().first();
+        if (!notice) refuse('not_found', 404);
+        const at = now();
+        if (patch.status === 'rejected') {
+          if (!['submitted', 'verified'].includes(notice.status)) refuse('already_decided', 409);
+          await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ status: 'rejected', decidedBy: actor, decidedAt: at, rejectionReason: str(patch.note) || 'rejected', updatedAt: at });
+          await event(trx, { kind: 'payment_notice_rejected', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor, data: { reason: str(patch.note) } });
+          await audit(trx, { actor, action: 'partner_payment_notice_rejected', target: notice.id, before: { status: notice.status }, after: { status: 'rejected' }, reason: str(patch.note) });
+          await notify(trx, { billingAccountId: notice.billingAccountId, template: 'payment_rejected', key: notice.id, payload: { noticeId: notice.id } });
+          return updated;
+        }
+        if (patch.status !== 'approved') refuse('use_partner_billing', 409);
+        if (notice.status !== 'verified') refuse('verification_required', 409);
+        if (notice.verifiedBy === actor) refuse('cannot_approve_own_verification', 403);
+        if (notice.submittedBy === actor) refuse('cannot_approve_own_notice', 403);
+        const already = await trx('PartnerPaymentAllocation').where({ noticeId: notice.id }).first();
+        if (already) refuse('already_allocated', 409);
+        const invoice = await trx('PartnerInvoice').where({ id: notice.invoiceId }).forUpdate().first();
+        const amount = n(notice.amountTzs);
+        const parts = allocatePayment(amount, { ...invoice, totalTzs: n(invoice.totalTzs), paidTzs: n(invoice.paidTzs), creditedTzs: n(invoice.creditedTzs) });
+        if (parts.reduce((s, p) => s + p.amountTzs, 0) !== amount) throw new Error('allocation does not add up to the payment');
+        let settled = invoice;
+        for (const p of parts) {
+          if (p.amountTzs <= 0) continue;
+          await trx('PartnerPaymentAllocation').insert({ id: uid('ppa'), noticeId: notice.id, billingAccountId: notice.billingAccountId, target: p.target, invoiceId: p.target === 'invoice' ? invoice.id : null, amountTzs: p.amountTzs, reason: p.reason, createdBy: actor, createdAt: at });
+          if (p.target === 'invoice') {
+            const next = { ...invoice, paidTzs: n(invoice.paidTzs) + p.amountTzs };
+            [settled] = await trx('PartnerInvoice').where({ id: invoice.id }).update({ paidTzs: next.paidTzs, status: settledStatus(next), updatedAt: at }).returning('*');
+          } else {
+            await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: notice.billingAccountId, amountTzs: p.amountTzs, sourceType: 'overpayment', sourceId: notice.id, invoiceId: invoice.id, note: p.reason, createdBy: actor, createdAt: at });
+            if (p.reason !== 'overpayment') {
+              await event(trx, { kind: 'payment_needs_review', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor: SYSTEM, data: { reason: p.reason, amountTzs: p.amountTzs, invoiceId: invoice.id } });
+            }
+          }
+        }
+        await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ status: 'approved', decidedBy: actor, decidedAt: at, updatedAt: at });
+        await event(trx, { kind: 'payment_notice_approved', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor, data: { amountTzs: amount, allocation: parts, invoiceStatus: settled.status } });
+        await audit(trx, { actor, action: 'partner_payment_notice_approved', target: notice.id, before: { status: 'verified', invoiceStatus: invoice.status }, after: { status: 'approved', invoiceStatus: settled.status, allocation: parts } });
+        if (settled.status === 'paid' && invoice.status !== 'paid') await settleSafely(trx, settled, actor, notice.id);
+        else await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ activationStatus: 'not_applicable' });
+        return updated;
+      });
+    } catch (err) {
+      if (err instanceof Refusal) return err.out;
+      throw err;
+    }
+  }
+
+  // ── Financial requests (maker-checker) ───────────────────────────────────
+  const amountOf = (p, field = 'amountTzs') => { const a = tzs(p[field], { min: 1 }); if (a == null) refuse('invalid_field', 400, { field }); return a; };
+  const HANDLERS = {
+    billing_policy_publish: {
+      async prepare(q, p) {
+        const norm = normalisePolicy(p.rules);
+        if (norm.error) refuse(norm.error, 400, { field: norm.field });
+        const from = when(p.effectiveFrom) ?? now();
+        if (from === undefined) refuse('invalid_field', 400, { field: 'effectiveFrom' });
+        return { payload: { rules: norm.rules, effectiveFrom: iso(from) }, summary: { title: 'Publish billing policy (TEST)', rules: norm.rules, effectiveFrom: iso(from) } };
+      },
+      async apply(trx, r, p, approver) {
+        const last = await trx('PartnerBillingPolicyVersion').orderBy('version', 'desc').forUpdate().first();
+        if (last && !last.effectiveTo) await trx('PartnerBillingPolicyVersion').where({ id: last.id }).update({ effectiveTo: p.effectiveFrom });
+        const id = uid('pbp');
+        await trx('PartnerBillingPolicyVersion').insert({ id, version: (last?.version || 0) + 1, status: 'approved', rules: json(p.rules), effectiveFrom: p.effectiveFrom, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
+        return { refType: 'billing_policy', refId: id, version: (last?.version || 0) + 1 };
+      },
+    },
+    tax_policy_publish: {
+      async prepare(q, p) {
+        const jurisdiction = str(p.jurisdiction, 40);
+        if (!jurisdiction || !/^[A-Z]{2}(-[A-Z0-9]{2,12})?$/.test(jurisdiction)) refuse('invalid_field', 400, { field: 'jurisdiction' });
+        if (!TAX_TREATMENTS.includes(p.treatment)) refuse('invalid_field', 400, { field: 'treatment', allowed: TAX_TREATMENTS });
+        const rateBps = p.treatment === 'standard' ? p.rateBps : 0;
+        if (!Number.isInteger(rateBps) || rateBps < 0 || rateBps > 10000 || (p.treatment === 'standard' && rateBps === 0)) refuse('invalid_field', 400, { field: 'rateBps' });
+        if (!TAX_ROUNDINGS.includes(p.rounding ?? 'half_up')) refuse('invalid_field', 400, { field: 'rounding' });
+        if (!['line', 'invoice'].includes(p.level ?? 'line')) refuse('invalid_field', 400, { field: 'level' });
+        const from = when(p.effectiveFrom) ?? now();
+        if (from === undefined) refuse('invalid_field', 400, { field: 'effectiveFrom' });
+        const reg = isObject(p.registration) ? { legalName: str(p.registration.legalName), taxId: str(p.registration.taxId, 40), vatNumber: str(p.registration.vatNumber, 40) } : null;
+        const payload = { jurisdiction, treatment: p.treatment, rateBps, pricesIncludeTax: p.pricesIncludeTax === true, level: p.level ?? 'line', rounding: p.rounding ?? 'half_up', registration: reg, fiscalReceiptRequired: p.fiscalReceiptRequired === true, effectiveFrom: iso(from) };
+        return { payload, summary: { title: `Publish TEST tax configuration for ${jurisdiction}`, ...payload } };
+      },
+      async apply(trx, r, p, approver) {
+        const last = await trx('PartnerTaxPolicyVersion').where({ jurisdiction: p.jurisdiction }).orderBy('version', 'desc').forUpdate().first();
+        if (last && !last.effectiveTo) await trx('PartnerTaxPolicyVersion').where({ id: last.id }).update({ effectiveTo: p.effectiveFrom });
+        const id = uid('ptx');
+        await trx('PartnerTaxPolicyVersion').insert({
+          id, jurisdiction: p.jurisdiction, version: (last?.version || 0) + 1, status: 'approved', treatment: p.treatment, rateBps: p.rateBps, pricesIncludeTax: p.pricesIncludeTax,
+          level: p.level, rounding: p.rounding, registration: json(p.registration), fiscalReceiptRequired: p.fiscalReceiptRequired, effectiveFrom: p.effectiveFrom,
+          requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true,
+        });
+        return { refType: 'tax_policy', refId: id };
+      },
+    },
+    plan_price_set: {
+      async prepare(q, p) {
+        const vp = typeof p.planVersionId === 'string' ? await versionWithPlan(p.planVersionId, q) : null;
+        if (!vp) refuse('plan_version_not_found', 404);
+        // The Basic / Growth / Pro proposals are simulation drafts: they are never priced for sale.
+        if ((vp.plan.purpose ?? 'operational') !== 'operational') refuse('simulation_plan', 409);
+        if (vp.version.status !== 'approved') refuse('plan_version_not_approved', 409);
+        if (!BILLING_PERIODS.includes(p.billingPeriod)) refuse('invalid_field', 400, { field: 'billingPeriod', allowed: BILLING_PERIODS });
+        const price = tzs(p.priceTzs);
+        if (price == null) refuse('invalid_field', 400, { field: 'priceTzs' });
+        const from = when(p.effectiveFrom) ?? now();
+        if (from === undefined) refuse('invalid_field', 400, { field: 'effectiveFrom' });
+        const current = await priceFor(p.planVersionId, p.billingPeriod, now(), q);
+        return { payload: { planVersionId: p.planVersionId, billingPeriod: p.billingPeriod, priceTzs: price, effectiveFrom: iso(from) },
+          summary: { title: `TEST price: ${vp.plan.name} v${vp.version.version}, ${p.billingPeriod}`, before: current ? { priceTzs: n(current.priceTzs) } : null, after: { priceTzs: price }, effectiveFrom: iso(from) } };
+      },
+      async apply(trx, r, p, approver) {
+        await trx('PartnerPlanPrice').where({ planVersionId: p.planVersionId, billingPeriod: p.billingPeriod }).whereNull('effectiveTo').update({ effectiveTo: p.effectiveFrom });
+        const id = uid('ppp');
+        await trx('PartnerPlanPrice').insert({ id, planVersionId: p.planVersionId, billingPeriod: p.billingPeriod, priceTzs: p.priceTzs, currency: 'TZS', effectiveFrom: p.effectiveFrom, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
+        return { refType: 'plan_price', refId: id };
+      },
+    },
+    one_time_charge: {
+      async prepare(q, p) {
+        const description = str(p.description, 200);
+        if (!description) refuse('invalid_field', 400, { field: 'description' });
+        const unit = amountOf(p, 'unitPriceTzs');
+        const quantity = p.quantity ?? 1;
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000 || unit * quantity > MAX_AMOUNT_TZS) refuse('invalid_field', 400, { field: 'quantity' });
+        const account = await findAccount(q, p);
+        return { billingAccountId: account.id, payload: { billingAccountId: account.id, description, unitPriceTzs: unit, quantity, serviceRef: str(p.serviceRef, 120) }, summary: { title: 'One-time charge (TEST)', description, unitPriceTzs: unit, quantity } };
+      },
+      async apply(trx, r, p, approver) {
+        const account = await accountFrom(trx, p, approver);
+        const { charge } = await createCharge(trx, { account, sourceType: 'one_time', sourceKey: `one_time:${r.id}`, description: p.description, quantity: p.quantity, unitPriceTzs: p.unitPriceTzs, actor: r.requestedBy, requestId: r.id });
+        return { refType: 'charge', refId: charge.id, chargeStatus: charge.status, statusReason: charge.statusReason ?? null };
+      },
+    },
+    debit_adjustment: {
+      async prepare(q, p) {
+        const description = str(p.description, 200);
+        if (!description) refuse('invalid_field', 400, { field: 'description' });
+        const amount = amountOf(p);
+        const account = await findAccount(q, p);
+        return { billingAccountId: account.id, payload: { billingAccountId: account.id, description, amountTzs: amount }, summary: { title: 'Debit adjustment (TEST)', description, amountTzs: amount } };
+      },
+      async apply(trx, r, p, approver) {
+        const account = await accountFrom(trx, p, approver);
+        const { charge } = await createCharge(trx, { account, sourceType: 'adjustment', sourceKey: `adjustment:${r.id}`, description: p.description, quantity: 1, unitPriceTzs: p.amountTzs, actor: r.requestedBy, requestId: r.id });
+        const id = uid('pfa');
+        await trx('PartnerFinancialAdjustment').insert({ id, billingAccountId: account.id, kind: 'debit_adjustment', amountTzs: p.amountTzs, reason: r.reason, status: 'applied', chargeId: charge.id, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
+        return { refType: 'adjustment', refId: id, chargeId: charge.id, chargeStatus: charge.status };
+      },
+    },
+    charge_release: {
+      async prepare(q, p) {
+        const c = await q('PartnerCharge').where({ id: String(p.chargeId || '') }).first();
+        if (!c) refuse('charge_not_found', 404);
+        if (c.status !== 'held') refuse('charge_not_held', 409, { chargeStatus: c.status });
+        return { billingAccountId: c.billingAccountId, payload: { chargeId: c.id }, summary: { title: 'Release a held charge', grossTzs: n(c.grossTzs), heldFor: c.statusReason, weighed: c.commercialSource?.weighed ?? [] } };
+      },
+      async apply(trx, r, p) {
+        const [c] = await trx('PartnerCharge').where({ id: p.chargeId, status: 'held' }).update({ status: 'pending', statusReason: 'released', updatedAt: now() }).returning('*');
+        if (!c) refuse('charge_not_held', 409);
+        return { refType: 'charge', refId: c.id };
+      },
+    },
+    charge_cancel: {
+      async prepare(q, p) {
+        const c = await q('PartnerCharge').where({ id: String(p.chargeId || '') }).first();
+        if (!c) refuse('charge_not_found', 404);
+        if (!['pending', 'held'].includes(c.status)) refuse('charge_not_cancellable', 409, { chargeStatus: c.status });
+        return { billingAccountId: c.billingAccountId, payload: { chargeId: c.id }, summary: { title: 'Cancel a charge before it is invoiced', grossTzs: n(c.grossTzs), description: c.description } };
+      },
+      async apply(trx, r, p) {
+        const [c] = await trx('PartnerCharge').where({ id: p.chargeId }).whereIn('status', ['pending', 'held']).update({ status: 'cancelled', statusReason: 'cancelled_by_request', updatedAt: now() }).returning('*');
+        if (!c) refuse('charge_not_cancellable', 409);
+        if (c.subscriptionId) await trx('PartnerSubscription').where({ id: c.subscriptionId, status: 'payment_pending' }).update({ status: 'cancelled', cancelledAt: now(), endReason: 'charge_cancelled', updatedAt: now() });
+        return { refType: 'charge', refId: c.id };
+      },
+    },
+    invoice_void: {
+      async prepare(q, p) {
+        const i = await q('PartnerInvoice').where({ id: String(p.invoiceId || '') }).first();
+        if (!i) refuse('invoice_not_found', 404);
+        if (!['issued', 'partially_paid', 'paid'].includes(i.status)) refuse('invoice_not_voidable', 409, { invoiceStatus: i.status });
+        // Money already settled against it is not erased by a void: correct it with a credit note.
+        if (n(i.paidTzs) > 0 || n(i.creditedTzs) > 0) refuse('invoice_has_payments', 409, { paidTzs: n(i.paidTzs), creditedTzs: n(i.creditedTzs) });
+        return { billingAccountId: i.billingAccountId, payload: { invoiceId: i.id }, summary: { title: `Void invoice ${i.number}`, number: i.number, totalTzs: n(i.totalTzs) } };
+      },
+      async apply(trx, r, p, approver) {
+        const i = await trx('PartnerInvoice').where({ id: p.invoiceId }).forUpdate().first();
+        if (i.status !== 'issued' || n(i.paidTzs) > 0 || n(i.creditedTzs) > 0) refuse(i.status === 'void' ? 'invoice_not_voidable' : 'invoice_has_payments', 409);
+        const at = now();
+        await trx('PartnerInvoice').where({ id: i.id }).update({ status: 'void', voidedAt: at, voidReason: r.reason, updatedAt: at });
+        const charges = await trx('PartnerCharge').where({ invoiceId: i.id }).forUpdate();
+        for (const c of charges) {
+          await trx('PartnerCharge').where({ id: c.id }).update({ status: 'cancelled', statusReason: 'invoice_void', updatedAt: at });
+          if (c.subscriptionId) await trx('PartnerSubscription').where({ id: c.subscriptionId, status: 'payment_pending' }).update({ status: 'cancelled', cancelledAt: at, endReason: 'invoice_void', updatedAt: at });
+        }
+        return { refType: 'invoice', refId: i.id, number: i.number, approver };
+      },
+    },
+    credit_note: {
+      async prepare(q, p) {
+        const i = await q('PartnerInvoice').where({ id: String(p.invoiceId || '') }).first();
+        if (!i) refuse('invoice_not_found', 404);
+        if (!['issued', 'partially_paid', 'paid'].includes(i.status)) refuse('invoice_not_creditable', 409, { invoiceStatus: i.status });
+        const amount = amountOf(p);
+        if (!['reduce_balance', 'account_credit'].includes(p.disposition)) refuse('invalid_field', 400, { field: 'disposition' });
+        const noted = n((await q('PartnerCreditNote').where({ invoiceId: i.id }).sum({ t: 'totalTzs' }).first())?.t);
+        if (noted + amount > n(i.totalTzs)) refuse('exceeds_invoice_total', 409, { alreadyCreditedTzs: noted, totalTzs: n(i.totalTzs) });
+        if (p.disposition === 'reduce_balance' && amount > invoiceBalance(i)) refuse('exceeds_balance', 409, { balanceTzs: invoiceBalance(i) });
+        if (p.disposition === 'account_credit' && amount > n(i.paidTzs)) refuse('exceeds_amount_paid', 409, { paidTzs: n(i.paidTzs) });
+        return { billingAccountId: i.billingAccountId, payload: { invoiceId: i.id, amountTzs: amount, disposition: p.disposition }, summary: { title: `Credit note against ${i.number}`, number: i.number, amountTzs: amount, disposition: p.disposition, balanceTzs: invoiceBalance(i) } };
+      },
+      async apply(trx, r, p, approver) {
+        const i = await trx('PartnerInvoice').where({ id: p.invoiceId }).forUpdate().first();
+        await HANDLERS.credit_note.prepare(trx, p); // the same checks, against the locked row
+        const at = now();
+        // The tax part of the credit, in proportion, rounded by the invoice's own rule.
+        const taxTzs = n(i.totalTzs) ? Number(divRound(BigInt(p.amountTzs) * BigInt(n(i.taxTzs)), BigInt(n(i.totalTzs)), i.taxSnapshot?.rounding || 'half_up')) : 0;
+        const id = uid('pcn');
+        const number = await nextNumber(trx, invoiceSeries(at, 'CN'));
+        await trx('PartnerCreditNote').insert({ id, number, invoiceId: i.id, billingAccountId: i.billingAccountId, netTzs: p.amountTzs - taxTzs, taxTzs, totalTzs: p.amountTzs, disposition: p.disposition, reason: r.reason, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true, issuedAt: at });
+        if (p.disposition === 'reduce_balance') {
+          const next = { ...i, creditedTzs: n(i.creditedTzs) + p.amountTzs };
+          const [updated] = await trx('PartnerInvoice').where({ id: i.id }).update({ creditedTzs: next.creditedTzs, status: settledStatus(next), updatedAt: at }).returning('*');
+          if (updated.status === 'paid' && i.status !== 'paid') await settleSafely(trx, updated, approver, null);
+        } else {
+          await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: i.billingAccountId, amountTzs: p.amountTzs, sourceType: 'credit_note', sourceId: id, invoiceId: i.id, createdBy: approver, createdAt: at });
+        }
+        return { refType: 'credit_note', refId: id, number };
+      },
+    },
+    account_credit: creditHandler('account_credit', 'Account credit (TEST)'),
+    duplicate_payment_credit: creditHandler('duplicate_payment_credit', 'Credit for a duplicate payment (TEST)', async (q, p) => {
+      const notice = await q('PartnerPaymentNotice').where({ id: String(p.noticeId || '') }).first();
+      if (!notice) refuse('notice_not_found', 404);
+      if (amountOf(p) > n(notice.amountTzs)) refuse('exceeds_notice_amount', 409, { noticeAmountTzs: n(notice.amountTzs) });
+      return { billingAccountId: notice.billingAccountId, extra: { noticeId: notice.id } };
+    }),
+    unused_prepaid_credit: creditHandler('unused_prepaid_credit', 'Credit for unused prepaid time (TEST)', async (q, p) => {
+      const sub = await q('PartnerSubscription').where({ id: String(p.subscriptionId || '') }).first();
+      if (!sub) refuse('subscription_not_found', 404);
+      const paid = n((await q('PartnerCharge').where({ subscriptionId: sub.id }).whereNotNull('appliedAt').sum({ t: 'grossTzs' }).first())?.t);
+      const given = n((await q('PartnerFinancialAdjustment').where({ kind: 'unused_prepaid_credit' }).whereIn('requestId', q('PartnerFinancialRequest').where({ kind: 'unused_prepaid_credit', status: 'approved' }).whereRaw(`payload->>'subscriptionId' = ?`, [sub.id]).select('id')).sum({ t: 'amountTzs' }).first())?.t);
+      // Never more than was paid for that subscription, less what has already been credited for it.
+      if (amountOf(p) > paid - given) refuse('exceeds_amount_paid', 409, { paidTzs: paid, alreadyCreditedTzs: given });
+      return { billingAccountId: sub.billingAccountId, extra: { subscriptionId: sub.id } };
+    }),
+    refund_request: {
+      async prepare(q, p) {
+        const account = await findAccount(q, p);
+        const amount = amountOf(p);
+        const held = await creditBalance(account.id, q);
+        if (amount > held) refuse('insufficient_credit', 409, { creditTzs: held });
+        return { billingAccountId: account.id, payload: { billingAccountId: account.id, amountTzs: amount }, summary: { title: 'Refund request (recorded only; nothing is paid out)', amountTzs: amount, creditTzs: held } };
+      },
+      async apply(trx, r, p, approver) {
+        await trx('PartnerBillingAccount').where({ id: p.billingAccountId }).forUpdate().first();
+        const held = await creditBalance(p.billingAccountId, trx);
+        if (p.amountTzs > held) refuse('insufficient_credit', 409, { creditTzs: held });
+        const id = uid('pfa');
+        // Approved, and set aside from the account's credit. P4 never moves money: paying it out is a later, separate step.
+        await trx('PartnerFinancialAdjustment').insert({ id, billingAccountId: p.billingAccountId, kind: 'refund_request', amountTzs: p.amountTzs, reason: r.reason, status: 'approved_not_disbursed', requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
+        await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: p.billingAccountId, amountTzs: -p.amountTzs, sourceType: 'refund_request', sourceId: id, createdBy: approver });
+        return { refType: 'adjustment', refId: id, disbursed: false };
+      },
+    },
+    payment_reversal: {
+      async prepare(q, p) {
+        const notice = await q('PartnerPaymentNotice').where({ id: String(p.noticeId || '') }).first();
+        if (!notice) refuse('notice_not_found', 404);
+        if (notice.status !== 'approved') refuse('notice_not_approved', 409, { noticeStatus: notice.status });
+        return { billingAccountId: notice.billingAccountId, payload: { noticeId: notice.id }, summary: { title: 'Reverse an approved payment', amountTzs: n(notice.amountTzs), reference: notice.reference, invoiceId: notice.invoiceId } };
+      },
+      async apply(trx, r, p, approver) {
+        const notice = await trx('PartnerPaymentNotice').where({ id: p.noticeId }).forUpdate().first();
+        if (notice.status !== 'approved') refuse('notice_not_approved', 409);
+        const at = now();
+        const rows = await trx('PartnerPaymentAllocation').where({ noticeId: notice.id });
+        const invoice = await trx('PartnerInvoice').where({ id: notice.invoiceId }).forUpdate().first();
+        let toInvoice = 0; let toCredit = 0;
+        for (const a of rows) { if (a.target === 'invoice') toInvoice += n(a.amountTzs); else toCredit += n(a.amountTzs); }
+        if (toInvoice > 0) {
+          await trx('PartnerPaymentAllocation').insert({ id: uid('ppa'), noticeId: notice.id, billingAccountId: notice.billingAccountId, target: 'invoice', invoiceId: invoice.id, amountTzs: -toInvoice, reason: 'reversal', createdBy: approver, createdAt: at });
+          if (invoice.status !== 'void') {
+            const next = { ...invoice, paidTzs: n(invoice.paidTzs) - toInvoice };
+            await trx('PartnerInvoice').where({ id: invoice.id }).update({ paidTzs: next.paidTzs, status: settledStatus(next), updatedAt: at });
+          }
+        }
+        if (toCredit > 0) {
+          await trx('PartnerPaymentAllocation').insert({ id: uid('ppa'), noticeId: notice.id, billingAccountId: notice.billingAccountId, target: 'account_credit', amountTzs: -toCredit, reason: 'reversal', createdBy: approver, createdAt: at });
+          await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: notice.billingAccountId, amountTzs: -toCredit, sourceType: 'reversal', sourceId: notice.id, createdBy: approver, createdAt: at });
+        }
+        await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ status: 'reversed', reversedAt: at, updatedAt: at });
+        await trx('PaymentRequest').where({ id: notice.paymentRequestId }).update({ status: 'cancelled', note: `Reversed: ${r.reason}`.slice(0, 500) });
+        const id = uid('pfa');
+        await trx('PartnerFinancialAdjustment').insert({ id, billingAccountId: notice.billingAccountId, kind: 'payment_reversal', amountTzs: n(notice.amountTzs), reason: r.reason, status: 'applied', invoiceId: invoice.id, noticeId: notice.id, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
+        // A subscription the payment activated is NOT switched off by the system: a person decides what follows.
+        await event(trx, { kind: 'payment_needs_review', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor: SYSTEM, data: { reason: 'payment_reversed', amountTzs: n(notice.amountTzs), invoiceId: invoice.id, subscriptionId: invoice.subscriptionId ?? null } });
+        return { refType: 'adjustment', refId: id };
+      },
+    },
+    trial_extension: {
+      async prepare(q, p) {
+        const sub = await q('PartnerSubscription').where({ id: String(p.subscriptionId || '') }).first();
+        if (!sub) refuse('subscription_not_found', 404);
+        if (sub.status !== 'trialing') refuse('not_trialing', 409, { subscriptionStatus: sub.status });
+        if (!Number.isInteger(p.days) || p.days < 1 || p.days > 180) refuse('invalid_field', 400, { field: 'days' });
+        return { billingAccountId: sub.billingAccountId, payload: { subscriptionId: sub.id, days: p.days }, summary: { title: 'Promotional trial extension', days: p.days, trialEndsAt: iso(sub.trialEndsAt), newTrialEndsAt: iso(addDays(sub.trialEndsAt, p.days)) } };
+      },
+      async apply(trx, r, p) {
+        const sub = await trx('PartnerSubscription').where({ id: p.subscriptionId }).forUpdate().first();
+        if (sub.status !== 'trialing') refuse('not_trialing', 409);
+        const end = addDays(sub.trialEndsAt, p.days);
+        await trx('PartnerSubscription').where({ id: sub.id }).update({ trialEndsAt: end, currentPeriodEnd: end, updatedAt: now() });
+        return { refType: 'subscription', refId: sub.id, trialEndsAt: iso(end) };
+      },
+    },
+    subscription_period_correction: {
+      async prepare(q, p) {
+        const sub = await q('PartnerSubscription').where({ id: String(p.subscriptionId || '') }).first();
+        if (!sub) refuse('subscription_not_found', 404);
+        if (!['active', 'past_due', 'grace'].includes(sub.status)) refuse('subscription_not_live', 409, { subscriptionStatus: sub.status });
+        const end = when(p.currentPeriodEnd);
+        if (!end || end <= now()) refuse('invalid_field', 400, { field: 'currentPeriodEnd' });
+        return { billingAccountId: sub.billingAccountId, payload: { subscriptionId: sub.id, currentPeriodEnd: iso(end) }, summary: { title: 'Correct a subscription period', before: { currentPeriodEnd: iso(sub.currentPeriodEnd), status: sub.status }, after: { currentPeriodEnd: iso(end), status: 'active' } } };
+      },
+      async apply(trx, r, p) {
+        await trx('PartnerSubscription').where({ id: p.subscriptionId }).update({ currentPeriodEnd: p.currentPeriodEnd, status: 'active', graceEndsAt: null, pastDueSince: null, updatedAt: now() });
+        return { refType: 'subscription', refId: p.subscriptionId };
+      },
+    },
+  };
+  /** Credits that add to the account's balance: the same shape, a different reason and cap. */
+  function creditHandler(kind, title, check = null) {
+    return {
+      async prepare(q, p) {
+        const amount = amountOf(p);
+        const found = check ? await check(q, p) : { billingAccountId: (await findAccount(q, p)).id, extra: {} };
+        return { billingAccountId: found.billingAccountId, payload: { billingAccountId: found.billingAccountId, amountTzs: amount, ...found.extra }, summary: { title, amountTzs: amount, ...found.extra } };
+      },
+      async apply(trx, r, p, approver) {
+        if (check) await check(trx, p);
+        const id = uid('pfa');
+        await trx('PartnerFinancialAdjustment').insert({ id, billingAccountId: p.billingAccountId, kind, amountTzs: p.amountTzs, reason: r.reason, status: 'applied', noticeId: p.noticeId ?? null, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
+        await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: p.billingAccountId, amountTzs: p.amountTzs, sourceType: 'adjustment', sourceId: id, createdBy: approver });
+        return { refType: 'adjustment', refId: id };
+      },
+    };
+  }
+  async function findAccount(q, p) {
+    if (p.billingAccountId) {
+      const row = await q('PartnerBillingAccount').where({ id: String(p.billingAccountId) }).first();
+      if (!row) refuse('billing_account_not_found', 404);
+      return row;
+    }
+    const user = await subjectUser(p.subjectType, p.subjectId, q);
+    if (!user) refuse('partner_not_found', 404);
+    const row = await q('PartnerBillingAccount').where({ subjectType: p.subjectType, subjectId: p.subjectId }).first();
+    if (row) return row;
+    if (q === db) return run(trx => ensureAccount(trx, p.subjectType, p.subjectId, SYSTEM));
+    return ensureAccount(q, p.subjectType, p.subjectId, SYSTEM);
+  }
+
+  async function createRequest({ kind, payload, reason, documentRef, actor }) {
+    if (!flags.billing()) return off();
+    if (!FINANCIAL_REQUEST_KINDS.includes(kind) || !HANDLERS[kind]) return fail('invalid_field', 400, { field: 'kind', allowed: Object.keys(HANDLERS) });
+    const why = str(reason, 500);
+    if (!why || why.length < 5) return fail('reason_required', 400);
+    if (!isObject(payload)) return fail('invalid_field', 400, { field: 'payload' });
+    return run(async (trx) => {
+      const prepared = await HANDLERS[kind].prepare(trx, payload);
+      const id = uid('pfr');
+      await trx('PartnerFinancialRequest').insert({ id, kind, billingAccountId: prepared.billingAccountId ?? null, payload: json(prepared.payload), summary: json(prepared.summary), reason: why, documentRef: str(documentRef), requestedBy: actor, requestedAt: now() });
+      await event(trx, { kind: 'financial_request_created', billingAccountId: prepared.billingAccountId ?? null, refType: 'financial_request', refId: id, actor, data: { kind } });
+      await audit(trx, { actor, action: 'partner_financial_request_created', target: id, after: { kind, payload: prepared.payload }, reason: why });
+      return { status: 201, request: requestShape(await trx('PartnerFinancialRequest').where({ id }).first()) };
+    });
+  }
+  async function decideRequest({ id, decision, note, actor }) {
+    if (!flags.billing()) return off();
+    if (!['approve', 'reject'].includes(decision)) return fail('invalid_decision', 400);
+    if (decision === 'reject' && !str(note)) return fail('reason_required', 400);
+    const out = await run(async (trx) => {
+      const r = await trx('PartnerFinancialRequest').where({ id }).forUpdate().first();
+      if (!r) refuse('not_found', 404);
+      if (r.status !== 'pending') refuse('already_decided', 409, { requestStatus: r.status });
+      // Nobody decides their own request: not the maker, not a super-admin.
+      if (r.requestedBy === actor) refuse('cannot_decide_own_request', 403);
+      const at = now();
+      let result = null;
+      if (decision === 'approve') {
+        const prepared = await HANDLERS[r.kind].prepare(trx, r.payload); // what was asked must still be possible
+        result = await HANDLERS[r.kind].apply(trx, r, prepared.payload, actor);
+      }
+      const status = decision === 'approve' ? 'approved' : 'rejected';
+      const [updated] = await trx('PartnerFinancialRequest').where({ id, status: 'pending' }).update({ status, decidedBy: actor, decidedAt: at, decisionNote: str(note), result: json(result) }).returning('*');
+      await event(trx, { kind: `financial_request_${status}`, billingAccountId: r.billingAccountId ?? null, refType: 'financial_request', refId: id, actor, data: { kind: r.kind, result } });
+      await audit(trx, { actor, action: `partner_financial_request_${status}`, target: id, before: { status: 'pending', requestedBy: r.requestedBy }, after: { status, kind: r.kind, result }, reason: r.reason });
+      return { status: 200, request: requestShape(updated) };
+    });
+    plans.invalidate?.();
+    return out;
+  }
+  async function withdrawRequest({ id, actor }) {
+    if (!flags.billing()) return off();
+    return run(async (trx) => {
+      const r = await trx('PartnerFinancialRequest').where({ id }).forUpdate().first();
+      if (!r) refuse('not_found', 404);
+      if (r.status !== 'pending') refuse('already_decided', 409);
+      if (r.requestedBy !== actor) refuse('not_your_request', 403);
+      const [updated] = await trx('PartnerFinancialRequest').where({ id }).update({ status: 'withdrawn', decidedBy: actor, decidedAt: now() }).returning('*');
+      await event(trx, { kind: 'financial_request_withdrawn', billingAccountId: r.billingAccountId ?? null, refType: 'financial_request', refId: id, actor });
+      return { status: 200, request: requestShape(updated) };
+    });
+  }
+  const kindOfRequest = async (id) => (await db('PartnerFinancialRequest').where({ id }).first('kind'))?.kind ?? null;
+
+  return {
+    // wiring for the payment path and the lifecycle
+    beforePaymentDecision, writePaymentDecision,
+    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, issueIn, accountViews, names, creditBalance, flags, now, SYSTEM },
+    shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
+    configuration, switches,
+    draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation,
+    submitNotice, verifyNotice, withdrawNotice, decideNotice,
+    createRequest, decideRequest, withdrawRequest, kindOfRequest,
+  };
+}

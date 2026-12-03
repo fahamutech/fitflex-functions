@@ -153,6 +153,8 @@ import { createProgrammeCheckinService } from '../services/training/programme-ch
 import { createKpiTargetService } from '../services/kpi-target-service.mjs';
 import { createPartnerPlanService } from '../services/partner-plan-service.mjs';
 import { createPartnerCommercialService } from '../services/partner-commercial-service.mjs';
+import { createPartnerBillingService } from '../services/partner-billing-service.mjs';
+import { createPartnerBillingLifecycle } from '../services/partner-billing-lifecycle.mjs';
 import { createPartnerShadowService } from '../services/partner-shadow-service.mjs';
 import { exerciseById } from '../shared/exercise-library.mjs';
 import { createTierHolders } from '../services/tier-holders.mjs';
@@ -919,6 +921,9 @@ export const adminPaymentService = createAdminPaymentService({
   projectEventRequests: requests => eventsPaymentsService.projectRequests(requests),
   listEventRequests: opts => eventsPaymentsService.listRequests(opts),
   eventOutcomeOf,
+  // Partner monetisation P4 (PARTNER_BILLING): the isolated partner billing product on this decision path.
+  beforePartnerPayment: (request, opts) => partnerBillingService.beforePaymentDecision(request, opts),
+  writePartnerDecision: (request, patch, guard, meta) => partnerBillingService.writePaymentDecision(request, patch, guard, meta),
 });
 // Pay by mobile money through AzamPay, the only payment provider (owner decision 2026-11-17).
 // Dormant unless AZAMPAY_PAYMENTS is set; the client exists only when AZAMPAY_APP_NAME,
@@ -1892,3 +1897,8 @@ export const partnerCommercialService = createPartnerCommercialService({ db, pla
 
 // Partner monetisation · P3: shadow observation and commercial insights. Records and reports; never refuses, never charges.
 export const partnerShadowService = createPartnerShadowService({ db, plans: partnerPlanService, verifyToken: verifyJwt });
+
+// Partner monetisation · P4 (PARTNER_BILLING and its own switches, all off): charge ledger, TEST invoices, payment notices
+// decided through adminPaymentService, subscription lifecycle. Charges nobody for real and restricts nobody.
+export const partnerBillingService = createPartnerBillingService({ db, plans: partnerPlanService, adminPayments: () => adminPaymentService });
+export const partnerBillingLifecycle = createPartnerBillingLifecycle({ db, plans: partnerPlanService, billing: partnerBillingService });
