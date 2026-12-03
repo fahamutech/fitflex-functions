@@ -4,6 +4,7 @@
 // Nothing here charges or refuses anything. These rules say what a partner's commercial access IS
 // and where each part of it came from; P3 decides what to do with that.
 import { normaliseEntitlements, overrideIsLive, LIVE_SUBSCRIPTION_STATUSES, WILDCARD, UNLIMITED } from './partner-plans.mjs';
+import { applyAddOns } from './partner-addons.mjs';
 
 export const REQUEST_KINDS = Object.freeze([
   'plan_version_publish', 'plan_version_retire', 'plan_retire',
@@ -213,7 +214,7 @@ const lower = (a, b) => (a === UNLIMITED ? false : b === UNLIMITED ? true : a < 
  * @param input.previewVersion  a draft version to preview in place of the chosen plan (changes nothing)
  */
 export function resolveCommercial({
-  partnerType, defaultPlan, subscription = null, arrangements = [], overrides = [], registry = [], now = new Date(), previewVersion = null,
+  partnerType, defaultPlan, subscription = null, arrangements = [], overrides = [], registry = [], now = new Date(), previewVersion = null, addOns = [],
 }) {
   const conflicts = [];
   const candidates = [];
@@ -275,6 +276,21 @@ export function resolveCommercial({
     limits[k] = moreGenerous(planValue, g.value);
     if (limits[k] !== planValue) sources[`limit:${k}`] = { source: 'arrangement', id: g.id };
   }
+  // 2b. Add-ons the partner holds (P4b) add to the plan and the grants: a feature is on, a limit grows or is
+  // raised. They never take anything away. Overrides (step 3) are still applied after them.
+  if (addOns.length) {
+    const byKey = new Map(registry.map(f => [f.key, f]));
+    const before = (k) => {
+      if (Number.isInteger(base.limits[k])) return base.limits[k];
+      const f = byKey.get(k);
+      if (Number.isInteger(base.limits[WILDCARD]) && f?.defaultAccess === 'included') return base.limits[WILDCARD];
+      return f?.defaultLimit ?? 0;
+    };
+    const merged = applyAddOns({ features, limits }, addOns, before);
+    Object.assign(features, merged.features);
+    Object.assign(limits, merged.limits);
+    Object.assign(sources, merged.sources);
+  }
   for (const [key, o] of liveOverrides) {
     const [kind, k] = String(key).split(':');
     const v = overrideValue(o);
@@ -321,6 +337,7 @@ export function resolveCommercial({
     subscription: chosen.source === 'subscription' ? subscription.row : null,
     preview: preview ? { planKey: preview.plan.key, version: preview.version.version, versionId: preview.version.id } : null,
     entitlements: { features, limits }, sources, features: rows, commercialTerms: terms, conflicts,
+    addOns: addOns.map(a => ({ instanceId: a.id, addOnId: a.addOnId, addOnKey: a.addOnKey ?? null, quantity: a.quantity, mergeMethod: a.mergeMethod, grants: a.grants })),
   };
 }
 

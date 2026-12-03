@@ -860,3 +860,11 @@ export const partnerBillingPaymentsOn = () => partnerBillingOn() && on('PARTNER_
 export const partnerBillingJobsOn = () => partnerBillingOn() && on('PARTNER_BILLING_JOBS');
 export const partnerBillingNotificationsOn = () => partnerBillingOn() && on('PARTNER_BILLING_NOTIFICATIONS');
 export const partnerBillingProviderOn = () => partnerBillingOn() && on('PARTNER_BILLING_PROVIDER');
+
+/**
+ * Partner monetisation · P4b modular add-ons (docs/partner-addons-api.md). Off unless PARTNER_ADDONS is set AND
+ * PARTNER_BILLING is on: every add-on route answers 404 feature_disabled, the resolver ignores add-ons, and the
+ * lifecycle run leaves them alone. On, add-ons are TEST records like everything in billing; they can only ADD to
+ * what a partner is entitled to, and nothing is restricted (enforcement stays PARTNER_PLANS_ENFORCE, capped at shadow).
+ */
+export const partnerAddOnsOn = () => partnerBillingOn() && on('PARTNER_ADDONS');

@@ -15,7 +15,7 @@ import {
 
 const DAY_MS = 86_400_000;
 
-export function createPartnerBillingLifecycle({ db, plans, billing, logger = console }) {
+export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () => null, logger = console }) {
   const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, issueIn, accountViews, creditBalance, flags, now, SYSTEM } = billing.internals;
   const { subShape, chargeShape, invoiceShape, noticeShape, requestShape } = billing.shapes;
 
@@ -349,7 +349,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, logger = con
    * subscription is handled in its own transaction under a row lock; a subscription another run holds is
    * skipped, and every step is keyed, so two runs at once or a second run later change nothing twice.
    */
-  async function runLifecycle({ at = now(), subscriptionIds = null } = {}) {
+  async function runLifecycle({ at = now(), subscriptionIds = null, addOnInstanceIds = null } = {}) {
     if (!flags.billing() || !flags.jobs()) return { status: 200, ran: false, reason: 'lifecycle_disabled' };
     if (!(await policyAt(at))) return { status: 200, ran: false, reason: 'billing_policy_missing' };
     const counts = { subscriptions: 0, periodsStarted: 0, trialsEnded: 0, renewalCharges: 0, renewalInvoices: 0, invoicesIssued: 0, pastDue: 0, cancelled: 0, expired: 0, reminders: 0, notifications: 0, failures: 0 };
@@ -383,8 +383,11 @@ export function createPartnerBillingLifecycle({ db, plans, billing, logger = con
         }
       }
     }
+    // P4b: add-ons follow the same run (their own switch, PARTNER_ADDONS). A run narrowed to named subscriptions
+    // touches only the add-ons that are named too.
+    const addOnCounts = addOns() ? await addOns().advanceAll({ at, instanceIds: addOnInstanceIds ?? (Array.isArray(subscriptionIds) ? [] : null) }) : {};
     plans.invalidate?.();
-    return { status: 200, ran: true, at: iso(at), ...counts };
+    return { status: 200, ran: true, at: iso(at), ...counts, ...addOnCounts };
   }
 
   // ── Lists and reports ────────────────────────────────────────────────────

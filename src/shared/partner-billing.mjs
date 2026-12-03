@@ -5,18 +5,20 @@
 export const BILLING_PERIODS = Object.freeze(['monthly', 'quarterly', 'annual']);
 export const PERIOD_MONTHS = Object.freeze({ monthly: 1, quarterly: 3, annual: 12 });
 /** Charge sources the ledger accepts in P4. The table also allows the future ones; the service refuses them. */
-export const CHARGE_SOURCES = Object.freeze(['subscription_activation', 'subscription_renewal', 'one_time', 'adjustment']);
-export const FUTURE_CHARGE_SOURCES = Object.freeze(['addon_recurring', 'addon_one_time', 'usage']);
+export const CHARGE_SOURCES = Object.freeze(['subscription_activation', 'subscription_renewal', 'one_time', 'adjustment', 'addon_recurring', 'addon_one_time']);
+/** Usage-based charges need their own consumption ledger (P4c). Shadow observations are never a source. */
+export const FUTURE_CHARGE_SOURCES = Object.freeze(['usage']);
 /** Which commercial "charge kind" (P2 arrangements) a source counts as, for exemptions and discounts. */
-export const CHARGE_KIND_OF_SOURCE = Object.freeze({ subscription_activation: 'plan', subscription_renewal: 'plan', one_time: 'one_time', adjustment: 'one_time' });
+export const CHARGE_KIND_OF_SOURCE = Object.freeze({ subscription_activation: 'plan', subscription_renewal: 'plan', one_time: 'one_time', adjustment: 'one_time', addon_recurring: 'addon', addon_one_time: 'addon' });
 export const TAX_TREATMENTS = Object.freeze(['standard', 'exempt', 'zero_rated', 'not_registered']);
 export const TAX_ROUNDINGS = Object.freeze(['half_up', 'half_even', 'down', 'up']);
 export const PAYMENT_METHODS = Object.freeze(['bank_transfer', 'mobile_money', 'cash_deposit', 'cheque', 'other']);
 export const FINANCIAL_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'one_time_charge', 'charge_release', 'charge_cancel',
   'invoice_void', 'credit_note', 'account_credit', 'debit_adjustment', 'unused_prepaid_credit', 'duplicate_payment_credit',
-  'refund_request', 'payment_reversal', 'trial_extension', 'subscription_period_correction']);
+  'refund_request', 'payment_reversal', 'trial_extension', 'subscription_period_correction',
+  'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_end']);
 /** Which request kinds are commercial configuration, and which are financial adjustments. Decides the scope needed. */
-export const CONFIG_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'trial_extension']);
+export const CONFIG_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'trial_extension', 'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant']);
 export const MAX_AMOUNT_TZS = 1_000_000_000;
 /** P4 ceiling, the pattern of MAX_ENFORCEMENT_MODE: every document is a test document. */
 export const DOCUMENT_CLASS = 'test';

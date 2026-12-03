@@ -93,6 +93,8 @@ export function createPartnerBillingService({
   now = () => new Date(),
   // The existing payment decision path. A function so the two services can be wired in either order.
   adminPayments = () => null,
+  // P4b: the add-on engine (a function, for the same reason). Null while it is not wired.
+  addOns = () => null,
   flags = {
     billing: partnerBillingOn, invoicing: partnerBillingInvoicingOn, payments: partnerBillingPaymentsOn, jobs: partnerBillingJobsOn,
     notifications: partnerBillingNotificationsOn, provider: partnerBillingProviderOn, enforcement: partnerPlansEnforceMode,
@@ -217,7 +219,7 @@ export function createPartnerBillingService({
    * cannot create a second obligation. Commercial arrangements are weighed first (decideCharge).
    */
   async function createCharge(trx, { account, sourceType, sourceKey, subscription = null, planVersionId = null, planPriceId = null, billingPeriod = null,
-    description, periodStart = null, periodEndAt = null, quantity = 1, unitPriceTzs, actor, requestId = null, planRank = null }) {
+    description, periodStart = null, periodEndAt = null, quantity = 1, unitPriceTzs, actor, requestId = null, planRank = null, addOnInstanceId = null }) {
     // Add-ons and usage-based charges are not built: the ledger refuses a source it does not know how to weigh.
     if (!CHARGE_SOURCES.includes(sourceType)) refuse('charge_source_not_supported', 409, { sourceType });
     const existing = await trx('PartnerCharge').where({ sourceKey }).first();
@@ -241,6 +243,7 @@ export function createPartnerBillingService({
       statusReason: status === 'waived' ? (zero && decision.outcome !== 'waived' ? 'zero_price' : decision.reason) : status === 'held' ? decision.reason : null,
       commercialSource: json({ outcome: decision.outcome, reason: decision.reason, discountPercent: decision.discountPercent, decidedBy: decision.decidedBy, weighed: decision.weighed, planSource: resolved?.planSource ?? null, conflicts: resolved?.conflicts ?? [] }),
       requestId, createdBy: actor, isTest: true, createdAt: at, updatedAt: at,
+      ...(addOnInstanceId ? { addOnInstanceId } : {}),
     };
     const inserted = await trx('PartnerCharge').insert(row).onConflict('sourceKey').ignore().returning('*');
     if (!inserted.length) return { charge: await trx('PartnerCharge').where({ sourceKey }).first(), created: false };
@@ -397,9 +400,13 @@ export function createPartnerBillingService({
    * once ("appliedAt" is set under a lock); a second call does nothing.
    */
   async function applySettledInvoice(trx, invoice, actor) {
-    const charges = await trx('PartnerCharge').where({ invoiceId: invoice.id }).whereNotNull('subscriptionId').whereNull('appliedAt').forUpdate();
+    const hasAddOns = Boolean(addOns());
+    const charges = await trx('PartnerCharge').where({ invoiceId: invoice.id }).whereNull('appliedAt')
+      .where(b => { b.whereNotNull('subscriptionId'); if (hasAddOns) b.orWhereNotNull('addOnInstanceId'); }).forUpdate();
     const applied = [];
     for (const c of charges) {
+      // P4b: an add-on charge takes effect on its add-on, once, the same way.
+      if (c.addOnInstanceId) { await addOns().applyCharge(trx, c, invoice, actor); applied.push(c.id); continue; }
       const sub = await trx('PartnerSubscription').where({ id: c.subscriptionId }).forUpdate().first();
       if (!sub) throw new Error(`subscription ${c.subscriptionId} of charge ${c.id} is missing`);
       const at = now();
@@ -791,6 +798,7 @@ export function createPartnerBillingService({
         const [c] = await trx('PartnerCharge').where({ id: p.chargeId }).whereIn('status', ['pending', 'held']).update({ status: 'cancelled', statusReason: 'cancelled_by_request', updatedAt: now() }).returning('*');
         if (!c) refuse('charge_not_cancellable', 409);
         if (c.subscriptionId) await trx('PartnerSubscription').where({ id: c.subscriptionId, status: 'payment_pending' }).update({ status: 'cancelled', cancelledAt: now(), endReason: 'charge_cancelled', updatedAt: now() });
+        if (c.addOnInstanceId && addOns()) await addOns().onChargeCancelled(trx, c, 'charge_cancelled', r.requestedBy);
         return { refType: 'charge', refId: c.id };
       },
     },
@@ -812,6 +820,7 @@ export function createPartnerBillingService({
         for (const c of charges) {
           await trx('PartnerCharge').where({ id: c.id }).update({ status: 'cancelled', statusReason: 'invoice_void', updatedAt: at });
           if (c.subscriptionId) await trx('PartnerSubscription').where({ id: c.subscriptionId, status: 'payment_pending' }).update({ status: 'cancelled', cancelledAt: at, endReason: 'invoice_void', updatedAt: at });
+          if (c.addOnInstanceId && addOns()) await addOns().onChargeCancelled(trx, c, 'invoice_void', approver);
         }
         return { refType: 'invoice', refId: i.id, number: i.number, approver };
       },
@@ -982,6 +991,7 @@ export function createPartnerBillingService({
 
   async function createRequest({ kind, payload, reason, documentRef, actor }) {
     if (!flags.billing()) return off();
+    // A kind whose module is switched off (add-ons) has no handler here, and is refused like an unknown one.
     if (!FINANCIAL_REQUEST_KINDS.includes(kind) || !HANDLERS[kind]) return fail('invalid_field', 400, { field: 'kind', allowed: Object.keys(HANDLERS) });
     const why = str(reason, 500);
     if (!why || why.length < 5) return fail('reason_required', 400);
@@ -1032,12 +1042,14 @@ export function createPartnerBillingService({
       return { status: 200, request: requestShape(updated) };
     });
   }
+  /** P4b: another module adds its own request kinds to the same two-person approval engine. */
+  function registerRequestKinds(handlers) { Object.assign(HANDLERS, handlers); }
   const kindOfRequest = async (id) => (await db('PartnerFinancialRequest').where({ id }).first('kind'))?.kind ?? null;
 
   return {
     // wiring for the payment path and the lifecycle
-    beforePaymentDecision, writePaymentDecision,
-    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, issueIn, accountViews, names, creditBalance, flags, now, SYSTEM },
+    beforePaymentDecision, writePaymentDecision, registerRequestKinds,
+    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, issueIn, accountViews, names, creditBalance, flags, now, SYSTEM, findAccount, amountOf },
     shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
     configuration, switches,
     draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation,
