@@ -868,3 +868,9 @@ export const partnerBillingProviderOn = () => partnerBillingOn() && on('PARTNER_
  * what a partner is entitled to, and nothing is restricted (enforcement stays PARTNER_PLANS_ENFORCE, capped at shadow).
  */
 export const partnerAddOnsOn = () => partnerBillingOn() && on('PARTNER_ADDONS');
+/**
+ * P4b.1: whether a PARTNER may place an add-on order themself (POST /partner/addons/orders, renew). Off by default and
+ * not to be set anywhere real: live partner purchases are not authorised. Off, a partner can read, preview and ask to
+ * cancel; orders are placed by billing staff on test accounts only. Needs PARTNER_ADDONS.
+ */
+export const partnerAddOnsSelfServiceOn = () => partnerAddOnsOn() && on('PARTNER_ADDONS_SELF_SERVICE');

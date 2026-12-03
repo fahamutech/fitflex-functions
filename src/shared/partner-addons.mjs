@@ -10,10 +10,15 @@ export const MERGE_METHODS = Object.freeze(['grant', 'add', 'max', 'none']);
 export const BILLING_MODELS = Object.freeze(['recurring', 'one_time', 'complimentary', 'promotional']);
 export const ADDON_PRICE_PERIODS = Object.freeze(['monthly', 'quarterly', 'annual', 'one_time']);
 export const ADDON_FAMILIES = Object.freeze(['capacity', 'operations', 'engagement', 'sales', 'presence', 'coaching', 'insight', 'service', 'other']);
-export const ADDON_INSTANCE_STATES = Object.freeze(['payment_pending', 'active', 'grace', 'cancelled', 'expired']);
+export const ADDON_INSTANCE_STATES = Object.freeze(['scheduled', 'payment_pending', 'active', 'grace', 'cancelled', 'expired']);
+export const FULFILMENT_STATES = Object.freeze(['not_required', 'pending', 'in_progress', 'delivered', 'cancelled']);
+export const BILLING_ALIGNMENTS = Object.freeze(['independent', 'subscription']);
+export const FIRST_PERIOD_POLICIES = Object.freeze(['full_period', 'future_activation', 'initial_price']);
+export const ELIGIBILITY_KINDS = Object.freeze(['plan', 'min_plan_rank', 'max_plan_rank', 'cohort', 'account', 'requires_feature']);
 /** Statuses in which an add-on's grants apply (a late payer keeps it until the grace ends). */
 export const LIVE_ADDON_STATES = Object.freeze(['active', 'grace']);
 export const ADDON_TRANSITIONS = Object.freeze({
+  scheduled: { payment_pending: 'its charge is raised with the subscription renewal', active: 'the renewal invoice is settled, or nothing to pay', cancelled: 'withdrawn before it started, or the subscription ended' },
   payment_pending: { active: 'verified payment, or nothing to pay', cancelled: 'order withdrawn, charge cancelled or invoice voided', expired: 'invoice lapsed unpaid' },
   active: { active: 'renewal paid (period extended)', grace: 'period ended, renewal unpaid', cancelled: 'period ended with cancellation booked; ended by approval', expired: 'period or duration ended with nothing to renew' },
   grace: { active: 'renewal paid', expired: 'grace ended unpaid' },
@@ -79,7 +84,9 @@ export function normaliseAddOnVersion(raw, { registry = [], partnerTypes = [] } 
     const missing = partnerTypes.filter(t => !f.partnerTypes.includes(t));
     if (missing.length) return bad(`grants.${type === 'boolean' ? 'features' : 'limits'}.${k}`, { code: 'feature_not_for_partner_type', partnerTypes: missing });
   }
+  // A capability that is planned, or only partly there ("partial": it exists but a purchase cannot deliver it), cannot be sold.
   const planned = [...Object.keys(features), ...Object.keys(limits)].filter(k => byKey.get(k).availability !== 'implemented');
+  const partial = planned.filter(k => byKey.get(k).availability === 'partial');
   const implementationStatus = planned.length ? 'planned' : 'implemented';
 
   const recurring = r.billingModel === 'recurring';
@@ -103,10 +110,17 @@ export function normaliseAddOnVersion(raw, { registry = [], partnerTypes = [] } 
   // Quantity multiplies an amount: it means nothing for a feature that is simply on, or for a "highest value" grant.
   if (maxQuantity > 1 && mergeMethod !== 'add' && r.kind !== 'professional_service') return bad('maxQuantity', { hint: 'Only additive capacity, packs and services can be held more than once.' });
   const text = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+  // Aligned with the base subscription (renews with it, on its invoice) or on its own dates.
+  const billingAlignment = r.billingAlignment ?? 'independent';
+  if (!BILLING_ALIGNMENTS.includes(billingAlignment) || (billingAlignment === 'subscription' && !recurring)) return bad('billingAlignment', { hint: 'Only a recurring add-on can follow the subscription.' });
+  // No proration: the first, shorter aligned period is either skipped (starts at the next renewal) or has its own approved price.
+  const firstPeriodPolicy = billingAlignment === 'subscription' ? (r.firstPeriodPolicy ?? 'future_activation') : 'full_period';
+  if (!FIRST_PERIOD_POLICIES.includes(firstPeriodPolicy) || (billingAlignment === 'subscription') === (firstPeriodPolicy === 'full_period')) return bad('firstPeriodPolicy', { allowed: ['future_activation', 'initial_price'] });
   return { version: {
     kind: r.kind, grants: { features, limits }, mergeMethod, billingModel: r.billingModel, billingPeriod, activationPolicy, expiryPolicy, durationDays,
     renewalPolicy, minQuantity, maxQuantity, implementationStatus, taxPolicyRef: text(r.taxPolicyRef, 80), agreementRef: text(r.agreementRef, 200),
-  }, planned };
+    billingAlignment, firstPeriodPolicy, decisionRef: text(r.decisionRef, 300),
+  }, planned, partial };
 }
 
 /**
@@ -124,10 +138,15 @@ export function applyAddOns(base, instances = [], valueOf = () => 0) {
   const features = { ...base.features };
   const limits = { ...base.limits };
   const sources = {};
-  const note = (key, id) => { const s = sources[key] || { source: 'addon', id, instanceIds: [] }; s.instanceIds.push(id); sources[key] = s; };
+  // Every step that changed a value, in the order applied, so the answer can show all contributors and not only the last.
+  const steps = {};
+  const note = (key, id, step = null) => {
+    const s = sources[key] || { source: 'addon', id, instanceIds: [] }; s.instanceIds.push(id); sources[key] = s;
+    if (step) (steps[key] ||= []).push({ source: 'addon', instanceId: id, ...step });
+  };
   const ordered = [...instances].sort((a, b) => String(a.id).localeCompare(String(b.id)));
   for (const i of ordered.filter(x => x.mergeMethod === 'grant')) {
-    for (const k of Object.keys(i.grants?.features || {})) { features[k] = true; note(`feature:${k}`, i.id); }
+    for (const k of Object.keys(i.grants?.features || {})) { const was = features[k] === true; features[k] = true; note(`feature:${k}`, i.id, { method: 'grant', alreadyOn: was }); }
   }
   for (const method of ['max', 'add']) {
     for (const i of ordered.filter(x => x.mergeMethod === method)) {
@@ -135,12 +154,12 @@ export function applyAddOns(base, instances = [], valueOf = () => 0) {
         const now = Number.isInteger(limits[k]) ? limits[k] : valueOf(k);
         if (now === UNLIMITED) { limits[k] = UNLIMITED; continue; }
         const next = method === 'add' ? now + amount * (i.quantity || 1) : Math.max(now, amount);
-        if (next !== now) note(`limit:${k}`, i.id);
+        if (next !== now) note(`limit:${k}`, i.id, { method, amount, quantity: method === 'add' ? (i.quantity || 1) : 1, from: now, to: next });
         limits[k] = next;
       }
     }
   }
-  return { features, limits, sources };
+  return { features, limits, sources, steps };
 }
 
 /**
@@ -148,7 +167,7 @@ export function applyAddOns(base, instances = [], valueOf = () => 0) {
  * @param ctx { partnerType, addOn, version, eligibility[], dependencies[], plan { id, rank }, cohortIds[], held[] (live or pending instances: { addOnId, quantity }) }
  * → { ok: true } or { ok: false, error, … }. Deny rules win over allow rules; with no allow rule, everyone not denied is allowed.
  */
-export function checkEligibility({ partnerType, addOn, version, eligibility = [], dependencies = [], plan = null, cohortIds = [], held = [], quantity = 1, at = new Date() }) {
+export function checkEligibility({ partnerType, addOn, version, eligibility = [], dependencies = [], plan = null, cohortIds = [], held = [], quantity = 1, at = new Date(), billingAccountId = null, features = {} }) {
   const no = (error, extra = {}) => ({ ok: false, error, ...extra });
   if (!addOn.partnerTypes.includes(partnerType)) return no('addon_not_for_partner_type');
   if (addOn.status !== 'active' || version.status !== 'approved') return no('addon_not_available');
@@ -157,8 +176,14 @@ export function checkEligibility({ partnerType, addOn, version, eligibility = []
   if (version.effectiveTo && new Date(version.effectiveTo) <= at) return no('addon_not_available');
   const matches = (r) => (r.kind === 'plan' ? plan?.id === r.refId
     : r.kind === 'cohort' ? cohortIds.includes(r.refId)
-      : r.kind === 'min_plan_rank' ? (plan?.rank ?? 0) >= r.value
-        : r.kind === 'max_plan_rank' ? (plan?.rank ?? 0) <= r.value : false);
+      : r.kind === 'account' ? Boolean(billingAccountId) && billingAccountId === r.refId
+        : r.kind === 'min_plan_rank' ? (plan?.rank ?? 0) >= r.value
+          : r.kind === 'max_plan_rank' ? (plan?.rank ?? 0) <= r.value : false);
+  // A feature the partner must already have (the templates add-on needs the plan builder). Checked on what they are
+  // ENTITLED to; an add-on never gives a role, an ACL scope, KYC standing or any operational permission.
+  const needs = eligibility.filter(r => r.kind === 'requires_feature').map(r => r.refId).filter(k => features[k] !== true);
+  if (needs.length) return no('addon_feature_required', { requiresFeatures: needs });
+  eligibility = eligibility.filter(r => r.kind !== 'requires_feature');
   const denied = eligibility.find(r => r.effect === 'deny' && matches(r));
   if (denied) return no('addon_not_eligible', { rule: { kind: denied.kind, refId: denied.refId ?? null, value: denied.value ?? null, effect: 'deny' } });
   const allows = eligibility.filter(r => r.effect === 'allow');
@@ -177,3 +202,78 @@ export function checkEligibility({ partnerType, addOn, version, eligibility = []
 /** The charge source and the price period of a sold add-on. */
 export const chargeSourceOf = version => (version.billingModel === 'recurring' ? 'addon_recurring' : 'addon_one_time');
 export const pricePeriodOf = (version, asked = null) => (version.billingModel === 'recurring' ? (asked || version.billingPeriod) : 'one_time');
+
+// ── Can the purchase deliver what it promises? (P4b.1) ───────────────────────
+const TRUE_VALUES = new Set(['1', 'true', 'on', 'yes']);
+/**
+ * Refuse an add-on that would give the partner nothing new, or something the system cannot hold.
+ *   - a capability that is not built, only partly there, or behind a release switch that is off → not deliverable
+ *   - grant: every feature is already on (plan, another add-on, a grant, an arrangement) → already included;
+ *            the same features are in an order awaiting payment → overlaps a pending purchase
+ *   - max:   the limit is already unlimited, or already at least the amount → already included
+ *   - add:   the limit is already unlimited → nothing to add (capacity add-ons are otherwise incremental, never "duplicate")
+ *   - any limit that would end above the feature's operational cap → refused; a cap is never raised here
+ * @param ctx { version, quantity, registry (rows), current { features, limits } effective now, valueOf(key) → current limit,
+ *              pending [{ id, grants, mergeMethod, quantity }] (awaiting payment or scheduled), sourcesOf(key) → who gives it now, env }
+ * → { ok: true, partlyIncluded: [] } | { ok: false, error, … }
+ */
+export function checkBenefit({ version, quantity = 1, registry = [], current = { features: {}, limits: {} }, valueOf = () => 0, pending = [], sourcesOf = () => null, env = process.env, baseValueOf = null, held = [] }) {
+  const no = (error, extra = {}) => ({ ok: false, error, ...extra });
+  const byKey = new Map(registry.map(f => [f.key, f]));
+  const g = version.grants || {};
+  const featureKeys = Object.keys(g.features || {});
+  const limitKeys = Object.keys(g.limits || {});
+  for (const k of [...featureKeys, ...limitKeys]) {
+    const f = byKey.get(k);
+    if (!f || f.status !== 'active') return no('addon_not_deliverable', { key: k, why: 'feature_unknown' });
+    if (f.availability !== 'implemented') return no('addon_not_deliverable', { key: k, why: f.availability === 'partial' ? 'feature_partly_built' : 'feature_not_built' });
+    if (f.releaseFlag && !TRUE_VALUES.has(String(env[f.releaseFlag] ?? '').trim().toLowerCase())) return no('addon_not_deliverable', { key: k, why: 'feature_switched_off', releaseFlag: f.releaseFlag });
+  }
+  if (version.mergeMethod === 'none') return { ok: true, partlyIncluded: [] };
+  if (version.mergeMethod === 'grant') {
+    const included = featureKeys.filter(k => current.features[k] === true);
+    if (featureKeys.length && included.length === featureKeys.length) return no('addon_already_included', { keys: included, includedBy: included.map(k => ({ key: k, ...(sourcesOf(`feature:${k}`) || { source: 'plan' }) })) });
+    const pendingKeys = new Set(pending.filter(p => p.mergeMethod === 'grant').flatMap(p => Object.keys(p.grants?.features || {})));
+    const waiting = featureKeys.filter(k => current.features[k] !== true);
+    if (waiting.length && waiting.every(k => pendingKeys.has(k))) return no('addon_overlaps_pending', { keys: waiting });
+    return { ok: true, partlyIncluded: included };
+  }
+  // Limits: what the value would be with the orders still waiting, then with this one.
+  const withPending = applyAddOns({ features: {}, limits: Object.fromEntries(limitKeys.map(k => [k, valueOf(k)])) }, pending.filter(p => p.mergeMethod === 'add' || p.mergeMethod === 'max'), valueOf).limits;
+  for (const k of limitKeys) {
+    const now = valueOf(k);
+    const amount = g.limits[k];
+    const cap = byKey.get(k).operationalCap ?? null;
+    if (now === UNLIMITED) return no('addon_already_unlimited', { key: k, includedBy: sourcesOf(`limit:${k}`) || { source: 'plan' } });
+    if (baseValueOf) {
+      // The whole sum, the way the resolver does it (raise first, then add): the plan's own value, everything already
+      // held or waiting, and then this order. An add-on that raises is judged against the PLAN's value, not the total.
+      const others = [...held, ...pending].filter(p => (p.mergeMethod === 'add' || p.mergeMethod === 'max') && p.grants?.limits?.[k] != null);
+      const total = list => applyAddOns({ features: {}, limits: { [k]: baseValueOf(k) } }, list, baseValueOf).limits[k];
+      const before = total(others);
+      const after = total([...others, { id: '~this', mergeMethod: version.mergeMethod, quantity, grants: { limits: { [k]: amount } } }]);
+      if (before === UNLIMITED) return no('addon_already_unlimited', { key: k, includedBy: sourcesOf(`limit:${k}`) || { source: 'plan' } });
+      if (version.mergeMethod === 'max' && after === before) return no('addon_already_included', { keys: [k], current: now, amount });
+      if (cap != null && after > cap) return no('addon_exceeds_operational_cap', { key: k, cap, current: now, wouldBe: after, ...(version.mergeMethod === 'add' ? { roomFor: Math.max(0, Math.floor((cap - before) / amount)) } : {}) });
+      continue;
+    }
+    if (version.mergeMethod === 'max') {
+      if (now >= amount) return no('addon_already_included', { keys: [k], current: now, amount });
+      if (cap != null && amount > cap) return no('addon_exceeds_operational_cap', { key: k, cap, wouldBe: amount });
+    } else {
+      const base = Number.isInteger(withPending[k]) ? withPending[k] : now;
+      const wouldBe = base + amount * quantity;
+      if (cap != null && wouldBe > cap) return no('addon_exceeds_operational_cap', { key: k, cap, current: now, wouldBe, roomFor: Math.max(0, Math.floor((cap - base) / amount)) });
+    }
+  }
+  return { ok: true, partlyIncluded: [] };
+}
+
+/** Is everything a held add-on gives already given by the base plan alone? (after an upgrade) */
+export function isRedundant(instance, base, valueOf = () => 0) {
+  const g = instance.grants || {};
+  if (instance.mergeMethod === 'grant') { const keys = Object.keys(g.features || {}); return keys.length > 0 && keys.every(k => base.features[k] === true); }
+  if (instance.mergeMethod === 'max') return Object.entries(g.limits || {}).every(([k, amount]) => { const v = valueOf(k); return v === UNLIMITED || v >= amount; });
+  if (instance.mergeMethod === 'add') return Object.keys(g.limits || {}).length > 0 && Object.keys(g.limits).every(k => valueOf(k) === UNLIMITED);
+  return false;
+}

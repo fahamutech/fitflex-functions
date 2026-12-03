@@ -16,9 +16,9 @@ export const PAYMENT_METHODS = Object.freeze(['bank_transfer', 'mobile_money', '
 export const FINANCIAL_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'one_time_charge', 'charge_release', 'charge_cancel',
   'invoice_void', 'credit_note', 'account_credit', 'debit_adjustment', 'unused_prepaid_credit', 'duplicate_payment_credit',
   'refund_request', 'payment_reversal', 'trial_extension', 'subscription_period_correction',
-  'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_end']);
+  'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_end', 'addon_extend']);
 /** Which request kinds are commercial configuration, and which are financial adjustments. Decides the scope needed. */
-export const CONFIG_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'trial_extension', 'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant']);
+export const CONFIG_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'trial_extension', 'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_extend']);
 export const MAX_AMOUNT_TZS = 1_000_000_000;
 /** P4 ceiling, the pattern of MAX_ENFORCEMENT_MODE: every document is a test document. */
 export const DOCUMENT_CLASS = 'test';
@@ -170,6 +170,7 @@ export const PROPOSED_TEST_POLICY = Object.freeze({
   trialDays: 30, graceDays: 7, pastDueDays: 0, trialsPerAccount: 1, renewalLeadDays: 7, invoiceDueDays: 7,
   reminderDaysBefore: [3, 1], earlyRenewal: 'extend_from_period_end', downgrade: 'at_period_end', cancellation: 'at_period_end',
   upgrade: 'after_verified_payment', proration: 'none', timezone: BILLING_TIMEZONE, initialBillingPeriod: 'monthly',
+  redundantAddOnRenewal: 'stop_at_period_end',
 });
 const intIn = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 /** → { rules } or { error, field }. Only the documented options are accepted; nothing is guessed. */
@@ -183,12 +184,15 @@ export function normalisePolicy(raw) {
     || need('earlyRenewal', r.earlyRenewal === 'extend_from_period_end') || need('downgrade', r.downgrade === 'at_period_end')
     || need('cancellation', r.cancellation === 'at_period_end') || need('upgrade', r.upgrade === 'after_verified_payment')
     || need('proration', r.proration === 'none') || need('timezone', r.timezone === BILLING_TIMEZONE)
-    || need('initialBillingPeriod', BILLING_PERIODS.includes(r.initialBillingPeriod));
+    || need('initialBillingPeriod', BILLING_PERIODS.includes(r.initialBillingPeriod))
+    // P4b.1: an add-on made redundant by an upgrade stops renewing at its period end (the paid period is kept), or is left alone.
+    || need('redundantAddOnRenewal', ['stop_at_period_end', 'keep'].includes(r.redundantAddOnRenewal ?? 'stop_at_period_end'));
   if (bad) return bad;
   return { rules: {
     trialDays: r.trialDays, graceDays: r.graceDays, pastDueDays: r.pastDueDays ?? 0, trialsPerAccount: 1, renewalLeadDays: r.renewalLeadDays,
     invoiceDueDays: r.invoiceDueDays, reminderDaysBefore: reminders, earlyRenewal: r.earlyRenewal, downgrade: r.downgrade, cancellation: r.cancellation,
     upgrade: r.upgrade, proration: r.proration, timezone: r.timezone, initialBillingPeriod: r.initialBillingPeriod,
+    redundantAddOnRenewal: r.redundantAddOnRenewal ?? 'stop_at_period_end',
   } };
 }
 

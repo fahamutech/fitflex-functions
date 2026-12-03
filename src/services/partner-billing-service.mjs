@@ -63,7 +63,7 @@ const invoiceShape = (i, at = new Date()) => ({
   paidTzs: n(i.paidTzs), creditedTzs: n(i.creditedTzs), balanceTzs: i.status === 'void' || i.status === 'draft' ? 0 : invoiceBalance(i),
   periodStart: iso(i.periodStart), periodEnd: iso(i.periodEnd), issuedAt: iso(i.issuedAt), dueAt: iso(i.dueAt), lapsedAt: iso(i.lapsedAt),
   overdue: ['issued', 'partially_paid'].includes(i.status) && i.dueAt != null && new Date(i.dueAt) < at,
-  voidedAt: iso(i.voidedAt), voidReason: i.voidReason ?? null, taxPolicyVersionId: i.taxPolicyVersionId ?? null, policyVersionId: i.policyVersionId ?? null,
+  voidedAt: iso(i.voidedAt), voidReason: i.voidReason ?? null, separateReason: i.separateReason ?? null, taxPolicyVersionId: i.taxPolicyVersionId ?? null, policyVersionId: i.policyVersionId ?? null,
   billTo: i.billTo, taxSnapshot: i.taxSnapshot ?? null, fiscalReceiptRef: i.fiscalReceiptRef ?? null, createdBy: i.createdBy, issuedBy: i.issuedBy ?? null,
   createdAt: iso(i.createdAt), isTest: i.isTest === true, documentClass: DOCUMENT_CLASS, documentNotice: TEST_DOCUMENT_NOTICE, isFiscalReceipt: false,
 });
@@ -292,6 +292,55 @@ export function createPartnerBillingService({
     }
     await event(trx, { kind: 'invoice_drafted', billingAccountId: account.id, refType: 'invoice', refId: id, actor, data: { totalTzs: totals.totalTzs, charges: charges.map(c => c.id) } });
     return trx('PartnerInvoice').where({ id }).first();
+  }
+  /**
+   * Put pending charges on ONE draft invoice where that is possible (P4b.1 consolidated invoicing): the same billing
+   * account, currency and tax configuration, and a draft that has not been issued. An issued invoice is never added to.
+   * Where it is not possible a separate draft is made and the reason is stored on it. Each charge keeps its own source key.
+   * → { invoice, joined, separateReason }
+   */
+  async function draftOrJoin(trx, { account, chargeIds, actor, subscriptionId = null }) {
+    const charges = await trx('PartnerCharge').whereIn('id', chargeIds).where({ billingAccountId: account.id, status: 'pending' }).whereNull('invoiceId').forUpdate().orderBy('createdAt');
+    if (!charges.length || charges.length !== new Set(chargeIds).size) refuse('charge_not_invoiceable', 409);
+    const taxIds = [...new Set(charges.map(c => c.taxPolicyVersionId))];
+    if (taxIds.length !== 1) refuse('mixed_tax_configuration', 409);
+    const drafts = await trx('PartnerInvoice').where({ billingAccountId: account.id, status: 'draft' }).forUpdate().orderBy('createdAt');
+    const target = drafts.find(d => d.taxPolicyVersionId === taxIds[0] && d.currency === 'TZS');
+    if (!target) {
+      const open = await trx('PartnerInvoice').where({ billingAccountId: account.id }).whereIn('status', ['issued', 'partially_paid']).first('id');
+      const separateReason = drafts.length ? 'different_tax_configuration' : open ? 'earlier_invoice_already_issued' : null;
+      const invoice = await draftInvoiceIn(trx, { account, chargeIds, actor, subscriptionId });
+      if (separateReason) await trx('PartnerInvoice').where({ id: invoice.id }).update({ separateReason });
+      return { invoice: { ...invoice, separateReason }, joined: false, separateReason };
+    }
+    const tax = await trx('PartnerTaxPolicyVersion').where({ id: target.taxPolicyVersionId }).first();
+    const existing = await trx('PartnerInvoiceLine').where({ invoiceId: target.id }).orderBy('position');
+    let position = existing.length;
+    const at = now();
+    for (const c of charges) {
+      position += 1;
+      await trx('PartnerInvoiceLine').insert({
+        id: uid('pil'), invoiceId: target.id, chargeId: c.id, position, description: c.description, periodStart: c.periodStart, periodEnd: c.periodEnd,
+        quantity: c.quantity, unitPriceTzs: n(c.unitPriceTzs), discountTzs: n(c.discountTzs), netTzs: n(c.netTzs), taxTzs: n(c.taxTzs), grossTzs: n(c.grossTzs),
+        taxRateBps: c.taxRateBps, taxTreatment: c.taxTreatment,
+      });
+      await trx('PartnerCharge').where({ id: c.id }).update({ status: 'invoiced', invoiceId: target.id, updatedAt: at });
+    }
+    // Totals are worked out again from every line, by the invoice's own tax rule.
+    const all = await trx('PartnerInvoiceLine').where({ invoiceId: target.id }).orderBy('position');
+    const lineCharges = await trx('PartnerCharge').whereIn('id', all.map(l => l.chargeId));
+    const byId = new Map(lineCharges.map(c => [c.id, c]));
+    const totals = invoiceTotals(all.map(l => { const c = byId.get(l.chargeId); return { quantity: c.quantity, unitPriceTzs: n(c.unitPriceTzs), discountTzs: n(c.discountTzs), netTzs: n(c.netTzs), taxTzs: n(c.taxTzs), grossTzs: n(c.grossTzs) }; }), tax);
+    for (const [i, l] of all.entries()) await trx('PartnerInvoiceLine').where({ id: l.id }).update({ netTzs: totals.lines[i].netTzs, taxTzs: totals.lines[i].taxTzs, grossTzs: totals.lines[i].grossTzs });
+    const starts = lineCharges.map(c => c.periodStart).filter(Boolean).sort((a, b) => a - b);
+    const ends = lineCharges.map(c => c.periodEnd).filter(Boolean).sort((a, b) => b - a);
+    const subs = [...new Set(lineCharges.map(c => c.subscriptionId).filter(Boolean))];
+    const [invoice] = await trx('PartnerInvoice').where({ id: target.id, status: 'draft' }).update({
+      subtotalTzs: totals.subtotalTzs, discountTzs: totals.discountTzs, netTzs: totals.netTzs, taxTzs: totals.taxTzs, totalTzs: totals.totalTzs,
+      periodStart: starts[0] ?? null, periodEnd: ends[0] ?? null, subscriptionId: subscriptionId || target.subscriptionId || (subs.length === 1 ? subs[0] : null), updatedAt: at,
+    }).returning('*');
+    await event(trx, { kind: 'invoice_consolidated', billingAccountId: account.id, refType: 'invoice', refId: target.id, actor, data: { added: charges.map(c => c.id), totalTzs: totals.totalTzs, lines: all.length } });
+    return { invoice, joined: true, separateReason: null };
   }
   async function draftInvoice({ billingAccountId, chargeIds = null, actor }) {
     if (!flags.billing()) return off();
@@ -594,6 +643,10 @@ export function createPartnerBillingService({
     if (!payments) return fail('payment_path_unavailable', 503);
     const out = await payments.decide({ id: notice.paymentRequestId, decision, reference: notice.reference, note: why, actorId: actor, amountTzs: n(notice.amountTzs), channel: 'partner_billing' });
     plans.invalidate?.();
+    // P4b.1: a plan that has just started may make add-ons redundant. Identified and explained; nothing is cancelled.
+    if (!out?.error && decision === 'approve' && addOns()) {
+      try { await addOns().reviewRedundancy({ billingAccountId: notice.billingAccountId }); } catch (err) { logger.error?.(`[partner-billing] redundancy review failed account=${notice.billingAccountId}: ${err?.message || err}`); }
+    }
     if (out?.error) return fail(out.error, out.status || 409, Object.fromEntries(Object.entries(out).filter(([k]) => !['error', 'status'].includes(k))));
     const after = await db('PartnerPaymentNotice').where({ id }).first();
     const invoice = await db('PartnerInvoice').where({ id: notice.invoiceId }).first();
@@ -1049,7 +1102,7 @@ export function createPartnerBillingService({
   return {
     // wiring for the payment path and the lifecycle
     beforePaymentDecision, writePaymentDecision, registerRequestKinds,
-    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, issueIn, accountViews, names, creditBalance, flags, now, SYSTEM, findAccount, amountOf },
+    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, names, creditBalance, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
     shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
     configuration, switches,
     draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation,

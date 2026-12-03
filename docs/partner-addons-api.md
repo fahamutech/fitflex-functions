@@ -1,4 +1,4 @@
-# Partner add-ons API (Partner monetisation · P4b)
+# Partner add-ons API (Partner monetisation · P4b and P4b.1)
 
 Modular add-ons for gym owners, trainers and vendors: a capability a partner can buy, be given or be assigned on top of whatever plan they are on. **A partner on the free default plan can hold any add-on they are eligible for, with no paid subscription.**
 
@@ -178,3 +178,132 @@ Paying an add-on invoice uses the P4 partner routes (`/partner/billing/invoices/
 ## 10. Roll-back
 
 Unset `PARTNER_ADDONS`: routes are 404, the resolver ignores add-ons, the run leaves them alone. Records stay. Never run the migration's `down` where real commercial records exist.
+
+---
+
+# P4b.1 additions (owner instructions 1 to 4, 2026-12-03)
+
+Still TEST ONLY and non-enforcing. Nothing below charges a real partner, issues a real invoice, collects a payment, meters usage, restricts a feature, or touches commissions, settlements, payouts or AzamPay.
+
+## 11. A purchase must deliver what it promises
+
+Before an order, before a free grant, and again when a paid add-on is about to start, two checks run. The first is eligibility (section 5). The second is the benefit check:
+
+| Refusal | When |
+|---|---|
+| `addon_not_deliverable` `{ key, why }` | A capability the version gives is `feature_not_built` (planned), `feature_partly_built` (partial), `feature_switched_off` (its release switch is off on this server) or `feature_unknown`. |
+| `addon_already_included` `{ keys, includedBy }` | Every capability it switches on is already on for this partner (from the plan, a commitment, a free grant or another add-on), or a "raise to" add-on would raise nothing. `includedBy` names the source. |
+| `addon_already_unlimited` `{ key }` | The limit it adds to is already unlimited. |
+| `addon_overlaps_pending` `{ keys }` | An unpaid order for the same benefit is already waiting. |
+| `addon_exceeds_operational_cap` `{ key, cap, wouldBe, roomFor }` | The plan's value, plus everything held or on order, plus this order would pass what the system itself can hold (`PartnerFeature.operationalCap`). The cap is never raised here. A version that could never fit is refused when it is drafted. |
+| `addon_feature_required` `{ requiresFeatures }` | A `requires_feature` rule names a capability the partner does not have. |
+
+Incremental capacity is not a duplicate: more units of an additive add-on are sold until the version's maximum quantity or the cap is reached.
+
+**The free default plan.** It is unchanged: it gives everything that is built and included by default, without limit. So a partner on it can buy only what adds something: a service, or a capability the default plan does not already give in full. No partner is moved to another plan.
+
+**Limits are summed the way the resolver does it.** Raise first, then add: the plan's value is raised to the highest "raise to" add-on, then every additive unit is added. Unlimited stays unlimited. The order of purchase never matters.
+
+**Sources.** The resolved answer names the source of every effective entitlement (`features[].source`) and, for a limit changed by add-ons, each step (`addOnSteps`).
+
+An add-on gives entitlements only. It never grants a role, an ACL scope, KYC standing or any operational permission, and the add-on code never writes to a user account.
+
+## 12. Product families, several grants, rules
+
+- `PartnerAddOnFamily` (`key`, `name`, `sortOrder`, `status`): classifications an administrator manages (`POST /families`). `PartnerAddOn.familyKey` points at one. They sell nothing and are not in code.
+- One version may give several capabilities of the same kind (`grants.features` or `grants.limits` with several keys).
+- Eligibility kinds: `plan`, `min_plan_rank`, `max_plan_rank`, `cohort`, `account` (one partner; `refId` is a billing account id or `subjectType:subjectId`), `requires_feature` (allow only). Dependencies: `requires` / `incompatible` another add-on. Every reference is checked against the registry, plans, cohorts, accounts and catalogue when the draft is saved.
+- `decisionRef` (text) can be kept with a version and with its publication request.
+
+## 13. Billing periods
+
+| Version setting | Meaning |
+|---|---|
+| `billingAlignment: independent` (default) | Its own period, anchored on its start day (Africa/Dar_es_Salaam calendar). A partner with no subscription can hold it. |
+| `billingAlignment: subscription` | Recurring add-ons only. It renews with the base subscription, on the same invoice. Needs a live paid subscription: `409 subscription_required` otherwise. |
+| `firstPeriodPolicy: future_activation` | Ordered mid-period: nothing is charged today. The add-on is `scheduled` and is charged with the subscription's next renewal; it starts with that period. |
+| `firstPeriodPolicy: initial_price` | It starts when paid, until the subscription period ends, at the approved `initial_period` price (`addon_price_set` with `billingPeriod: initial_period`). |
+
+No period is shortened and nothing is prorated. Proration is not built.
+
+`startsAt` on an order of an independent add-on: paid now, counted from that day, and its period runs from that day.
+
+After an upgrade the partner has a new subscription; add-ons that follow the subscription move to it (`addon_realigned`), keep running to the new period end and renew with it.
+
+## 14. Consolidated invoices
+
+- A new charge joins an open **draft** invoice of the same billing account, currency and tax configuration (`invoice_consolidated`); totals are recalculated from every line by the invoice's own tax rule.
+- An issued invoice is immutable and is never added to. A charge that cannot join gets its own draft with `separateReason`: `earlier_invoice_already_issued` or `different_tax_configuration`.
+- A subscription renewal and the add-ons that follow that subscription are raised together and put on one invoice.
+- Every charge keeps its own `sourceKey` (`subscription:<id>:renewal:<iso>`, `addon:<instance>:activation`, `addon:<instance>:renewal:<iso>`), so nothing is invoiced or applied twice.
+- Nothing on an invoice takes effect until the invoice is settled in full. A part payment is recorded and activates nothing. On full settlement each line is applied exactly once.
+
+## 15. Changes during the life of an add-on
+
+| Change | How |
+|---|---|
+| More capacity | A new order (checked against eligibility, caps and price). |
+| Less capacity | `POST /instances/:id/quantity { quantity }`: booked for the next renewal (`pendingQuantity`). What was paid stays until that period begins. |
+| Early renewal | `POST /instances/:id/renew`: the one renewal charge the run would raise later. Asking twice returns the same charge. |
+| Cancel / resume | As P4b (booked for the period end; `resume` withdraws it). A `scheduled` order is withdrawn at once. |
+| Extension | Request `addon_extend { instanceId, days }` (commercial maker, commercial approver). Not for a recurring purchase, which is renewed. No charge. |
+| End now | Request `addon_end` (finance). Paid time left raises an unused-value review. |
+| Covered by a plan after an upgrade | `reviewRedundancy` runs when a payment is approved. A bought add-on the base plan now covers is marked (`redundantSince`), kept to the end of the paid period, and under the billing policy rule `redundantAddOnRenewal: stop_at_period_end` (default; `keep` is the alternative) its next renewal is not raised. An unused-value review is raised for a person. Complimentary, promotional and protected benefits are marked and never stopped or cancelled. |
+| Service delivery | `fulfilmentStatus` (`pending` → `in_progress` → `delivered` \| `cancelled`) on a professional service, set with `POST /instances/:id/fulfilment`. It is separate from payment: an unpaid order cannot be delivered. |
+
+Packs raise a limit for their days. Nothing is counted against a pack: consumption is P4c, and packs are not described or sold as consumable.
+
+## 16. Simulator
+
+`POST /admin/partner-addons/simulate { subjectType, subjectId, planVersionId?, items: [{ addOnVersionId, quantity?, billingPeriod? }], at?, billingPeriod? }`
+
+Returns the current and simulated plan, every entitlement before and after with its source and steps, added capacity, system caps, each item's eligibility, dependency, cap or redundancy problem, add-ons the simulated plan would make unnecessary, protected commitments, recurring and one-time price, the test tax and an estimated consolidated invoice. **It writes nothing** (no account, charge, invoice, order, event or audit row) and `createsObligation` is always `false`. Any reader may use it. `POST /partner/addons/preview` is the same calculation for the caller's own account.
+
+## 17. Revenue and adoption report
+
+`GET /admin/partner-addons/report`. Filters: `partnerType`, `subjectType` + `subjectId`, `billingAccountId`, `planVersionId`, `addOnVersionId`, `cohortId`, `arrangementId`, `billingPeriod`, `status` (invoice), `from`, `to`.
+
+| Figure | Definition |
+|---|---|
+| Invoiced, by source | Net, tax, gross and discount of the lines of issued, non-void test invoices: base subscription (`subscription_activation`, `subscription_renewal`), recurring add-on (`addon_recurring`), one-time add-on (`addon_one_time`), other (`one_time`, `adjustment`). |
+| Collected, by source | Lines of invoices settled in full. Money against a part-paid invoice is shown once (`partPaidCollectedTzs`) and not split by product. |
+| Add-on monthly recurring | For each live bought recurring add-on: its latest paid net ÷ months in its period. |
+| Complimentary, promotional | Counts of live add-ons by source. Never revenue. |
+| Discounted | Count and discount amount of add-on charges with a discount. |
+| Receivables, credit | Balance of issued, unpaid, non-lapsed invoices; sum of account-credit entries. |
+| Renewals, cancellations | Renewal charges applied in the range (subscriptions and add-ons separately); add-ons cancelled in the range. |
+| Adoption | Billing accounts holding at least one live add-on of the product ÷ active partner accounts of its partner types. |
+| Attachment rate | Accounts with a live paid subscription that also hold a live bought add-on ÷ accounts with a live paid subscription. Free-plan accounts holding one are reported beside it. |
+
+`actualRevenueTzs` is always 0. Shadow observations and Insights estimates are not in this report.
+
+## 18. Partner contract (screens are P6)
+
+All routes are for the billed partner themself (staff: 403) and resolve the billing account from the session, never from the request.
+
+| Route | |
+|---|---|
+| `GET /partner/addons` | Available add-ons with prices, eligibility and the reason when not eligible. |
+| `POST /partner/addons/preview` | Price and entitlement preview. Writes nothing. |
+| `GET /partner/addons/mine` | Own add-ons: status, period, renewal, booked changes, delivery status. |
+| `POST /partner/addons/orders` | Purchase intent. **`409 self_service_disabled`** unless `PARTNER_ADDONS_SELF_SERVICE` is on. It is off and must stay off outside tests: live partner purchases are not authorised. |
+| `POST /partner/addons/:id/cancel` · `/resume` | Cancellation request for the period end, and its withdrawal. Another account's add-on: 404. |
+| `POST /partner/addons/:id/renew` | Early renewal. `409 self_service_disabled` likewise. |
+| Invoices, PDF, "I have paid" | The P4 partner billing routes. |
+
+## 19. Switches, permissions, data
+
+- `PARTNER_ADDONS_SELF_SERVICE` (new, off): partner-placed orders and renewals. Needs `PARTNER_ADDONS`.
+- `PARTNER_SHADOW_FAILURE_ALERT` (optional number, default 20): failed observations a day at which Insights shows an alert.
+- New admin routes and who may use them: `families`, `catalogue/:addOnId` → `partner_commercial`; `instances/:id/quantity`, `renew`, `fulfilment` → `partner_billing`; `simulate`, `report` → any reader.
+- Migration `20270225090000-partner-addons-p4b1.cjs` (additive): `PartnerFeature.operationalCap` and availability `partial`; `PartnerAddOnFamily`; `PartnerAddOn.familyKey`; version `billingAlignment`, `firstPeriodPolicy`, `decisionRef` (covered by the immutability trigger); price period `initial_period`; eligibility kinds `account`, `requires_feature`; instance `scheduled`, `startsAt`, `pendingQuantity`, `alignedSubscriptionId`, fulfilment fields, `redundantSince`, `renewalStopped`; `PartnerInvoice.separateReason`; request kind `addon_extend`; `PartnerShadowFailureDaily`. Every test-only check stays. Down removes only what it added.
+- Failed shadow observations are counted per day and feature (`PartnerShadowFailureDaily`, never request content) and returned in Insights `health.observationFailures`.
+
+## 20. Test catalogue
+
+`specs/fixtures/partner-addons-test-catalogue.mjs` holds the 27 proposed products with illustrative test prices and their classification. `scripts/partner-addons-test-catalogue.mjs` loads them into an isolated CI database, repeatably; it refuses any other database. It is not a migration. Built products are published by a second fixture account; planned, partial and undecided products stay drafts.
+
+## 21. Corrections to P4 and P4b made here
+
+- A renewal with nothing to pay (waived) no longer moves the period start into the future, for subscriptions and add-ons. Only the end moves; the start turns over when the period begins. Before, the plan or add-on would have been hidden for the renewal lead days.
+- Withdrawing an unpaid add-on order removes only its line from a draft invoice shared with other charges.

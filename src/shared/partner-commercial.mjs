@@ -270,12 +270,13 @@ export function resolveCommercial({
   const features = { ...base.features };
   const limits = { ...base.limits };
   const sources = {};
-  for (const [k, g] of grantedFeature) { features[k] = true; sources[`feature:${k}`] = { source: 'arrangement', id: g.id }; }
+  for (const [k, g] of grantedFeature) { features[k] = true; sources[`feature:${k}`] = { source: 'arrangement', id: g.id, ...(g.protected ? { protected: true } : {}) }; }
   for (const [k, g] of grantedLimit) {
     const planValue = Number.isInteger(base.limits[k]) ? base.limits[k] : Number.isInteger(base.limits[WILDCARD]) ? base.limits[WILDCARD] : 0;
     limits[k] = moreGenerous(planValue, g.value);
-    if (limits[k] !== planValue) sources[`limit:${k}`] = { source: 'arrangement', id: g.id };
+    if (limits[k] !== planValue) sources[`limit:${k}`] = { source: 'arrangement', id: g.id, ...(g.protected ? { protected: true } : {}) };
   }
+  let addOnSteps = {};
   // 2b. Add-ons the partner holds (P4b) add to the plan and the grants: a feature is on, a limit grows or is
   // raised. They never take anything away. Overrides (step 3) are still applied after them.
   if (addOns.length) {
@@ -290,6 +291,7 @@ export function resolveCommercial({
     Object.assign(features, merged.features);
     Object.assign(limits, merged.limits);
     Object.assign(sources, merged.sources);
+    addOnSteps = merged.steps;
   }
   for (const [key, o] of liveOverrides) {
     const [kind, k] = String(key).split(':');
@@ -337,6 +339,8 @@ export function resolveCommercial({
     subscription: chosen.source === 'subscription' ? subscription.row : null,
     preview: preview ? { planKey: preview.plan.key, version: preview.version.version, versionId: preview.version.id } : null,
     entitlements: { features, limits }, sources, features: rows, commercialTerms: terms, conflicts,
+    // Every add-on step behind a value ("plan 5, raised to 40, +3×10"), for attribution.
+    addOnSteps,
     addOns: addOns.map(a => ({ instanceId: a.id, addOnId: a.addOnId, addOnKey: a.addOnKey ?? null, quantity: a.quantity, mergeMethod: a.mergeMethod, grants: a.grants })),
   };
 }

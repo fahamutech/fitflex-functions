@@ -191,7 +191,8 @@ test('every watched key is registered, every watched route exists, and every wat
   for (const key of ['gym.qr_checkin', 'gym.settlement_history', 'trainer.settlement_history', 'vendor.orders', 'vendor.settlement_history']) assert.equal(registry.get(key).neverGated, true, key);
   // Nothing that does not exist is registered as built.
   for (const key of ['gym.analytics_advanced', 'gym.multi_branch_reporting', 'gym.promo_campaigns', 'trainer.group_training', 'trainer.client_insights', 'trainer.business_analytics', 'vendor.promo_allowance', 'gym.promotions', 'trainer.promotions', 'vendor.promotions']) {
-    assert.equal(registry.get(key).availability, 'planned', key);
+    // P4b.1: featured placements exist only in part (admin-run placements, no partner self-service): 'partial', never 'implemented'.
+    assert.equal(registry.get(key).availability, key.endsWith('.promotions') ? 'partial' : 'planned', key);
     assert.equal(registry.get(key).defaultAccess, 'excluded', key);
   }
 });
