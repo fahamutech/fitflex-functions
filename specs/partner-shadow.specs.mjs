@@ -469,7 +469,9 @@ test('commercial dates: registration, verification, activation and launch are di
   assert.deepEqual([state('From activation').state, state('From activation').window.waitingFor], ['waiting', 'activation_date']);
 
   // Verification is the day their KYC case was approved.
-  const verified = new Date('2026-09-05T09:00:00Z');
+  // Relative, so the 90-day window from verification is still running whenever the suite runs
+  // (a fixed 2026-09-05 date made this fail from 2026-12-04 09:00Z).
+  const verified = new Date(Date.now() - 30 * DAY);
   await db('PartnerKycCase').insert({ id: uid('kyc'), partnerType: 'trainer', userId: t, status: 'approved', tier: 2, decidedAt: verified, updatedAt: new Date() });
   partnerPlanService.invalidate();
   s = await view();
