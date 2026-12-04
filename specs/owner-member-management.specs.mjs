@@ -206,6 +206,48 @@ test('owner checks a member in — recorded and reflected in detail', async () =
 });
 
 // ───────────────────────── Renew ─────────────────────────
+test('a renewal sent twice with the same clientRef records its payment once', async () => {
+  const { ownerId, gym } = await createOwnerWithGym();
+  const created = await createDirectMember(ownerId, gym);
+  const memberId = created.body.member.id;
+  const user = { sub: ownerId, userType: 'gym_operator' };
+  const start = new Date();
+  const end = new Date(start.getTime() + 30 * 86_400_000);
+  const body = { tier: 'premium', paidAmount: 90000, durationUnit: 'M', startDate: dateOnly(start), endDate: dateOnly(end), clientRef: uniq('renew') };
+  const send = async (b) => { const out = res(); await ownerRenewMember.onRequest({ user, params: { memberId }, body: b }, out); return out; };
+  const paymentCount = async () => { const d = res(); await ownerMemberDetail.onRequest({ user, params: { memberId } }, d); return d.body.paymentHistory.length; };
+  const before = await paymentCount();
+
+  const first = await send(body);
+  assert.equal(first.statusCode, 200, JSON.stringify(first.body));
+  assert.equal(first.body.replayed, undefined);
+  const second = await send(body);
+  assert.equal(second.statusCode, 200, JSON.stringify(second.body));
+  assert.equal(second.body.replayed, true);
+  assert.equal(second.body.payment.id, first.body.payment.id);
+  assert.equal(await paymentCount(), before + 1, 'the repeated renewal must not add a second payment');
+
+  // Two copies at the same moment: still one payment.
+  const ref = uniq('renew');
+  const both = await Promise.all([send({ ...body, clientRef: ref }), send({ ...body, clientRef: ref })]);
+  assert.deepEqual(both.map(r => r.statusCode), [200, 200], JSON.stringify(both.map(r => r.body)));
+  assert.equal(both[0].body.payment.id, both[1].body.payment.id);
+  assert.equal(await paymentCount(), before + 2);
+
+  // A different ref is a different renewal; no ref behaves as before (a payment each time).
+  await send({ ...body, clientRef: uniq('renew') });
+  const { clientRef: _omit, ...plain } = body;
+  await send(plain); await send(plain);
+  assert.equal(await paymentCount(), before + 5);
+
+  for (const bad of ['short', 'has spaces in it', 12345678, 'x'.repeat(101)]) {
+    const refused = await send({ ...body, clientRef: bad });
+    assert.equal(refused.statusCode, 400, `clientRef ${JSON.stringify(bad)}`);
+    assert.equal(refused.body.error, 'invalid_client_ref');
+  }
+  assert.equal(await paymentCount(), before + 5, 'a refused ref records nothing');
+});
+
 test('owner renews a membership — extends expiry and appends payment history', async () => {
   const { ownerId, gym } = await createOwnerWithGym();
   const created = await createDirectMember(ownerId, gym);

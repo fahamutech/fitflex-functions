@@ -8,7 +8,7 @@ import { trainerPassOptions, trainerGymAccess, hideTrainerPass } from '../shared
 import { publicGym } from './gym-service.mjs';
 import { toSessionUser } from '../shared/session-user.mjs';
 import { fundedBySubscription } from '../shared/check-in-rules.mjs';
-import { PRODUCT_TYPES, MEMBER_ACCESS_PRODUCTS, productTypeOfPayment } from '../shared/payment-product.mjs';
+import { PRODUCT_TYPES, MEMBER_ACCESS_PRODUCTS, productTypeOfPayment, isMemberPayment } from '../shared/payment-product.mjs';
 import { mobileMoneyInFlight } from '../shared/mobile-money-claim.mjs';
 import { upgradeNote, upgradeOf, upgradeDifference, isSponsoredPassId } from '../shared/pass-upgrade.mjs';
 
@@ -238,7 +238,7 @@ export function createSubscriptionService({
   async function trainerPasses({ trainerUserId }) {
     const subs = await subscriptions.filterAsync(s =>
       s.memberId === trainerUserId && (s.type === 'trainer_pass' || s.type === 'direct_sub'));
-    const pending = await paymentRequests.filterAsync(p => p.memberId === trainerUserId && p.status === 'pending');
+    const pending = await paymentRequests.filterAsync(p => p.memberId === trainerUserId && p.status === 'pending' && isMemberPayment(p));
     return subs
       .sort((a, b) => +new Date(b.startedAt) - +new Date(a.startedAt))
       .map(s => {
@@ -432,7 +432,7 @@ export function createSubscriptionService({
     // products (FitFlex Pass, a gym plan) hold the single `pendingPayment`
     // slot: a pending trainer session or shop order must not block, or be
     // shown as, a pass or gym plan.
-    const allPendingPayments = await paymentRequests.filterAsync(p => p.memberId === uid && p.status === 'pending');
+    const allPendingPayments = await paymentRequests.filterAsync(p => p.memberId === uid && p.status === 'pending' && isMemberPayment(p));
     const subIds = [...new Set(allPendingPayments.map(p => p.subscriptionId).filter(Boolean))];
     const subRows = subIds.length ? await subscriptions.filterAsync(s => subIds.includes(s.id)) : [];
     // An event order's request says which event it is for (the app labels it "Event tickets · {event}"); it never holds the access slot below.
@@ -506,7 +506,8 @@ export function createSubscriptionService({
   }
 
   async function memberPaymentHistory(memberId) {
-    const rows = (await paymentRequests.filterAsync(p => p.memberId === memberId))
+    // Member products only: a partner's payment for a partner invoice is not part of anyone's member payment history.
+    const rows = (await paymentRequests.filterAsync(p => p.memberId === memberId && isMemberPayment(p)))
       .sort((a, b) => +new Date(b.requestedAt) - +new Date(a.requestedAt));
     const subIds = new Set(rows.map(p => p.subscriptionId).filter(Boolean));
     const subRows = subIds.size ? await subscriptions.filterAsync(s => subIds.has(s.id)) : [];

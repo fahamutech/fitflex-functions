@@ -8,9 +8,17 @@
 //   vendor   the vendor business (Vendor.id = the vendor's User.id). Vendor staff inherit it.
 // Inheriting a plan gives staff no new power: every route keeps its own role and ACL guard.
 //
-// A gym can have several owner accounts (see gym-payout-owner.mjs). Its billing owner is
-// Gym.payoutOwnerId when that names one of the gym's owners, otherwise the gym's oldest owner
-// account. The same answer every time, whoever asks.
+// A gym can have several owner accounts (see gym-payout-owner.mjs). Who is BILLED for it is its own
+// question, separate from who is PAID (P2, owner instruction 2026-11-30):
+//   1. the billing owner an admin designated and a second admin approved (PartnerGymBillingOwner),
+//      while that person is still an open owner account of the gym;
+//   2. otherwise, as a temporary fallback for the dormant module, Gym.payoutOwnerId when it names one
+//      of the gym's owners, otherwise the gym's oldest owner account.
+// The same answer every time, whoever asks. A change of payout owner never moves a subscription:
+// subscriptions belong to an owner's billing account, not to the gym.
+//
+// Gym staff whose gyms are billed to DIFFERENT owners must say which gym they mean (?gymId=);
+// without it the answer is 409 gym_context_required. No gym is ever picked for them.
 //
 // Identity V2 organisation authorisation (V2_ORG_AUTHZ): off and shadow read the gyms on the stored
 // account, as the legacy guards do; enforce reads ACTIVE memberships, as requireGymAccess does.
@@ -19,12 +27,23 @@
 // are never put in the token (it lives for days; a plan can change in a minute).
 import {
   PARTNER_TYPES, PARTNER_TYPE_OF_ROLE, SUBJECT_TYPE_OF_PARTNER_TYPE, SUBJECT_TYPES, PARTNER_TYPE_OF_SUBJECT_TYPE,
-  SUBSCRIPTION_STATUSES, LIVE_SUBSCRIPTION_STATUSES, normaliseEntitlements, mergeEntitlements, currentVersionOf,
+  SUBSCRIPTION_STATUSES, LIVE_SUBSCRIPTION_STATUSES, normaliseEntitlements, currentVersionOf,
 } from '../shared/partner-plans.mjs';
+import { resolveCommercial, arrangementWindow, membershipIsLive } from '../shared/partner-commercial.mjs';
 import { orgAuthzMode as defaultOrgAuthzMode, partnerPlansEnforceMode as defaultEnforceMode } from '../shared/feature-flags.mjs';
+import { partnerAddOnsOn as defaultAddOnsOn } from '../shared/feature-flags.mjs';
+import { LIVE_ADDON_STATES } from '../shared/partner-addons.mjs';
 
 export const PARTNER_SUBSCRIPTIONS_PAGE_DEFAULT = 50;
 export const PARTNER_SUBSCRIPTIONS_PAGE_MAX = 200;
+/** How long a resolved answer may be reused in one process: the maximum stale window across processes. */
+export const RESOLVE_CACHE_MS = 30_000;
+const RESOLVE_CACHE_MAX = 5_000;
+/** The earliest of the given dates that is still ahead of `at`, or null. */
+function nextChange(dates, at) {
+  const ahead = dates.filter(Boolean).map(d => new Date(d).getTime()).filter(t => t > at.getTime());
+  return ahead.length ? new Date(Math.min(...ahead)) : null;
+}
 
 const CLOSED_ACCOUNTS = new Set(['suspended', 'closed', 'deleted']);
 const USER_TYPE_OF_SUBJECT_TYPE = Object.freeze({ gym_owner: 'gym_operator', trainer: 'trainer', vendor: 'vendor' });
@@ -56,6 +75,8 @@ const subscriptionShape = s => (s ? {
 export function createPartnerPlanService({
   db,
   now = () => new Date(),
+  // P4b: do add-ons count in the resolved entitlements? (PARTNER_ADDONS; off = exactly as before)
+  addOnsOn = defaultAddOnsOn,
   orgAuthzMode = defaultOrgAuthzMode,
   enforceMode = defaultEnforceMode,
 }) {
@@ -80,14 +101,23 @@ export function createPartnerPlanService({
     return [...byId.values()].filter(open);
   }
 
-  /** The owner account billed for a gym, or null when it has no open owner account. */
-  async function billingOwnerOfGym(gymId) {
+  /**
+   * The owner account billed for a gym, or null when it has no open owner account.
+   * `detail` also says how it was decided: designated | payout_owner | oldest_owner.
+   */
+  async function billingOwnerOfGym(gymId, { detail = false } = {}) {
     const owners = await ownersOfGym(gymId);
-    if (!owners.length) return null;
+    const out = (ownerId, basis) => (detail ? { ownerId, basis, ownerIds: owners.map(o => o.id) } : ownerId);
+    if (!owners.length) return out(null, 'no_owner_account');
+    const at = now();
+    const designated = await db('PartnerGymBillingOwner').where({ gymId }).where('startsAt', '<=', at)
+      .where(b => b.whereNull('endsAt').orWhere('endsAt', '>', at)).orderBy('startsAt', 'desc').first();
+    // A designated owner who has since left the gym or closed their account no longer counts.
+    if (designated && owners.some(o => o.id === designated.ownerUserId)) return out(designated.ownerUserId, 'designated');
     const gym = await db('Gym').where({ id: gymId }).first('payoutOwnerId');
     const named = gym?.payoutOwnerId ? owners.find(o => o.id === gym.payoutOwnerId) : null;
-    if (named) return named.id;
-    return owners.sort((a, b) => (new Date(a.createdAt) - new Date(b.createdAt)) || String(a.id).localeCompare(String(b.id)))[0].id;
+    if (named) return out(named.id, 'payout_owner');
+    return out(owners.sort((a, b) => (new Date(a.createdAt) - new Date(b.createdAt)) || String(a.id).localeCompare(String(b.id)))[0].id, 'oldest_owner');
   }
 
   /**
@@ -118,51 +148,142 @@ export function createPartnerPlanService({
     const wanted = typeof gymId === 'string' && gymId.trim() ? gymId.trim() : null;
     // Another gym's id reads as "not found", never as "exists but not yours".
     if (wanted && !mine.includes(wanted)) return fail('not_found', 404);
-    const chosen = wanted || mine[0];
-    const ownerId = await billingOwnerOfGym(chosen);
-    if (!ownerId) return fail('billing_owner_not_found', 409);
-    return { partnerType, subjectType, subjectId: ownerId, self: false, gymId: chosen };
+    if (wanted) {
+      const ownerId = await billingOwnerOfGym(wanted);
+      if (!ownerId) return fail('billing_owner_not_found', 409);
+      return { partnerType, subjectType, subjectId: ownerId, self: false, gymId: wanted };
+    }
+    // No gym named: answer only when every one of their gyms is billed to the same owner.
+    const owners = new Map();
+    for (const id of mine) owners.set(id, await billingOwnerOfGym(id));
+    const distinct = [...new Set([...owners.values()].filter(Boolean))];
+    if (!distinct.length) return fail('billing_owner_not_found', 409);
+    if (distinct.length > 1 || [...owners.values()].some(o => !o)) return fail('gym_context_required', 409, { gymIds: mine });
+    return { partnerType, subjectType, subjectId: distinct[0], self: false, ...(mine.length === 1 ? { gymId: mine[0] } : {}) };
   }
 
-  async function defaultPlanOf(partnerType) {
+  async function defaultPlanOf(partnerType, at = now()) {
     const plan = await db('PartnerPlan').where({ partnerType, isDefault: true, status: 'active' }).first();
     if (!plan) return null;
-    const version = currentVersionOf(await db('PartnerPlanVersion').where({ planId: plan.id }), now());
+    const version = currentVersionOf(await db('PartnerPlanVersion').where({ planId: plan.id }), at);
     return version ? { plan, version } : null;
   }
 
+  async function versionWithPlan(versionId) {
+    const version = versionId ? await db('PartnerPlanVersion').where({ id: versionId }).first() : null;
+    const plan = version ? await db('PartnerPlan').where({ id: version.planId }).first() : null;
+    return plan ? { plan, version } : null;
+  }
+
   /**
-   * The plan and entitlements of one billing subject. No subscription (every partner today) means
-   * the default plan of their partner type.
-   * → { billingAccountId, plan, version, subscription, isDefaultPlan, entitlements: { features, limits }, sources }
+   * The plan and entitlements of one billing subject at `at` (default: now). No subscription and no
+   * arrangement (every partner today) means the default plan of their partner type. The rules and
+   * their order are in src/shared/partner-commercial.mjs (resolveCommercial).
+   * `previewVersionId`: show what a DRAFT or other version would give instead; changes nothing.
+   * → { billingAccountId, plan, version, subscription, isDefaultPlan, entitlements, sources, features,
+   *     commercialTerms, conflicts, cohorts, arrangements, overrides, ... }
    *   | { error: 'plan_catalogue_unavailable', status: 503 } when no default plan is configured.
    */
-  async function resolve(subjectType, subjectId) {
+  // `withoutAddOns`: the plan and arrangements alone (is an add-on redundant?). `extraAddOns`: hypothetical add-ons
+  // merged in for a simulation. Neither writes anything.
+  async function resolve(subjectType, subjectId, { at = null, previewVersionId = null, withoutAddOns = false, extraAddOns = [] } = {}) {
     const partnerType = PARTNER_TYPE_OF_SUBJECT_TYPE[subjectType];
     if (!partnerType || !subjectId) return fail('invalid_subject', 400);
-    const account = await db('PartnerBillingAccount').where({ subjectType, subjectId }).first();
+    const when = at || now();
+    const found = await db('PartnerBillingAccount').where({ subjectType, subjectId }).first();
+    const account = found && found.status === 'active' ? found : null;
+    const [registry, defaultPlan, launch, subject, kyc, approvedDates] = await Promise.all([
+      db('PartnerFeature').select('*'),
+      defaultPlanOf(partnerType, when),
+      db('PartnerCommercialSetting').where({ key: 'commercial_launch_date' }).first('value'),
+      db('User').where({ id: subjectId }).first('createdAt'),
+      // Verification: the day the partner's KYC case was approved (suspended cases were approved first).
+      db('PartnerKycCase').where({ userId: subjectId }).whereIn('status', ['approved', 'suspended']).whereNotNull('decidedAt').orderBy('decidedAt').first('decidedAt'),
+      db('PartnerCommercialDate').where({ subjectType, subjectId }).whereNull('supersededAt').select('kind', 'date'),
+    ]);
     let subscription = null;
-    let picked = null;
-    if (account && account.status === 'active') {
-      subscription = await db('PartnerSubscription').where({ billingAccountId: account.id }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).first() || null;
-      if (subscription) {
-        const version = await db('PartnerPlanVersion').where({ id: subscription.planVersionId }).first();
-        const plan = version ? await db('PartnerPlan').where({ id: version.planId }).first() : null;
-        // A subscription for another kind of partner is a data error: ignore it rather than apply it.
-        if (plan && plan.partnerType === partnerType) picked = { plan, version };
-        else subscription = null;
+    let memberships = [];
+    let cohorts = [];
+    let arrangementRows = [];
+    let overrides = [];
+    let addOns = [];
+    if (account) {
+      const row = await db('PartnerSubscription').where({ billingAccountId: account.id }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).first();
+      const picked = row ? await versionWithPlan(row.planVersionId) : null;
+      if (picked) subscription = { row, ...picked };
+      memberships = await db('PartnerCohortMember').where({ billingAccountId: account.id });
+      const liveCohortIds = memberships.filter(m => membershipIsLive(m, when)).map(m => m.cohortId);
+      cohorts = liveCohortIds.length
+        ? (await db('PartnerCohort').whereIn('id', liveCohortIds).where({ status: 'active' })).filter(c => c.partnerTypes.includes(partnerType))
+        : [];
+      arrangementRows = await db('PartnerCommercialArrangement')
+        .where(b => { b.where({ billingAccountId: account.id }); if (cohorts.length) b.orWhereIn('cohortId', cohorts.map(c => c.id)); });
+      overrides = await db('PartnerEntitlementOverride').where({ billingAccountId: account.id });
+      // P4b: add-ons the account holds and whose period includes `when`. Ignored unless PARTNER_ADDONS is on.
+      if (addOnsOn() && !withoutAddOns) {
+        const rows = await db('PartnerAddOnInstance as i').join('PartnerAddOnVersion as v', 'v.id', 'i.addOnVersionId').join('PartnerAddOn as a', 'a.id', 'i.addOnId')
+          .where('i.billingAccountId', account.id).whereIn('i.status', LIVE_ADDON_STATES)
+          .select('i.id', 'i.addOnId', 'i.quantity', 'i.status', 'i.currentPeriodStart', 'i.currentPeriodEnd', 'i.graceEndsAt', 'v.grants', 'v.mergeMethod', 'a.key as addOnKey');
+        addOns = rows.filter(i => (!i.currentPeriodStart || new Date(i.currentPeriodStart) <= when)
+          && (i.status === 'grace' ? (!i.graceEndsAt || new Date(i.graceEndsAt) > when) : (!i.currentPeriodEnd || new Date(i.currentPeriodEnd) > when)));
       }
     }
-    if (!picked) picked = await defaultPlanOf(partnerType);
-    if (!picked) return fail('plan_catalogue_unavailable', 503);
-    const overrides = account ? await db('PartnerEntitlementOverride').where({ billingAccountId: account.id }) : [];
-    const { features, limits, sources } = mergeEntitlements(picked.version.entitlements, overrides, now());
-    return {
-      billingAccountId: account?.id ?? null,
-      plan: picked.plan, version: picked.version, subscription,
-      isDefaultPlan: !subscription,
-      entitlements: { features, limits }, sources,
+    // The dates an arrangement can be counted from. One that is not known stays null: it is never replaced by another.
+    const context = {
+      registeredAt: subject?.createdAt ?? null,
+      verifiedAt: kyc?.decidedAt ?? null,
+      // Operational activation has no authoritative field in the system: it is an approved record or it is unknown.
+      activatedAt: approvedDates.find(d => d.kind === 'activation')?.date ?? null,
+      commercialStartAt: approvedDates.find(d => d.kind === 'commercial_start')?.date ?? null,
+      launchDate: launch?.value ?? null,
     };
+    const arrangements = [];
+    for (const row of arrangementRows) {
+      const grant = row.kind === 'plan_grant' || row.kind === 'grandfather' ? await versionWithPlan(row.terms?.planVersionId) : null;
+      arrangements.push({ row, window: arrangementWindow(row, context), cohort: cohorts.find(c => c.id === row.cohortId) || null, plan: grant?.plan ?? null, version: grant?.version ?? null });
+    }
+    const previewVersion = previewVersionId ? await versionWithPlan(previewVersionId) : null;
+    if (previewVersionId && (!previewVersion || previewVersion.plan.partnerType !== partnerType)) return fail('preview_version_not_found', 404);
+    if (extraAddOns.length && addOnsOn()) addOns = [...addOns, ...extraAddOns];
+    const r = resolveCommercial({ partnerType, defaultPlan, subscription, arrangements, overrides, registry, now: when, previewVersion, addOns });
+    if (r.error) return fail(r.error, 503);
+    return {
+      billingAccountId: account?.id ?? null, partnerType, at: when,
+      ...r,
+      cohorts: cohorts.map(c => ({ ...c, membership: memberships.find(m => m.cohortId === c.id && membershipIsLive(m, when)) })),
+      arrangements, overrides, launchDate: context.launchDate, onboardedAt: context.registeredAt, dates: context,
+      // The next moment a date in this answer changes it (something starts or ends). A cached copy is not kept past it.
+      nextChangeAt: nextChange([
+        subscription?.row.currentPeriodStart, subscription?.row.currentPeriodEnd,
+        ...arrangements.flatMap(a => [a.window.startsAt, a.window.endsAt]),
+        ...overrides.flatMap(o => [o.startsAt, o.expiresAt]),
+        ...memberships.flatMap(m => [m.startsAt, m.endsAt]),
+        ...addOns.flatMap(i => [i.currentPeriodEnd, i.graceEndsAt]),
+      ], when),
+    };
+  }
+
+  // ── Short-lived cache (P3) ─────────────────────────────────────────────────
+  // The shadow guard resolves a partner on every observed request. Answers are kept for at most
+  // RESOLVE_CACHE_MS in THIS process, never past the next start or end date inside them, and are all dropped
+  // when anything commercial is approved here (invalidate()). Other server processes learn of a change when
+  // their own copy runs out: the longest any process can serve a stale answer is RESOLVE_CACHE_MS.
+  const cache = new Map();
+  const cacheStats = { hits: 0, misses: 0, invalidations: 0 };
+  function invalidate() { cache.clear(); cacheStats.invalidations += 1; }
+  async function resolveCached(subjectType, subjectId, { previewVersionId = null } = {}) {
+    const key = `${subjectType}:${subjectId}:${previewVersionId ?? ''}`;
+    const at = now();
+    const hit = cache.get(key);
+    if (hit && hit.until > at.getTime()) { cacheStats.hits += 1; return hit.value; }
+    cacheStats.misses += 1;
+    const value = await resolve(subjectType, subjectId, { previewVersionId });
+    if (!value.error) {
+      const boundary = value.nextChangeAt ? new Date(value.nextChangeAt).getTime() : Infinity;
+      if (cache.size >= RESOLVE_CACHE_MAX) cache.delete(cache.keys().next().value);
+      cache.set(key, { value, until: Math.min(at.getTime() + RESOLVE_CACHE_MS, boundary) });
+    }
+    return value;
   }
 
   /** GET /partner/plans: the plans a partner of this kind can be on, lowest first. */
@@ -297,5 +418,5 @@ export function createPartnerPlanService({
     };
   }
 
-  return { subjectOf, resolve, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
+  return { subjectOf, resolve, resolveCached, invalidate, cacheStats: () => ({ ...cacheStats, size: cache.size, ttlMs: RESOLVE_CACHE_MS }), billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
 }

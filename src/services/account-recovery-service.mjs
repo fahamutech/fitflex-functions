@@ -17,6 +17,7 @@
 //   - not offered where the stakes or the proof differ: verified partners
 //     (their path is not built; they go to FitFlex support), staff of an
 //     organisation (the owner re-invites) and admins
+import { whereMemberPayment } from '../shared/payment-product.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { parseIdentifier } from './identifier-service.mjs';
 import { normalizeEmail, normalizePhone } from '../shared/identifiers.mjs';
@@ -351,7 +352,7 @@ export function createAccountRecoveryService({
     const gymName = async gymId => (gymId ? (await db('Gym').where({ id: gymId }).first('name'))?.name || gymId : null);
     const sub = await db('Subscription').whereIn('memberId', ids).orderBy('createdAt', 'desc').first();
     const checkins = await db('Checkin').whereIn('memberId', ids).orderBy('timestamp', 'desc').limit(5);
-    const payments = await db('PaymentRequest').whereIn('memberId', ids).orderBy('requestedAt', 'desc').limit(5);
+    const payments = await whereMemberPayment(db('PaymentRequest').whereIn('memberId', ids)).orderBy('requestedAt', 'desc').limit(5);
     const idents = await db('LoginIdentifier').where({ personId }).whereIn('type', ['email', 'phone']).orderBy('createdAt');
     return {
       registeredAt: rows.map(r => r.createdAt).filter(Boolean).sort()[0] || null,

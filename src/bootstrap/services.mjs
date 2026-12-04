@@ -4,7 +4,7 @@ import { createMobileMoneyService } from '../services/mobile-money-service.mjs';
 import { createAzamPayClient, azampaySettings, azampayConfigProblem } from '../integrations/payments/azampay.mjs';
 import { pageReturnTargets, pageReturnUrls } from '../shared/azampay-return.mjs';
 import { promoteStartedSubscriptions } from '../shared/subscription-status.mjs';
-import { sign as signJwt, registerAccountStatusLookup, signPurpose, verifyPurpose, invalidateAccountStatus } from '../auth/jwt.mjs';
+import { sign as signJwt, verify as verifyJwt, registerAccountStatusLookup, signPurpose, verifyPurpose, invalidateAccountStatus } from '../auth/jwt.mjs';
 import { verifyFirebasePassword } from '../auth/firebase-password.mjs';
 import { createPinAuthService } from '../services/pin-auth-service.mjs';
 import { createRegistrationService } from '../services/registration-service.mjs';
@@ -152,6 +152,11 @@ import { createProgrammeService } from '../services/training/programme-service.m
 import { createProgrammeCheckinService } from '../services/training/programme-checkin-service.mjs';
 import { createKpiTargetService } from '../services/kpi-target-service.mjs';
 import { createPartnerPlanService } from '../services/partner-plan-service.mjs';
+import { createPartnerCommercialService } from '../services/partner-commercial-service.mjs';
+import { createPartnerBillingService } from '../services/partner-billing-service.mjs';
+import { createPartnerBillingLifecycle } from '../services/partner-billing-lifecycle.mjs';
+import { createPartnerAddOnService } from '../services/partner-addon-service.mjs';
+import { createPartnerShadowService } from '../services/partner-shadow-service.mjs';
 import { exerciseById } from '../shared/exercise-library.mjs';
 import { createTierHolders } from '../services/tier-holders.mjs';
 import { createB2BFinanceService } from '../services/b2b-finance-service.mjs';
@@ -917,6 +922,9 @@ export const adminPaymentService = createAdminPaymentService({
   projectEventRequests: requests => eventsPaymentsService.projectRequests(requests),
   listEventRequests: opts => eventsPaymentsService.listRequests(opts),
   eventOutcomeOf,
+  // Partner monetisation P4 (PARTNER_BILLING): the isolated partner billing product on this decision path.
+  beforePartnerPayment: (request, opts) => partnerBillingService.beforePaymentDecision(request, opts),
+  writePartnerDecision: (request, patch, guard, meta) => partnerBillingService.writePaymentDecision(request, patch, guard, meta),
 });
 // Pay by mobile money through AzamPay, the only payment provider (owner decision 2026-11-17).
 // Dormant unless AZAMPAY_PAYMENTS is set; the client exists only when AZAMPAY_APP_NAME,
@@ -1884,3 +1892,18 @@ export const kpiTargetService = createKpiTargetService({ db, auditLog });
 
 // Partner plans · P1 foundation (PARTNER_PLANS): read-only catalogue, billing subject and entitlements.
 export const partnerPlanService = createPartnerPlanService({ db });
+
+// Partner monetisation · P2 (PARTNER_COMMERCIAL): admin commercial configuration with two-person approval. No charging, no enforcement.
+export const partnerCommercialService = createPartnerCommercialService({ db, plans: partnerPlanService });
+
+// Partner monetisation · P3: shadow observation and commercial insights. Records and reports; never refuses, never charges.
+export const partnerShadowService = createPartnerShadowService({ db, plans: partnerPlanService, verifyToken: verifyJwt });
+
+// Partner monetisation · P4 (PARTNER_BILLING and its own switches, all off): charge ledger, TEST invoices, payment notices
+// decided through adminPaymentService, subscription lifecycle. Charges nobody for real and restricts nobody.
+export const partnerBillingService = createPartnerBillingService({ db, plans: partnerPlanService, adminPayments: () => adminPaymentService, addOns: () => partnerAddOnService });
+export const partnerBillingLifecycle = createPartnerBillingLifecycle({ db, plans: partnerPlanService, billing: partnerBillingService, addOns: () => partnerAddOnService });
+
+// Partner monetisation · P4b (PARTNER_ADDONS, off): modular add-ons on the same charge, invoice and payment engine.
+// TEST records only; an add-on can only add to what a partner is entitled to, and nothing is restricted.
+export const partnerAddOnService = createPartnerAddOnService({ db, plans: partnerPlanService, billing: partnerBillingService });

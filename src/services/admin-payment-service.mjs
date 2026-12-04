@@ -3,7 +3,7 @@
 // with memberProfile/aclPermissions) to keep the list endpoint's payload small.
 import { randomUUID } from 'node:crypto';
 import { paidPlanPatch, SCHEDULED } from '../shared/subscription-status.mjs';
-import { productTypeOfPayment, PRODUCT_TYPES } from '../shared/payment-product.mjs';
+import { productTypeOfPayment, PRODUCT_TYPES, isPartnerBillingPayment, memberPaymentsOnly } from '../shared/payment-product.mjs';
 import { upgradeOf, upgradeApprovable, applyUpgradeStatus } from '../shared/pass-upgrade.mjs';
 import { updateIf } from '../shared/conditional-update.mjs';
 import { referenceKey, memoryReferenceStore } from '../shared/manual-payment.mjs';
@@ -14,6 +14,8 @@ const DECIDED = ['approved', 'rejected', 'cancelled'];
 /** A payment FitFlex staff confirm by hand. Any other provider's reference is the provider's transaction. */
 const MANUAL_PROVIDER = 'admin_approved';
 const STATUSES = ['pending', ...DECIDED];
+/** P4: what the generic payment routes answer for a partner billing request. */
+const USE_PARTNER_BILLING = Object.freeze({ error: 'use_partner_billing', status: 409 });
 const CHANGE_CLEARED = { changeRequestedStatus: null, changeRequestedBy: null, changeRequestedAt: null, changeRequestReason: null };
 const text = (v, max = 500) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 
@@ -68,6 +70,14 @@ export function createAdminPaymentService({
   listEventRequests = null,
   // The outcome the decision transaction recorded for an updated row (confirmed | reheld | refund_raised): (row) → { outcome, … } | null.
   eventOutcomeOf = () => null,
+  // Partner monetisation P4 (PARTNER_BILLING). Reached only by a request that carries `partnerNoticeId`; every other
+  // product behaves exactly as before. Such a request is decided ONLY through the partner billing module
+  // (channel 'partner_billing'): the generic payment routes answer 409 use_partner_billing.
+  // Before it is approved: (request, { actorId, channel, amountTzs }) → null | { error, status }.
+  beforePartnerPayment = async () => ({ error: 'use_partner_billing', status: 409 }),
+  // The decision transaction: (request, patch, guard, meta) → updated row | null | { error, status }.
+  // Writes the PaymentRequest, the notice, the allocation, the invoice and the audit rows together.
+  writePartnerDecision = null,
 }) {
   const references = referenceStore || memoryReferenceStore({ paymentRequests });
   function slimMember(u) {
@@ -90,6 +100,8 @@ export function createAdminPaymentService({
   // A request pays for a subscription, a trainer booking group or a shop order.
   // → { error, ... } only when a booking group refused the decision (nothing on its side moved).
   async function applyPaymentStatusToSubscription(request, status, reference, actorId = null) {
+    // P4: a partner billing payment was applied inside its decision transaction; there is no member plan to touch.
+    if (isPartnerBillingPayment(request)) return null;
     // S4: an event order's payment was applied inside the decision transaction; this is the idempotent repair.
     if (request.eventOrderId) {
       await onEventOrderPayment(request, status);
@@ -154,7 +166,10 @@ export function createAdminPaymentService({
   async function list({ productType = null, status = null, limit = null } = {}) {
     // The Payments page filter for event tickets must not load the whole table during a sale.
     const eventOnly = productType === PRODUCT_TYPES.EVENT_ORDER && typeof listEventRequests === 'function';
-    const allPayReqs = eventOnly ? await listEventRequests({ limit, status }) : await paymentRequests.allAsync();
+    // P4: the Payments page lists member products. Partner billing requests are listed only when that product is asked
+    // for by name (they are worked on in the Revenue section, never here).
+    const everything = eventOnly ? await listEventRequests({ limit, status }) : await paymentRequests.allAsync();
+    const allPayReqs = productType === PRODUCT_TYPES.PARTNER_BILLING ? everything.filter(isPartnerBillingPayment) : memberPaymentsOnly(everything);
     allPayReqs.sort((a, b) => +new Date(b.requestedAt) - +new Date(a.requestedAt));
 
     // Batch-fetch every referenced member/subscription in two queries
@@ -238,7 +253,8 @@ export function createAdminPaymentService({
     && (request.provider || MANUAL_PROVIDER) !== MANUAL_PROVIDER && referenceChanged(request, reference);
 
   /** Checks that must hold before a shop order's (or a trainer booking group's) payment is confirmed. */
-  async function checkConfirmation(request, { reference, amountTzs }) {
+  async function checkConfirmation(request, { reference, amountTzs, actorId = null, channel = null }) {
+    if (isPartnerBillingPayment(request)) return beforePartnerPayment(request, { actorId, channel, amountTzs });
     if (request.bookingGroupId) {
       const problem = await beforeBookingPayment(request);
       if (problem?.error) return problem;
@@ -278,6 +294,8 @@ export function createAdminPaymentService({
   async function writeDecision(request, patch, guard = {}, meta = {}) {
     // S4: one transaction for the request and everything an event payment confirms (tickets, outbox, audit).
     if (request.eventOrderId && writeEventDecision) return writeEventDecision(request, patch, guard, meta);
+    // P4: one transaction for the request, the notice, the allocation and the invoice.
+    if (isPartnerBillingPayment(request)) return writePartnerDecision ? writePartnerDecision(request, patch, guard, meta) : { error: 'use_partner_billing', status: 409 };
     try {
       return await updateIf(paymentRequests, request.id, { status: request.status, ...guard }, patch);
     } catch (err) {
@@ -323,10 +341,12 @@ export function createAdminPaymentService({
 
   const referenceChanged = (request, reference) => reference != null && reference !== '' && reference !== request.reference;
 
-  async function decide({ id, decision, reference, note, actorId, amountTzs = null, automated = false, reasonCode = null, memberNote = null, memberNoteSw = null, providerPayload = null }) {
+  async function decide({ id, decision, reference, note, actorId, amountTzs = null, automated = false, reasonCode = null, memberNote = null, memberNoteSw = null, providerPayload = null, channel = null }) {
     if (!['approve', 'reject'].includes(decision)) return { error: 'invalid_decision', status: 400 };
     const request = await paymentRequests.findAsync(p => p.id === id);
     if (!request) return { error: 'not_found', status: 404 };
+    // P4: a partner billing request is decided through its own module only, and never by a provider.
+    if (isPartnerBillingPayment(request) && (channel !== 'partner_billing' || automated)) return USE_PARTNER_BILLING;
     if (request.status !== 'pending') return { error: 'already_decided', status: 409 };
     // S4: rejecting an event payment needs a reason code (a closed set) so the member can correct it.
     if (decision === 'reject' && request.eventOrderId) {
@@ -342,7 +362,7 @@ export function createAdminPaymentService({
       if (blocked) return blocked;
       const can = await upgradeApprovable(subscriptions, request);
       if (!can.ok) return { error: can.error, status: 409 };
-      const problem = await checkConfirmation(request, { reference: reference || request.reference, amountTzs });
+      const problem = await checkConfirmation(request, { reference: reference || request.reference, amountTzs, actorId, channel });
       if (problem) return problem;
       // The final reference (typed, else recorded, else the member's ID) is checked both ways: by its
       // letters+digits key against pending/approved requests (A3) and, flag on, verbatim against approved ones (A1).
@@ -387,6 +407,7 @@ export function createAdminPaymentService({
     if (status && !allowed.includes(status)) return { error: 'invalid_status', status: 400 };
     const request = await paymentRequests.findAsync(p => p.id === id);
     if (!request) return { error: 'not_found', status: 404 };
+    if (isPartnerBillingPayment(request)) return USE_PARTNER_BILLING; // P4: changed only through the partner billing module
     const nextStatus = status || request.status;
     // S4: rejecting an event payment needs a reason code, however it is done.
     if (request.eventOrderId && nextStatus === 'rejected' && request.status !== 'rejected') {
@@ -468,6 +489,7 @@ export function createAdminPaymentService({
     if (!secondApprover()) return off;
     const request = await paymentRequests.findAsync(p => p.id === id);
     if (!request) return { error: 'not_found', status: 404 };
+    if (isPartnerBillingPayment(request)) return USE_PARTNER_BILLING; // P4: changed only through the partner billing module
     if (request.status !== 'pending') return { error: 'already_decided', status: 409 };
     if (request.verifiedBy) return { error: 'already_verified', status: 409, verifiedBy: request.verifiedBy };
     const typed = text(reference, 120);
@@ -497,6 +519,7 @@ export function createAdminPaymentService({
     if (!why) return { error: 'reason_required', status: 400 };
     const request = await paymentRequests.findAsync(p => p.id === id);
     if (!request) return { error: 'not_found', status: 404 };
+    if (isPartnerBillingPayment(request)) return USE_PARTNER_BILLING; // P4: changed only through the partner billing module
     if (!DECIDED.includes(request.status)) return { error: 'not_decided', status: 409, currentStatus: request.status };
     if (status === request.status) return { error: 'no_change', status: 400 };
     if (request.changeRequestedBy) return { error: 'change_already_requested', status: 409, changeRequestedBy: request.changeRequestedBy };
@@ -518,6 +541,7 @@ export function createAdminPaymentService({
     if (!secondApprover()) return off;
     const request = await paymentRequests.findAsync(p => p.id === id);
     if (!request) return { error: 'not_found', status: 404 };
+    if (isPartnerBillingPayment(request)) return USE_PARTNER_BILLING; // P4: changed only through the partner billing module
     if (!request.changeRequestedBy) return { error: 'change_not_requested', status: 409 };
     const at = new Date().toISOString();
     const updated = await updateIf(paymentRequests, request.id,
@@ -532,6 +556,7 @@ export function createAdminPaymentService({
     if (!secondApprover()) return off;
     const request = await paymentRequests.findAsync(p => p.id === id);
     if (!request) return { error: 'not_found', status: 404 };
+    if (isPartnerBillingPayment(request)) return USE_PARTNER_BILLING; // P4: changed only through the partner billing module
     if (!request.changeRequestedBy) return { error: 'change_not_requested', status: 409 };
     if (request.changeRequestedBy === actorId) return { error: 'cannot_confirm_own_request', status: 403 };
     const nextStatus = request.changeRequestedStatus;

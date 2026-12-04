@@ -830,3 +830,47 @@ export function partnerPlansEnforceMode() {
   const value = String(process.env.PARTNER_PLANS_ENFORCE ?? '').trim().toLowerCase();
   return value === 'shadow' || value === 'enforce' ? value : 'off';
 }
+
+/**
+ * Partner monetisation · P2 Commercial Management Centre (docs/partner-commercial-api.md). Off unless
+ * PARTNER_COMMERCIAL is set AND PARTNER_PLANS is on: every /admin/partner-commercial* route answers 404
+ * feature_disabled before sign-in is checked. On, admins configure plans, cohorts, arrangements, complimentary
+ * subscriptions and overrides, each approved by a second person. Still nothing is charged and nothing is refused.
+ */
+export function partnerCommercialOn() {
+  return on('PARTNER_PLANS') && on('PARTNER_COMMERCIAL');
+}
+
+/**
+ * Partner monetisation · P4 billing (docs/partner-billing-api.md). Independent switches, ALL OFF by default:
+ *   PARTNER_BILLING                the billing engine and its admin routes (needs PARTNER_PLANS + PARTNER_COMMERCIAL).
+ *   PARTNER_BILLING_INVOICING      issuing an invoice (giving it a number). Off: invoices stay drafts.
+ *   PARTNER_BILLING_PAYMENTS       payment notices, verification and approval.
+ *   PARTNER_BILLING_JOBS           the scheduled lifecycle run (renewals, trial end, grace, expiry).
+ *   PARTNER_BILLING_NOTIFICATIONS  preparing billing notifications. P4 never sends one.
+ *   PARTNER_BILLING_PROVIDER       reserved for a payment provider. P4 reads it and does nothing with it.
+ * None of them restricts a partner: enforcement stays PARTNER_PLANS_ENFORCE, capped at shadow. Every document
+ * made while these are on is a TEST document (the database refuses anything else).
+ */
+export function partnerBillingOn() {
+  return partnerCommercialOn() && on('PARTNER_BILLING');
+}
+export const partnerBillingInvoicingOn = () => partnerBillingOn() && on('PARTNER_BILLING_INVOICING');
+export const partnerBillingPaymentsOn = () => partnerBillingOn() && on('PARTNER_BILLING_PAYMENTS');
+export const partnerBillingJobsOn = () => partnerBillingOn() && on('PARTNER_BILLING_JOBS');
+export const partnerBillingNotificationsOn = () => partnerBillingOn() && on('PARTNER_BILLING_NOTIFICATIONS');
+export const partnerBillingProviderOn = () => partnerBillingOn() && on('PARTNER_BILLING_PROVIDER');
+
+/**
+ * Partner monetisation · P4b modular add-ons (docs/partner-addons-api.md). Off unless PARTNER_ADDONS is set AND
+ * PARTNER_BILLING is on: every add-on route answers 404 feature_disabled, the resolver ignores add-ons, and the
+ * lifecycle run leaves them alone. On, add-ons are TEST records like everything in billing; they can only ADD to
+ * what a partner is entitled to, and nothing is restricted (enforcement stays PARTNER_PLANS_ENFORCE, capped at shadow).
+ */
+export const partnerAddOnsOn = () => partnerBillingOn() && on('PARTNER_ADDONS');
+/**
+ * P4b.1: whether a PARTNER may place an add-on order themself (POST /partner/addons/orders, renew). Off by default and
+ * not to be set anywhere real: live partner purchases are not authorised. Off, a partner can read, preview and ask to
+ * cancel; orders are placed by billing staff on test accounts only. Needs PARTNER_ADDONS.
+ */
+export const partnerAddOnsSelfServiceOn = () => partnerAddOnsOn() && on('PARTNER_ADDONS_SELF_SERVICE');
