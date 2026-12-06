@@ -287,6 +287,16 @@ export function createTrainerService({ trainers, gyms, trainerBookings, auditLog
     return invalid.length ? { error: 'invalid_social_handle', status: 400, platforms: invalid } : null;
   }
 
+  /**
+   * The trainer's own profile, with the verified badge worked out the same way
+   * members see it (from their KYC), not the stored column. Without this the
+   * trainer's dashboard said "not verified" after their KYC was approved.
+   */
+  async function ownView(row) {
+    const [shown] = await partnerGate.badgeTrainers([hydrateTrainer(row)]);
+    return shown;
+  }
+
   async function register({ userId, user, body }) {
     if (!body.photoUrl) return { error: 'photoUrl_required', status: 400 };
     const socialError = socialLinksError(body);
@@ -331,13 +341,13 @@ export function createTrainerService({ trainers, gyms, trainerBookings, auditLog
     await trainers.upsertAsync(t => t.id === row.id, row);
     // Only the gyms newly asked for, not ones already waiting.
     await askedToJoin(requested.filter(id => !(profile?.pendingGymIds || []).includes(id)), row);
-    return { trainer: hydrateTrainer(row), displayName: body.displayName || user.displayName };
+    return { trainer: await ownView(row), displayName: body.displayName || user.displayName };
   }
 
   async function myProfile(userId, { email } = {}) {
     const profile = await claimProfileForUser({ userId, email });
     if (!profile) return { error: 'trainer_profile_not_found', status: 404 };
-    return { trainer: hydrateTrainer(profile) };
+    return { trainer: await ownView(profile) };
   }
 
   async function applyToGym({ userId, gymId }) {
@@ -353,7 +363,7 @@ export function createTrainerService({ trainers, gyms, trainerBookings, auditLog
     if (pendingGymIds.includes(gym.id)) return { error: 'application_already_pending', status: 409 };
     const updated = await trainers.updateAsync(t => t.id === profile.id, { pendingGymIds: [...pendingGymIds, gym.id] });
     await askedToJoin([gym.id], updated ?? profile);
-    return { trainer: hydrateTrainer(updated) };
+    return { trainer: await ownView(updated) };
   }
 
   async function cancelGymApplication({ userId, gymId }) {
@@ -364,7 +374,7 @@ export function createTrainerService({ trainers, gyms, trainerBookings, auditLog
     const updated = await trainers.updateAsync(t => t.id === profile.id, {
       pendingGymIds: pendingGymIds.filter(id => id !== gymId),
     });
-    return { trainer: hydrateTrainer(updated) };
+    return { trainer: await ownView(updated) };
   }
 
   const fail = (error) => ({ error, status: 400 });
@@ -437,7 +447,7 @@ export function createTrainerService({ trainers, gyms, trainerBookings, auditLog
     if (badMedia) return badMedia;
     updates.updatedAt = new Date().toISOString();
     const updated = await trainers.updateAsync(t => t.id === profile.id, updates);
-    return { trainer: hydrateTrainer(updated) };
+    return { trainer: await ownView(updated) };
   }
 
   return {
