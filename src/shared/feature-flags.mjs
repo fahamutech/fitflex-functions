@@ -887,3 +887,24 @@ export const partnerAddOnsSelfServiceOn = () => partnerAddOnsOn() && on('PARTNER
 export const partnerUsageOn = () => partnerBillingOn() && on('PARTNER_USAGE');
 export const partnerUsageAdaptersOn = () => partnerUsageOn() && on('PARTNER_USAGE_ADAPTERS');
 export const partnerUsageSyntheticOn = () => partnerUsageOn() && on('PARTNER_USAGE_SYNTHETIC');
+
+/**
+ * Gym directory Phase 1 · the central gym commerce gate (src/services/gym-commerce-gate.mjs), GYM_COMMERCE_GATE:
+ *   'off'      (default) only the mandatory rules apply: a directory-only, onboarding, suspended, closed or merged gym
+ *              sells and admits nothing. These match what the legacy status checks already refused, and a directory
+ *              listing is refused in EVERY mode.
+ *   'shadow'   as off, and the extra rules for existing partners (an active gym with no owner, flagged for review)
+ *              are assessed and logged as "would refuse", never applied.
+ *   'enforce'  the extra rules refuse too.
+ */
+export function gymCommerceGateMode() {
+  const value = String(process.env.GYM_COMMERCE_GATE ?? '').trim().toLowerCase();
+  if (value === 'shadow') return 'shadow';
+  if (value === 'enforce') return 'enforce';
+  return 'off';
+}
+/**
+ * Gym directory Phase 1 · admin directory tools (GYM_DIRECTORY). Off: the admin state-change endpoint answers 404
+ * feature_disabled. There are no public directory endpoints or screens in Phase 1 whatever this says.
+ */
+export const gymDirectoryOn = () => on('GYM_DIRECTORY');

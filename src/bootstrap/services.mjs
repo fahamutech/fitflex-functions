@@ -46,6 +46,7 @@ import { smsSender as plainSmsSender, emailSender } from '../infra/verification-
 import { createSmsProvider } from '../integrations/sms/provider.mjs';
 import { createSmsService } from '../services/sms-service.mjs';
 import { attachOrgMembershipSync } from './org-membership-hooks.mjs';
+import { attachGymOwnershipSync } from './gym-ownership-hooks.mjs';
 import { registerOrgMembershipLookup } from '../auth/org-authz.mjs';
 import { createSubscriptionService } from '../services/subscription-service.mjs';
 import { createAccountService } from '../services/account-service.mjs';
@@ -97,6 +98,7 @@ import { createSecurityEventService } from '../services/security-event-service.m
 import { createSecurityIncidentService } from '../services/security-incident-service.mjs';
 import { webCheckinAlertsOn, securityIncidentReportsOn, securityReportMaxPerDay } from '../shared/feature-flags.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn } from '../shared/feature-flags.mjs';
+import { gymDirectoryOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -236,6 +238,11 @@ import { mustChangeStartCredential } from '../shared/credential-change.mjs';
 import { createHeroImageService } from '../services/hero-image-service.mjs';
 import { createPgHeroImageStore } from '../infra/hero-image-store-pg.mjs';
 import { db } from '../infra/knex-store.mjs';
+import { createGymReferences } from '../infra/gym-references-pg.mjs';
+import { createGymVisibility } from '../services/gym-visibility.mjs';
+import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
+import { createGymCommerceGate } from '../services/gym-commerce-gate.mjs';
+import { createGymStateService } from '../services/gym-state-service.mjs';
 import { createPgTrainerOutcomeStore } from '../infra/trainer-outcome-store-pg.mjs';
 import { createPgTrainerSlotStore } from '../infra/trainer-slot-store-pg.mjs';
 import { createPersonalDetailsService } from '../services/personal-details-service.mjs';
@@ -326,10 +333,34 @@ const { resolveRequestUser, publicUserId } = identityService;
 // A tier members still hold cannot be removed, renamed or switched off in Settings (409 tier_in_use).
 export const settingsService = createSettingsService({ platformSettings, auditLog, tierHolders: createTierHolders({ db }), transaction: fn => db.transaction(fn) });
 // partnerMediaService is defined further down; the follow-ups are only called later.
+// R-03: a gym any table mentions (visits, invoices, payouts, owners, …) is never hard-deleted.
+export const gymReferences = createGymReferences({ db });
 export const gymService = createGymService({
-  gyms, users, checkins, auditLog,
+  gyms, users, checkins, auditLog, gymReferences,
   onGymRemoved: gymId => partnerMediaService.purgeSubject('gym', gymId, { cause: 'gym_deleted' }),
 });
+// May a gym be used for a sale or a visit now? (gym directory Phase 1, R-05 and the commerce gate.)
+// An owner account linked to the gym has an APPROVED KYC case (no exemption: used for gyms that began as listings).
+const gymOwnerKycApproved = async (gym) => {
+  const owners = (await users.filterByColumnAsync('userType', 'gym_operator'))
+    .filter(o => (o.gymIds?.length ? o.gymIds : [o.gymId]).includes(gym.id));
+  if (!owners.length) return false;
+  const cases = await partnerKycCases.filterByColumnInAsync('userId', owners.map(o => o.id));
+  return cases.some(c => c.partnerType === 'gym_owner' && c.status === 'approved');
+};
+// Reads the gym fresh from the database on every call. Owner KYC for a gym that began as a directory listing: an
+// APPROVED case only, no exemption (a claim never grants eligibility).
+export const gymGate = createGymCommerceGate({
+  loadGym: id => gymService.loadById(id),
+  ownerKycApproved: gymOwnerKycApproved,
+});
+// Gym directory Phase 1B: admin control of gym state and directory records (GYM_DIRECTORY, off by default).
+export const gymStateService = createGymStateService({
+  gyms, auditLog, gymService, enabled: gymDirectoryOn,
+  ownerKycApproved: gymOwnerKycApproved,
+});
+// R-04: who may open a gym by id when it is not on the public list.
+export const gymVisibility = createGymVisibility({ users, db, isPubliclyListed: g => gymService.isPubliclyListed(g) });
 // Who is paid for a gym shared by several owners (GYM_PAYOUT_OWNER, dormant by default).
 export const gymPayoutOwner = createGymPayoutOwner({ users, gyms, auditLog });
 // Tells gym owners, staff and vendors what happens at their gym or shop (inbox + push).
@@ -340,7 +371,7 @@ export const partnerNotifier = createPartnerNotifier({
 // Partner DOB slice 2 (docs/partner-dob-api.md): a person's own date of birth and gender on their Person.
 export const personalDetailsService = createPersonalDetailsService({ db, auditLog, trainers });
 export const trainerService = createTrainerService({
-  trainers, gyms, trainerBookings, auditLog, gymService, partnerGate,
+  trainers, gyms, trainerBookings, auditLog, gymService, partnerGate, gymGate,
   onGymRequest: request => partnerNotifier.gymTrainerRequest(request),
   // Partner DOB review L3: the declared date of birth goes once the Person has no personas left
   // (deleting only the profile leaves the trainer's account, so this usually keeps it).
@@ -355,7 +386,7 @@ export const trainerService = createTrainerService({
 });
 export const trainerBookingService = createTrainerBookingService({
   trainerBookings, trainerSessions, trainers, gyms, users, auditLog, trainerService,
-  subscriptions, paymentRequests, partnerGate,
+  subscriptions, paymentRequests, partnerGate, gymGate,
   // The Pass trainer discount only for a tier configured in Settings.
   getTierConfig: settingsService.getTierConfig,
   notify: (event, payload) => notificationService.notifyTrainerBooking(event, payload),
@@ -699,6 +730,8 @@ export const identityLinkService = createIdentityLinkService({ db });
 // Identity V2 · I4: OrgMembership follows every write to its sources.
 export const orgMembershipService = createOrgMembershipService({ db });
 attachOrgMembershipSync({ users, trainers, subscriptions, orgMemberships: orgMembershipService });
+// Gym directory Phase 1B: Gym.ownershipStatus follows the owner accounts linked to each gym.
+export const gymOwnershipSync = attachGymOwnershipSync({ users, gyms });
 
 // Identity V2 · I5: the gym memberships a persona's organisation authority comes from.
 registerOrgMembershipLookup(personaId => db('OrgMembership')
@@ -730,7 +763,7 @@ const onSubscriptionScheduled = async (sub, ctx) => {
   try { await promotionEventsService.recordSubscription(sub, ctx); } catch { /* best-effort */ }
 };
 export const subscriptionService = createSubscriptionService({
-  subscriptions, paymentRequests, checkins, gyms, settingsService, publicUserId,
+  subscriptions, paymentRequests, checkins, gyms, settingsService, publicUserId, gymGate,
   eventLabels: requests => eventsPaymentsService.paymentLabels(requests),
   promoteStarted: promoteStartedPlans,
 });
@@ -802,6 +835,7 @@ export const checkInService = createCheckInService({
   // A sponsor's B2B benefit funds the visit first; the member's own pass is the fallback.
   b2bFunding: b2bConsumptionService,
   gymOpenToPass,
+  gymGate,
   promoteStarted: promoteStartedPlans,
 });
 // Gym settlement configuration (settlement Phase 2): not used by any payout flow yet.
@@ -849,6 +883,7 @@ export const memberManagement = createMemberManagementService({
   usernames: usernamesLazy, users, gyms, subscriptions, checkins, paymentRequests, publicUserId, initFirebaseAdmin, getAdminAuth,
   onMembershipActivated: lifecycle.activated,
   onManualVisit: row => programmeCheckins.recordCheckin(row),
+  gymGate,
 });
 export const operatorService = createOperatorService({
   users, gyms, subscriptions, checkins, checkInService, publicUserId, settingsService, memberManagement,
@@ -857,6 +892,7 @@ export const operatorService = createOperatorService({
   settlementSummary: (args) => settlementViewService.ownerDashboard(args),
   // The scanner preview refuses as the check-in would (gym_not_verified).
   gymOpenToPass,
+  gymGate,
   // Defined further down; read at call time.
   passLabels: ids => gymPassStore.passLabels(ids),
 });
@@ -881,7 +917,7 @@ export const adminMemberService = createAdminMemberService({
   transaction: fn => db.transaction(fn),
 });
 export const adminPaymentService = createAdminPaymentService({
-  paymentRequests, subscriptions, users, auditLog, gyms,
+  paymentRequests, subscriptions, users, auditLog, gyms, gymGate,
   // Slice A3 (review L1): the final reference of an approval is checked for reuse when the request carries a typed transaction ID.
   referenceStore: paymentReferenceStore,
   onSubscriptionActivated: async (sub, ctx) => {
@@ -957,7 +993,7 @@ if (azampayConfig && azampayPaymentsOn() && azampayConfig.environment !== 'live'
 }
 /** The mobile-money service the routes use (POST /me/payments/:id/mobile-money, POST /webhooks/azampay). */
 export const mobileMoneyService = createMobileMoneyService({
-  paymentRequests, subscriptions, adminPaymentService, auditLog,
+  paymentRequests, subscriptions, adminPaymentService, auditLog, gymGate,
   client: azampayClient,
   enabled: azampayPaymentsOn,
   // Sandbox transactions still activate real plans, so against the sandbox this
@@ -1152,7 +1188,7 @@ const gymPassWhatsapp = (kind) => ({
 });
 export const gymPassStore = createPgGymPassStore({ db });
 export const gymPassService = createGymPassService({
-  store: gymPassStore, gyms, users, auditLog, blocks,
+  store: gymPassStore, gyms, users, auditLog, blocks, gymGate,
   contacts: { findMember: verifiedContacts.findMember, contactsFor: verifiedContacts.contactsFor },
   notify: (userId, message) => notificationService.notify(userId, message),
   localeOf: async userId => (await communicationPreferences.findByIdAsync(userId))?.locale ?? null,
@@ -1288,6 +1324,7 @@ export const invitationService = createInvitationService({
   db, users, trainers, auditLog, ownerStaffAclScopes: GYM_STAFF_ACL_SCOPES,
   notify: (userId, message) => notificationService.notify(userId, message),
   activateDirectMembership: args => memberManagement.activateDirectMembership(args),
+  gymSaleGate: async gymId => gymGate.check(await gymService.loadById(gymId), GYM_PURPOSES.DESK_SALE),
   createPersona: args => identityLinkService.createPersona(args),
   vendorStaffRoles: [...VENDOR_STAFF_ROLES], vendorStaffPermissions: [...VENDOR_STAFF_PERMISSIONS],
   ensureVendor: vendorUserId => orgMembershipService.syncUser(vendorUserId),

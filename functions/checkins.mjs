@@ -30,21 +30,21 @@ export const memberScanGymQr = {
 
 export const operatorGymEntranceQr = {
   created, method: 'get', path: '/operator/gyms/:gymId/entrance-qr',
-  description: 'Owner/staff: the printable static QR for a gym they manage, for member self check-in.',
+  description: 'Owner/staff: the printable static QR for a gym they manage, for member self check-in. 409 gym_not_available (with gymEligibility { code }) while the gym cannot take visits (suspended, closed, not yet a partner).',
   onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('checkins')),
   onRequest: async (req, res) => {
     const operator = await resolveRequestUser(req);
-    const result = operatorService.gymEntranceQr({ operator, gymId: req.params.gymId });
+    const result = await operatorService.gymEntranceQr({ operator, gymId: req.params.gymId });
     res.status(result.status).json(result.body);
   }
 };
 
 export const adminGymEntranceQr = {
   created, method: 'get', path: '/admin/gyms/:gymId/entrance-qr',
-  description: 'Admin: the printable static QR for any gym.',
+  description: 'Admin: the printable static QR for any gym that can take visits. 409 gym_not_available (with gymEligibility { code }) otherwise.',
   onGuard: chain(requireAuth('admin'), requireAcl('gyms')),
   onRequest: async (req, res) => {
-    const result = operatorService.gymEntranceQr({ gymId: req.params.gymId, isAdmin: true });
+    const result = await operatorService.gymEntranceQr({ gymId: req.params.gymId, isAdmin: true });
     res.status(result.status).json(result.body);
   }
 };

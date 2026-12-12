@@ -1,4 +1,5 @@
 // Trainer service — catalogue CRUD, self-service profile + gym applications.
+import { GYM_PURPOSES, LEGACY_GYM_GATE } from '../shared/gym-eligibility.mjs';
 import { randomUUID } from 'node:crypto';
 import { OPEN_GATE } from './partner-gate.mjs';
 import { parseStringList } from '../shared/parse-list.mjs';
@@ -90,7 +91,9 @@ export function createTrainerService({ trainers, gyms, trainerBookings, auditLog
   // A trainer asked to work at a gym: ({ gymId, trainer }) → void. Told to the gym's owner.
   onGymRequest = async () => {},
   // After an admin deletes a trainer profile (partner DOB review L3): (prior) → void. Never fails the delete.
-  onTrainerRemoved = async () => {} }) {
+  onTrainerRemoved = async () => {},
+  // May a trainer apply to this gym now? (gym directory Phase 1 commerce gate.) Default: its status is 'active'.
+  gymGate = LEGACY_GYM_GATE }) {
   const askedToJoin = async (gymIds, trainer) => {
     for (const gymId of gymIds) { try { await onGymRequest({ gymId, trainer }); } catch { /* best effort */ } }
   };
@@ -312,7 +315,10 @@ export function createTrainerService({ trainers, gyms, trainerBookings, auditLog
     // Gym links need the owner's approval (and a linked trainer trains there
     // free), so a self-registration can only *request* gyms.
     const linked = profile?.gymIds || [];
-    const requested = parseStringList(body.gymIds, []).filter(id => !linked.includes(id));
+    // Only gyms that take trainer applications now (never a directory listing, a suspended or a closed gym).
+    const asked = parseStringList(body.gymIds, []).filter(id => !linked.includes(id));
+    const requested = [];
+    for (const id of asked) if ((await gymGate.check(gyms.find(g => g.id === id) || id, GYM_PURPOSES.TRAINER_APPLICATION)).allowed) requested.push(id);
     const pendingGymIds = [...new Set([...(profile?.pendingGymIds || []), ...requested])];
     const own = Object.fromEntries(TRAINER_REGISTER_FIELDS.filter(k => body[k] !== undefined).map(k => [k, body[k]]));
     const row = normalizeTrainerPayload({
@@ -355,8 +361,8 @@ export function createTrainerService({ trainers, gyms, trainerBookings, auditLog
     if (!profile) return { error: 'trainer_profile_not_found', status: 404 };
     // Only a verified trainer may apply; the gym owner then approves.
     if (!(await partnerGate.isOperational(userId))) return { error: 'verification_required', status: 403 };
-    const gym = gyms.find(g => g.id === gymId && g.status === 'active');
-    if (!gym) return { error: 'gym_not_found', status: 404 };
+    const gym = gyms.find(g => g.id === gymId);
+    if (!gym || !(await gymGate.check(gym, GYM_PURPOSES.TRAINER_APPLICATION)).allowed) return { error: 'gym_not_found', status: 404 };
     const gymIds = profile.gymIds || [];
     if (gymIds.includes(gym.id)) return { error: 'already_linked_to_gym', status: 409 };
     const pendingGymIds = profile.pendingGymIds || [];

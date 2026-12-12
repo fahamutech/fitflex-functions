@@ -1,4 +1,5 @@
 // Trainer booking service — member booking creation + trainer/admin session management.
+import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { randomUUID } from 'node:crypto';
 import { priceBooking, passDiscountPct, trainerCommissionPct } from '../shared/trainer-pricing.mjs';
 import { effectiveSubscriptionStatus } from '../shared/subscription-status.mjs';
@@ -90,6 +91,8 @@ export function createTrainerBookingService({
   trainerBookings, trainerSessions, trainers, gyms, users, auditLog, trainerService,
   subscriptions, paymentRequests, notify = async () => {},
   partnerGate = OPEN_GATE,
+  // May a paid session be booked at this gym now? (gym directory Phase 1 commerce gate.) Default: its status is 'active'.
+  gymGate = LEGACY_GYM_GATE,
   onStatusChanged = null,
   // A booking request counts, or stops counting, as a conversion for the promotion that led to it: ({ action, groupId, bookings }).
   onBookingConversion = null,
@@ -248,6 +251,9 @@ export function createTrainerBookingService({
     // An unverified trainer is listed but cannot be booked yet.
     if (!(await partnerGate.isOperational(trainer.userId))) return { error: 'trainer_not_verified', status: 403 };
     if (!trainer.gymIds?.includes(gymId)) return { error: 'trainer_not_available_at_gym', status: 400 };
+    // Before Phase 1 a session could be booked (and paid) at a suspended or closed gym.
+    const venue = await gymGate.check(gyms.find(g => g.id === gymId) || gymId, GYM_PURPOSES.TRAINER_BOOKING);
+    if (!venue.allowed) return gymRefusal(venue);
     const slots = requestedSlots(body);
     if (!slots.length || slots.some(s => !s.date || !s.slot)) return { error: 'date_and_slot_required', status: 400 };
     if (slots.length > MAX_SLOTS_PER_BOOKING) return { error: 'too_many_slots', status: 400 };

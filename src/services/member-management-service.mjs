@@ -2,6 +2,7 @@
 // Pure DI: receives store collections + helpers via the factory, no direct imports of infra.
 // Backs the Gym Owner app "Members Management Flow".
 
+import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { effectiveSubscriptionStatus } from '../shared/subscription-status.mjs';
 import {
@@ -28,11 +29,15 @@ export function createMemberManagementService({
   onMembershipActivated = async () => {},
   // A visit the owner recorded by hand (Programmes B3, PD-6). Fire-and-forget: never fails the visit.
   onManualVisit = async () => {},
+  // May this gym sell a plan at the desk / record a visit now? (R-05, Phase 1 gate) Default: its status is 'active'.
+  gymGate = LEGACY_GYM_GATE,
   initFirebaseAdmin,
   getAdminAuth,
 }) {
   // ── helpers ──────────────────────────────────────────────────────────────
   const ownerGymIdsOf = ownerGymIds;
+  // The gym as the database has it now (a suspension made elsewhere counts at once), else the in-memory copy.
+  const gymFresh = async (id) => (id ? ((await gyms.findByIdAsync?.(id)) || gyms.find((g) => g.id === id) || null) : null);
 
   const toIso = (dateStr) => {
     if (!dateStr) return null;
@@ -202,6 +207,9 @@ export function createMemberManagementService({
     }
 
     const assignedGymId = gymId && gymIds.includes(gymId) ? gymId : gymIds[0];
+    // A suspended, closed or not-yet-partner gym sells no plan at the desk either; checked before anything is written.
+    const saleGate = await gymGate.check(await gymFresh(assignedGymId), GYM_PURPOSES.DESK_SALE);
+    if (!saleGate.allowed) return gymRefusal(saleGate);
     if (email) {
       const existing = await users.findAsync((u) => sameEmail(u.email, email) && u.userType === 'member');
       if (existing) return { error: 'email_already_registered', status: 409 };
@@ -523,8 +531,11 @@ export function createMemberManagementService({
 
     const targetGymId = gymId && gymIds.includes(gymId) ? gymId : gymIds[0];
     if (!targetGymId) return { error: 'owner_has_no_gyms', status: 400 };
-    const gym = gyms.find((g) => g.id === targetGymId);
+    const gym = await gymFresh(targetGymId);
     if (!gym) return { error: 'gym_not_found', status: 404 };
+    // R-05: no visit is recorded at a gym that cannot take visits, by hand either.
+    const visitGate = await gymGate.check(gym, GYM_PURPOSES.MANUAL_VISIT);
+    if (!visitGate.allowed) return gymRefusal(visitGate);
 
     const { sub, owns } = await membershipOwnership(memberId, gymIds);
     if (!owns) return { error: 'not_your_member', status: 403 };
@@ -594,6 +605,8 @@ export function createMemberManagementService({
 
     const sub = await latestDirectSub(memberId, gymIds);
     if (!sub) return { error: 'not_your_member', status: 403 };
+    const renewGate = await gymGate.check(await gymFresh(sub.homeGymId), GYM_PURPOSES.DESK_SALE);
+    if (!renewGate.allowed) return gymRefusal(renewGate);
 
     const { tier, paidAmount, startDate, endDate, clientRef } = body || {};
     if (!startDate || !endDate) return { error: 'startDate_and_endDate_required', status: 400 };

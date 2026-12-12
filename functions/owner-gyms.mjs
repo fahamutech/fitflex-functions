@@ -154,14 +154,14 @@ export const ownerCreateGym = {
 
 export const ownerDeleteGym = {
   created, method: 'post', path: '/owner/gyms/:gymId/delete',
-  description: 'Owner: delete a gym from their account (soft-remove).',
+  description: 'Owner: remove a gym from their account. Nothing is deleted (R-03): the owner\'s link to the gym ends and the gym keeps every record. → { ok: true, outcome: owner_unlinked | removal_requested }. removal_requested: this was the gym\'s last owner, so the gym stops taking new sales and visits until FitFlex staff decide what happens to it. Owners only (staff → 403 owner_only).',
   onGuard: routeGuard('post', [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('gyms')]),
   onRequest: async (req, res) => {
     const owner = await resolveRequestUser(req);
     if (!owner) return res.status(404).json({ error: 'user_not_found' });
     const result = await ownerGymService.deleteGym({ owner, gymId: req.params.gymId });
     if (result.error) return res.status(result.status).json({ error: result.error });
-    res.json({ ok: true });
+    res.json({ ok: true, outcome: result.outcome });
   }
 };
 

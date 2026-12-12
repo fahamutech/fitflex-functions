@@ -4,6 +4,7 @@
 // free text. Rolling average rating + reviewCount are denormalized onto the Gym
 // row. Ratings feed the admin tier-ranking signal (advisory — never auto-changes
 // the tier, which stays admin/rubric-driven).
+import { isDirectoryOnly } from '../shared/gym-state.mjs';
 import { randomUUID } from 'node:crypto';
 import { shortName } from '../shared/public-name.mjs';
 import { DELETED_PERSON_LABEL } from '../shared/deleted-person.mjs';
@@ -70,6 +71,8 @@ export function createGymReviewService({ usernames = null, gymReviews, gyms, che
   async function submit({ memberId, gymId, rating, text }) {
     const gym = await gyms.findByIdAsync(gymId);
     if (!gym) return { error: 'gym_not_found', status: 404 };
+    // A directory listing (never commercial) or a merged record takes no reviews; a suspended or closed partner does.
+    if (isDirectoryOnly(gym) || gym.mergedIntoGymId) return { error: 'gym_not_found', status: 404 };
     const v = validate(rating, text);
     if (v.error) return v;
     const eligibility = await isEligible(memberId, gymId);
