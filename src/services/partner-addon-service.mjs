@@ -30,7 +30,21 @@ const WAITING = ['scheduled', 'payment_pending'];
 const PAID_SUB = ['active', 'past_due', 'grace'];
 const rest = o => Object.fromEntries(Object.entries(o).filter(([k]) => !['ok', 'error'].includes(k)));
 
-export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partnerAddOnsOn, selfServiceOn = partnerAddOnsSelfServiceOn, env = process.env, logger = console }) {
+export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partnerAddOnsOn, selfServiceOn = partnerAddOnsSelfServiceOn, env = process.env, logger = console, usage = () => null }) {
+  // P4c: the usage service (created after this one) turns a started consumption pack into a pack balance, once.
+  const packStarted = async (trx, instanceId) => {
+    const u = usage();
+    if (!u) return;
+    const i = await trx('PartnerAddOnInstance').where({ id: instanceId }).first();
+    const v = await trx('PartnerAddOnVersion').where({ id: i.addOnVersionId }).first();
+    if (v.kind === 'consumption_pack') await u.onPackActivated(trx, i, v);
+  };
+  const meterRegistry = async (q) => {
+    const has = await q.schema.hasTable('PartnerUsageMeter');
+    if (!has) return [];
+    const rows = await q('PartnerUsageMeter as m').select('m.key', 'm.partnerTypes', q.raw(`(SELECT v."implementationStatus" FROM "PartnerUsageMeterVersion" v WHERE v."meterId" = m.id AND v.status = 'approved' AND v."effectiveFrom" <= now() AND (v."effectiveTo" IS NULL OR v."effectiveTo" > now()) ORDER BY v.version DESC LIMIT 1) AS "implementationStatus"`));
+    return rows;
+  };
   const { audit, notify, run, refuse, fail, uid, iso, n, str, when, pageSize, policyAt, accountFrom, createCharge, draftOrJoin, issueIn, accountViews, flags, now, SYSTEM, findAccount, taxPolicyFor } = billing.internals;
   const off = () => fail('feature_disabled', 404);
   const event = (trx, e) => trx('PartnerAddOnEvent').insert({
@@ -217,7 +231,7 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
       const addOn = await trx('PartnerAddOn').where({ id: String(addOnId || '') }).forUpdate().first();
       if (!addOn) refuse('addon_not_found', 404);
       const registry = await trx('PartnerFeature').select('*');
-      const norm = normaliseAddOnVersion(body, { registry, partnerTypes: addOn.partnerTypes });
+      const norm = normaliseAddOnVersion(body, { registry, partnerTypes: addOn.partnerTypes, meters: await meterRegistry(trx) });
       if (norm.error) refuse(norm.error, 400, { field: norm.field, ...(norm.code ? { code: norm.code } : {}), ...(norm.hint ? { hint: norm.hint } : {}), ...(norm.allowed ? { allowed: norm.allowed } : {}) });
       // A limit sold above what the system can hold can never be delivered, whatever plan the buyer is on.
       const byKey = new Map(registry.map(f => [f.key, f]));
@@ -286,7 +300,7 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
         // A metered add-on cannot be sold: metering, rating and reconciliation are a later phase.
         if (!SELLABLE_ADDON_KINDS.includes(v.kind)) refuse('addon_kind_not_supported', 409, { kind: v.kind });
         // The draft is checked again as it stands today: a feature may have been retired or become planned since.
-        const norm = normaliseAddOnVersion(v, { registry: await q('PartnerFeature').select('*'), partnerTypes: addOn.partnerTypes });
+        const norm = normaliseAddOnVersion(v, { registry: await q('PartnerFeature').select('*'), partnerTypes: addOn.partnerTypes, meters: await meterRegistry(q) });
         if (norm.error) refuse(norm.error, 409, { field: norm.field });
         if (norm.version.implementationStatus !== 'implemented') refuse('addon_not_implemented', 409, { plannedFeatures: norm.planned.filter(k => !norm.partial.includes(k)), partialFeatures: norm.partial });
         const from = when(p.effectiveFrom) ?? now();
@@ -375,6 +389,7 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
           currentPeriodStart: start, currentPeriodEnd: p.endsAt, requestId: r.id, agreementRef: p.agreementRef, createdBy: r.requestedBy, isTest: true, createdAt: at, updatedAt: at,
           fulfilmentStatus: full.version.kind === 'professional_service' ? 'pending' : 'not_required',
         });
+        await packStarted(trx, id);
         await event(trx, { kind: 'addon_granted', billingAccountId: account.id, addOnId: full.addOn.id, refType: 'addon_instance', refId: id, actor: approver, data: { source: p.source, quantity: p.quantity, startsAt: iso(start), endsAt: p.endsAt, requestedBy: r.requestedBy } });
         return { refType: 'addon_instance', refId: id };
       },
@@ -396,6 +411,7 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
         if (!LIVE_ADDON_STATES.includes(i.status) || !i.currentPeriodEnd) refuse('addon_not_extendable', 409);
         const end = addDays(i.currentPeriodEnd, p.days);
         await trx('PartnerAddOnInstance').where({ id: i.id }).update({ currentPeriodEnd: end, updatedAt: now() });
+        if (usage()) await trx('PartnerUsagePack').where({ addOnInstanceId: i.id }).whereIn('status', ['active', 'exhausted']).update({ expiresAt: end, updatedAt: now() });
         await event(trx, { kind: 'addon_extended', billingAccountId: i.billingAccountId, addOnId: i.addOnId, refType: 'addon_instance', refId: i.id, actor: approver, data: { days: p.days, from: iso(i.currentPeriodEnd), to: iso(end), requestedBy: r.requestedBy } });
         return { refType: 'addon_instance', refId: i.id, currentPeriodEnd: iso(end) };
       },
@@ -535,6 +551,7 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     });
     await trx('PartnerCharge').where({ id: charge.id }).update({ appliedAt: at, periodStart: start, periodEnd: end, updatedAt: at });
     await trx('PartnerAddOnOrder').where({ instanceId: instance.id, status: 'pending' }).update({ status: 'fulfilled', invoiceId: invoice?.id ?? null, updatedAt: at });
+    await packStarted(trx, instance.id);
     await event(trx, { kind: 'addon_activated', billingAccountId: instance.billingAccountId, addOnId: instance.addOnId, refType: 'addon_instance', refId: instance.id, actor, data: { invoiceId: invoice?.id ?? null, chargeId: charge.id, periodStart: iso(start), periodEnd: iso(end) } });
     await notify(trx, { billingAccountId: instance.billingAccountId, template: 'subscription_changed', key: `addon_activated:${instance.id}`, payload: { addOnInstanceId: instance.id, change: 'addon_activated' } });
   }
@@ -917,6 +934,46 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
    *                at? (activation date), billingPeriod? (of the base plan) }
    * No row is inserted or changed: no account, charge, invoice, order or event. `createsObligation` is always false.
    */
+  /**
+   * P4c instruction 1 §3: is this basket of add-ons dearer than simply moving to the next plan tier that already gives
+   * the same? Compares the base plan's price plus the recurring add-ons with the next higher-ranked published plan of
+   * the same partner type (same billing period), and checks that the next tier covers every gain of the basket. An
+   * uneconomic basket is flagged for staff, never refused, and nothing is shown to partners as an upgrade prompt.
+   */
+  async function compareWithNextTier({ partnerType, subjectType, subjectId, date, billingPeriod, base, recurringAddOnNetTzs, gains }) {
+    if (!gains.length && !recurringAddOnNetTzs) return null;
+    const priceAt = async versionId => (versionId ? db('PartnerPlanPrice').where({ planVersionId: versionId, billingPeriod }).where('effectiveFrom', '<=', date).where(b => b.whereNull('effectiveTo').orWhere('effectiveTo', '>', date)).orderBy('effectiveFrom', 'desc').first() : null);
+    // The rank of the plan being compared (the previewed plan when one is given, else the partner's own).
+    const baseRow = base.versionId ? await db('PartnerPlanVersion as v').join('PartnerPlan as p', 'p.id', 'v.planId').where('v.id', base.versionId).first('p.rank') : null;
+    const rank = n(baseRow?.rank ?? base.plan?.rank);
+    // The next tier is the lowest-ranked higher plan that can be bought for this billing period (has a price in force).
+    const higher = await db('PartnerPlan as p').join('PartnerPlanVersion as v', 'v.planId', 'p.id').where({ 'p.partnerType': partnerType, 'v.status': 'approved' })
+      .where('p.rank', '>', rank).where('v.effectiveFrom', '<=', date).where(b => b.whereNull('v.effectiveTo').orWhere('v.effectiveTo', '>', date))
+      .orderBy([{ column: 'p.rank' }, { column: 'v.version', order: 'desc' }]).select('p.id as planId', 'p.key', 'p.name', 'p.rank', 'v.id as versionId');
+    if (!higher.length) return { available: false, reason: 'no_higher_tier' };
+    let next = null; let nextPrice = null;
+    for (const h of higher) { const pp = await priceAt(h.versionId); if (pp) { next = h; nextPrice = pp; break; } }
+    if (!next) return { available: false, reason: 'next_tier_price_not_set' };
+    const basePrice = await priceAt(base.versionId);
+    const tier = await plans.resolve(subjectType, subjectId, { at: date, previewVersionId: next.versionId, withoutAddOns: true });
+    const byKey = new Map((tier.features || []).map(f => [f.key, f.value]));
+    const covers = v => (typeof v === 'boolean' ? v : v === UNLIMITED);
+    const uncovered = gains.filter((g) => {
+      const t = byKey.get(g.key);
+      if (g.type === 'boolean') return g.after === true && t !== true;
+      if (t === UNLIMITED) return false;
+      return !(Number.isInteger(t) && (g.after === UNLIMITED ? covers(t) : t >= g.after));
+    }).map(g => g.key);
+    const withAddOns = n(basePrice?.priceTzs) + recurringAddOnNetTzs;
+    const nextTzs = n(nextPrice.priceTzs);
+    return {
+      available: true, plan: { key: next.key, name: next.name, rank: n(next.rank) }, billingPeriod,
+      basePlanTzs: n(basePrice?.priceTzs), recurringAddOnsTzs: recurringAddOnNetTzs, withAddOnsTzs: withAddOns, nextTierTzs: nextTzs,
+      coversBasket: uncovered.length === 0, notCovered: uncovered,
+      uneconomic: uncovered.length === 0 && withAddOns >= nextTzs,
+      note: 'Net amounts before tax, TEST prices. Flagged for staff review only; nothing is refused or shown to partners as an upgrade prompt.',
+    };
+  }
   async function simulate({ subjectType, subjectId, planVersionId = null, items = [], at = null, billingPeriod = 'monthly', asPartner = false }) {
     if (!addOnsOn()) return off();
     const partnerType = PARTNER_TYPE_OF_SUBJECT_TYPE[subjectType];
@@ -995,8 +1052,10 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     if (before.planSource?.source === 'arrangement' && before.planSource.id && (await db('PartnerCommercialArrangement').where({ id: before.planSource.id }).first('protected'))?.protected === true) promised.set(before.planSource.id, { arrangementId: before.planSource.id, kind: 'plan_grant' });
     for (const f of (before.features || [])) if (f.source?.source === 'arrangement' && f.source.protected && !promised.has(f.source.id)) promised.set(f.source.id, { arrangementId: f.source.id, kind: 'feature_grant' });
     const protectedOnes = [...promised.values()];
+    const nextTier = asPartner ? undefined : await compareWithNextTier({ partnerType, subjectType, subjectId, date, billingPeriod, base: planVersionId ? { versionId: planVersionId, plan: before.plan } : { versionId: current.version?.id ?? null, plan: current.plan },
+      recurringAddOnNetTzs: lines.filter(l => l.recurring).reduce((x, l) => x + l.netTzs, 0), gains: entitlements.filter(e => e.changed) });
     return {
-      status: 200, isTestData: true, createsObligation: false, simulated: true, at: iso(date),
+      status: 200, isTestData: true, createsObligation: false, simulated: true, at: iso(date), nextTier,
       partner: { subjectType, subjectId, partnerType, hasBillingAccount: Boolean(account) },
       plan: { current: current.plan ? { key: current.plan.key, name: current.plan.name, isDefault: current.isDefaultPlan === true } : null, simulated: simPlan ? { key: simPlan.key, name: simPlan.name, isDefault: simPlan.isDefault === true, source: 'simulated' } : before.plan ? { key: before.plan.key, name: before.plan.name, isDefault: before.isDefaultPlan === true, source: before.planSource?.source ?? null } : null },
       items: results, entitlements: asPartner ? entitlements.filter(e => e.changed) : entitlements,

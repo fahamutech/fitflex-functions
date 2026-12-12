@@ -5,20 +5,20 @@
 export const BILLING_PERIODS = Object.freeze(['monthly', 'quarterly', 'annual']);
 export const PERIOD_MONTHS = Object.freeze({ monthly: 1, quarterly: 3, annual: 12 });
 /** Charge sources the ledger accepts in P4. The table also allows the future ones; the service refuses them. */
-export const CHARGE_SOURCES = Object.freeze(['subscription_activation', 'subscription_renewal', 'one_time', 'adjustment', 'addon_recurring', 'addon_one_time']);
+export const CHARGE_SOURCES = Object.freeze(['subscription_activation', 'subscription_renewal', 'one_time', 'adjustment', 'addon_recurring', 'addon_one_time', 'usage']);
 /** Usage-based charges need their own consumption ledger (P4c). Shadow observations are never a source. */
-export const FUTURE_CHARGE_SOURCES = Object.freeze(['usage']);
+export const FUTURE_CHARGE_SOURCES = Object.freeze([]);
 /** Which commercial "charge kind" (P2 arrangements) a source counts as, for exemptions and discounts. */
-export const CHARGE_KIND_OF_SOURCE = Object.freeze({ subscription_activation: 'plan', subscription_renewal: 'plan', one_time: 'one_time', adjustment: 'one_time', addon_recurring: 'addon', addon_one_time: 'addon' });
+export const CHARGE_KIND_OF_SOURCE = Object.freeze({ subscription_activation: 'plan', subscription_renewal: 'plan', one_time: 'one_time', adjustment: 'one_time', addon_recurring: 'addon', addon_one_time: 'addon', usage: 'usage' });
 export const TAX_TREATMENTS = Object.freeze(['standard', 'exempt', 'zero_rated', 'not_registered']);
 export const TAX_ROUNDINGS = Object.freeze(['half_up', 'half_even', 'down', 'up']);
 export const PAYMENT_METHODS = Object.freeze(['bank_transfer', 'mobile_money', 'cash_deposit', 'cheque', 'other']);
 export const FINANCIAL_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'one_time_charge', 'charge_release', 'charge_cancel',
   'invoice_void', 'credit_note', 'account_credit', 'debit_adjustment', 'unused_prepaid_credit', 'duplicate_payment_credit',
   'refund_request', 'payment_reversal', 'trial_extension', 'subscription_period_correction',
-  'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_end', 'addon_extend', 'unapplied_resolve']);
+  'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_end', 'addon_extend', 'unapplied_resolve', 'usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end', 'usage_overage_authorize', 'usage_budget_set', 'usage_correction']);
 /** Which request kinds are commercial configuration, and which are financial adjustments. Decides the scope needed. */
-export const CONFIG_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'trial_extension', 'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_extend']);
+export const CONFIG_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'trial_extension', 'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_extend', 'usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end']);
 export const MAX_AMOUNT_TZS = 1_000_000_000;
 /** P4 ceiling, the pattern of MAX_ENFORCEMENT_MODE: every document is a test document. */
 export const DOCUMENT_CLASS = 'test';
@@ -171,6 +171,8 @@ export const PROPOSED_TEST_POLICY = Object.freeze({
   reminderDaysBefore: [3, 1], earlyRenewal: 'extend_from_period_end', downgrade: 'at_period_end', cancellation: 'at_period_end',
   upgrade: 'after_verified_payment', proration: 'none', timezone: BILLING_TIMEZONE, initialBillingPeriod: 'monthly',
   redundantAddOnRenewal: 'stop_at_period_end',
+  // P4c: usage periods are EAT calendar months; a period may close this many days after it ends (late events go to the next).
+  usagePeriod: 'calendar_month', usageReconciliationWindowDays: 3,
 });
 const intIn = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 /** → { rules } or { error, field }. Only the documented options are accepted; nothing is guessed. */
@@ -186,13 +188,16 @@ export function normalisePolicy(raw) {
     || need('proration', r.proration === 'none') || need('timezone', r.timezone === BILLING_TIMEZONE)
     || need('initialBillingPeriod', BILLING_PERIODS.includes(r.initialBillingPeriod))
     // P4b.1: an add-on made redundant by an upgrade stops renewing at its period end (the paid period is kept), or is left alone.
-    || need('redundantAddOnRenewal', ['stop_at_period_end', 'keep'].includes(r.redundantAddOnRenewal ?? 'stop_at_period_end'));
+    || need('redundantAddOnRenewal', ['stop_at_period_end', 'keep'].includes(r.redundantAddOnRenewal ?? 'stop_at_period_end'))
+    || need('usagePeriod', ['calendar_month'].includes(r.usagePeriod ?? 'calendar_month'))
+    || need('usageReconciliationWindowDays', intIn(r.usageReconciliationWindowDays ?? 3, 0, 31));
   if (bad) return bad;
   return { rules: {
     trialDays: r.trialDays, graceDays: r.graceDays, pastDueDays: r.pastDueDays ?? 0, trialsPerAccount: 1, renewalLeadDays: r.renewalLeadDays,
     invoiceDueDays: r.invoiceDueDays, reminderDaysBefore: reminders, earlyRenewal: r.earlyRenewal, downgrade: r.downgrade, cancellation: r.cancellation,
     upgrade: r.upgrade, proration: r.proration, timezone: r.timezone, initialBillingPeriod: r.initialBillingPeriod,
     redundantAddOnRenewal: r.redundantAddOnRenewal ?? 'stop_at_period_end',
+    usagePeriod: r.usagePeriod ?? 'calendar_month', usageReconciliationWindowDays: r.usageReconciliationWindowDays ?? 3,
   } };
 }
 

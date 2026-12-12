@@ -283,7 +283,7 @@ test('a version is checked against the registry, kind by kind; planned and meter
   const registry = await db('PartnerFeature').select('*');
   const check = (body, partnerTypes = ['trainer']) => normaliseAddOnVersion(body, { registry, partnerTypes });
   assert.deepEqual(Object.keys(ADDON_TRANSITIONS).sort(), ['active', 'cancelled', 'expired', 'grace', 'payment_pending', 'scheduled']);
-  assert.equal(ADDON_KINDS.length, 7);
+  assert.equal(ADDON_KINDS.length, 8, 'P4c added consumption_pack');
   assert.deepEqual(ADDON_KINDS.filter(k => !SELLABLE_ADDON_KINDS.includes(k)), ['metered']);
   assert.ok(check(CAPACITY).version && check(BUILDER).version);
   assert.equal(check({ ...BUILDER, mergeMethod: 'add' }).field, 'mergeMethod');
@@ -313,9 +313,10 @@ test('a version is checked against the registry, kind by kind; planned and meter
   assert.equal((await bill('/requests', { kind: 'addon_version_publish', payload: { versionId: m1.versionId }, reason: 'Spec reason here' }, A.cfgMaker)).body.error, 'addon_kind_not_supported');
   await assert.rejects(db('PartnerAddOnVersion').where({ id: m1.versionId }).update({ status: 'approved', approvedBy: 'someone', effectiveFrom: new Date() }), /partner_addon_version_metered_ck/);
   await assert.rejects(db('PartnerAddOnVersion').where({ id: p1.versionId }).update({ status: 'approved', approvedBy: 'someone', effectiveFrom: new Date() }), /partner_addon_version_planned_ck/);
-  // Usage charging is still not a charge source.
-  assert.deepEqual([CHARGE_SOURCES.includes('usage'), FUTURE_CHARGE_SOURCES], [false, ['usage']]);
-  assert.deepEqual((await db.raw("select table_name from information_schema.tables where table_schema = 'public' and table_name ~ '^Partner(Usage|Consumption|Meter)'")).rows, []);
+  // P4c built usage charging (specs/partner-usage.specs.mjs): usage is now a charge source, and a pack grants meter units only.
+  assert.deepEqual([CHARGE_SOURCES.includes('usage'), FUTURE_CHARGE_SOURCES], [true, []]);
+  assert.equal(check({ kind: 'consumption_pack', grants: { limits: { 'trainer.clients': 1 } }, mergeMethod: 'none', billingModel: 'one_time', durationDays: 30 }).field, 'grants');
+  assert.equal(check({ ...CAPACITY, grants: { limits: { 'trainer.clients': 10 }, meters: { 'comms.sms': 5 } } }).field, 'grants', 'only a consumption pack carries meter units');
   assert.deepEqual((await post('/catalogue', { key: 'Bad Key', name: 'x', family: 'capacity', partnerTypes: ['trainer'] })).body, { error: 'invalid_field', field: 'key' });
   assert.equal((await post('/catalogue', { key: p1.key, name: 'x', family: 'capacity', partnerTypes: ['trainer'] })).body.error, 'addon_key_taken');
   assert.equal((await post('/catalogue', { key: `pa.${tag()}`, name: 'x', family: 'capacity', partnerTypes: ['organizer'] })).body.field, 'partnerTypes');
@@ -1159,12 +1160,25 @@ test('P4b.1 simulator: entitlements with sources, capacity, problems and an esti
   const withPlan = ok(await post('/simulate', { ...p, planVersionId: top.versionId, items: [{ addOnVersionId: extra.versionId }, { addOnVersionId: slots.versionId }] }, A.view));
   assert.deepEqual(withPlan.items.map(i => i.error), ['addon_already_included', 'addon_already_unlimited']);
   assert.deepEqual([withPlan.plan.simulated.isDefault, withPlan.pricing.recurringNetTzs, withPlan.pricing.estimatedInvoice.totalTzs], [false, 35000, 41300]);
+  // P4c: add-ons compared with the next tier. On the basic plan (15,000) the next buyable tier is 'top' (35,000), which
+  // includes both. One feature plus 2 slot packs (13,000) is cheaper; plus 5 slot packs (25,000) is not: flagged for staff.
+  const cheap = ok(await post('/simulate', { ...p, planVersionId: (await pricedPlans()).basic.versionId, items: [{ addOnVersionId: extra.versionId }, { addOnVersionId: slots.versionId, quantity: 2 }] }, A.view));
+  // Other specs may add trainer plans to the same database, so the next tier is checked by its rule, not by name.
+  assert.deepEqual([cheap.nextTier.available, cheap.nextTier.basePlanTzs, cheap.nextTier.recurringAddOnsTzs, cheap.nextTier.withAddOnsTzs], [true, 15000, 13000, 28000]);
+  assert.ok(cheap.nextTier.plan.rank > 20);
+  assert.equal(cheap.nextTier.uneconomic, cheap.nextTier.coversBasket && 28000 >= cheap.nextTier.nextTierTzs);
+  const dear = ok(await post('/simulate', { ...p, planVersionId: (await pricedPlans()).basic.versionId, items: [{ addOnVersionId: extra.versionId }, { addOnVersionId: slots.versionId, quantity: 5 }] }, A.view));
+  assert.equal(dear.nextTier.withAddOnsTzs, 40000);
+  assert.equal(dear.nextTier.uneconomic, dear.nextTier.coversBasket && 40000 >= dear.nextTier.nextTierTzs);
+  // Alone in the database (its own spec run), the next tier above basic is 'top' at 35,000, which covers both add-ons.
+  if (dear.nextTier.plan.name.endsWith('r40')) assert.deepEqual([dear.nextTier.nextTierTzs, dear.nextTier.coversBasket, dear.nextTier.uneconomic, cheap.nextTier.uneconomic], [35000, true, true, false]);
   // A partner with no billing account: still answered, without tax, and no account is created for them.
   const cold = ok(await post('/simulate', { subjectType: stranger.subjectType, subjectId: stranger.subjectId, items: [{ addOnVersionId: extra.versionId }] }, A.view));
   assert.deepEqual([cold.partner.hasBillingAccount, cold.pricing.tax, cold.pricing.estimatedInvoice.totalTzs, Boolean(cold.pricing.taxNote)], [false, null, 5000, true]);
   // The partner's own preview: same rules, their own account only, whatever the body names.
   const mine = await api('POST', '/partner/addons/preview', p.claims, { items: [{ addOnVersionId: extra.versionId }], subjectType: stranger.subjectType, subjectId: stranger.subjectId });
   assert.deepEqual([mine.status, mine.body.partner.subjectId, mine.body.createsObligation, mine.body.entitlements.map(e => e.key)], [200, p.subjectId, false, ['trainer.pa_extra']]);
+  assert.equal(mine.body.nextTier, undefined, 'no upgrade prompt for partners');
   assert.equal((await api('POST', `${X}/simulate`, p.claims, { ...p, items })).status, 403);
   assert.equal((await post('/simulate', { ...p, items: 'x' }, A.view)).body.field, 'items');
   // Nothing was written anywhere: no account, charge, invoice, order, add-on, event or audit entry.

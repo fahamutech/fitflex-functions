@@ -96,7 +96,7 @@ import { createPartnerNotifier } from '../services/partner-notifier.mjs';
 import { createSecurityEventService } from '../services/security-event-service.mjs';
 import { createSecurityIncidentService } from '../services/security-incident-service.mjs';
 import { webCheckinAlertsOn, securityIncidentReportsOn, securityReportMaxPerDay } from '../shared/feature-flags.mjs';
-import { partnerPlansOn as partnerPlansSwitchOn } from '../shared/feature-flags.mjs';
+import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -157,6 +157,7 @@ import { createPartnerCommercialService } from '../services/partner-commercial-s
 import { createPartnerBillingService } from '../services/partner-billing-service.mjs';
 import { createPartnerBillingLifecycle } from '../services/partner-billing-lifecycle.mjs';
 import { createPartnerAddOnService } from '../services/partner-addon-service.mjs';
+import { createPartnerUsageService } from '../services/partner-usage-service.mjs';
 import { createPartnerShadowService } from '../services/partner-shadow-service.mjs';
 import { exerciseById } from '../shared/exercise-library.mjs';
 import { createTierHolders } from '../services/tier-holders.mjs';
@@ -1920,4 +1921,17 @@ export const partnerBillingLifecycle = createPartnerBillingLifecycle({ db, plans
 
 // Partner monetisation · P4b (PARTNER_ADDONS, off): modular add-ons on the same charge, invoice and payment engine.
 // TEST records only; an add-on can only add to what a partner is entitled to, and nothing is restricted.
-export const partnerAddOnService = createPartnerAddOnService({ db, plans: partnerPlanService, billing: partnerBillingService });
+export const partnerAddOnService = createPartnerAddOnService({ db, plans: partnerPlanService, billing: partnerBillingService, usage: () => (partnerUsageSwitchOn() ? partnerUsageService : null) });
+
+// Partner monetisation · P4c (PARTNER_USAGE, off): consumption ledger, allowances, packs, rating, periods, reconciliation
+// and disputes on the same charge, invoice, payment and approval engine. TEST records only; nothing is restricted or charged for real.
+export const partnerUsageService = createPartnerUsageService({ db, plans: partnerPlanService, billing: partnerBillingService });
+opsService.register({
+  name: 'partner-usage', hidden: () => !partnerUsageSwitchOn(), title: 'Partner usage (TEST)', schedule: { type: 'every', minutes: 60 }, quiet: true,
+  description: 'Partner monetisation (TEST): reads the usage adapters, expires reservations and packs, puts ended periods in review and reconciles. Needs PARTNER_USAGE and PARTNER_BILLING_JOBS.',
+  run: async () => {
+    if (!partnerUsageSwitchOn() || !partnerBillingJobsSwitchOn()) return { processed: 0, succeeded: 0, failed: 0, skipped: 'flag_off' };
+    const r = await partnerUsageService.sweep();
+    return { processed: 1, succeeded: 1, failed: 0, reservationsExpired: r.reservationsExpired, packsExpired: r.packsExpired, periodsInReview: r.periodsInReview };
+  },
+});

@@ -413,9 +413,9 @@ test('charges: a subscription charge and an approved one-time charge; one obliga
   const charge = await db('PartnerCharge').where({ id: done.result.refId }).first();
   assert.deepEqual([charge.sourceType, charge.status, Number(charge.netTzs), Number(charge.taxTzs), Number(charge.grossTzs), charge.requestId], ['one_time', 'pending', 40000, 7200, 47200, asked.id]);
   assert.deepEqual((await post(`/requests/${asked.id}/decide`, { decision: 'approve' }, A.adjApprover)).body, { error: 'already_decided', requestStatus: 'approved' });
-  // Add-ons and usage are not built.
+  // 'usage' is a charge source, not a request kind.
   assert.equal((await post('/requests', { kind: 'usage', payload: {}, reason: 'Spec reason here' }, A.adjMaker)).status, 400);
-  await assert.rejects(db.transaction(trx => billing.internals.createCharge(trx, { account, sourceType: 'usage', sourceKey: `usage:${tag()}`, description: 'x', unitPriceTzs: 1, actor: 'spec' })));
+  // P4c: usage charges exist now, raised only by closing a usage period (specs/partner-usage.specs.mjs).
   const list = ok(await get(`/charges?subjectId=${p.subjectId}`));
   assert.equal(list.rows.length, 2);
   assert.ok(list.isTestData && list.rows.every(r => r.isTest && r.partner.subjectId === p.subjectId));

@@ -725,13 +725,15 @@ test('an owner who has left every gym keeps their account and history and is lis
 test('nothing was charged, restricted or made billable', async () => {
   assert.equal(Number((await db('PaymentRequest').count('* as n').first()).n), paymentRequestsBefore, 'no payment request was created');
   // P4 added the billing tables (all switches off here). Nothing in this module writes to them: no charge, invoice or
-  // payment notice exists for any partner of this file, and there is still no billable-usage table at all.
+  // payment notice exists for any partner of this file.
   const accountsHere = await db('PartnerBillingAccount').whereIn('subjectId', made.users).pluck('id');
   for (const table of ['PartnerCharge', 'PartnerInvoice', 'PartnerPaymentNotice', 'PartnerCreditEntry']) {
     assert.equal(Number((await db(table).whereIn('billingAccountId', accountsHere.length ? accountsHere : ['-']).count('* as n').first()).n), 0, `${table} has no row for these partners`);
   }
-  const usage = (await db.raw("select table_name from information_schema.tables where table_schema = 'public' and table_name ~ '^PartnerUsage'")).rows;
-  assert.deepEqual(usage, [], 'no billable-usage table exists');
+  // P4c added the usage ledger (PARTNER_USAGE off here). A shadow observation is never a consumption record: no usage
+  // entry exists for these partners and none anywhere comes from the shadow observer.
+  assert.equal(Number((await db('PartnerUsageEvent').whereIn('billingAccountId', accountsHere.length ? accountsHere : ['-']).count('* as n').first()).n), 0, 'no usage entry for these partners');
+  assert.equal(Number((await db('PartnerUsageEvent').where('sourceSystem', 'ilike', '%shadow%').count('* as n').first()).n), 0, 'shadow observations are never consumption');
   const modes = await db('PartnerShadowObservation').distinct('mode');
   assert.deepEqual(modes.map(m => m.mode), ['shadow']);
   assert.equal((await get('/insights/overview')).body.totals.actualRestrictions, 0);
