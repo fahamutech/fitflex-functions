@@ -10,6 +10,7 @@ import { sign } from '../src/auth/jwt.mjs';
 import { ensureInit } from '../functions/index.mjs';
 import { adminMemberPersonalDetails } from '../functions/personal-details.mjs';
 import { eatToday } from '../src/shared/date-of-birth.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -27,7 +28,7 @@ function res() {
 async function call(route, claims, { params = {} } = {}) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, query: {}, body: {}, get: () => null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;
