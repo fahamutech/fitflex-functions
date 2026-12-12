@@ -74,7 +74,7 @@ export const partnerBillingConfiguration = {
 };
 const lists = { charges: 'charges', invoices: 'invoices', 'payment-notices': 'notices', allocations: 'allocations', subscriptions: 'subscriptions', credits: 'credits', requests: 'requests', notifications: 'notifications', receivables: 'receivables', reconciliation: 'reconciliation' };
 const listRoute = (segment, description) => ({
-  created, method: 'get', path: `${BASE}/${segment}`, description: `PARTNER_BILLING. ${description} TEST data. Filters: partnerType, subjectType, subjectId, billingAccountId, cohortId, status (comma list), from, to, limit (≤ 500).`,
+  created, method: 'get', path: `${BASE}/${segment}`, description: `PARTNER_BILLING. ${description} TEST data. Filters: partnerType, subjectType, subjectId, billingAccountId, cohortId, status (comma list), from, to (a day or an ISO date-time; anything else 400 invalid_filter), and on charges and invoices planVersionId, addOnVersionId, arrangementId, billingPeriod (subscriptions: planVersionId, billingPeriod), limit (≤ 500).`,
   onGuard: read('get'), onRequest: (req, res) => answer(res, () => lifecycle[lists[segment]](q(req))),
 });
 export const partnerBillingCharges = listRoute('charges', 'The charge ledger; also sourceType, planVersionId.');
@@ -96,6 +96,18 @@ export const partnerBillingReversalCase = {
   created, method: 'get', path: `${BASE}/reconciliation/reversals/:noticeId`,
   description: 'PARTNER_BILLING. Guided reconciliation of one reversed payment: the payment, the invoice and what is outstanding again, the subscription and add-ons it paid for (never switched off automatically: `accessRemoved` is false), commercial commitments, account credit, and the actions a person should consider. 409 notice_not_reversed.',
   onGuard: read('get'), onRequest: (req, res) => answer(res, () => lifecycle.reversalCase(req.params.noticeId)),
+};
+// P4c slice 0 (BL-38): payments whose benefits could not be applied. Resolved only by an approved request
+// (kind unapplied_resolve: retry_activation | alternative_fulfilment | account_credit). Never a refund.
+export const partnerBillingUnapplied = {
+  created, method: 'get', path: `${BASE}/reconciliation/unapplied`,
+  description: 'PARTNER_BILLING. Payments whose benefits were not applied: each case shows the money side (paid, kept) and the fulfilment side (not applied, why: a code), how many attempts failed, and how it was resolved. Filters: status = open (default) | resolved | all, billingAccountId, limit. TEST data.',
+  onGuard: read('get'), onRequest: (req, res) => answer(res, () => billing.unappliedCases({ status: q(req).status || 'open', billingAccountId: q(req).billingAccountId || null, limit: q(req).limit })),
+};
+export const partnerBillingUnappliedCase = {
+  created, method: 'get', path: `${BASE}/reconciliation/unapplied/:noticeId`,
+  description: 'PARTNER_BILLING. One paid-but-unapplied case: the invoice, the payment notice, the credit entry if one was approved, its history, and for an open case a fresh revalidation (would the benefits apply now?) worked out in a transaction that is always rolled back: nothing is written. TEST data.',
+  onGuard: read('get'), onRequest: (req, res) => answer(res, () => billing.unappliedCase(req.params.noticeId)),
 };
 export const partnerBillingEvents = {
   created, method: 'get', path: `${BASE}/events`,

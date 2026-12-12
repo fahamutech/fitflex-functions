@@ -181,6 +181,7 @@ after(async () => {
   await db('PartnerCreditEntry').whereIn('billingAccountId', accounts).del();
   await db('PartnerCreditNote').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentAllocation').whereIn('billingAccountId', accounts).del();
+  await db('PartnerUnappliedCase').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentNotice').whereIn('billingAccountId', accounts).del();
   await db('PartnerInvoiceLine').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerCharge').whereIn('billingAccountId', accounts).update({ invoiceId: null });
@@ -412,9 +413,9 @@ test('charges: a subscription charge and an approved one-time charge; one obliga
   const charge = await db('PartnerCharge').where({ id: done.result.refId }).first();
   assert.deepEqual([charge.sourceType, charge.status, Number(charge.netTzs), Number(charge.taxTzs), Number(charge.grossTzs), charge.requestId], ['one_time', 'pending', 40000, 7200, 47200, asked.id]);
   assert.deepEqual((await post(`/requests/${asked.id}/decide`, { decision: 'approve' }, A.adjApprover)).body, { error: 'already_decided', requestStatus: 'approved' });
-  // Add-ons and usage are not built.
+  // 'usage' is a charge source, not a request kind.
   assert.equal((await post('/requests', { kind: 'usage', payload: {}, reason: 'Spec reason here' }, A.adjMaker)).status, 400);
-  await assert.rejects(db.transaction(trx => billing.internals.createCharge(trx, { account, sourceType: 'usage', sourceKey: `usage:${tag()}`, description: 'x', unitPriceTzs: 1, actor: 'spec' })));
+  // P4c: usage charges exist now, raised only by closing a usage period (specs/partner-usage.specs.mjs).
   const list = ok(await get(`/charges?subjectId=${p.subjectId}`));
   assert.equal(list.rows.length, 2);
   assert.ok(list.isTestData && list.rows.every(r => r.isTest && r.partner.subjectId === p.subjectId));
@@ -650,7 +651,9 @@ test('a failed activation keeps every financial record, is shown for reconciliat
   await db('PartnerSubscription').where({ id: subscription.id }).update({ status: 'cancelled' });
   const done = ok(await post(`/payment-notices/${notice.id}/decide`, { decision: 'approve' }, A.approver));
   assert.deepEqual([done.notice.status, done.notice.activationStatus, done.invoice.status, done.invoice.paidTzs], ['approved', 'failed', 'paid', invoice.totalTzs]);
-  assert.match(done.notice.activationError, /is cancelled, not payment_pending/);
+  // A code, never the error message (P4c slice 0): messages can carry ids, amounts or personal data.
+  assert.equal(done.notice.activationError, 'subscription_not_awaiting_payment');
+  assert.equal((await db('PartnerPaymentNotice').where({ id: notice.id }).first()).activationReason, 'subscription_not_awaiting_payment');
   assert.equal((await db('PaymentRequest').where({ id: notice.paymentRequestId }).first()).status, 'approved');
   assert.equal((await db('PartnerPaymentAllocation').where({ noticeId: notice.id })).length, 1);
   const rec = ok(await get('/reconciliation'));

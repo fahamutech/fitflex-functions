@@ -352,8 +352,9 @@ test('a broken commercial evaluation never reaches the partner: the route answer
   const out = await broken.observe({ claims: claimsOf(P.trainerSmall, 'trainer'), featureKey: 'trainer.clients' });
   assert.deepEqual(out, { error: 'observation_failed' }, 'it reports, it does not throw');
   assert.equal(broken.stats().failures, 1);
-  assert.match(warnings[0], /^\[partner-shadow\] observation failed feature=trainer\.clients user=tra_/);
-  assert.ok(!warnings[0].includes('Bearer') && !warnings[0].includes('displayName'), 'ids and the feature only');
+  // P4c slice 0: the feature and a short error code only. Not the user, not the message (it can carry personal data).
+  assert.equal(warnings[0], '[partner-shadow] observation failed feature=trainer.clients code=Error');
+  assert.ok(!warnings[0].includes('resolver down') && !warnings[0].includes(P.trainerSmall), 'no message, no user');
   // A watcher whose service throws synchronously still lets the request through.
   let nexted = 0;
   const exploding = createPartnerShadowService({ db, plans: partnerPlanService, verifyToken: () => { throw new Error('boom'); }, logger: { warn() {} } });
@@ -724,13 +725,15 @@ test('an owner who has left every gym keeps their account and history and is lis
 test('nothing was charged, restricted or made billable', async () => {
   assert.equal(Number((await db('PaymentRequest').count('* as n').first()).n), paymentRequestsBefore, 'no payment request was created');
   // P4 added the billing tables (all switches off here). Nothing in this module writes to them: no charge, invoice or
-  // payment notice exists for any partner of this file, and there is still no billable-usage table at all.
+  // payment notice exists for any partner of this file.
   const accountsHere = await db('PartnerBillingAccount').whereIn('subjectId', made.users).pluck('id');
   for (const table of ['PartnerCharge', 'PartnerInvoice', 'PartnerPaymentNotice', 'PartnerCreditEntry']) {
     assert.equal(Number((await db(table).whereIn('billingAccountId', accountsHere.length ? accountsHere : ['-']).count('* as n').first()).n), 0, `${table} has no row for these partners`);
   }
-  const usage = (await db.raw("select table_name from information_schema.tables where table_schema = 'public' and table_name ~ '^PartnerUsage'")).rows;
-  assert.deepEqual(usage, [], 'no billable-usage table exists');
+  // P4c added the usage ledger (PARTNER_USAGE off here). A shadow observation is never a consumption record: no usage
+  // entry exists for these partners and none anywhere comes from the shadow observer.
+  assert.equal(Number((await db('PartnerUsageEvent').whereIn('billingAccountId', accountsHere.length ? accountsHere : ['-']).count('* as n').first()).n), 0, 'no usage entry for these partners');
+  assert.equal(Number((await db('PartnerUsageEvent').where('sourceSystem', 'ilike', '%shadow%').count('* as n').first()).n), 0, 'shadow observations are never consumption');
   const modes = await db('PartnerShadowObservation').distinct('mode');
   assert.deepEqual(modes.map(m => m.mode), ['shadow']);
   assert.equal((await get('/insights/overview')).body.totals.actualRestrictions, 0);
@@ -743,4 +746,59 @@ test('nothing was charged, restricted or made billable', async () => {
   }
   const cols = (await db.raw("select column_name from information_schema.columns where table_name = 'PartnerShadowObservation'")).rows.map(r => r.column_name);
   assert.ok(!cols.some(c => /body|payload|member|customer|phone|email|name|amount|price/i.test(c)), 'the observation table has nowhere to put personal or payment data');
+});
+
+test('P4c: a failed observation keeps only a short code — never the message, a payload, credentials or personal data', async () => {
+  const { safeErrorCode } = await import('../src/shared/safe-error.mjs');
+  const leaky = [
+    Object.assign(new Error('duplicate key value violates unique constraint: Key (email)=(asha@example.test) already exists'), { code: '23505' }),
+    Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:5432 password=hunter2'), { code: 'ECONNREFUSED' }),
+    new TypeError("Cannot read properties of undefined (reading 'phone') for +255700000001"),
+    new Error('Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig'),
+    Object.assign(new Error('x'), { code: 'not a code; DROP TABLE' }),
+    'plain string with token=abc',
+    null,
+  ];
+  assert.deepEqual(leaky.map(safeErrorCode), ['pg_23505', 'sys_ECONNREFUSED', 'TypeError', 'Error', 'Error', 'unknown', 'unknown']);
+  const warnings = [];
+  for (const err of leaky.slice(0, 4)) {
+    const svc = createPartnerShadowService({ db, verifyToken: verify, logger: { warn: m => warnings.push(m) }, plans: { ...partnerPlanService, resolveCached: async () => { throw err; } } });
+    await svc.observe({ claims: claimsOf(P.trainerSmall, 'trainer'), featureKey: 'trainer.schedule' });
+  }
+  const stored = await db('PartnerShadowFailureDaily').where({ featureKey: 'trainer.schedule' }).pluck('lastError');
+  const everything = JSON.stringify([warnings, stored]);
+  for (const secret of ['asha@example.test', 'hunter2', '+255700000001', 'eyJhbGci', '10.0.0.5', P.trainerSmall]) assert.equal(everything.includes(secret), false, secret);
+  assert.ok(stored.every(v => /^[A-Za-z0-9_]{1,60}$/.test(v)));
+  // The database itself refuses anything that is not a code.
+  await assert.rejects(db('PartnerShadowFailureDaily').insert({ day: '2026-01-01', featureKey: 'trainer.schedule', count: 1, lastError: 'Key (email)=(asha@example.test)' }), /partner_shadow_failure_code_ck/);
+  await db('PartnerShadowFailureDaily').where({ featureKey: 'trainer.schedule' }).del();
+});
+
+test('P4c BL-34: failed observations at the alert level raise one operations exception a day (emailed by the staff alerts); below it, earlier ones are cleared', async () => {
+  const raised = []; const cleared = [];
+  const ops = { raise: async e => raised.push(e), clear: async k => cleared.push(k), liveKeys: async () => ['partner_shadow_failures:2026-01-01'] };
+  await db('PartnerShadowFailureDaily').where({ featureKey: 'trainer.profile' }).del();
+  // Other tests in this file count failures today too: the level is set three above what is already there.
+  const level = ((await partnerShadowService.failureHealth()).failedToday ?? 0) + 3;
+  process.env.PARTNER_SHADOW_FAILURE_ALERT = String(level);
+  try {
+    for (let i = 0; i < 2; i += 1) await partnerShadowService.countFailure('trainer.profile', 'pg_57014');
+    let r = await partnerShadowService.healthCheck(ops);
+    assert.deepEqual([r.alert, raised.length, cleared], [false, 0, ['partner_shadow_failures:2026-01-01']]);
+    await partnerShadowService.countFailure('trainer.profile', 'pg_57014');
+    r = await partnerShadowService.healthCheck({ ...ops, liveKeys: async () => [] });
+    assert.equal(r.alert, true);
+    assert.equal(raised.length, 1);
+    const e = raised[0];
+    assert.deepEqual([e.type, e.severity, e.dedupeKey.startsWith('partner_shadow_failures:'), e.detail.alertThreshold], ['partner_shadow_failures', 'high', true, level]);
+    assert.ok(e.detail.features.some(f => f.featureKey === 'trainer.profile' && f.lastError === 'pg_57014'));
+    assert.ok(/^[\w .()]+$/.test(e.title), 'counts and words only');
+  } finally {
+    delete process.env.PARTNER_SHADOW_FAILURE_ALERT;
+    await db('PartnerShadowFailureDaily').where({ featureKey: 'trainer.profile' }).del();
+  }
+  // Registered with operations, and asleep while the module is off.
+  const { opsService } = await import('../src/bootstrap/services.mjs');
+  const status = await opsService.jobStatus();
+  assert.ok(JSON.stringify(status).includes('partner-shadow-health'));
 });

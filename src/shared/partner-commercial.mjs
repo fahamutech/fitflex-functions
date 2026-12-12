@@ -293,9 +293,22 @@ export function resolveCommercial({
     Object.assign(sources, merged.sources);
     addOnSteps = merged.steps;
   }
+  // An approved override still has the last word (P2). When it lowers something a held add-on gives, that is shown as a
+  // conflict (P4c slice 0), so nobody pays for an add-on an override silently takes away; the override is not undone.
+  const lowersAddOn = (key, kind, v) => {
+    const src = sources[key];
+    if (src?.source !== 'addon') return false;
+    const [, k] = key.split(':');
+    if (kind === 'feature') return features[k] === true && v === false;
+    const now = limits[k];
+    return now === UNLIMITED ? v !== UNLIMITED : v !== UNLIMITED && v < now;
+  };
   for (const [key, o] of liveOverrides) {
     const [kind, k] = String(key).split(':');
     const v = overrideValue(o);
+    if ((kind === 'feature' && typeof v === 'boolean') || (kind === 'limit' && Number.isInteger(v) && v >= UNLIMITED)) {
+      if (lowersAddOn(key, kind, v)) conflicts.push({ code: 'override_below_addon', key, overrideId: o.id, addOnInstanceIds: sources[key].instanceIds ?? [] });
+    }
     if (kind === 'feature' && typeof v === 'boolean') {
       const floor = protectedFloor(arrangements, k, 'boolean', now);
       if (belowFloor(floor, v, 'boolean')) conflicts.push({ code: 'override_below_protected_commitment', key, overrideId: o.id, arrangementId: floor.arrangementId });
