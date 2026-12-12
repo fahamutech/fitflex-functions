@@ -13,7 +13,7 @@
 // Nothing is charged. Nothing is restricted. `actualRestrictions` is always 0.
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
-import { partnerShadowService as svc, partnerCommercialService as commercial } from '../src/bootstrap/services.mjs';
+import { partnerShadowService as svc, partnerCommercialService as commercial, opsService } from '../src/bootstrap/services.mjs';
 import { partnerCommercialOn, partnerPlansOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
 import { SHADOW_MAP } from '../src/shared/partner-shadow-map.mjs';
@@ -105,6 +105,16 @@ export const partnerInsightsExport = {
       console.error('[partner-shadow] export failed:', err?.message);
       return res.status(503).json({ error: 'partner_insights_unavailable' });
     }
+  },
+};
+
+// ── Observation health (P4c slice 0, BL-34) ──────────────────────────────────
+export const partnerShadowHealth = {
+  created, rule: '7 * * * *', // hourly at :07
+  description: 'Partner shadow observations: raise an operations exception (emailed by the staff alert job) when failures today reach PARTNER_SHADOW_FAILURE_ALERT. Does nothing while PARTNER_PLANS is off.',
+  onJob: async () => {
+    if (!partnerPlansOn()) return;
+    try { await opsService.runJob('partner-shadow-health'); } catch (err) { console.error('[partner-shadow] health check failed:', err?.name || 'error'); }
   },
 };
 
