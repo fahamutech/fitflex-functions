@@ -18,8 +18,9 @@ import {
   normaliseAddOnVersion, checkEligibility, checkBenefit, isRedundant, canMoveAddOn, chargeSourceOf, pricePeriodOf,
 } from '../shared/partner-addons.mjs';
 import { PARTNER_TYPES, PARTNER_TYPE_OF_SUBJECT_TYPE, SUBJECT_TYPES, LIVE_SUBSCRIPTION_STATUSES, UNLIMITED } from '../shared/partner-plans.mjs';
-import { periodEnd, addDays, eatDayOfMonth, tzs, unusedDays, unusedValue, priceCharge, invoiceTotals, decideCharge, PERIOD_MONTHS, BILLING_PERIODS } from '../shared/partner-billing.mjs';
+import { periodEnd, addDays, eatDayOfMonth, tzs, unusedDays, unusedValue, priceCharge, invoiceTotals, decideCharge, PERIOD_MONTHS, BILLING_PERIODS, activationError } from '../shared/partner-billing.mjs';
 import { partnerAddOnsOn, partnerAddOnsSelfServiceOn } from '../shared/feature-flags.mjs';
+import { dateFilterError, parseDateFilter } from '../shared/date-filters.mjs';
 
 const KEY = /^[a-z0-9_.]{2,80}$/;
 const FAMILY_KEY = /^[a-z0-9_]{2,40}$/;
@@ -508,13 +509,13 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
   }
   /** The moment an add-on starts (payment approved, or nothing to pay): its period, exactly once. */
   async function activate(trx, instance, version, charge, invoice, actor) {
-    if (!canMoveAddOn(instance.status, 'active')) throw new Error(`add-on ${instance.id} is ${instance.status}; it cannot be activated`);
+    if (!canMoveAddOn(instance.status, 'active')) throw activationError('addon_not_awaiting_payment', `add-on ${instance.id} is ${instance.status}; it cannot be activated`);
     const at = now();
     // What was true when it was ordered may not be true now: the promise is checked again before it starts.
     const account = await trx('PartnerBillingAccount').where({ id: instance.billingAccountId }).first();
     const full = await versionFull(version.id, trx);
     const still = await check(trx, account, full, instance.quantity, { excludeInstanceId: instance.id });
-    if (!still.ok && !['addon_not_available'].includes(still.error)) throw new Error(`add-on ${instance.id} can no longer deliver its benefit: ${still.error}`);
+    if (!still.ok && !['addon_not_available'].includes(still.error)) throw activationError(still.error, `add-on ${instance.id} can no longer deliver its benefit: ${still.error}`);
     const recurring = version.billingModel === 'recurring';
     const aligned = Boolean(instance.alignedSubscriptionId);
     const asked = instance.startsAt ? new Date(instance.startsAt) : null;
@@ -540,10 +541,10 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
   /** Called by the billing engine inside the payment's transaction when an invoice with an add-on charge is settled. */
   async function applyCharge(trx, charge, invoice, actor) {
     const instance = await trx('PartnerAddOnInstance').where({ id: charge.addOnInstanceId }).forUpdate().first();
-    if (!instance) throw new Error(`add-on ${charge.addOnInstanceId} of charge ${charge.id} is missing`);
+    if (!instance) throw activationError('addon_missing', `add-on ${charge.addOnInstanceId} of charge ${charge.id} is missing`);
     const version = await trx('PartnerAddOnVersion').where({ id: instance.addOnVersionId }).first();
     if (instance.status === 'payment_pending') return activate(trx, instance, version, charge, invoice, actor);
-    if (!LIVE_ADDON_STATES.includes(instance.status)) throw new Error(`add-on ${instance.id} is ${instance.status}; a renewal cannot be applied`);
+    if (!LIVE_ADDON_STATES.includes(instance.status)) throw activationError('addon_not_live', `add-on ${instance.id} is ${instance.status}; a renewal cannot be applied`);
     // A renewal, early or late: the next period is added to the end of the paid one. A booked lower quantity takes effect with it.
     const at = now();
     const patch = { status: 'active', currentPeriodEnd: charge.periodEnd, graceEndsAt: null, invoiceId: invoice.id, ...(new Date(charge.periodStart) <= at ? { currentPeriodStart: charge.periodStart } : {}), updatedAt: at };
@@ -1032,14 +1033,16 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
   }
   async function instances(f = {}) {
     if (!addOnsOn()) return off();
+    const badDate = dateFilterError(f);
+    if (badDate) return badDate;
     let q = scoped(db('PartnerAddOnInstance'), await accountIds(f));
     if (f.addOnId) q = q.where({ addOnId: f.addOnId });
     if (f.addOnVersionId) q = q.where({ addOnVersionId: f.addOnVersionId });
     if (f.billingPeriod) q = q.where({ billingPeriod: f.billingPeriod });
     if (f.source) q = q.where({ source: f.source });
     if (f.status) q = q.whereIn('status', String(f.status).split(',').slice(0, 6));
-    if (f.from) q = q.where('createdAt', '>=', new Date(f.from));
-    if (f.to) q = q.where('createdAt', '<', new Date(f.to));
+    if (f.from) q = q.where('createdAt', '>=', parseDateFilter(f.from));
+    if (f.to) q = q.where('createdAt', '<', parseDateFilter(f.to));
     const rows = await q.orderBy('createdAt', 'desc').limit(pageSize(f.limit));
     const extra = await decorate(rows);
     return { status: 200, isTestData: true, transitions: ADDON_TRANSITIONS, rows: rows.map((r, i) => ({ ...instanceShape(r), ...extra[i] })) };
@@ -1055,11 +1058,13 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
   }
   async function events(f = {}) {
     if (!addOnsOn()) return off();
+    const badDate = dateFilterError(f);
+    if (badDate) return badDate;
     let q = scoped(db('PartnerAddOnEvent'), await accountIds(f));
     if (f.addOnId) q = q.where({ addOnId: f.addOnId });
     if (f.kind) q = q.where({ kind: f.kind });
-    if (f.from) q = q.where('at', '>=', new Date(f.from));
-    if (f.to) q = q.where('at', '<', new Date(f.to));
+    if (f.from) q = q.where('at', '>=', parseDateFilter(f.from));
+    if (f.to) q = q.where('at', '<', parseDateFilter(f.to));
     const rows = await q.orderBy('at', 'desc').limit(pageSize(f.limit));
     const names = new Map((await db('PartnerAddOn').whereIn('id', [...new Set(rows.map(r => r.addOnId).filter(Boolean))].concat('-')).select('id', 'name')).map(a => [a.id, a.name]));
     return { status: 200, isTestData: true, rows: rows.map(e => ({ id: e.id, at: iso(e.at), billingAccountId: e.billingAccountId ?? null, addOnId: e.addOnId ?? null, addOnName: names.get(e.addOnId) ?? null, kind: e.kind, refType: e.refType ?? null, refId: e.refId ?? null, actorId: e.actorId ?? null, data: e.data ?? null })) };
@@ -1130,6 +1135,8 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
    */
   async function report(f = {}) {
     if (!addOnsOn()) return off();
+    const badDate = dateFilterError(f);
+    if (badDate) return badDate;
     const ids = await accountIds(f);
     const at = now();
     const lineBase = () => {
@@ -1140,8 +1147,8 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
       if (f.arrangementId) q = q.whereRaw(`c."commercialSource"->>'decidedBy' = ?`, [f.arrangementId]);
       if (f.addOnVersionId) q = q.whereIn('c.addOnInstanceId', db('PartnerAddOnInstance').where({ addOnVersionId: f.addOnVersionId }).select('id'));
       if (f.status) q = q.whereIn('i.status', String(f.status).split(',').slice(0, 5));
-      if (f.from) q = q.where('i.issuedAt', '>=', new Date(f.from));
-      if (f.to) q = q.where('i.issuedAt', '<', new Date(f.to));
+      if (f.from) q = q.where('i.issuedAt', '>=', parseDateFilter(f.from));
+      if (f.to) q = q.where('i.issuedAt', '<', parseDateFilter(f.to));
       return q;
     };
     const bySource = await lineBase().select('c.sourceType').sum({ net: 'l.netTzs', tax: 'l.taxTzs', gross: 'l.grossTzs', discount: 'l.discountTzs' }).count({ lines: '*' }).groupBy('c.sourceType');
@@ -1161,7 +1168,7 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     const paidNet = await db('PartnerCharge').whereIn('addOnInstanceId', live.filter(i => i.source === 'purchase' && i.billingModel === 'recurring').map(i => i.id).concat('-')).whereNotNull('appliedAt').select('addOnInstanceId', 'netTzs', 'appliedAt', 'billingPeriod').orderBy('appliedAt', 'desc');
     const seen = new Set(); let addOnMrr = 0;
     for (const c of paidNet) { if (seen.has(c.addOnInstanceId)) continue; seen.add(c.addOnInstanceId); addOnMrr += Number(BigInt(n(c.netTzs)) / BigInt(PERIOD_MONTHS[c.billingPeriod] || 1)); }
-    const range = (q, col) => { if (f.from) q.where(col, '>=', new Date(f.from)); if (f.to) q.where(col, '<', new Date(f.to)); return q; };
+    const range = (q, col) => { if (f.from) q.where(col, '>=', parseDateFilter(f.from)); if (f.to) q.where(col, '<', parseDateFilter(f.to)); return q; };
     const [discounted, renewed, ended, subsPaying, activePartners, addOns, receivables, credits] = await Promise.all([
       scoped(range(db('PartnerCharge').whereIn('sourceType', ['addon_recurring', 'addon_one_time']).where('discountTzs', '>', 0).whereNotIn('status', ['cancelled']), 'createdAt'), ids).count({ c: '*' }).sum({ t: 'discountTzs' }).first(),
       scoped(range(db('PartnerCharge').whereNotNull('appliedAt').where('sourceKey', 'like', '%:renewal:%'), 'appliedAt'), ids).select('sourceType').count({ c: '*' }).groupBy('sourceType'),

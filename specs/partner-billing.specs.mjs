@@ -181,6 +181,7 @@ after(async () => {
   await db('PartnerCreditEntry').whereIn('billingAccountId', accounts).del();
   await db('PartnerCreditNote').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentAllocation').whereIn('billingAccountId', accounts).del();
+  await db('PartnerUnappliedCase').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentNotice').whereIn('billingAccountId', accounts).del();
   await db('PartnerInvoiceLine').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerCharge').whereIn('billingAccountId', accounts).update({ invoiceId: null });
@@ -650,7 +651,9 @@ test('a failed activation keeps every financial record, is shown for reconciliat
   await db('PartnerSubscription').where({ id: subscription.id }).update({ status: 'cancelled' });
   const done = ok(await post(`/payment-notices/${notice.id}/decide`, { decision: 'approve' }, A.approver));
   assert.deepEqual([done.notice.status, done.notice.activationStatus, done.invoice.status, done.invoice.paidTzs], ['approved', 'failed', 'paid', invoice.totalTzs]);
-  assert.match(done.notice.activationError, /is cancelled, not payment_pending/);
+  // A code, never the error message (P4c slice 0): messages can carry ids, amounts or personal data.
+  assert.equal(done.notice.activationError, 'subscription_not_awaiting_payment');
+  assert.equal((await db('PartnerPaymentNotice').where({ id: notice.id }).first()).activationReason, 'subscription_not_awaiting_payment');
   assert.equal((await db('PaymentRequest').where({ id: notice.paymentRequestId }).first()).status, 'approved');
   assert.equal((await db('PartnerPaymentAllocation').where({ noticeId: notice.id })).length, 1);
   const rec = ok(await get('/reconciliation'));

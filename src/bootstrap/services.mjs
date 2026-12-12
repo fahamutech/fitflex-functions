@@ -96,6 +96,7 @@ import { createPartnerNotifier } from '../services/partner-notifier.mjs';
 import { createSecurityEventService } from '../services/security-event-service.mjs';
 import { createSecurityIncidentService } from '../services/security-incident-service.mjs';
 import { webCheckinAlertsOn, securityIncidentReportsOn, securityReportMaxPerDay } from '../shared/feature-flags.mjs';
+import { partnerPlansOn as partnerPlansSwitchOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -1898,6 +1899,19 @@ export const partnerCommercialService = createPartnerCommercialService({ db, pla
 
 // Partner monetisation · P3: shadow observation and commercial insights. Records and reports; never refuses, never charges.
 export const partnerShadowService = createPartnerShadowService({ db, plans: partnerPlanService, verifyToken: verifyJwt });
+// P4c slice 0 (BL-34): failed shadow observations reach operations. Does nothing while PARTNER_PLANS is off.
+opsService.register({
+  name: 'partner-shadow-health', hidden: () => !partnerPlansSwitchOn(), title: 'Partner shadow observation health', schedule: { type: 'every', minutes: 60 }, quiet: true,
+  description: 'Partner monetisation (shadow): when observations that failed to record today reach PARTNER_SHADOW_FAILURE_ALERT (default 20), raises one high-severity exception a day, which the staff alert job emails to OPS_ALERT_EMAILS. Feature keys, counts and error codes only.',
+  run: async (ctx) => {
+    if (!partnerPlansSwitchOn()) return { processed: 0, succeeded: 0, failed: 0, skipped: 'flag_off' };
+    const r = await partnerShadowService.healthCheck({
+      raise: e => ctx.raise(e), clear: k => ctx.clear(k, 'Below the alert level.'),
+      liveKeys: () => db('OpsException').where({ type: 'partner_shadow_failures' }).whereIn('status', ['open', 'investigating', 'retrying', 'permanently_failed']).pluck('dedupeKey'),
+    });
+    return { processed: 1, succeeded: 1, failed: 0, ...r };
+  },
+});
 
 // Partner monetisation · P4 (PARTNER_BILLING and its own switches, all off): charge ledger, TEST invoices, payment notices
 // decided through adminPaymentService, subscription lifecycle. Charges nobody for real and restricts nobody.
