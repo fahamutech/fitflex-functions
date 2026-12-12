@@ -178,9 +178,22 @@ beforeEach(async () => {
   await cleanMedia();
 });
 
+// One request of the suite. A request that gets no answer fails after REQUEST_TIMEOUT_MS (not fetch's own 300 s), and
+// a failed request says what happened (timeout, connection reset, refused…) instead of only "fetch failed".
+// Added after one CI run on main (2026-12-04) waited 300 s for an upload answer and reported nothing more.
+const REQUEST_TIMEOUT_MS = 30_000;
+async function send(method, url, init) {
+  const started = Date.now();
+  try {
+    return await fetch(`${base}${url}`, { ...init, method, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch (err) {
+    const cause = err?.cause;
+    const why = err?.name === 'TimeoutError' ? `no answer within ${REQUEST_TIMEOUT_MS} ms` : `${cause?.code ?? cause?.name ?? err?.name}: ${cause?.message ?? err?.message}`;
+    throw new Error(`${method} ${url} failed after ${Date.now() - started} ms: ${why}`, { cause: err });
+  }
+}
 async function hit(method, url, { claims, body, headers = {} } = {}) {
-  const res = await fetch(`${base}${url}`, {
-    method,
+  const res = await send(method, url, {
     headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(claims ? { authorization: `Bearer ${sign(claims)}` } : {}), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -193,7 +206,7 @@ async function uploadReq(url, file, fields, claims, { filename = 'photo.jpg', co
   const form = new FormData();
   for (const [k, v] of Object.entries(fields)) form.append(k, v);
   if (file) form.append('file', file, { filename, contentType });
-  const res = await fetch(`${base}${url}`, { method: 'POST', body: form.getBuffer(), headers: { ...form.getHeaders(), ...(claims ? { authorization: `Bearer ${sign(claims)}` } : {}) } });
+  const res = await send('POST', url, { body: form.getBuffer(), headers: { ...form.getHeaders(), ...(claims ? { authorization: `Bearer ${sign(claims)}` } : {}) } });
   return { status: res.status, body: await res.json(), headers: res.headers };
 }
 const owner = () => claimsOf(P.ownerA, 'gym_operator');
@@ -550,7 +563,7 @@ test('rate limits: 10 a minute per person (before the body is read) and per part
   assert.ok(Number(r.headers.get('retry-after')) >= 1);
   // The person's limit applies to every gym they run, and before anything is parsed: no body at all.
   assert.equal((await heroFor(owner(), { gymId: P.gymC })).body.scope, 'person');
-  const bare = await fetch(`${base}/partner/media/hero`, { method: 'POST', headers: { authorization: `Bearer ${sign(owner())}`, 'content-type': 'multipart/form-data; boundary=x' }, body: 'garbage' });
+  const bare = await send('POST', '/partner/media/hero', { headers: { authorization: `Bearer ${sign(owner())}`, 'content-type': 'multipart/form-data; boundary=x' }, body: 'garbage' });
   assert.equal(bare.status, 429, 'refused before the body is read (it is not even valid multipart)');
   // Staff of the same gym share the gym's allowance (10 used): refused per partner.
   const staff = await heroFor(claimsOf(P.staffEdit, 'gym_staff', { aclPermissions: ['gyms'] }), { gymId: P.gymA });
