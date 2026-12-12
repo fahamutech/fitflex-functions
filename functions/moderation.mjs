@@ -5,11 +5,12 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { moderationService } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
-const canView = [requireAuth('admin'), requireAcl('moderation', 'moderation_decide')];
-const canDecide = [requireAuth('admin'), requireAcl('moderation_decide')];
+const canView = chain(requireAuth('admin'), requireAcl('moderation', 'moderation_decide'));
+const canDecide = chain(requireAuth('admin'), requireAcl('moderation_decide'));
 
 function send(res, result, okStatus = 200) {
   const { error, status, ...payload } = result;

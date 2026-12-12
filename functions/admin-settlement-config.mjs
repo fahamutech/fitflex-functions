@@ -6,9 +6,10 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { settlementConfigService } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
-const guard = [requireAuth('admin'), requireAcl('payments')];
+const guard = chain(requireAuth('admin'), requireAcl('payments'));
 const KINDS = { 'pass-tiers': 'pass_tier', rules: 'rule', 'rate-cards': 'rate_card' };
 
 const send = (res, result, okStatus = 200) => {

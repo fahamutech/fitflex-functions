@@ -30,6 +30,7 @@ import { sign, verify, invalidateAccountStatus, requireAuth, optionalSessionClai
 import { db } from '../src/infra/knex-store.mjs';
 import { mustChangeStartCredential } from '../src/shared/credential-change.mjs';
 import { toSessionUser } from '../src/shared/session-user.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -80,7 +81,7 @@ function res() {
     json(b) { this.body = b; return this; },
   };
 }
-const guardsOf = route => (Array.isArray(route.onGuard) ? route.onGuard : route.onGuard ? [route.onGuard] : []);
+const guardsOf = route => guardList(route.onGuard);
 /** Run the guards only. Returns { passed, out }. */
 async function guardsPass(route, token, extra = {}) {
   const req = { headers: token ? { authorization: `Bearer ${token}` } : {}, body: {}, params: {}, query: {}, ...extra };

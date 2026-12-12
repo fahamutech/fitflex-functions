@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { users } from '../src/bootstrap/services.mjs';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const FUNCTIONS_DIR = new URL('../functions/', import.meta.url).pathname;
 
@@ -50,7 +51,7 @@ function allFlagNames() {
 
 // Runs the route's guard chain as express would; true when the request got through to the handler.
 async function reachesHandler(ep, token) {
-  const chain = [ep.onGuard].flat().filter(Boolean);
+  const chain = guardList(ep.onGuard);
   const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; this.sent = true; return this; } };
   const req = { method: String(ep.method || 'get').toUpperCase(), headers: { authorization: `Bearer ${token}` }, params: {}, query: {}, body: {} };
   for (const guard of chain) {

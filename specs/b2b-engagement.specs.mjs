@@ -17,6 +17,7 @@ import { b2bService, corporateService, signJwt as sign } from '../src/bootstrap/
 import * as routes from '../functions/challenges.mjs';
 import * as rewardRoutes from '../functions/challenge-rewards.mjs';
 import * as groupRoutes from '../functions/social.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -254,7 +255,7 @@ function res() { return { statusCode: 200, body: null, status(c) { this.statusCo
 async function call(route, { claims, params = {}, body = {}, query = {} }) {
   const req = { method: route.method.toUpperCase(), headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

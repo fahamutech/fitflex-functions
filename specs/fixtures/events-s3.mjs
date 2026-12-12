@@ -7,6 +7,7 @@ import { db } from '../../src/infra/knex-store.mjs';
 import { sign } from '../../src/auth/jwt.mjs';
 import { eventStore, eventCatalogueStore, b2bService } from '../../src/bootstrap/services.mjs';
 import { verifyContacts, purgeIdentity } from './verified-contacts.mjs';
+import { guardList } from '../../src/shared/route-guard.mjs';
 
 export const uid = p => `${p}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
 export const H = 3_600_000;
@@ -112,7 +113,7 @@ export function harness() {
     if (claims) h.authorization = `Bearer ${sign(claims)}`;
     const req = { method: route.method.toUpperCase(), headers: h, params, query, body, ip, get: name => h[String(name).toLowerCase()] ?? null };
     const out = res();
-    for (const guard of [route.onGuard].flat().filter(Boolean)) {
+    for (const guard of guardList(route.onGuard)) {
       let passed = false;
       await guard(req, out, () => { passed = true; });
       if (!passed) return { status: out.statusCode, body: out.body };

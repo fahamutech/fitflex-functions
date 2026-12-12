@@ -9,6 +9,7 @@ import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { trainers, gyms, gymService, partnerProgressService } from '../src/bootstrap/services.mjs';
 import { myKyc, adminKycPartner } from '../functions/partner-kyc.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -70,7 +71,7 @@ function res() {
 async function call(route, { claims, params = {} }) {
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, body: {}, query: {} };
   const out = res();
-  for (const guard of [route.onGuard].flat()) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

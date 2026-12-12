@@ -15,6 +15,7 @@ import { securityIncidentReportsOn, securityReportMaxPerDay } from '../src/share
 import * as fn from '../functions/security-activity.mjs';
 import * as jobs from '../functions/jobs.mjs';
 import { deleteMyAccount } from '../functions/subscriptions.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 assert.match(String(process.env.DATABASE_URL_CI || ''), /fitflex_ci/, 'specs run against the CI database only');
 
@@ -66,7 +67,7 @@ async function run(route, { token = null, body = {}, query = {}, params = {} } =
   const req = { headers: token ? { authorization: `Bearer ${token}` } : {}, body, params, query };
   const out = res();
   let passed = true;
-  for (const g of [route.onGuard].flat().filter(Boolean)) {
+  for (const g of guardList(route.onGuard)) {
     let ok = false;
     await g(req, out, () => { ok = true; });
     if (!ok) { passed = false; break; }

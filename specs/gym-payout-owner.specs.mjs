@@ -21,6 +21,7 @@ import {
 import { adminListGyms, adminUpsertGym, adminGymPayoutOwner, adminSetGymPayoutOwner } from '../functions/gyms.mjs';
 import { ownerUpdateGym } from '../functions/owner-gyms.mjs';
 import { myKyc } from '../functions/partner-kyc.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -164,7 +165,7 @@ function res() {
 async function call(route, { claims, params = {}, body = {}, query = {} }) {
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, body, query, user: undefined };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

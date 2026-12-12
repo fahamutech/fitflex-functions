@@ -12,6 +12,7 @@ import { sign } from '../src/auth/jwt.mjs';
 import { ensureInit } from '../functions/index.mjs';
 import { shopService, flashSaleService } from '../src/bootstrap/services.mjs';
 import { vendorCreateProduct, vendorUpdateProduct, listShopProducts, getShopProduct } from '../functions/shop.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -37,7 +38,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const headers = { authorization: `Bearer ${sign(claims)}` };
   const req = { headers, params, query, body, get: name => headers[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body };

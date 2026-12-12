@@ -38,7 +38,7 @@ async function staff(aclPermissions, portalUser = true) {
 async function reaches(ep, token) {
   const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
   const req = { method: String(ep.method).toUpperCase(), headers: { authorization: `Bearer ${token}` }, params: {}, query: {}, body: {} };
-  for (const guard of [ep.onGuard].flat()) {
+  for (const guard of guardList(ep.onGuard)) {
     let ok = false;
     await guard(req, res, () => { ok = true; });
     if (!ok) return { passed: false, status: res.statusCode, error: res.body?.error };
@@ -193,6 +193,7 @@ test('gym, trainer and vendor pay routes take the actor from the token only: a b
 // ── raise is tied to approve under REFUND_SPLIT_SCOPES ───────────────────────
 
 import { createRefundService } from '../src/services/refund-service.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 function memStore(rows = []) {
   return {
     rows,

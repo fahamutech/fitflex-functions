@@ -10,6 +10,7 @@ import {
 import { harness, s5On, s5Off, db } from './fixtures/events-s5.mjs';
 import { resetApiAuthLimits } from '../src/auth/organizer-api-auth.mjs';
 import { resetSandbox } from '../src/shared/organizer-api-sandbox.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 const h = harness();
@@ -131,7 +132,7 @@ test('writes: Idempotency-Key required (400); a replay returns the original (200
   assert.deepEqual([row.apiClientId, row.staffUserId, row.method], [c.client.id, null, 'api']);
   const res = { headers: {}, statusCode: 200, status(x) { this.statusCode = x; return this; }, json(b) { this.body = b; return this; }, set(k, v) { this.headers[k] = v; return this; } };
   const req = { method: 'POST', headers: { ...(await c.bearer()), 'idempotency-key': 'collect-key-0001' }, params: { eventId: f.event.id }, query: {}, body, ip: '10.2.2.2', get: () => null };
-  for (const g of [apiCollectKit.onGuard].flat()) await g(req, res, () => {});
+  for (const g of guardList(apiCollectKit.onGuard)) await g(req, res, () => {});
   await apiCollectKit.onRequest(req, res);
   assert.deepEqual([res.statusCode, res.headers['Idempotent-Replayed']], [200, 'true']);
   assert.deepEqual(res.body.collection, first.body.collection);
@@ -222,7 +223,7 @@ test('5xx bodies carry the request id and nothing else of the error', async () =
   const { c } = await fixture();
   const res = { headers: {}, statusCode: 200, status(x) { this.statusCode = x; return this; }, json(b) { this.body = b; return this; }, set(k, v) { this.headers[k] = v; return this; } };
   const req = { method: 'GET', headers: await c.bearer(), params: {}, query: {}, body: {}, ip: '10.3.3.4', get: () => null };
-  for (const g of [apiListEvents.onGuard].flat()) await g(req, res, () => {});
+  for (const g of guardList(apiListEvents.onGuard)) await g(req, res, () => {});
   req.query = { limit: { toString() { throw new Error('boom: secret internals'); } } };
   await apiListEvents.onRequest(req, res);
   assert.equal(res.statusCode, 500);

@@ -5,6 +5,7 @@ import '../src/bootstrap/init.mjs';
 import { requireAuth, requireGymAcl } from '../src/auth/jwt.mjs';
 import { requireGymAccess } from '../src/auth/org-authz.mjs';
 import { gymSharingService as svc, resolveRequestUser } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
@@ -34,7 +35,7 @@ export const ownerMemberActivity = {
   // requireGymAccess keeps what this route always had in effect: under V2_ORG_AUTHZ enforce it also
   // needs an active `members` membership (until #199 that came from owner-members' guard leaking
   // onto this sub-path). With org-authz off it decides exactly as requireGymAcl('members').
-  onGuard: [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('members'), requireGymAccess('members', 'GET /owner/members/:memberId/activity')],
+  onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('members'), requireGymAccess('members', 'GET /owner/members/:memberId/activity')),
   onRequest: async (req, res) => {
     const owner = await resolveRequestUser(req);
     if (!owner) return res.status(404).json({ error: 'user_not_found' });
@@ -45,7 +46,7 @@ export const ownerMemberActivity = {
 export const ownerEngagement = {
   created, method: 'get', path: '/owner/engagement',
   description: 'Owner/staff: membership engagement from check-ins — active, slipping, at risk, lapsed, new this month, and who to check in with. Optional ?gymId.',
-  onGuard: [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('members')],
+  onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('members')),
   onRequest: async (req, res) => {
     const owner = await resolveRequestUser(req);
     if (!owner) return res.status(404).json({ error: 'user_not_found' });

@@ -10,6 +10,7 @@ import { payForEventOrder, listMyEventTickets, getEventTicket, rotateEventTicket
 import { adminDecidePaymentRequest } from '../functions/admin-payments.mjs';
 import { harness, s4On, s4Off, txId, uid, phone, TICKET_SECRET } from './fixtures/events-s4.mjs';
 import { deriveToken, verifyToken, parseToken, ticketKeyRing, sha256hex, QR_PREFIX } from '../src/shared/events-ticket-token.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 const h = harness();
@@ -77,7 +78,7 @@ test('headers and limits: responses carrying a token are no-store; 60 reads an h
   const { b, own } = await paidOrder();
   const res = { headers: {}, statusCode: 200, status(c) { this.statusCode = c; return this; }, json(x) { this.body = x; return this; }, set(k, v) { this.headers[k] = v; return this; } };
   const req = { method: 'GET', headers: { authorization: `Bearer ${(await import('../src/auth/jwt.mjs')).sign(b.claims)}` }, params: { id: own.id }, query: {}, body: {}, ip: '10.9.9.9', get() { return null; } };
-  for (const g of [getEventTicket.onGuard].flat()) await g(req, res, () => {});
+  for (const g of guardList(getEventTicket.onGuard)) await g(req, res, () => {});
   await getEventTicket.onRequest(req, res);
   assert.equal(res.headers['Cache-Control'], 'no-store');
   const list = await call(listMyEventTickets, b.claims, {});

@@ -25,6 +25,7 @@ import { includedVat, lineVat, vatForLines, vatSummary, normaliseVrn, normaliseT
 import { ratesOn, vatForSale } from '../src/infra/vendor-tax-store-pg.mjs';
 import { eatDate } from '../src/shared/vendor-order-view.mjs';
 import { addDays } from '../src/shared/vendor-customer.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -46,7 +47,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const all = { authorization: `Bearer ${sign(claims)}` };
   const req = { headers: all, params, query, body, get: name => all[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body };

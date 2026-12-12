@@ -15,6 +15,7 @@ import { sign } from '../src/auth/jwt.mjs';
 import { gyms, gymService } from '../src/bootstrap/services.mjs';
 import { ensureInit } from '../functions/index.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -52,7 +53,7 @@ for (const k of http) {
 const own = express();
 for (const k of http) {
   const d = functions[k];
-  if (d.path) own[(d.method || 'all').toLowerCase()](d.path, ...[d.onGuard].flat().filter(Boolean), (_req, res) => res.status(200).json({ route: k }));
+  if (d.path) own[(d.method || 'all').toLowerCase()](d.path, ...guardList(d.onGuard), (_req, res) => res.status(200).json({ route: k }));
 }
 const servers = [];
 function listen(app) {
@@ -124,7 +125,7 @@ test('every guard in the wrapped modules runs only for its own route\'s method',
   assert.ok(routes.length >= 60, `found ${routes.length} routes`);
   for (const k of routes) {
     const d = functions[k];
-    for (const g of [d.onGuard].flat().filter(Boolean)) {
+    for (const g of guardList(d.onGuard)) {
       assert.ok(Array.isArray(g.routeMethods), `${k}: guard not wrapped with routeGuard`);
       assert.ok(g.routeMethods.includes(d.method.toUpperCase()), `${k}: guard scoped to ${g.routeMethods} not ${d.method}`);
     }
@@ -345,7 +346,7 @@ test('GET /owner/members/:memberId/communications: `communications` in the token
   await membership(membersMembership, gymId, 'staff', ['members']);
   const noMembership = await user('gym_staff', { gymId, gymIds: [gymId], aclPermissions: ['communications'] });
   const url = `/owner/members/${uid('m')}/communications`;
-  assert.equal(functions['communications.mjs:ownerMemberCommunications'].onGuard.length, 3, 'requireAuth, requireGymAcl, requireGymAccess');
+  assert.equal(guardList(functions['communications.mjs:ownerMemberCommunications'].onGuard).length, 3, 'requireAuth, requireGymAcl, requireGymAccess');
   const handlerReached = r => r.status !== 403 || r.body.error === 'not_your_member';
 
   await withAuthzMode('off', async () => {

@@ -3,6 +3,7 @@ import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { trainerService, resolveRequestUser, users, moderationGate, personalDetailsService } from '../src/bootstrap/services.mjs';
 import { partnerDobRequiredOn } from '../src/shared/feature-flags.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
@@ -28,14 +29,14 @@ export const getTrainer = {
 export const adminListTrainers = {
   created, method: 'get', path: '/admin/trainers',
   description: 'Admin: list all trainer profiles with linked gyms. Pass ?refs=true for a lightweight id/displayName/email/gymIds projection (used by pages that only need trainer names, e.g. the gyms table).',
-  onGuard: [requireAuth('admin'), requireAcl('trainers')],
+  onGuard: chain(requireAuth('admin'), requireAcl('trainers')),
   onRequest: (req, res) => res.json(req.query?.refs === 'true' ? trainerService.adminListRefs() : trainerService.adminList())
 };
 
 export const adminUpsertTrainer = {
   created, method: 'post', path: '/admin/trainers',
   description: 'Admin: create or update trainer profile data used by member discovery.',
-  onGuard: [requireAuth('admin'), requireAcl('trainers')],
+  onGuard: chain(requireAuth('admin'), requireAcl('trainers')),
   onRequest: async (req, res) => {
     const result = await trainerService.adminUpsert({ body: req.body || {}, actorId: req.user?.sub });
     if (result.error) return res.status(result.status).json({ error: result.error });
@@ -46,7 +47,7 @@ export const adminUpsertTrainer = {
 export const adminDeleteTrainer = {
   created, method: 'delete', path: '/admin/trainers/:id',
   description: 'Admin: delete trainer profile if it has no bookings.',
-  onGuard: [requireAuth('admin'), requireAcl('trainers')],
+  onGuard: chain(requireAuth('admin'), requireAcl('trainers')),
   onRequest: async (req, res) => {
     const result = await trainerService.adminRemove({ id: req.params.id, actorId: req.user?.sub });
     if (result.error) return res.status(result.status).json({ error: result.error });

@@ -17,6 +17,7 @@ import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { ensureInit } from '../functions/index.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -102,7 +103,7 @@ test('every settlement guard runs only for its own route\'s method', () => {
   assert.ok(settlementRoutes.length >= 45, `found ${settlementRoutes.length} settlement routes`);
   for (const k of settlementRoutes) {
     const d = functions[k];
-    for (const g of [d.onGuard].flat()) {
+    for (const g of guardList(d.onGuard)) {
       assert.ok(Array.isArray(g.routeMethods), `${k}: guard not wrapped with routeGuard`);
       assert.ok(g.routeMethods.includes(d.method.toUpperCase()), `${k}: guard scoped to ${g.routeMethods} not ${d.method}`);
     }
@@ -129,7 +130,7 @@ test('every settlement route: as mounted by bfast-function, it lets in exactly w
   const own = express();
   for (const k of http) {
     const d = functions[k];
-    if (d.path) own[(d.method || 'all').toLowerCase()](d.path, ...[d.onGuard].flat().filter(Boolean), (_req, res) => res.status(200).json({ route: k }));
+    if (d.path) own[(d.method || 'all').toLowerCase()](d.path, ...guardList(d.onGuard), (_req, res) => res.status(200).json({ route: k }));
   }
   const ownUrl = listen(own);
   const mismatches = [];

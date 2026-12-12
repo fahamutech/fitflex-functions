@@ -16,6 +16,7 @@ import {
 import { shopHomeService, identityLinkService, accountService } from '../src/bootstrap/services.mjs';
 import { updateMemberProfile } from '../functions/subscriptions.mjs';
 import { adminUpsertMember } from '../functions/admin-members.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -29,7 +30,7 @@ function res() {
 async function call(route, claims, { query = {}, body = {}, params = {} } = {}) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, query, body, get: () => null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

@@ -7,9 +7,10 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { smsService } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
-const adminGuard = [requireAuth('admin'), requireAcl('communications')];
+const adminGuard = chain(requireAuth('admin'), requireAcl('communications'));
 
 function send(res, result) {
   if (result.error) {

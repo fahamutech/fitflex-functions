@@ -16,6 +16,7 @@ import { createAdminPaymentService } from '../src/services/admin-payment-service
 import { createAccountErasure } from '../src/infra/account-erasure-store-pg.mjs';
 import { normalizePhone } from '../src/shared/identifiers.mjs';
 import { verifyContacts, purgeIdentity } from './fixtures/verified-contacts.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -130,7 +131,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const headers = claims ? { authorization: `Bearer ${sign(claims)}` } : {};
   const req = { headers, params, query, body, user: claims ? { sub: claims.sub } : undefined, get: name => headers[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body, headers: out.headers };

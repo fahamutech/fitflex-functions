@@ -8,6 +8,7 @@ import {
 import { exerciseOptions, trainingOptions } from '../src/shared/training-taxonomy.mjs';
 import { programmesCatalogueOn } from '../src/shared/feature-flags.mjs';
 import { alternativesFor, exerciseById, listExercises, localizedExercise } from '../src/shared/exercise-library.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
@@ -200,7 +201,7 @@ export const trainerEditTrainingPlan = {
 
 // ── FitFlex admin: the exercise library ─────────────────────────────────────
 
-const exerciseGuard = [requireAuth('admin'), requireAcl('exercises')];
+const exerciseGuard = chain(requireAuth('admin'), requireAcl('exercises'));
 const sendExercise = (res, result, ok = 200) => (result.error
   ? res.status(result.status).json({ error: result.error, ...(result.field ? { field: result.field } : {}) })
   : res.status(ok).json(result));
@@ -347,7 +348,7 @@ function requireProgrammesCatalogue(req, res, next) {
   if (!programmesCatalogueOn()) return res.status(404).json({ error: 'feature_disabled' });
   return next();
 }
-const programmeMemberGuard = [requireProgrammesCatalogue, requireAuth('member')];
+const programmeMemberGuard = chain(requireProgrammesCatalogue, requireAuth('member'));
 
 export const programmesCatalogue = {
   created, method: 'get', path: '/programmes',
