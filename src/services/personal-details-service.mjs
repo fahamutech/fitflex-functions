@@ -249,7 +249,31 @@ export function createPersonalDetailsService({ db, auditLog, trainers, now = () 
     };
   }
 
-  return { mine, update, checkRegistration, saveRegistration, adminView, assertPartnerAge, assertMemberProfileAge };
+  /**
+   * Admin, view only: a member's own profile details (User.memberProfile): date of birth with age, gender,
+   * height and weight. Not behind PARTNER_DOB_REQUIRED: these are the member's own profile fields.
+   * Each read is written to the audit log as `personal_details_viewed` without the values, so staff
+   * looking at a member's personal details is traceable (admin people-profile scope, decision D1).
+   */
+  async function adminMemberView({ member, actorId }) {
+    const profile = member?.memberProfile && typeof member.memberProfile === 'object' ? member.memberProfile : {};
+    const dob = typeof profile.dateOfBirth === 'string' && readDateOfBirth(profile.dateOfBirth, now()).status === 'valid'
+      ? profile.dateOfBirth : null;
+    const number = v => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+    await auditLog.insertAsync({
+      id: randomUUID(), at: now().toISOString(), actor: actorId, action: 'personal_details_viewed',
+      target: member.id, before: null, after: { subject: { type: 'member', id: member.id } },
+    });
+    return {
+      dateOfBirth: dob,
+      age: dob ? ageOnDay(dob, eatToday(now())) : null,
+      gender: typeof profile.gender === 'string' && profile.gender.trim() ? profile.gender : null,
+      heightCm: number(profile.heightCm),
+      weightKg: number(profile.weightKg),
+    };
+  }
+
+  return { mine, update, checkRegistration, saveRegistration, adminView, adminMemberView, assertPartnerAge, assertMemberProfileAge };
 }
 
 function safeJson(text) {

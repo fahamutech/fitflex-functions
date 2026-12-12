@@ -214,3 +214,31 @@ Gender and age only **reorder** products: they never filter and never appear in 
 - App onboarding step, home card and settings tile (slice 3).
 - Privacy text (slice 5, draft pending Tanzanian counsel).
 - Under-18 is not checked for admin-created or invited partners, or for identity merges (see above).
+
+## `GET /admin/members/:id/personal-details` (admin people profile, 2026-12-10)
+
+Added for the admin profile panel (parent repo `docs/design/admin-people-profile-scope.md`, owner decision D1:
+member personal details are shown on request and every request is logged). **Not** behind
+`PARTNER_DOB_REQUIRED`: these are the member's own profile fields (`User.memberProfile`), which
+`GET /admin/members` already returns for the Edit dialog.
+
+- Guard: admin; super-admins, or portal staff with ACL scope `members` (others 403 `acl_forbidden`).
+- `:id` is the member user id. Unknown id or a non-member account: 404 `{"error":"not_found"}`, nothing logged.
+- Every 200 writes one `AuditLog` row: `action = personal_details_viewed`, `actor` = the admin,
+  `target` = the member id, `after = { subject: { type: "member", id } }`. Never the values.
+
+```json
+{
+  "memberId": "usr_…",
+  "personalDetails": {
+    "dateOfBirth": "1992-04-17",
+    "age": 34,
+    "gender": "female",
+    "heightCm": 168,
+    "weightKg": 61.5
+  }
+}
+```
+
+Each field is `null` when not given or not valid (a date of birth that does not parse, a blank gender,
+a height or weight that is not a positive number).
