@@ -4,6 +4,7 @@ import { authService, partnerVerifiedFor, portalUserService, ownerStaffService }
 import { staffPinChangeRequiredOn } from '../src/shared/feature-flags.mjs';
 import { requireAuth, requireAcl, requireAuthAllowingPasswordChange } from '../src/auth/jwt.mjs';
 import { orgAuthzStats } from '../src/auth/org-authz.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
@@ -155,7 +156,7 @@ export const myPersonas = {
 export const adminOrgAuthzReport = {
   created, method: 'get', path: '/admin/identity/org-authz',
   description: 'Admin: Identity V2 organisation-authorisation mode and, in shadow/enforce, how often the membership decision disagreed with the legacy one since this process started (per route).',
-  onGuard: [requireAuth('admin'), requireAcl('settings')],
+  onGuard: chain(requireAuth('admin'), requireAcl('settings')),
   onRequest: async (_req, res) => res.json(orgAuthzStats()),
 };
 

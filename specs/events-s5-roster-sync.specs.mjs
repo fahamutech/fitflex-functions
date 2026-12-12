@@ -11,6 +11,7 @@ import { harness, s5On, s5Off, db, uid } from './fixtures/events-s5.mjs';
 import { csvCell, neutralise } from '../src/shared/events-ops-rules.mjs';
 import { encodeCursor } from '../src/shared/events-ops-rules.mjs';
 import { eventMoneyStore } from '../src/bootstrap/services.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 const h = harness();
@@ -28,7 +29,7 @@ function streamRes() {
 async function download(f, claims, { abortAfter = null } = {}) {
   const req = { method: 'GET', headers: { authorization: `Bearer ${sign(claims)}` }, params: { id: f.event.id }, query: {}, body: {}, ip: '10.0.0.1', get: () => null };
   const res = streamRes();
-  for (const g of [organizerExportRegistrations.onGuard].flat()) { let ok = false; await g(req, res, () => { ok = true; }); if (!ok) return res; }
+  for (const g of guardList(organizerExportRegistrations.onGuard)) { let ok = false; await g(req, res, () => { ok = true; }); if (!ok) return res; }
   if (abortAfter !== null) { const w = res.write.bind(res); res.write = (c) => { w(c); if (res.chunks.length >= abortAfter) throw new Error('client went away'); return true; }; }
   try { await organizerExportRegistrations.onRequest(req, res); } catch { /* the client aborted */ }
   return res;
@@ -170,7 +171,7 @@ test('SCENARIO 19 (feeds): every organizer-A role against B\'s event id is 404 e
   }
   const x = await download(a, a.organizer.owner);
   assert.equal(x.statusCode, 200);
-  const cross = await (async () => { const r = streamRes(); const req = { method: 'GET', headers: { authorization: `Bearer ${sign(a.organizer.owner)}` }, params: { id: b.event.id }, query: {}, body: {}, ip: '10.0.0.1', get: () => null }; for (const g of [organizerExportRegistrations.onGuard].flat()) await g(req, r, () => {}); await organizerExportRegistrations.onRequest(req, r); return r; })();
+  const cross = await (async () => { const r = streamRes(); const req = { method: 'GET', headers: { authorization: `Bearer ${sign(a.organizer.owner)}` }, params: { id: b.event.id }, query: {}, body: {}, ip: '10.0.0.1', get: () => null }; for (const g of guardList(organizerExportRegistrations.onGuard)) await g(req, r, () => {}); await organizerExportRegistrations.onRequest(req, r); return r; })();
   assert.deepEqual([cross.statusCode, cross.body], [404, { error: 'event_not_found' }]);
 });
 

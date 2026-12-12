@@ -21,6 +21,7 @@ import { myB2BBenefits } from '../functions/b2b.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -71,7 +72,7 @@ const personOf = async userId => (await db('User').where({ id: userId }).first('
 async function openBenefits(userId) {
   const req = { headers: { authorization: `Bearer ${sign({ sub: userId, userType: 'member' })}` }, params: {}, body: {}, query: {} };
   const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
-  for (const guard of [myB2BBenefits.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(myB2BBenefits.onGuard)) {
     let passed = false;
     await guard(req, res, () => { passed = true; });
     if (!passed) return res;

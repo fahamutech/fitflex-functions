@@ -10,6 +10,7 @@ import { partnerKycService as svc, adminApprovalService, trainers, communication
 import { ensureInit } from '../functions/index.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { myKycSubmit, adminKycDecision } from '../functions/partner-kyc.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 // Trainer profiles are a primed collection; create them through it, as the app does.
 await ensureInit();
@@ -318,7 +319,7 @@ test('routes: a partner submits; portal staff need the kyc scope to decide', asy
   const call = async (route, claims, params = {}, body = {}) => {
     const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, body, query: {} };
     const out = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
-    for (const guard of [route.onGuard].flat()) {
+    for (const guard of guardList(route.onGuard)) {
       let passed = false;
       await guard(req, out, () => { passed = true; });
       if (!passed) return out;

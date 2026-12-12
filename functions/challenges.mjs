@@ -2,6 +2,7 @@
 // (admin), trainers, gyms (owner/staff) and corporate HR create them.
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl, requireGymAcl } from '../src/auth/jwt.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 import {
   challengeService as svc, corporateService, resolveRequestUser, trainers, b2bEngagementAccess,
 } from '../src/bootstrap/services.mjs';
@@ -97,7 +98,9 @@ async function organizationCreator(req) {
 const fitflexCreator = async req => ({ creatorType: 'fitflex', creatorId: null, createdBy: req.user.sub });
 
 /** list / create / cancel / participants for one creator kind. */
-function creatorRoutes(prefix, guard, resolve, label) {
+function creatorRoutes(prefix, guards, resolve, label) {
+  // One guard function (BFast runtime 2026-12-10 calls onGuard as a function; see src/shared/route-guard.mjs chain).
+  const guard = chain(guards);
   const withCreator = handler => async (req, res) => {
     const creator = await resolve(req, req.body?.gymId ?? req.query?.gymId);
     if (creator.error) return res.status(creator.status).json({ error: creator.error });

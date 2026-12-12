@@ -27,6 +27,7 @@ import { shopHome, resetShopHomeLimits } from '../functions/shop-home.mjs';
 import { codeKey, checkGtin, validateBarcode, parseBarcodeFields, parseLookupCode, BARCODE_MESSAGES, withoutLookupCode } from '../src/shared/vendor-barcode.mjs';
 import { createShopService } from '../src/services/shop-service.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const require = createRequire(import.meta.url);
 const migration = require('../db/migrations/20270203090200-vendor-barcodes.cjs');
@@ -67,7 +68,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const all = claims ? { authorization: `Bearer ${sign(claims)}` } : {};
   const req = { headers: all, params, query, body, get: name => all[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body };
@@ -641,7 +642,7 @@ test('M-1: the scanned code never reaches the request log URL (req.originalUrl),
   // The route's own guards: the first one redacts, before auth runs; req.query is untouched.
   const req = { method: 'GET', originalUrl: '/vendor/products/lookup?code=SECRET-0001', query: { code: 'SECRET-0001' }, headers: {}, get: () => null };
   const out = res();
-  for (const guard of [vendorProductLookup.onGuard].flat()) {
+  for (const guard of guardList(vendorProductLookup.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) break;

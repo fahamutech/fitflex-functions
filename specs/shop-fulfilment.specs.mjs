@@ -10,6 +10,7 @@ import { ensureInit } from '../functions/index.mjs';
 import { createShopService } from '../src/services/shop-service.mjs';
 import { createPgShopOrderStore } from '../src/infra/shop-order-store-pg.mjs';
 import { vendorUpdateOrderStatus } from '../functions/shop.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -174,7 +175,7 @@ test('the route: staff need the orders permission and act only for their own ven
   const withoutOrders = await staffOf(vendor, ['products']);
   const otherStaff = await staffOf(other, ['orders']);
 
-  const guard = vendorUpdateOrderStatus.onGuard[1]; // vendor-staff permission
+  const guard = guardList(vendorUpdateOrderStatus.onGuard)[1]; // vendor-staff permission
   const run = async (g, claims) => {
     let outcome = 'next';
     await g({ user: claims }, { status(c) { outcome = c; return this; }, json() { return this; } }, () => {});
@@ -203,7 +204,7 @@ test('the route: staff need the orders permission and act only for their own ven
 });
 
 test('the route: an admin needs the shop scope; a vendorId is required for a multi-vendor order', async () => {
-  const guard = vendorUpdateOrderStatus.onGuard[2];
+  const guard = guardList(vendorUpdateOrderStatus.onGuard)[2];
   const run = async (claims) => {
     let outcome = 'next';
     await guard({ user: claims }, { status(c) { outcome = c; return this; }, json() { return this; } }, () => {});

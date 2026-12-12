@@ -9,6 +9,7 @@ import { db } from '../src/infra/knex-store.mjs';
 import { requireAuth, sign } from '../src/auth/jwt.mjs';
 import { registrationLimits } from '../src/services/registration-service.mjs';
 import { fakeOutbox } from '../src/infra/verification-senders.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uniq = p => `${p}_${randomUUID().slice(0, 8)}`;
 const localPhone = () => `07${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
@@ -168,7 +169,7 @@ test('a profile a gym created earlier is reused, not duplicated, and its invitat
     const owner = await makeUser({ userType: 'gym_operator', gymIds: [gymId], gymId });
     const invited = res();
     const ownerClaims = { sub: owner.id, userType: 'gym_operator' };
-    for (const guard of [gymCreateInvitation.onGuard].flat()) await guard({ headers: { authorization: `Bearer ${sign(ownerClaims)}` }, params: { gymId } }, invited, () => {});
+    for (const guard of guardList(gymCreateInvitation.onGuard)) await guard({ headers: { authorization: `Bearer ${sign(ownerClaims)}` }, params: { gymId } }, invited, () => {});
     await gymCreateInvitation.onRequest({ user: ownerClaims, headers: { authorization: `Bearer ${sign(ownerClaims)}` }, params: { gymId }, body: { role: 'staff', phone: local, aclPermissions: ['members'] } }, invited);
     assert.equal(invited.statusCode, 201, JSON.stringify(invited.body));
 

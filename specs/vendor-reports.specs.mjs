@@ -32,6 +32,7 @@ import {
   vendorReportCustomers, vendorReportPaymentMethods, vendorReportRefunds, resetVendorReportCache, resetVendorReportLimits, VENDOR_REPORT_LIMITS,
 } from '../functions/vendor-reports.mjs';
 import { createShopService } from '../src/services/shop-service.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const migration = createRequire(import.meta.url)('../db/migrations/20270122090000-vendor-reports-paid-at.cjs');
 
@@ -58,7 +59,7 @@ async function call(route, claims, { query = {} } = {}) {
   const path = route.path;
   const req = { method: 'GET', baseUrl: path, path: '/', headers: all, params: {}, query, body: {}, get: name => all[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body, headers: out.headers };

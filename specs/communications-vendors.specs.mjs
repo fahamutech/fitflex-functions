@@ -22,6 +22,7 @@ import { createSmsService } from '../src/services/sms-service.mjs';
 import { createFakeSmsProvider } from '../src/integrations/sms/provider.mjs';
 import * as routes from '../functions/communications.mjs';
 import * as meRoutes from '../functions/notifications.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uid = (p) => `${p}_${randomUUID().slice(0, 8)}`;
 const daysAgo = (n) => new Date(Date.now() - n * 86_400_000);
@@ -66,7 +67,7 @@ function res() {
 async function invoke(route, claims, { params = {}, query = {}, body = {} } = {}) {
   const out = res();
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, query, body };
-  for (const guard of [route.onGuard].flat()) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

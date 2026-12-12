@@ -10,6 +10,7 @@ import { signServedToken, verifyServedToken, TOKEN_TTL_MS } from '../src/auth/pr
 import { promotionService, promotionEventsService, promotionAnalyticsService } from '../src/bootstrap/services.mjs';
 import { discoverGyms } from '../functions/discover.mjs';
 import { postPromotionEvents, promotionAnalyticsSummary } from '../functions/promotion-events.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uid = p => `${p}_${randomUUID().slice(0, 8)}`;
 const HOUR = 3_600_000;
@@ -35,7 +36,7 @@ function res() { return { statusCode: 200, body: null, status(c) { this.statusCo
 async function call(route, { claims, query = {}, body = {} } = {}) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params: {}, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) { let passed = false; await guard(req, out, () => { passed = true; }); if (!passed) return out; }
+  for (const guard of guardList(route.onGuard)) { let passed = false; await guard(req, out, () => { passed = true; }); if (!passed) return out; }
   await route.onRequest(req, out);
   return out;
 }

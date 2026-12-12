@@ -10,13 +10,14 @@ import * as integrations from '../functions/events-integrations.mjs';
 import * as api from '../functions/events-organizer-api.mjs';
 import * as adminS5 from '../functions/events-admin-s5.mjs';
 import { harness, s5On, s5Off, db } from './fixtures/events-s5.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 const h = harness();
 after(async () => { await h.cleanup(); await db.destroy(); });
 
 const routesOf = mod => Object.entries(mod).filter(([, r]) => r && typeof r === 'object' && typeof r.path === 'string' && typeof r.onRequest === 'function');
-const ALL = [...routesOf(ops), ...routesOf(integrations), ...routesOf(api), ...routesOf(adminS5)].map(([name, r]) => ({ name, ...r, guards: [r.onGuard].flat().filter(Boolean) }));
+const ALL = [...routesOf(ops), ...routesOf(integrations), ...routesOf(api), ...routesOf(adminS5)].map(([name, r]) => ({ name, ...r, guards: guardList(r.onGuard) }));
 const res = () => ({ statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; }, set() { return this; } });
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 

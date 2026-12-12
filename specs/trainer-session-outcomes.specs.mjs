@@ -27,6 +27,7 @@ import {
 } from '../functions/trainer-bookings.mjs';
 import { sessionActions, NO_SHOW_WINDOW_HOURS } from '../src/services/trainer-booking-service.mjs';
 import { payableBasis } from '../src/services/trainer-settlement-service.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -91,7 +92,7 @@ function res() {
 async function call(route, { claims, params = {}, body = {}, query = {} } = {}) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

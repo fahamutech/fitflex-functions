@@ -12,6 +12,7 @@ import * as moderationRoutes from '../functions/moderation.mjs';
 import * as promotionRoutes from '../functions/promotions.mjs';
 import * as jobs from '../functions/jobs.mjs';
 import { PORTAL_ACL_SCOPES } from '../src/services/portal-user-service.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const require = createRequire(import.meta.url);
 const migration = require('../db/migrations/20261126090000-moderation-promotion.cjs');
@@ -70,7 +71,7 @@ function res() {
 async function call(route, { claims, params = {}, body = {}, query = {} }) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

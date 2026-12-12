@@ -18,6 +18,7 @@ import { organizerGetEvent, organizerSubmitEvent, organizerEventChanges } from '
 import { invitationService } from '../src/bootstrap/services.mjs';
 import { eventLifecycle } from '../functions/jobs.mjs';
 import { postPromotionEvents } from '../functions/promotion-events.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -75,7 +76,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const headers = claims ? { authorization: `Bearer ${sign(claims)}` } : {};
   const req = { method: route.method.toUpperCase(), headers, params, query, body, get: name => headers[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body, ended: out.ended };
@@ -175,7 +176,7 @@ test('the existing POST /events (promotion analytics) keeps working next to GET 
     const req = { method, headers: {}, params: {}, query: {}, body: {}, baseUrl: mountPath, path: remainder, get: () => null };
     const out = res();
     let passed = false;
-    for (const guard of [route.onGuard].flat().filter(Boolean)) { passed = false; await guard(req, out, () => { passed = true; }); if (!passed) break; }
+    for (const guard of guardList(route.onGuard)) { passed = false; await guard(req, out, () => { passed = true; }); if (!passed) break; }
     return { passed, status: out.statusCode, body: out.body };
   };
   for (const flag of [false, true]) {

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { myKyc, myKycPerson, adminKycCases, adminKycPartner, adminKycSiteVisit } from '../functions/partner-kyc.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const users = [];
 
@@ -29,7 +30,7 @@ function res() {
 async function call(route, { claims, params = {}, body = {}, query = {} }) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat()) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

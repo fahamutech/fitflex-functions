@@ -45,7 +45,7 @@ function res() {
 }
 async function run(route, req) {
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body, headers: out.headers };
@@ -791,6 +791,7 @@ import { createPgVendorImportStore, ClaimLostError } from '../src/infra/vendor-i
 import { createVendorImportService, nextRecoveryId } from '../src/services/vendor-import-service.mjs';
 import { auditLog } from '../src/bootstrap/services.mjs';
 import { vendorImportRetention } from '../functions/jobs.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const batchRow = id => db('VendorImportBatch').where({ id }).first();
 const makeProduct = async (v, body) => {

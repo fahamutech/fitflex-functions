@@ -39,5 +39,44 @@ export function routeGuard(method, guards) {
   const list = [guards].flat();
   if (!list.length || list.some(g => typeof g !== 'function')) throw new Error('routeGuard: guards must be functions');
   const scoped = list.map(g => forRoute(methods, g));
-  return Array.isArray(guards) ? scoped : scoped[0];
+  return Array.isArray(guards) ? chain(scoped) : scoped[0];
+}
+
+// One guard function out of several, run in order.
+//
+// The BFast runtime image deployed on 2026-12-10 wraps every `onGuard` as a single function
+// (telemetry/runtime.mjs bfastGuard), so a route whose `onGuard` is an array answered
+// 500 "handler is not a function" before any guard ran. Every `onGuard` is therefore one function:
+// `chain(a, b, c)` behaves as Express running [a, b, c] would. A guard that answers (and does not
+// call next) stops the chain; next(err) and a thrown error or rejected promise go to the outer
+// next(err). The parts stay readable on `.guards` (see guardList) for specs and sweeps.
+export function chain(...guards) {
+  const list = guards.flat(Infinity).flatMap(g => (typeof g === 'function' && Array.isArray(g.guards) ? g.guards : [g]));
+  if (!list.length || list.some(g => typeof g !== 'function')) throw new Error('chain: guards must be functions');
+  const composed = (req, res, next) => {
+    let i = 0;
+    let failed = false;
+    const fail = err => { if (!failed) { failed = true; next(err); } };
+    const step = err => {
+      if (failed) return undefined;
+      if (err) return fail(err);
+      if (i >= list.length) return next();
+      const guard = list[i++];
+      try {
+        const out = guard(req, res, step);
+        if (out && typeof out.then === 'function') out.then(undefined, fail);
+      } catch (e) {
+        fail(e);
+      }
+      return undefined;
+    };
+    step();
+  };
+  composed.guards = list;
+  return composed;
+}
+
+/** The individual guards behind an `onGuard` (a chain, a single guard, an array, or nothing). */
+export function guardList(onGuard) {
+  return [onGuard].flat().filter(Boolean).flatMap(g => (Array.isArray(g?.guards) ? g.guards : [g]));
 }

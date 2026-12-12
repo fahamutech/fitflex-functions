@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { db, collection } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 import {
   adminCreateB2BOrganization, adminSetB2BOrganizationStatus, addB2BOrganizationUser, enrollB2BBeneficiary,
   b2bProgramReference, adminListB2BPrograms, myB2BBenefits, listB2BPrograms, createB2BProgram, getB2BProgram,
@@ -41,7 +42,7 @@ function res() {
 async function call(route, { claims, params = {}, body = {}, query = {} }) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

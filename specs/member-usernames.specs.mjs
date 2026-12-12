@@ -11,6 +11,7 @@ import { usernameService, socialService } from '../src/bootstrap/services.mjs';
 import { usernameAvailable, setUsername, clearUsername } from '../functions/member-usernames.mjs';
 import { me } from '../functions/subscriptions.mjs';
 import { cleanUsername } from '../src/shared/username.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uid = (p) => `${p}_${randomUUID().slice(0, 8)}`;
 // Letters only, so a random tag can never look like a phone number.
@@ -35,7 +36,7 @@ function res() {
 async function call(route, userId, { body = {}, query = {}, userType = 'member' } = {}) {
   const req = { headers: { authorization: `Bearer ${sign({ sub: userId, userType })}` }, params: {}, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

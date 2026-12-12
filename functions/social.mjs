@@ -4,6 +4,7 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl, requireGymAcl } from '../src/auth/jwt.mjs';
 import { socialService as svc, corporateService, resolveRequestUser, trainers, b2bEngagementAccess } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 const member = requireAuth('member');
@@ -73,7 +74,9 @@ async function companyOwner(req) {
   return actor.error ? actor : { ownerType: 'corporate', ownerId: actor.corporateId, createdBy: req.user.sub };
 }
 
-function ownerRoutes(prefix, guard, resolve, label) {
+function ownerRoutes(prefix, guards, resolve, label) {
+  // One guard function (BFast runtime 2026-12-10 calls onGuard as a function; see src/shared/route-guard.mjs chain).
+  const guard = chain(guards);
   const withOwner = fn => async req => { const o = await resolve(req); return o.error ? o : fn(o, req); };
   return {
     list: route('get', `${prefix}/groups`, `${label}: groups you run.`, withOwner(o => svc.ownedGroups(o)), guard),
@@ -104,6 +107,6 @@ export const organizationGroups = og.list; export const organizationCreateGroup 
 export const organizationUpdateGroup = og.update; export const organizationArchiveGroup = og.archive; export const organizationGroupMember = og.member;
 
 // ── Moderation (admin) ──────────────────────────────────────────────────
-const adminGuard = [requireAuth('admin'), requireAcl('social')];
+const adminGuard = chain(requireAuth('admin'), requireAcl('social'));
 export const adminSocialReports = route('get', '/admin/social/reports', 'Admin: reports (?status=open|actioned|dismissed).', req => svc.listReports({ status: req.query?.status ?? 'open' }), adminGuard);
 export const adminResolveSocialReport = route('post', '/admin/social/reports/:id/resolve', 'Admin: remove what was reported (hide comment, close group, make activity private) or dismiss. { action: remove|dismiss|clear_username } (clear_username: a reported user\'s username goes; needs MEMBER_USERNAMES)', req => svc.resolveReport(me(req), req.params.id, req.body || {}), adminGuard);

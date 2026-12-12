@@ -12,6 +12,7 @@ import { users, subscriptions } from '../src/bootstrap/services.mjs';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { orgAuthzStats, resetOrgAuthzStats, registerOrgMembershipLookup } from '../src/auth/org-authz.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uniq = p => `${p}_${randomUUID().slice(0, 8)}`;
 const days = n => new Date(Date.now() + n * 864e5).toISOString();
@@ -28,7 +29,7 @@ function res() {
 async function call(route, claims, { params = {}, body = {}, query = {} } = {}) {
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat()) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

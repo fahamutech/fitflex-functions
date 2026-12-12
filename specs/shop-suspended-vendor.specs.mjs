@@ -12,6 +12,7 @@ import { ensureInit } from '../functions/index.mjs';
 import { listShopProducts, getShopProduct, getVendorStore, createShopOrder } from '../functions/shop.mjs';
 import { discoveryService } from '../src/bootstrap/services.mjs';
 import { createShopService } from '../src/services/shop-service.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -120,7 +121,7 @@ function res() {
 async function call(route, claims, { params = {}, query = {}, body = {} } = {}) {
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, query, body, get: () => null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

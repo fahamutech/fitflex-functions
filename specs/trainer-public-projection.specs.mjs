@@ -13,6 +13,7 @@ import { users, trainers, gyms } from '../src/bootstrap/collections.mjs';
 import { listTrainers, getTrainer, trainerMyProfile } from '../functions/trainers.mjs';
 import { discoverTrainers } from '../functions/discover.mjs';
 import { publicTrainer } from '../src/services/trainer-service.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uid = (p) => `${p}_${randomUUID().slice(0, 8)}`;
 const now = () => new Date().toISOString();
@@ -68,7 +69,7 @@ function res() {
 async function call(route, { claims, params = {}, body = {}, query = {} } = {}) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;
