@@ -16,6 +16,7 @@ import {
 } from '../functions/events-organizer.mjs';
 import { adminDecideEvent } from '../functions/events-admin.mjs';
 import { eventsOptions } from '../functions/events-public.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -77,7 +78,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const headers = claims ? { authorization: `Bearer ${sign(claims)}` } : {};
   const req = { method: route.method.toUpperCase(), headers, params, query, body, get: name => headers[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body };

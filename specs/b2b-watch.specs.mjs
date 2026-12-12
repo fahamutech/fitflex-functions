@@ -13,6 +13,7 @@ import { registerB2BJobs } from '../src/services/b2b-jobs.mjs';
 import { localDay, addDays } from '../src/shared/member-progress.mjs';
 import { adminB2BOpsOverview } from '../functions/b2b.mjs';
 import * as jobs from '../functions/jobs.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -63,7 +64,7 @@ function res() { return { statusCode: 200, body: null, status(c) { this.statusCo
 async function call(route, { claims }) {
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params: {}, body: {}, query: {} };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

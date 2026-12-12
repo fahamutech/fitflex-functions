@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createProgrammeService } from '../src/services/training/programme-service.mjs';
 import { createTrainingPlanService } from '../src/services/training/training-plan-service.mjs';
 import { createWorkoutService } from '../src/services/workout-service.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 function store(rows = []) {
   const clone = r => JSON.parse(JSON.stringify(r));
@@ -235,14 +236,14 @@ test('the member routes are behind PROGRAMMES_CATALOGUE, checked before sign-in'
   const run = async (ep) => {
     const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
     let reached = false;
-    await ep.onGuard[0]({ headers: {} }, res, () => { reached = true; });
+    await guardList(ep.onGuard)[0]({ headers: {} }, res, () => { reached = true; });
     return { reached, status: res.statusCode, body: res.body };
   };
   try {
     delete process.env.PROGRAMMES_CATALOGUE;
     for (const ep of [programmesCatalogue, programmeForMember, startProgramme]) {
       assert.deepEqual(await run(ep), { reached: false, status: 404, body: { error: 'feature_disabled' } }, ep.path);
-      assert.equal(ep.onGuard.length, 2, 'then the member sign-in check');
+      assert.equal(guardList(ep.onGuard).length, 2, 'then the member sign-in check');
     }
     process.env.PROGRAMMES_CATALOGUE = 'true';
     assert.equal((await run(programmesCatalogue)).reached, true);

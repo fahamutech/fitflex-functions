@@ -18,6 +18,7 @@ import {
   isSensitiveReason, partnerReasonCode, partnerReasonNote, partnerSafeCase,
 } from '../src/shared/partner-kyc.mjs';
 import { buildProgress } from '../src/shared/partner-progress.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 import {
   myKyc, myKycPerson, myKycBusiness, myKycDocument, myKycAddSettlementAccount, myKycAcceptAgreement,
   myKycSubmit, myKycWithdraw, myKycAgreements,
@@ -71,7 +72,7 @@ function res() {
 async function call(route, { claims, params = {}, body = {}, query = {} }) {
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, body, query, ip: '127.0.0.1' };
   const out = res();
-  for (const guard of [route.onGuard].flat()) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

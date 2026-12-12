@@ -2,6 +2,7 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireGymAcl, requireAcl } from '../src/auth/jwt.mjs';
 import { operatorService, resolveRequestUser, checkinStatusService } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
@@ -30,7 +31,7 @@ export const memberScanGymQr = {
 export const operatorGymEntranceQr = {
   created, method: 'get', path: '/operator/gyms/:gymId/entrance-qr',
   description: 'Owner/staff: the printable static QR for a gym they manage, for member self check-in.',
-  onGuard: [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('checkins')],
+  onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('checkins')),
   onRequest: async (req, res) => {
     const operator = await resolveRequestUser(req);
     const result = operatorService.gymEntranceQr({ operator, gymId: req.params.gymId });
@@ -41,7 +42,7 @@ export const operatorGymEntranceQr = {
 export const adminGymEntranceQr = {
   created, method: 'get', path: '/admin/gyms/:gymId/entrance-qr',
   description: 'Admin: the printable static QR for any gym.',
-  onGuard: [requireAuth('admin'), requireAcl('gyms')],
+  onGuard: chain(requireAuth('admin'), requireAcl('gyms')),
   onRequest: async (req, res) => {
     const result = operatorService.gymEntranceQr({ gymId: req.params.gymId, isAdmin: true });
     res.status(result.status).json(result.body);
@@ -52,7 +53,7 @@ export const adminSetCheckinStatus = {
   created, method: 'post', path: '/admin/checkins/:id/status',
   description: 'Admin: dispute, flag, reinstate or void a check-in (DR-14). A reason is required; every change is audited and a void is final.',
   requestSample: { status: 'voided', reason: 'Duplicate scan confirmed with the gym' },
-  onGuard: [requireAuth('admin'), requireAcl('payments')],
+  onGuard: chain(requireAuth('admin'), requireAcl('payments')),
   onRequest: async (req, res) => {
     const { status, reason } = req.body || {};
     const result = await checkinStatusService.setStatus({ checkinId: req.params.id, status, reason, actorId: req.user?.sub });
@@ -64,7 +65,7 @@ export const adminSetCheckinStatus = {
 export const operatorVerifyQr = {
   created, method: 'post', path: '/operator/verify-qr',
   description: 'Operator: verify a member QR and return member details + pass eligibility without check-in.',
-  onGuard: [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('checkins')],
+  onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('checkins')),
   onRequest: async (req, res) => {
     const { qrToken, gymId } = req.body || {};
     const operator = await resolveRequestUser(req);
@@ -77,7 +78,7 @@ export const operatorCheckIn = {
   created, method: 'post', path: '/operator/checkins',
   description: 'Operator scans a member QR and triggers BL-012 validation + logging. 200 body carries idempotent: true when the member already had a visit at this gym today (the existing check-in is returned, no visit used), else false.',
   requestSample: { qrToken: 'usr_x.123456.signature' },
-  onGuard: [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('checkins')],
+  onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('checkins')),
   onRequest: async (req, res) => {
     const { qrToken, gymId } = req.body || {};
     const operator = await resolveRequestUser(req);
@@ -89,7 +90,7 @@ export const operatorCheckIn = {
 export const operatorRecentCheckIns = {
   created, method: 'get', path: '/operator/checkins',
   description: 'List of recent check-ins at the operator gym.',
-  onGuard: [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('checkins')],
+  onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('checkins')),
   onRequest: async (req, res) => {
     const operator = await resolveRequestUser(req);
     res.json(await operatorService.recentCheckIns(operator));

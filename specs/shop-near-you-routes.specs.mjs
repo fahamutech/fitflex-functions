@@ -18,6 +18,7 @@ import { vendorProfile, vendorSaveProfile, adminListVendors, adminUpdateVendor, 
 import { discoverProducts } from '../functions/discover.mjs';
 import { shopHomeService } from '../src/bootstrap/services.mjs';
 import { listGeoAreas, createGeoArea, updateGeoArea } from '../functions/promotions.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const require = createRequire(import.meta.url);
 const migration = require('../db/migrations/20270111120000-vendor-shop-areas.cjs');
@@ -46,7 +47,7 @@ async function call(route, claims, { query = {}, body = {}, params = {}, headers
   const all = { ...(claims ? { authorization: `Bearer ${sign(claims)}` } : {}), ...headers };
   const req = { headers: all, params, query, body, get: name => all[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

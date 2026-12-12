@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { ensureInit } from '../functions/index.mjs';
-import { routeGuard } from '../src/shared/route-guard.mjs';
+import { routeGuard, guardList } from '../src/shared/route-guard.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
 
 await ensureInit();
@@ -65,10 +65,11 @@ test('routeGuard: fails closed — no method, or not mounted under a path prefix
   assert.throws(() => routeGuard('get', [pass, 'nope']), /guards must be functions/);
 });
 
-test('routeGuard: keeps the shape it is given (a function stays a function, an array stays an array in order) and returns what the guard returns', async () => {
+test('routeGuard: a function stays a function; a list becomes ONE function (BFast runtime 2026-12-10) whose parts keep their order; returns what a single guard returns', async () => {
   assert.equal(typeof routeGuard('get', pass), 'function');
-  const arr = routeGuard('post', [pass, deny]);
-  assert.ok(Array.isArray(arr));
+  const one = routeGuard('post', [pass, deny]);
+  assert.equal(typeof one, 'function');
+  const arr = guardList(one);
   assert.deepEqual(arr.map(g => g.guard), [pass, deny]);
   assert.deepEqual(arr[0].routeMethods, ['POST']);
   let finished = false;
@@ -237,7 +238,7 @@ test('every shop.mjs route: as mounted by bfast-function, it lets in exactly who
   const own = express();
   for (const k of http) {
     const d = functions[k];
-    if (d.path) own[(d.method || 'all').toLowerCase()](d.path, ...[d.onGuard].flat().filter(Boolean), (_req, res) => res.status(200).json({ route: k }));
+    if (d.path) own[(d.method || 'all').toLowerCase()](d.path, ...guardList(d.onGuard), (_req, res) => res.status(200).json({ route: k }));
   }
   const ownUrl = listen(own);
   const shopRoutes = http.filter(k => k.startsWith('shop.mjs:') && functions[k].path);

@@ -24,6 +24,7 @@ import { gymPassMessage, gymPassNotice, GYM_PASS_SW_PENDING } from '../src/share
 import { CHECKIN_REFUSAL_CODES } from '../src/shared/check-in-rules.mjs';
 import { gymCustomPassesOn } from '../src/shared/feature-flags.mjs';
 import { settingsWithTiers } from './fixtures/tier-settings.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -221,7 +222,7 @@ test('flag off: every new route answers 404 feature_disabled BEFORE sign-in; leg
   for (const [name, route] of exported) {
     const out = res();
     let passed = false;
-    for (const guard of [route.onGuard].flat()) {
+    for (const guard of guardList(route.onGuard)) {
       await guard({ method: route.method.toUpperCase(), headers: {}, params: {}, query: {}, body: {}, get: () => null }, out, () => { passed = true; });
       if (!passed) break;
     }
@@ -1174,7 +1175,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const headers = claims ? { authorization: `Bearer ${sign(claims)}` } : {};
   const req = { headers, params, query, body, get: name => headers[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body };

@@ -21,6 +21,7 @@ import { b2bService, b2bBillingService as billing, b2bFinanceService as finance 
 import { localDay } from '../src/shared/member-progress.mjs';
 import { purgeB2BBilling } from './fixtures/ledger-cleanup.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -52,7 +53,7 @@ for (const k of http) {
 const own = express();
 for (const k of http) {
   const d = functions[k];
-  if (d.path) own[(d.method || 'all').toLowerCase()](d.path, ...[d.onGuard].flat().filter(Boolean), (_req, res) => res.status(200).json({ route: k }));
+  if (d.path) own[(d.method || 'all').toLowerCase()](d.path, ...guardList(d.onGuard), (_req, res) => res.status(200).json({ route: k }));
 }
 const servers = [];
 function listen(app) {
@@ -111,7 +112,7 @@ test('every b2b.mjs guard runs only for its own route\'s method', () => {
   assert.ok(b2bRoutes.length >= 100, `found ${b2bRoutes.length} b2b routes`);
   for (const k of b2bRoutes) {
     const d = functions[k];
-    for (const g of [d.onGuard].flat().filter(Boolean)) {
+    for (const g of guardList(d.onGuard)) {
       assert.ok(Array.isArray(g.routeMethods), `${k}: guard not wrapped with routeGuard`);
       assert.ok(g.routeMethods.includes(d.method.toUpperCase()), `${k}: guard scoped to ${g.routeMethods} not ${d.method}`);
     }

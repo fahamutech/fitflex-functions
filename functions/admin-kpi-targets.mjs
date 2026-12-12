@@ -4,9 +4,10 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { kpiTargetService } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
-const guard = [requireAuth('admin'), requireAcl('analytics')];
+const guard = chain(requireAuth('admin'), requireAcl('analytics'));
 
 export const adminKpiTargets = {
   created, method: 'get', path: '/admin/kpi-targets',

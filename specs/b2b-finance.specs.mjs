@@ -17,6 +17,7 @@ import { createB2BFinanceService } from '../src/services/b2b-finance-service.mjs
 import { monthBounds } from '../src/shared/b2b-programs.mjs';
 import { localDay, addDays } from '../src/shared/member-progress.mjs';
 import { agingBucket, dueDateFor, outstandingTzs, readAgreement, DEFAULT_TERMS } from '../src/shared/b2b-billing.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 import {
   adminRecordB2BPayment, adminIssueB2BNote, adminCreateB2BAgreement, adminReverseB2BPayment, adminB2BBillingDashboard,
   getB2BOrganizationBilling, listB2BOrganizationPayments, getB2BOrganizationStatement, listB2BOrganizationInvoices, getB2BOrganizationInvoice,
@@ -92,7 +93,7 @@ function res() { return { statusCode: 200, body: null, status(c) { this.statusCo
 async function call(route, { claims, params = {}, body = {}, query = {} }) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

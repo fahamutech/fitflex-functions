@@ -10,6 +10,7 @@ import { sign } from '../src/auth/jwt.mjs';
 import { users, gyms, checkins } from '../src/bootstrap/collections.mjs';
 import { memberCheckIns } from '../functions/subscriptions.mjs';
 import { CHECKIN_RANGE_MAX_ROWS } from '../src/services/subscription-service.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const uid = (p) => `${p}_${randomUUID().slice(0, 8)}`;
@@ -61,7 +62,7 @@ function res() {
 async function call(route, { claims, query = {} } = {}) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params: {}, body: {}, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

@@ -19,6 +19,7 @@ import { createB2BAnalyticsService } from '../src/services/b2b-analytics-service
 import { b2bPrograms, b2bBenefits, trainers } from '../src/bootstrap/collections.mjs';
 import { b2bFinanceService } from '../src/bootstrap/services.mjs';
 import { getB2BOrganizationDashboard, listB2BOrganizationPeopleAnalytics, getB2BOrganizationPersonAnalytics, exportB2BOrganizationReport } from '../functions/b2b.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -73,7 +74,7 @@ function res() { return { statusCode: 200, body: null, status(c) { this.statusCo
 async function call(route, { claims, params = {}, query = {} }) {
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, body: {}, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

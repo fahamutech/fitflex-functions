@@ -20,6 +20,7 @@ import * as routes from '../functions/communications.mjs';
 import { deliveryService, segmentService } from '../src/bootstrap/services.mjs';
 import { assertGymRecipients } from '../src/shared/communication-tenancy.mjs';
 import { whatsappParameter, WHATSAPP_PARAMETER_MAX } from '../src/shared/message-render.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uniq = (p) => `${p}_${randomUUID().slice(0, 8)}`;
 const uniqPhone = () => `+2557${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
@@ -37,7 +38,7 @@ function res() {
 async function invoke(route, claims, { params = {}, query = {}, body = {} } = {}) {
   const out = res();
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, query, body };
-  for (const guard of [route.onGuard].flat()) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;
@@ -155,7 +156,7 @@ test('every owner endpoint is covered by this suite', () => {
   const paths = ownerRoutes().map(([, r]) => `${r.method} ${r.path}`);
   assert.ok(paths.length >= 35, `only ${paths.length} owner routes found`);
   for (const [name, r] of ownerRoutes()) {
-    assert.ok([r.onGuard].flat().length >= 2, `${name} needs the auth and scope guards`);
+    assert.ok(guardList(r.onGuard).length >= 2, `${name} needs the auth and scope guards`);
   }
 });
 

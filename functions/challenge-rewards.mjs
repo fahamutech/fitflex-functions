@@ -3,6 +3,7 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { challengeRewardService as svc, corporateService, b2bEngagementAccess } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
@@ -24,7 +25,7 @@ export const myRewards = {
 export const adminRewards = {
   created, method: 'get', path: '/admin/rewards',
   description: 'FitFlex admin: rewards to hand out — FitFlex- and partner-funded, and trainer/gym challenge rewards. ?status=&challengeId=',
-  onGuard: [requireAuth('admin'), requireAcl('rewards')],
+  onGuard: chain(requireAuth('admin'), requireAcl('rewards')),
   onRequest: async (req, res) => send(res, await svc.queue({ kind: 'admin' }, filters(req.query)))
 };
 
@@ -32,7 +33,7 @@ export const adminRewardStatus = {
   created, method: 'post', path: '/admin/rewards/:id/status',
   description: 'FitFlex admin: approve, issue (with a reference), reject (reason required) or reopen a reward.',
   requestSample: STATUS_SAMPLE,
-  onGuard: [requireAuth('admin'), requireAcl('rewards')],
+  onGuard: chain(requireAuth('admin'), requireAcl('rewards')),
   onRequest: async (req, res) => send(res, await svc.setStatus({ kind: 'admin' }, req.user.sub, req.params.id, req.body || {}))
 };
 
@@ -46,7 +47,7 @@ async function corporateScope(req) {
 export const corporateRewards = {
   created, method: 'get', path: '/corporate/rewards',
   description: 'Company HR: company-funded rewards their employees earned, to hand out. Names and reward only, never activity. ?status=&challengeId=',
-  onGuard: [requireAuth('corporate_hr', 'admin'), requireAcl('corporate')],
+  onGuard: chain(requireAuth('corporate_hr', 'admin'), requireAcl('corporate')),
   onRequest: async (req, res) => {
     const scope = await corporateScope(req);
     if (scope.error) return send(res, scope);
@@ -58,7 +59,7 @@ export const corporateRewardStatus = {
   created, method: 'post', path: '/corporate/rewards/:id/status',
   description: 'Company HR: approve, issue, reject (reason required) or reopen a company-funded reward.',
   requestSample: STATUS_SAMPLE,
-  onGuard: [requireAuth('corporate_hr', 'admin'), requireAcl('corporate')],
+  onGuard: chain(requireAuth('corporate_hr', 'admin'), requireAcl('corporate')),
   onRequest: async (req, res) => {
     const scope = await corporateScope(req);
     if (scope.error) return send(res, scope);
@@ -76,7 +77,7 @@ async function organizationScope(req) {
 export const organizationRewards = {
   created, method: 'get', path: '/b2b/organizations/:organizationId/rewards',
   description: 'Organisation (engagement.read): rewards its people earned in its own challenges and that it funds, to hand out. Names and reward only, never activity. ?status=&challengeId=',
-  onGuard: [requireAuth(), requireAcl('b2b')],
+  onGuard: chain(requireAuth(), requireAcl('b2b')),
   onRequest: async (req, res) => {
     const scope = await organizationScope(req);
     if (scope.error) return send(res, scope);
@@ -88,7 +89,7 @@ export const organizationRewardStatus = {
   created, method: 'post', path: '/b2b/organizations/:organizationId/rewards/:id/status',
   description: 'Organisation (engagement.manage): approve, issue, reject (reason required) or reopen a reward it funds.',
   requestSample: STATUS_SAMPLE,
-  onGuard: [requireAuth(), requireAcl('b2b')],
+  onGuard: chain(requireAuth(), requireAcl('b2b')),
   onRequest: async (req, res) => {
     const scope = await organizationScope(req);
     if (scope.error) return send(res, scope);

@@ -14,6 +14,7 @@ import {
 } from '../functions/communications.mjs';
 import { segmentService } from '../src/bootstrap/services.mjs';
 import { sign } from '../src/auth/jwt.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 function res() {
   return {
@@ -206,11 +207,11 @@ test('an owner never sees or targets another gym\'s members', async () => {
 });
 
 test('gym staff need the communications scope; with it they see their gym only', async () => {
-  const [, gymAcl] = ownerAudiencePreview.onGuard;
+  const [, gymAcl] = guardList(ownerAudiencePreview.onGuard);
   assert.equal(runGuard(gymAcl, { userType: 'gym_staff', aclPermissions: ['members'] }).result.code, 403);
   assert.equal(runGuard(gymAcl, { userType: 'gym_staff', aclPermissions: ['communications'] }).nextCalled, true);
   assert.equal(runGuard(gymAcl, { userType: 'gym_operator', aclPermissions: [] }).nextCalled, true);
-  const [auth] = ownerAudiencePreview.onGuard;
+  const [auth] = guardList(ownerAudiencePreview.onGuard);
   assert.equal((await runAuth(auth, { sub: 'm', userType: 'member' })).code, 403, 'members cannot preview audiences');
   assert.equal((await runAuth(auth, { sub: w.staff, userType: 'gym_staff' })).nextCalled, true);
 
@@ -288,10 +289,10 @@ test('FitFlex admins see every member, and can target an area', async () => {
 });
 
 test('portal staff need the communications scope', async () => {
-  const [, acl] = adminAudiencePreview.onGuard;
+  const [, acl] = guardList(adminAudiencePreview.onGuard);
   assert.equal(runGuard(acl, { userType: 'admin', portalUser: true, aclPermissions: ['members'] }).result.code, 403);
   assert.equal(runGuard(acl, { userType: 'admin', portalUser: true, aclPermissions: ['communications'] }).nextCalled, true);
-  const [auth] = adminAudiencePreview.onGuard;
+  const [auth] = guardList(adminAudiencePreview.onGuard);
   assert.equal((await runAuth(auth, { sub: 'o', userType: 'gym_operator' })).code, 403, 'owners cannot use FitFlex audiences');
   assert.equal((await runAuth(auth, { sub: 'a', userType: 'admin' })).nextCalled, true);
 });

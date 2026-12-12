@@ -9,6 +9,7 @@ import { sign } from '../src/auth/jwt.mjs';
 import { promotionService, promotionEventsService, promotionAnalyticsService, shopService, opsService } from '../src/bootstrap/services.mjs';
 import { postPromotionEvents, promotionAnalyticsSummary, promotionAnalyticsDetail, campaignAnalytics } from '../functions/promotion-events.mjs';
 import * as jobs from '../functions/jobs.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uid = p => `${p}_${randomUUID().slice(0, 8)}`;
 const HOUR = 3_600_000;
@@ -23,7 +24,7 @@ function res() {
 async function call(route, { claims, query = {}, body = {}, params = {}, ip } = {}) {
   const req = { headers: { ...(claims ? { authorization: `Bearer ${sign(claims)}` } : {}), ...(ip ? { 'x-forwarded-for': ip } : {}) }, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

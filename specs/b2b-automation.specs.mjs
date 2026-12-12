@@ -20,6 +20,7 @@ import {
   adminB2BOpsOverview, adminRunB2BJob, adminPauseB2BJob, adminListB2BExceptions, adminSetB2BExceptionStatus, adminRetryB2BException, adminB2BJobRuns,
 } from '../functions/b2b.mjs';
 import * as jobFunctions from '../functions/jobs.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -58,7 +59,7 @@ function res() { return { statusCode: 200, body: null, status(c) { this.statusCo
 async function call(route, { claims, params = {}, body = {}, query = {} }) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

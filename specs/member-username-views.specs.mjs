@@ -11,6 +11,7 @@ import { users, gyms, checkins, socialProfiles, gymReviews, memberUsernames } fr
 import { socialService, gymReviewService } from '../src/bootstrap/services.mjs';
 import { ownerGymCheckins } from '../functions/owner-gyms.mjs';
 import { createPartnerNotifier } from '../src/services/partner-notifier.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uid = (p) => `${p}_${randomUUID().slice(0, 8)}`;
 const letters = () => randomUUID().replace(/-/g, '').slice(0, 8).replace(/[0-9]/g, (d) => 'ghijklmnop'[d]);
@@ -149,7 +150,7 @@ test('a gym sees the name and the username on its check-ins', async () => {
     process.env.CHECKIN_VISITOR_NAMES = '1';
     const req = { headers: { authorization: `Bearer ${sign({ sub: ownerId, userType: 'gym_operator' })}` }, params: { gymId }, body: {}, query: {} };
     const out = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
-    for (const g of [ownerGymCheckins.onGuard].flat()) await g(req, out, () => {});
+    for (const g of guardList(ownerGymCheckins.onGuard)) await g(req, out, () => {});
     await ownerGymCheckins.onRequest(req, out);
     const row = out.body.find((r) => r.id === ck);
     assert.equal(row.displayName, 'Amina Said');

@@ -20,6 +20,7 @@ import { enrollB2BBeneficiary, addB2BOrganizationUser, cancelB2BMemberRequest, l
 import { corporateLinkStaffUser, corporateListStaff } from '../functions/corporate.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { verifyContacts, purgeIdentity } from './fixtures/verified-contacts.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -78,7 +79,7 @@ async function withEnv(vars, fn) {
 async function call(route, { claims, params = {}, body = {}, query = {} }) {
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, body, query };
   const out = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; }, set() {} };
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

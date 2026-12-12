@@ -13,11 +13,12 @@ import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl, requireGymAcl } from '../src/auth/jwt.mjs';
 import { requireGymAccess } from '../src/auth/org-authz.mjs';
 import { segmentService, campaignService, templateService, whatsappChannelService, communicationHistoryService, communicationAnalyticsService, automationService, communicationAccess } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
-const ownerGuard = [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('communications')];
-const adminGuard = [requireAuth('admin'), requireAcl('communications')];
+const ownerGuard = chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('communications'));
+const adminGuard = chain(requireAuth('admin'), requireAcl('communications'));
 
 function send(res, result, okStatus = 200) {
   if (result.error) {
@@ -280,7 +281,7 @@ export const ownerCommunicationMessage = ownerHistory.message;
 // `members`) from GET /owner/members/:memberId's guard running on this sub-path.
 export const ownerMemberCommunications = {
   ...ownerHistory.member,
-  onGuard: [...ownerGuard, requireGymAccess('communications', 'GET /owner/members/:memberId/communications')],
+  onGuard: chain(ownerGuard, requireGymAccess('communications', 'GET /owner/members/:memberId/communications')),
 };
 
 const adminHistory = historyRoutes('/admin', adminGuard, platformSender, 'Admin (FitFlex\'s own messages)');

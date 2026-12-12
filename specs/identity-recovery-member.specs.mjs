@@ -14,6 +14,7 @@ import { users, pinAuthService } from '../src/bootstrap/services.mjs';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { fakeOutbox } from '../src/infra/verification-senders.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uniq = p => `${p}_${randomUUID().slice(0, 8)}`;
 const localPhone = () => `07${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
@@ -40,7 +41,7 @@ async function call(route, { body, claims, params, query, ip } = {}) {
   const out = res();
   if (route.onGuard) {
     let passed = false;
-    for (const g of [].concat(route.onGuard)) {
+    for (const g of guardList(route.onGuard)) {
       passed = false;
       await g(req, out, () => { passed = true; });
       if (!passed) return out;

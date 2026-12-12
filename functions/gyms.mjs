@@ -3,6 +3,7 @@ import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl, optionalSessionClaims } from '../src/auth/jwt.mjs';
 import { hideTrainerPass, canSeeTrainerPass } from '../src/shared/trainer-access.mjs';
 import { gymService, partnerGate, moderationGate, gymPayoutOwner } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
@@ -54,7 +55,7 @@ const withPayoutOwner = async gym => (await gymPayoutOwner.decorateAdminGyms([gy
 export const adminListGyms = {
   created, method: 'get', path: '/admin/gyms',
   description: 'Admin: list gyms. Each row also has payoutOwnerId, owners [{ id, displayName, email }] and payoutOwner { mode: named | first_owner, ownerId, source: named | only_owner | first_owner, reason: payout_owner_required | no_owner_account }.',
-  onGuard: [requireAuth('admin'), requireAcl('gyms')],
+  onGuard: chain(requireAuth('admin'), requireAcl('gyms')),
   onRequest: async (req, res) => res.json(await gymPayoutOwner.decorateAdminGyms(gymService.listAdmin({ full: req.query.full })))
 };
 
@@ -62,7 +63,7 @@ export const adminUpsertGym = {
   created, method: 'post', path: '/admin/gyms',
   description: 'Admin: create or update a gym (tier set here only — audit logged).',
   requestSample: { id: 'gym_006', name: 'New Gym', tier: 'midtier', location: 'DSM', perVisitRate: 8000, commissionRate: 12 },
-  onGuard: [requireAuth('admin'), requireAcl('gyms')],
+  onGuard: chain(requireAuth('admin'), requireAcl('gyms')),
   onRequest: async (req, res) => {
     const result = await gymService.upsert({ body: req.body || {}, actorId: req.user?.sub });
     if (result.error) return res.status(result.status).json({ error: result.error });
@@ -70,7 +71,7 @@ export const adminUpsertGym = {
   }
 };
 
-const payoutOwnerGuard = [requireAuth('admin'), requireAcl('gyms', 'owners')];
+const payoutOwnerGuard = chain(requireAuth('admin'), requireAcl('gyms', 'owners'));
 
 export const adminGymPayoutOwner = {
   created, method: 'get', path: '/admin/gyms/:id/payout-owner',
@@ -103,7 +104,7 @@ export const adminSetGymPayoutOwner = {
 export const adminDeleteGym = {
   created, method: 'delete', path: '/admin/gyms/:id',
   description: 'Admin: delete a gym from the pilot catalogue.',
-  onGuard: [requireAuth('admin'), requireAcl('gyms')],
+  onGuard: chain(requireAuth('admin'), requireAcl('gyms')),
   onRequest: async (req, res) => {
     const result = await gymService.remove({ id: req.params.id, actorId: req.user?.sub });
     if (result.error) return res.status(result.status).json({ error: result.error });
