@@ -2,7 +2,9 @@
 //   GET/PUT /me/personal-details                       — the signed-in person
 //   GET /admin/trainers/:id/personal-details           — admin, view only (ACL scope `trainers`)
 //   GET /admin/gym-owners/:id/personal-details         — admin, view only (ACL scope `owners`)
-// All of it answers 404 feature_disabled until PARTNER_DOB_REQUIRED is set.
+// All of the above answer 404 feature_disabled until PARTNER_DOB_REQUIRED is set.
+//   GET /admin/members/:id/personal-details            — admin, view only (ACL scope `members`); not behind
+//                                                        that flag: a member's own profile fields, audited per read
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
@@ -81,5 +83,17 @@ export const adminGymOwnerPersonalDetails = {
       userId: owner.id, actorId: req.user?.sub, subject: { type: 'gym_owner', id: owner.id }, withMemberFallback: seesMembers(req.user),
     });
     res.json({ ownerId: owner.id, personalDetails });
+  }
+};
+
+export const adminMemberPersonalDetails = {
+  created, method: 'get', path: '/admin/members/:id/personal-details',
+  description: 'Admin, view only: a member\'s own profile details for the admin profile panel. :id is the member user id. → { memberId, personalDetails: { dateOfBirth ("YYYY-MM-DD"|null), age (number|null), gender (string|null), heightCm (number|null), weightKg (number|null) } }. Each read writes personal_details_viewed to the audit log, without the values. 404 not_found for an unknown id or a non-member account.',
+  onGuard: routeGuard('get', [requireAuth('admin'), requireAcl('members')]),
+  onRequest: async (req, res) => {
+    const member = await users.findByIdAsync(req.params.id);
+    if (!member || member.userType !== 'member') return res.status(404).json({ error: 'not_found' });
+    const personalDetails = await personalDetailsService.adminMemberView({ member, actorId: req.user?.sub });
+    res.json({ memberId: member.id, personalDetails });
   }
 };
