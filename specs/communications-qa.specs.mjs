@@ -34,6 +34,7 @@ import { ownerCreateMember, ownerListMembers } from '../functions/owner-members.
 import { myNotifications, markNotificationRead, clickNotification, myCommunicationPreferences, updateMyCommunicationPreferences } from '../functions/notifications.mjs';
 import * as routes from '../functions/communications.mjs';
 import { deliveryService as liveDelivery, segmentService as liveSegments, templateService as liveTemplates } from '../src/bootstrap/services.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uid = (p) => `${p}_${randomUUID().slice(0, 8)}`;
 const uniqPhone = () => `+2557${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
@@ -106,7 +107,7 @@ function res() {
 async function invoke(route, claims, { params = {}, query = {}, body = {} } = {}) {
   const out = res();
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, query, body };
-  for (const guard of [route.onGuard].flat()) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

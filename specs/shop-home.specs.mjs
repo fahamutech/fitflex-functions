@@ -13,6 +13,7 @@ import { createShopService } from '../src/services/shop-service.mjs';
 import { createShopHomeService, shopHomeConfigFromEnv, CACHE_SECONDS } from '../src/services/shop-home-service.mjs';
 import { makeWorld, approved, HOUR } from './support/promotion-fixtures.mjs';
 import { verifyServedToken, signServedToken } from '../src/auth/promotion-token.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -263,7 +264,7 @@ function res() {
 async function call(route, claims, { query = {}, body = {} } = {}) {
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params: {}, query, body, get: () => null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

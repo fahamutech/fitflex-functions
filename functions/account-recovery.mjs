@@ -6,6 +6,7 @@ import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { accountRecoveryService, users } from '../src/bootstrap/services.mjs';
 import { identityFlag } from '../src/shared/feature-flags.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
@@ -141,7 +142,7 @@ export const cancelMyRecovery = {
 
 // ── FitFlex admin ───────────────────────────────────────────────────────────
 
-const guard = [requireAuth('admin'), requireAcl('account_recovery')];
+const guard = chain(requireAuth('admin'), requireAcl('account_recovery'));
 const adminOn = (req, res) => (identityFlag('V2_RECOVERY') ? true : (off(res), false));
 
 export const adminRecoveries = {

@@ -10,6 +10,7 @@ import { ensureInit } from '../functions/index.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { myKycAgreements, myKycAcceptAgreement } from '../functions/partner-kyc.mjs';
 import { requiredAgreements, agreementText } from '../src/shared/partner-agreements.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -139,7 +140,7 @@ test('routes: the partner reads the texts in their language and accepts; the IP 
   const call = async (route, { body = {}, query = {}, headers = {} } = {}) => {
     const req = { headers: { authorization: `Bearer ${sign({ sub: t.id, userType: 'trainer' })}`, ...headers }, params: {}, body, query };
     const out = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
-    for (const guard of [myKycAgreements.onGuard].flat()) {
+    for (const guard of guardList(myKycAgreements.onGuard)) {
       let passed = false;
       await guard(req, out, () => { passed = true; });
       if (!passed) return out;

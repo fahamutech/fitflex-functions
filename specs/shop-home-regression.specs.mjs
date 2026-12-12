@@ -10,6 +10,7 @@ import { ensureInit } from '../functions/index.mjs';
 import { listShopProducts, getShopProduct, createShopOrder, myShopOrders, marketplaceReorder, marketplaceInvoice, vendorOrders } from '../functions/shop.mjs';
 import { cancelMyShopOrder } from '../functions/refunds.mjs';
 import { discoverProducts } from '../functions/discover.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -30,7 +31,7 @@ async function call(route, claims, { params = {}, query = {}, body = {}, headers
   const all = { authorization: `Bearer ${sign(claims)}`, ...headers };
   const req = { headers: all, params, query, body, get: name => all[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

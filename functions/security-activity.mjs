@@ -5,6 +5,7 @@ import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { securityEventService, securityIncidentService } from '../src/bootstrap/services.mjs';
 import { webQrCheckinOn, securityIncidentReportsOn } from '../src/shared/feature-flags.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 const guard = requireAuth('member', 'trainer');
@@ -65,10 +66,10 @@ export const reportSecurityEvent = {
 
 // Order matters: who you are is checked BEFORE the flag, so only authorised staff can learn whether the feature is on.
 // No token -> 401; staff without the scope -> 403; authorised staff with the flag off -> 404 feature_disabled.
-const adminGuard = [
+const adminGuard = chain(
   requireAuth('admin'), requireAcl('security_incidents'),
   (req, res, next) => (securityIncidentReportsOn() ? next() : adminOff(res)),
-];
+);
 const adminRun = fn => async (req, res) => {
   try { send(res, await fn(req)); } catch { sendJson(res, 500, { error: 'server_error' }); }
 };

@@ -14,6 +14,7 @@ import { ownerCreateMember } from '../functions/owner-members.mjs';
 import { users } from '../src/bootstrap/services.mjs';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uniq = p => `${p}_${randomUUID().slice(0, 8)}`;
 const localPhone = () => `07${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
@@ -30,7 +31,7 @@ function res() {
 async function call(route, claims, { params = {}, body = {}, query = {} } = {}) {
   const req = { headers: { authorization: `Bearer ${sign(claims)}` }, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat()) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

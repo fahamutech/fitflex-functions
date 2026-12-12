@@ -26,6 +26,7 @@ import { createPgVendorDocumentStore } from '../src/infra/vendor-document-store-
 import { saleDocument } from '../src/shared/vendor-documents.mjs';
 import { renderDocumentHtml } from '../src/shared/vendor-document-html.mjs';
 import { renderDocumentPdf } from '../src/shared/vendor-document-pdf.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const MIGRATION = '../db/migrations/20270203090300-vendor-sale-customer-type.cjs';
 const migration = createRequire(import.meta.url)(MIGRATION);
@@ -53,7 +54,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const all = { authorization: `Bearer ${sign(claims)}` };
   const req = { headers: all, params, query, body, get: name => all[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body };

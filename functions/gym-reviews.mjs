@@ -4,6 +4,7 @@ import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl, requireGymAcl } from '../src/auth/jwt.mjs';
 import { gymReviewService, resolveRequestUser } from '../src/bootstrap/services.mjs';
 import { resolveOperatorGymSelection } from '../src/shared/operator-gym-selection.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
@@ -79,7 +80,7 @@ export const canReviewGym = {
 export const operatorGymReviews = {
   created, method: 'get', path: '/operator/gym-reviews',
   description: 'Gym owner or staff (gyms scope): read-only reviews + summary for one of their gyms. ?gymId= is required when they have more than one.',
-  onGuard: [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('gyms')],
+  onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('gyms')),
   onRequest: async (req, res) => {
     const operator = await resolveRequestUser(req);
     if (!operator) return res.status(404).json({ error: 'user_not_found' });
@@ -98,7 +99,7 @@ export const operatorGymReviews = {
 };
 
 // ── Admin ── review moderation sits under the 'social' (community moderation) scope.
-const moderationGuard = [requireAuth('admin'), requireAcl('social')];
+const moderationGuard = chain(requireAuth('admin'), requireAcl('social'));
 
 export const adminListGymReviews = {
   created, method: 'get', path: '/admin/gym-reviews',
@@ -132,6 +133,6 @@ export const adminFlaggedGymReviews = {
 export const adminGymTierSignals = {
   created, method: 'get', path: '/admin/gyms/tier-signals',
   description: 'Admin: gyms whose average rating suggests a tier re-evaluation (advisory).',
-  onGuard: [requireAuth('admin'), requireAcl('gyms')],
+  onGuard: chain(requireAuth('admin'), requireAcl('gyms')),
   onRequest: async (_req, res) => res.json(await gymReviewService.tierSignals()),
 };

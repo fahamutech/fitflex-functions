@@ -5,6 +5,7 @@ import { requireAuth } from '../src/auth/jwt.mjs';
 import { requireGymAccess, effectiveOperator } from '../src/auth/org-authz.mjs';
 import { invitationService, resolveRequestUser, users } from '../src/bootstrap/services.mjs';
 import { identityFlag } from '../src/shared/feature-flags.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 const gymIdsOf = operator => operator?.gymIds || (operator?.gymId ? [operator.gymId] : []);
@@ -36,7 +37,7 @@ async function personContext(req, res) {
 
 // Owners, and staff holding the members scope (they may invite members only:
 // the service keeps staff and trainer invitations to the owner).
-const ownerGuard = route => [requireAuth('gym_operator', 'gym_staff'), requireGymAccess('members', route)];
+const ownerGuard = route => chain(requireAuth('gym_operator', 'gym_staff'), requireGymAccess('members', route));
 
 // ── Organisation side (gym owners; staff with the members scope for members) ──
 

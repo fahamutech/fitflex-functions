@@ -15,6 +15,7 @@ import {
 } from '../src/bootstrap/services.mjs';
 import { monthBounds, eatDayStart, vatContainedTzs, discountedFeeTzs, passFeeTzs } from '../src/shared/b2b-programs.mjs';
 import { localDay } from '../src/shared/member-progress.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 import {
   adminPrepareB2BInvoice, adminListB2BInvoices, adminIssueB2BInvoice, adminMarkB2BInvoicePaid, adminVoidB2BInvoice,
   adminListB2BEntitlements, adminConvertCorporateToProgram, listB2BOrganizationInvoices, getB2BOrganizationInvoice, unlockMyB2BPass,
@@ -92,7 +93,7 @@ function res() { return { statusCode: 200, body: null, status(c) { this.statusCo
 async function call(route, { claims, params = {}, body = {}, query = {} }) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

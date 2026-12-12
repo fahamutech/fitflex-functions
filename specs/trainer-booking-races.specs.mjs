@@ -20,6 +20,7 @@ import { createTrainerBooking } from '../functions/trainer-bookings.mjs';
 import { createPgTrainerSlotStore } from '../src/infra/trainer-slot-store-pg.mjs';
 import { createMobileMoneyService } from '../src/services/mobile-money-service.mjs';
 import { createAdminPaymentService } from '../src/services/admin-payment-service.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -62,7 +63,7 @@ function res() {
 async function call(route, { claims, params = {}, body = {}, query = {} } = {}) {
   const req = { headers: claims ? { authorization: `Bearer ${sign(claims)}` } : {}, params, body, query };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

@@ -16,6 +16,7 @@ import { createGymPassService } from '../src/services/gym-pass-service.mjs';
 import { createAdminPaymentService } from '../src/services/admin-payment-service.mjs';
 import { EXPIRING_SOON_DAYS } from '../src/shared/member-status.mjs';
 import { verifyContacts } from './fixtures/verified-contacts.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -296,7 +297,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const headers = claims ? { authorization: `Bearer ${sign(claims)}` } : {};
   const req = { headers, params, query, body, user: claims ? { ...claims } : undefined, get: name => headers[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body };

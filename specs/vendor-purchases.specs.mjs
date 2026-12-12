@@ -33,6 +33,7 @@ import {
 } from '../src/shared/vendor-purchase.mjs';
 import { eatToday, addDays } from '../src/shared/vendor-customer.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const migration = createRequire(import.meta.url)('../db/migrations/20270203090100-vendor-purchases.cjs');
 
@@ -70,7 +71,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const all = claims ? { authorization: `Bearer ${sign(claims)}` } : {};
   const req = { headers: all, params, query, body, get: name => all[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body };

@@ -17,6 +17,7 @@ import { adminSetMemberStatus } from '../functions/admin-members.mjs';
 
 import { PORTAL_ACL_SCOPES } from '../src/services/portal-user-service.mjs';
 import { memoryPlatformSettings, TEST_TIERS } from './fixtures/tier-settings.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const run = randomUUID().slice(0, 8);
 const ACTOR = `spec_audit_${run}`;
@@ -133,7 +134,7 @@ test('viewer: keyset pagination walks every row once, newest first, even with eq
 async function guardPasses(ep, token) {
   const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
   const req = { method: String(ep.method).toUpperCase(), headers: { authorization: `Bearer ${token}` }, params: {}, query: {}, body: {} };
-  for (const g of [ep.onGuard].flat()) {
+  for (const g of guardList(ep.onGuard)) {
     let ok = false;
     await g(req, res, () => { ok = true; });
     if (!ok) return { passed: false, status: res.statusCode, body: res.body };

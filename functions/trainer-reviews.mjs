@@ -3,6 +3,7 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { trainerReviewService, trainerService } from '../src/bootstrap/services.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
@@ -93,7 +94,7 @@ export const trainerOwnReviews = {
 };
 
 // ── Admin ── review moderation sits under the 'social' (community moderation) scope.
-const adminGuard = [requireAuth('admin'), requireAcl('social')];
+const adminGuard = chain(requireAuth('admin'), requireAcl('social'));
 
 export const adminListTrainerReviews = {
   created, method: 'get', path: '/admin/trainer-reviews',

@@ -17,6 +17,7 @@ import { parseMultipartRequest } from '../src/infra/storage-client.mjs';
 import { sniffDocumentType, pdfProblem, displayFileName, prepareDocumentFile, sha256 } from '../src/infra/document-file.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { myKycDocumentFile, myKycReadDocumentFile, adminKycReadDocumentFile } from '../functions/partner-kyc.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uid = (p) => `${p}_${randomUUID().slice(0, 8)}`;
 const users = [];
@@ -256,7 +257,7 @@ async function call(route, claims, { params = {}, req: base } = {}) {
     status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; },
     setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(buf) { this.sent = buf; },
   };
-  for (const guard of [route.onGuard].flat()) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;

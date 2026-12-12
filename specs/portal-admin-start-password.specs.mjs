@@ -17,6 +17,7 @@ import { users, auditLog, portalFirebaseAdmin } from '../src/bootstrap/services.
 import { createPortalUserService } from '../src/services/portal-user-service.mjs';
 import { sign, verify, optionalSessionClaims } from '../src/auth/jwt.mjs';
 import { db } from '../src/infra/knex-store.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const uniq = p => `${p}_${randomUUID().slice(0, 8)}`;
 const devToken = payload => `dev:${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
@@ -61,7 +62,7 @@ function res() {
 async function call(route, { token, body = {}, params = {}, query = {}, headers = {} } = {}) {
   const req = { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers }, body, params, query };
   const out = res();
-  const guards = Array.isArray(route.onGuard) ? route.onGuard : route.onGuard ? [route.onGuard] : [];
+  const guards = guardList(route.onGuard);
   for (const guard of guards) {
     let passed = false;
     await guard(req, out, () => { passed = true; });

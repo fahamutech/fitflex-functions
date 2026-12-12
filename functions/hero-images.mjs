@@ -14,12 +14,13 @@ import { parseMultipartRequest } from '../src/infra/storage-client.mjs';
 import { HERO_LIMITS } from '../src/infra/hero-image-file.mjs';
 import { EMPTY_HERO_MANIFEST } from '../src/services/hero-image-service.mjs';
 import { heroImagesCmsOn } from '../src/shared/feature-flags.mjs';
+import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
 /** First guard on every admin route: with the flag off the routes do not exist. */
 const heroImagesCmsEnabled = (_req, res, next) => (heroImagesCmsOn() ? next() : res.status(404).json({ error: 'feature_disabled' }));
-const heroAdminGuard = [heroImagesCmsEnabled, requireAuth('admin'), requireAcl('brand_media')];
+const heroAdminGuard = chain(heroImagesCmsEnabled, requireAuth('admin'), requireAcl('brand_media'));
 
 // No stale-while-revalidate: a photo taken down (unpublish) must stop being served within
 // max-age (5 min) plus this server's 60 s memory, not linger in caches for up to a day.

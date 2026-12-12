@@ -11,6 +11,7 @@ import { organizerListRegistrations } from '../functions/events-organizer.mjs';
 import { harness, s5On, s5Off, db, eventually } from './fixtures/events-s5.mjs';
 import { sign, signPurpose, verify, verifyPurpose, requireAuth } from '../src/auth/jwt.mjs';
 import { resetApiAuthLimits, API_PURPOSE } from '../src/auth/organizer-api-auth.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 const h = harness();
@@ -199,7 +200,7 @@ test('per-client rate limit: 429 with Retry-After, retryAfterSeconds and X-RateL
   const send = async () => {
     const res = { headers: {}, statusCode: 200, status(x) { this.statusCode = x; return this; }, json(b) { this.body = b; return this; }, set(k, v) { this.headers[k] = v; return this; } };
     const req = { method: 'GET', headers: { ...t, 'x-request-id': 'caller-req-1234' }, params: {}, query: {}, body: {}, ip: '10.1.1.1', get: () => null };
-    for (const g of [apiListEvents.onGuard].flat()) { let ok = false; await g(req, res, () => { ok = true; }); if (!ok) return res; }
+    for (const g of guardList(apiListEvents.onGuard)) { let ok = false; await g(req, res, () => { ok = true; }); if (!ok) return res; }
     await apiListEvents.onRequest(req, res);
     return res;
   };
@@ -238,7 +239,7 @@ test('NOTHING is logged: across creation, exchange, failures, calls, errors and 
     // a handler that throws
     const res = { statusCode: 200, status(x) { this.statusCode = x; return this; }, json(b) { this.body = b; return this; }, set() { return this; } };
     const req = { method: 'GET', headers: bearer(t), params: {}, query: { limit: { toString() { throw new Error('boom'); } } }, body: {}, ip: '10.9.1.3', get: () => null };
-    for (const g of [apiListEvents.onGuard].flat()) await g(req, res, () => {});
+    for (const g of guardList(apiListEvents.onGuard)) await g(req, res, () => {});
     await apiListEvents.onRequest(req, res);
     secrets = [c.secret, bad.client_secret, t, f.regs[0].payload, f.regs[0].token];
   } finally { Object.assign(console, originals); }

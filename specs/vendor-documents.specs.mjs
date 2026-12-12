@@ -30,6 +30,7 @@ import { renderDocumentPdf, setPdfkitLoaderForTests } from '../src/shared/vendor
 import PDFDocument from 'pdfkit';
 import { renderUnavailable } from '../src/shared/vendor-document-html.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 const migration = createRequire(import.meta.url)('../db/migrations/20270104090000-vendor-documents-vat.cjs');
 
@@ -62,7 +63,7 @@ async function call(route, claims, { params = {}, query = {}, body = {} } = {}) 
   const all = { authorization: `Bearer ${sign(claims)}` };
   const req = { headers: all, params, query, body, get: name => all[String(name).toLowerCase()] ?? null };
   const out = res();
-  for (const guard of [route.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(route.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return { status: out.statusCode, body: out.body };

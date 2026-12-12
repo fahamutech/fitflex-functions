@@ -13,6 +13,7 @@ import { ensureInit } from '../functions/index.mjs';
 import { adminRecomputeProductStats } from '../functions/shop.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { PRODUCT_STATS_LOCK, PRODUCT_STATS_AUDIT_ACTION, parseProductIds } from '../src/services/product-stats-recompute-service.mjs';
+import { guardList } from '../src/shared/route-guard.mjs';
 
 await ensureInit();
 
@@ -242,7 +243,7 @@ function res() {
 async function call(claims, body = {}) {
   const req = { method: 'POST', headers: { authorization: `Bearer ${sign(claims)}` }, params: {}, query: {}, body, get: () => null };
   const out = res();
-  for (const guard of [adminRecomputeProductStats.onGuard].flat().filter(Boolean)) {
+  for (const guard of guardList(adminRecomputeProductStats.onGuard)) {
     let passed = false;
     await guard(req, out, () => { passed = true; });
     if (!passed) return out;
@@ -277,7 +278,7 @@ test('route: admins with scope shop (and super-admins) may run it; vendors, memb
   assert.deepEqual(await stats(id), { rating: 0, reviewCount: 0, soldCount: 0 });
 
   const noToken = res();
-  await [adminRecomputeProductStats.onGuard].flat()[0]({ method: 'POST', headers: {}, body: {} }, noToken, () => assert.fail('no token passed'));
+  await guardList(adminRecomputeProductStats.onGuard)[0]({ method: 'POST', headers: {}, body: {} }, noToken, () => assert.fail('no token passed'));
   assert.equal(noToken.statusCode, 401);
 });
 
