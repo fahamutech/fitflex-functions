@@ -761,10 +761,16 @@ test('P4c: a failed observation keeps only a short code — never the message, a
   ];
   assert.deepEqual(leaky.map(safeErrorCode), ['pg_23505', 'sys_ECONNREFUSED', 'TypeError', 'Error', 'Error', 'unknown', 'unknown']);
   const warnings = [];
+  await db('PartnerShadowFailureDaily').where({ featureKey: 'trainer.schedule' }).del();
   for (const err of leaky.slice(0, 4)) {
     const svc = createPartnerShadowService({ db, verifyToken: verify, logger: { warn: m => warnings.push(m) }, plans: { ...partnerPlanService, resolveCached: async () => { throw err; } } });
     await svc.observe({ claims: claimsOf(P.trainerSmall, 'trainer'), featureKey: 'trainer.schedule' });
   }
+  // observe() counts a failure without waiting for it. Wait for all four here: one landing after the cleanup below
+  // would be counted by the next test.
+  const counted = async () => Number((await db('PartnerShadowFailureDaily').where({ featureKey: 'trainer.schedule' }).sum('count as n').first()).n);
+  for (let i = 0; i < 100 && (await counted()) < 4; i += 1) await sleep(20);
+  assert.equal(await counted(), 4);
   const stored = await db('PartnerShadowFailureDaily').where({ featureKey: 'trainer.schedule' }).pluck('lastError');
   const everything = JSON.stringify([warnings, stored]);
   for (const secret of ['asha@example.test', 'hunter2', '+255700000001', 'eyJhbGci', '10.0.0.5', P.trainerSmall]) assert.equal(everything.includes(secret), false, secret);
