@@ -7,13 +7,19 @@
 // assessment script (scripts/gym-directory-assessment.mjs) reports any drift.
 //
 //   an owner account links the gym    → claimed (and an active gym's owner-review flag is cleared)
-//   no owner account links it          → unclaimed (an active gym is then flagged for admin review by the database)
+//   the LAST owner's link is gone      → unclaimed, flagged for admin review and, when it was trading, suspended and
+//                                        unlisted (owner decision, 2026-12-13): whoever removed the owner — the owner
+//                                        themself, an admin, or an account deletion. Its history is untouched.
+//   never had an owner                 → unclaimed, as it was (an active one stays flagged, not suspended)
 //   claim_pending / disputed           → left alone: those belong to the claims process (Phase 2)
-import { OWNERSHIP, COMMERCIAL } from '../shared/gym-state.mjs';
+import { randomUUID } from 'node:crypto';
+import { OWNERSHIP, COMMERCIAL, LISTING } from '../shared/gym-state.mjs';
+
+export const LAST_OWNER_LEFT = 'owner_removed_pending_admin_review';
 
 const linkedGymIds = (u) => (u?.userType === 'gym_operator' ? [...new Set([...(u.gymIds || []), u.gymId].filter(Boolean))] : []);
 
-export function createGymOwnershipSync({ users, gyms }) {
+export function createGymOwnershipSync({ users, gyms, auditLog = null }) {
   async function syncGym(gymId) {
     const gym = await gyms.findByIdAsync(gymId);
     if (!gym || [OWNERSHIP.CLAIM_PENDING, OWNERSHIP.DISPUTED].includes(gym.ownershipStatus)) return null;
@@ -22,8 +28,23 @@ export function createGymOwnershipSync({ users, gyms }) {
     const patch = {};
     if (gym.ownershipStatus !== ownershipStatus) patch.ownershipStatus = ownershipStatus;
     if (owners.length && gym.commercialStatus === COMMERCIAL.ACTIVE && gym.ownerReviewRequired) patch.ownerReviewRequired = false;
+    const lastOwnerGone = !owners.length && gym.ownershipStatus === OWNERSHIP.CLAIMED
+      && [COMMERCIAL.ACTIVE, COMMERCIAL.SUSPENDED].includes(gym.commercialStatus);
+    if (lastOwnerGone) {
+      patch.ownerReviewRequired = true;
+      if (gym.commercialStatus === COMMERCIAL.ACTIVE) {
+        Object.assign(patch, { commercialStatus: COMMERCIAL.SUSPENDED, commercialStatusReason: LAST_OWNER_LEFT, listingVisibility: LISTING.UNLISTED, status: 'suspended' });
+      }
+    }
     if (!Object.keys(patch).length) return gym;
-    return gyms.updateAsync(g => g.id === gymId, patch);
+    const updated = await gyms.updateAsync(g => g.id === gymId, patch);
+    if (patch.commercialStatus) {
+      await auditLog?.insertAsync({
+        id: randomUUID(), at: new Date().toISOString(), actor: 'system', action: 'gym_suspended_last_owner_left', target: gymId,
+        before: { commercialStatus: gym.commercialStatus, ownershipStatus: gym.ownershipStatus }, after: { commercialStatus: patch.commercialStatus, ownershipStatus, reason: LAST_OWNER_LEFT },
+      });
+    }
+    return updated;
   }
 
   async function syncGyms(ids) {
@@ -35,8 +56,8 @@ export function createGymOwnershipSync({ users, gyms }) {
   return { syncGym, syncGyms };
 }
 
-export function attachGymOwnershipSync({ users, gyms }) {
-  const sync = createGymOwnershipSync({ users, gyms });
+export function attachGymOwnershipSync({ users, gyms, auditLog = null }) {
+  const sync = createGymOwnershipSync({ users, gyms, auditLog });
   const before = async (id) => (id ? linkedGymIds(await users.findByIdAsync(id).catch(() => null)) : []);
   // Only writes that can change who runs a gym are followed (an account's gym links or its type).
   const LINK_KEYS = ['gymId', 'gymIds', 'userType'];
@@ -61,5 +82,15 @@ export function attachGymOwnershipSync({ users, gyms }) {
   wrap('upsertAsync', ([, row]) => row?.id, ([, row]) => row);
   wrap('insertAsync', ([row]) => row?.id, ([row]) => row);
   wrap('updateByIdAsync', ([id]) => id, ([, patch]) => patch);
-  return sync;
+  // A deleted owner account (admin delete, portal user delete): the gyms it ran are known before the row goes.
+  const removeUsers = users?.removeAsync;
+  if (typeof removeUsers === 'function') {
+    users.removeAsync = async (pred, ...rest) => {
+      const was = (await users.filterByColumnAsync('userType', 'gym_operator').catch(() => [])).filter(pred).flatMap(linkedGymIds);
+      const result = await removeUsers(pred, ...rest);
+      if (was.length) await sync.syncGyms(was);
+      return result;
+    };
+  }
+  return { ...sync, linkedGymIds };
 }

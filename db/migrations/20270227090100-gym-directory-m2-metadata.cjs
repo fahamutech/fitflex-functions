@@ -64,7 +64,7 @@ exports.down = async function down(knex) {
   await knex.raw('ALTER TABLE "Gym" DROP CONSTRAINT IF EXISTS gym_commercial_terms_ck');
   await knex.raw('DROP TRIGGER IF EXISTS gym_terms_defaults ON "Gym"');
   await knex.raw('DROP FUNCTION IF EXISTS gym_terms_defaults()');
-  // Terms only: the status of a directory record is left to M1's down (which makes it inactive).
+  // Terms only: the status of a directory record is not touched here or by M1's down: it stays 'listed'.
   await knex.raw(`UPDATE "Gym" SET tier = COALESCE(tier, 'standard'), "commissionRate" = COALESCE("commissionRate", 12),
     "perVisitRate" = COALESCE("perVisitRate", 0), "ratePerDay" = COALESCE("ratePerDay", 0), "ratePerWeek" = COALESCE("ratePerWeek", 0),
     "ratePerMonth" = COALESCE("ratePerMonth", 0)

@@ -18,6 +18,7 @@ export const GYM_PURPOSES = Object.freeze({
   TRAINER_PASS: 'trainer_pass',             // T8: trainer pass or trainer buying the member plan
   TRAINER_BOOKING: 'trainer_booking',       // a paid trainer session held at the gym
   CORPORATE_ACCESS: 'corporate_access',     // T9: a company or insurer names the gym in a benefit
+  SHOP_PICKUP: 'shop_pickup',               // T14: a new shop order is collected at the gym
   PASS_COVERAGE: 'pass_coverage',           // T10: listed as a gym a FitFlex Pass opens
   PAYMENT_INITIATION: 'payment_initiation', // a payment is opened for the gym
   PAYMENT_FULFILMENT: 'payment_fulfilment', // a payment that arrived turns into a plan or pass

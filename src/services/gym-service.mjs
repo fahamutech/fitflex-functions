@@ -4,7 +4,7 @@
 // `slimGymRef` goes further — no thumbnail at all — for list-level embeds
 // where even one image per row is enough to balloon payload size; callers
 // needing the image fetch the gym directly via getGym.
-import { COMMERCIAL, OWNERSHIP, LISTING, OPERATING, ORIGIN, PUBLICATION_BASIS, statusToCommercial, invalidCombination, isDirectoryOnly } from '../shared/gym-state.mjs';
+import { COMMERCIAL, OWNERSHIP, LISTING, OPERATING, ORIGIN, PUBLICATION_BASIS, statusToCommercial, invalidCombination, isDirectoryOnly, countsAsPartner } from '../shared/gym-state.mjs';
 import { randomUUID } from 'node:crypto';
 import { normalizeTrainerPassConfig, TRAINER_PASS_PERIODS } from '../shared/trainer-access.mjs';
 
@@ -232,10 +232,14 @@ export function createGymService({ gyms, users, checkins, auditLog, onGymRemoved
    * since `images` holds full base64 photos). Pass `?full=true` to fetch
    * everything (used by the edit form); GET /gyms/:id also returns the full
    * gym for the read-only detail view.
+   *
+   * Directory records (never commercial) are left out unless `directory: 'include'` is asked for: the admin portal
+   * that is live does not know the status 'listed' and would show one as an Active partner at TSh 0, and would offer
+   * it in the owner and trainer pickers (gym directory Phase 1 closure, finding C-D1).
    */
-  function listAdmin({ full }) {
-    if (full === 'true') return gyms.all();
-    return gyms.all().map(slimGymForTable);
+  function listAdmin({ full, directory } = {}) {
+    const rows = directory === 'include' ? gyms.all() : gyms.all().filter(countsAsPartner);
+    return full === 'true' ? rows : rows.map(slimGymForTable);
   }
 
   /**

@@ -372,7 +372,10 @@ export function createMobileMoneyService({
     // never commercial). The same refusal the sale itself gives.
     if (gymGate) {
       const sub = request.subscriptionId ? await subscriptions.findByIdAsync(request.subscriptionId) : null;
-      const gymId = sub && sub.type !== 'platform_pass' ? sub.homeGymId : null;
+      // A custom pass and a trainer session have no plan of their own: the request itself names the gym.
+      const gymId = sub
+        ? (sub.type !== 'platform_pass' ? sub.homeGymId : null)
+        : (request.passPurchaseId || request.bookingGroupId ? request.gymId : null);
       if (gymId) {
         const start = await gymGate.check(gymId, GYM_PURPOSES.PAYMENT_INITIATION);
         // A plan whose gym row no longer exists is handled as before (no gym decision to apply).

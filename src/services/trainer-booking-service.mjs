@@ -451,6 +451,31 @@ export function createTrainerBookingService({
   }
 
   /**
+   * Gym directory Phase 1 (T13): the money for a session arrived when its gym could no longer take it (suspended,
+   * closed, never commercial). The payment stands, the sessions are not confirmed, and a refund is due — recorded
+   * once; a later or repeated decision never confirms them. Staff cancel the sessions and raise the refund.
+   */
+  async function heldForGym(groupId, actorId) {
+    const group = trainerBookings.filterByColumnAsync
+      ? await trainerBookings.filterByColumnAsync('groupId', groupId)
+      : await trainerBookings.filterAsync(b => b.groupId === groupId);
+    const waiting = group.filter(b => ['payment_pending', 'payment_rejected'].includes(b.status));
+    if (!waiting.length) return false;
+    const trail = (await auditLog.filterByColumnAsync?.('target', groupId)) || [];
+    if (trail.some(a => a.action === 'trainer_booking_fulfilment_held')) return true;
+    const gymId = waiting[0].gymId;
+    if (!gymId) return false;
+    const fulfil = await gymGate.check(gymId, GYM_PURPOSES.PAYMENT_FULFILMENT);
+    // A gym row that no longer exists is a data problem, not a gym decision: handled as before.
+    if (fulfil.allowed || fulfil.code === 'gym_not_found') return false;
+    await auditLog.insertAsync({
+      id: randomUUID(), at: new Date().toISOString(), actor: actorId ?? 'system', action: 'trainer_booking_fulfilment_held', target: groupId,
+      before: null, after: { bookings: waiting.map(b => b.id), gymEligibility: fulfil.code, paymentRequestId: waiting[0].paymentRequestId ?? null, refundDue: true },
+    });
+    return true;
+  }
+
+  /**
    * Payment decided by an admin: move every booking in the group with it. → the group's sessions that
    * follow the payment, or { error: 'group_slot_rebooked', status: 409, bookingIds } when an approval
    * would bring back a rejected session whose slot someone else booked after the check (nothing moved;
@@ -464,6 +489,7 @@ export function createTrainerBookingService({
       pending: 'payment_pending',
     }[paymentStatus];
     if (!next || !groupId) return [];
+    if (next === 'confirmed' && await heldForGym(groupId, actorId)) return [];
     let plan;
     let moved;
     if (slotStore) {

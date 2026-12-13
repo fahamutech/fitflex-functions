@@ -26,6 +26,7 @@ import {
   gymVisitValueTzs,
 } from '../shared/b2b-programs.mjs';
 import { localDay } from '../shared/member-progress.mjs';
+import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
 
 const TABLE = 'B2BBenefitConsumption';
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
@@ -36,6 +37,9 @@ export function createB2BConsumptionService({
   db, programs, benefits, users, gyms, trainers, checkins, trainerBookings, auditLog, b2bService,
   // Voids a gym check-in (and so releases what it used and claws back what a gym was paid for it).
   voidCheckin = null,
+  // Gym directory Phase 1: the central gym commerce gate. A company or insurer benefit is never drawn at a gym that
+  // may not trade (a directory listing, suspended, closed or merged), whatever the benefit's provider rules say.
+  gymGate = null,
   now = () => new Date(),
 }) {
   const stamp = () => now().toISOString();
@@ -75,6 +79,16 @@ export function createB2BConsumptionService({
 
   const liveForSource = (q, sourceType, sourceId) =>
     q(TABLE).where({ sourceType, sourceId }).whereIn('status', LIVE_CONSUMPTION_STATUSES).first();
+
+  /**
+   * May a benefit be drawn at this provider? Only gyms are checked. A gym row that no longer exists is left to the
+   * existing rules (as before Phase 1); every other refusal of the gate stops the benefit.
+   */
+  async function gymMayTrade(provider) {
+    if (!gymGate || provider?.type !== 'gym') return true;
+    const decision = await gymGate.check(provider.id, GYM_PURPOSES.CORPORATE_ACCESS);
+    return decision.allowed || decision.code === 'gym_not_found';
+  }
 
   // ── Evaluation ────────────────────────────────────────────────────────────
 
@@ -196,6 +210,7 @@ export function createB2BConsumptionService({
 
     const existing = await liveForSource(db, sourceType, sourceId);
     if (existing) return { consumed: true, consumption: existing, idempotent: true };
+    if (!(await gymMayTrade(provider))) return { consumed: false, reason: 'gym_not_available' };
 
     const day = localDay(at);
     const all = await candidatesFor({ userId, serviceType: source.serviceType, provider, day });
@@ -405,6 +420,7 @@ export function createB2BConsumptionService({
   async function wouldCoverGymVisit({ memberId, gym, at = now() }) {
     const grossTzs = gymVisitValueTzs(gym);
     if (grossTzs === 0) return false;
+    if (!(await gymMayTrade({ type: 'gym', id: gym.id }))) return false;
     return (await evaluate({ userId: memberId, serviceType: 'gym_access', provider: { type: 'gym', id: gym.id, tier: gym.tier }, grossTzs, at })).covered;
   }
 

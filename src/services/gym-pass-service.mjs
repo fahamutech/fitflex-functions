@@ -497,6 +497,10 @@ export function createGymPassService({
     return sent;
   }
 
+  /** Was this purchase's payment already held because its gym could not take it? (Read by target, never the whole log.) */
+  const wasHeld = async purchaseId => ((await auditLog.filterByColumnAsync?.('target', purchaseId)) || [])
+    .some(a => a.action === 'gym_pass_purchase_fulfilment_held');
+
   /**
    * The hook of the payment service: a pass purchase's payment was decided. Approved → activate (one transaction,
    * dated from now); rejected / cancelled / put back to pending → access stops. Safe to call again.
@@ -512,8 +516,10 @@ export function createGymPassService({
       }
       const pending = await store.purchaseForPayment(request.id);
       if (!pending) return { error: 'gym_pass_purchase_missing', status: 409 };
+      // Already held for its gym: a repeated or late decision never activates it and never records a second refund due.
+      if (await wasHeld(pending.id)) return null;
       // The gym was suspended, closed or never commercial by the time the money arrived: the payment stands, nothing
-      // is activated, and the purchase waits as pending for a refund or an admin decision (Phase 1, Q-11).
+      // is activated, and the purchase waits as pending for a refund (Phase 1, Q-11).
       const fulfil = await gymGate.check(pending.gymId, GYM_PURPOSES.PAYMENT_FULFILMENT);
       if (!fulfil.allowed && fulfil.code !== 'gym_not_found') {
         await audit(actorId, 'gym_pass_purchase_fulfilment_held', pending.id, null, { gymEligibility: fulfil.code, paymentRequestId: request.id, refundDue: true });

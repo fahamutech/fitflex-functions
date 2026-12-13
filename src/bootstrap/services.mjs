@@ -444,6 +444,8 @@ export const flashSaleService = createFlashSaleService({
 });
 export const shopService = createShopService({
   products, shopOrders, users, auditLog, paymentRequests,
+  // Reached lazily: the gate is defined further down and only runs at request time.
+  gymGate: { check: (gymId, purpose) => gymGate.check(gymId, purpose) },
   flashSales: flashSaleService.pricing,
   onVendorSuspended: (vendorId, actorId) => flashSaleService.endForSuspendedVendor(vendorId, actorId),
   // Shop home slice 3: vendor "Based in" / "Delivers to" are checked against usable GeoAreas.
@@ -628,6 +630,7 @@ export const b2bConsumptionService = createB2BConsumptionService({
   db, programs: b2bPrograms, benefits: b2bBenefits, users, gyms, trainers, checkins, trainerBookings, auditLog, b2bService,
   // Reversing a gym visit voids its check-in (checkinStatusService is defined below; this only runs later).
   voidCheckin: ({ checkinId, reason, actorId }) => checkinStatusService.setStatus({ checkinId, status: 'voided', reason, actorId }),
+  gymGate,
 });
 // B2B sponsor billing: flat-fee sponsored passes, sponsor invoices, member unlock (no provider payouts).
 export const b2bBillingService = createB2BBillingService({
@@ -731,7 +734,7 @@ export const identityLinkService = createIdentityLinkService({ db });
 export const orgMembershipService = createOrgMembershipService({ db });
 attachOrgMembershipSync({ users, trainers, subscriptions, orgMemberships: orgMembershipService });
 // Gym directory Phase 1B: Gym.ownershipStatus follows the owner accounts linked to each gym.
-export const gymOwnershipSync = attachGymOwnershipSync({ users, gyms });
+export const gymOwnershipSync = attachGymOwnershipSync({ users, gyms, auditLog });
 
 // Identity V2 · I5: the gym memberships a persona's organisation authority comes from.
 registerOrgMembershipLookup(personaId => db('OrgMembership')
@@ -795,7 +798,11 @@ export const accountService = createAccountService({
     .whereNotIn('status', [...ORDER_TERMINAL_STATUSES, 'fulfilled']).first('id')),
   // Partner media (functions#277 review M2): a vendor's, a trainer's or an owner's last gyms' photos and logos.
   // The stored row goes along so this can see which ones. Nothing here touches another table's data.
-  onAccountDeleted: (userId, deleted = null) => partnerMediaService.purgeAccount(deleted || { id: userId }, { cause: 'account_deleted' }),
+  // Gym directory Phase 1: the erasure deletes the row itself, so the gyms an owner ran are synced here.
+  onAccountDeleted: async (userId, deleted = null) => {
+    await gymOwnershipSync.syncGyms(gymOwnershipSync.linkedGymIds(deleted));
+    return partnerMediaService.purgeAccount(deleted || { id: userId }, { cause: 'account_deleted' });
+  },
 });
 
 // Until a gym's owner is verified, only the gym's own members check in there.
@@ -1290,6 +1297,12 @@ export const notificationService = createNotificationService({
 // Refunds: raised by cancellations the terms allow or by request; paid by FitFlex staff.
 export const refundService = createRefundService({
   refunds, paymentRequests, subscriptions, users, auditLog,
+  heldByGymGate: async (request) => {
+    const target = request.passPurchaseId || request.bookingGroupId;
+    if (!target) return false;
+    return (await auditLog.filterByColumnAsync('target', target)).some(a =>
+      ['gym_pass_purchase_fulfilment_held', 'trainer_booking_fulfilment_held'].includes(a.action) && a.after?.paymentRequestId === request.id);
+  },
   notify: (userId, message) => notificationService.notify(userId, message),
   onPaid: refund => (refund.kind === 'shop_order' ? shopService.markOrderRefunded(refund.orderId) : refund.kind === 'event_order' ? eventsRefundsService.onPaid(refund) : null),
   // Marathon & Events S4 (kind event_order; eventsRefundsService is defined further down, these only run at request time).

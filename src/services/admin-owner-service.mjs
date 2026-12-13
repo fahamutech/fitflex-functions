@@ -74,7 +74,8 @@ export function createAdminOwnerService({ users, gyms, checkins, auditLog, gymSe
       displayName: body.displayName ?? prior?.displayName ?? null,
       phone: body.phone ?? prior?.phone ?? null,
       photoUrl: body.photoUrl ?? prior?.photoUrl ?? null,
-      gymId: gymIds[0] || body.gymId || prior?.gymId || null,
+      // An explicit list is the whole answer: an emptied one takes the last gym off the account too.
+      gymId: gymIds[0] || (Array.isArray(body.gymIds) ? null : (body.gymId || prior?.gymId || null)),
       gymIds,
       onboardingCompleted: body.onboardingCompleted ?? prior?.onboardingCompleted ?? false,
       accountStatus: body.accountStatus ?? prior?.accountStatus ?? 'active',

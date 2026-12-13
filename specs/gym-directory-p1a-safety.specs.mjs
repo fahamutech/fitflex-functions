@@ -11,7 +11,7 @@ import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { users, gyms, checkins, auditLog, invoices } from '../src/bootstrap/collections.mjs';
 import {
-  gymService, ownerGymService, checkInService, operatorService, memberManagement,
+  gymService, ownerGymService, checkInService, operatorService, memberManagement, adminOwnerService, accountService,
 } from '../src/bootstrap/services.mjs';
 import { createGymService } from '../src/services/gym-service.mjs';
 import { getGym, adminDeleteGym, adminUpsertGym } from '../functions/gyms.mjs';
@@ -175,6 +175,39 @@ test('R-03: the last owner removing a gym keeps the gym, its visits and invoices
   assert.deepEqual(owner.gymIds || [], []);
   const audit = await db('AuditLog').where({ target: gymId, action: 'gym_owner_removal_requested' }).first();
   assert.ok(audit, 'audited');
+});
+
+test('R-03: the last owner removed by an admin, by deleting the account or by unassigning the gym, suspends the gym and keeps its history', async () => {
+  for (const how of ['delete_owner', 'unassign', 'delete_own_account']) {
+    const gymId = await makeGym();
+    const ownerId = await makeUser('gym_operator', { gymId, gymIds: [gymId], email: `${uid('o')}@p1a.test` });
+    const memberId = await directMember(gymId);
+    if (how === 'delete_owner') {
+      const out = await adminOwnerService.remove({ id: ownerId, actorId: 'admin_p1a', reason: 'synthetic test' });
+      assert.ok(!out.error, JSON.stringify(out));
+    } else if (how === 'unassign') {
+      const out = await adminOwnerService.upsert({ body: { id: ownerId, gymIds: [] }, actorId: 'admin_p1a' });
+      assert.ok(!out.error, JSON.stringify(out));
+    } else {
+      const out = await accountService.deleteMyAccount(await users.findByIdAsync(ownerId));
+      assert.ok(out?.ok, JSON.stringify(out));
+    }
+    const g = await db('Gym').where({ id: gymId }).first();
+    assert.deepEqual([g.ownershipStatus, g.commercialStatus, g.listingVisibility, g.status, g.ownerReviewRequired, g.commercialStatusReason],
+      ['unclaimed', 'suspended', 'unlisted', 'suspended', true, 'owner_removed_pending_admin_review'], how);
+    assert.ok(await db('Subscription').where({ homeGymId: gymId, memberId }).first(), `${how}: plan kept`);
+    assert.equal(Number((await db('AuditLog').where({ target: gymId, action: 'gym_suspended_last_owner_left' }).count({ n: '*' }))[0].n), 1, how);
+  }
+});
+
+test('R-03: handing a gym to a new owner before the old one leaves never interrupts it', async () => {
+  const gymId = await makeGym();
+  const old = await makeUser('gym_operator', { gymId, gymIds: [gymId], email: `${uid('o')}@p1a.test` });
+  const next = await makeUser('gym_operator', { email: `${uid('o')}@p1a.test` });
+  await adminOwnerService.upsert({ body: { id: next, gymIds: [gymId] }, actorId: 'admin_p1a' });
+  await adminOwnerService.upsert({ body: { id: old, gymIds: [] }, actorId: 'admin_p1a' });
+  const g = await db('Gym').where({ id: gymId }).first();
+  assert.deepEqual([g.ownershipStatus, g.commercialStatus, g.status], ['claimed', 'active', 'active']);
 });
 
 test('R-03: a co-owner leaving only unlinks them; the gym keeps trading', async () => {

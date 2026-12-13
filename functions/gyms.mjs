@@ -56,9 +56,9 @@ const withPayoutOwner = async gym => (await gymPayoutOwner.decorateAdminGyms([gy
 
 export const adminListGyms = {
   created, method: 'get', path: '/admin/gyms',
-  description: 'Admin: list gyms. Each row also has payoutOwnerId, owners [{ id, displayName, email }] and payoutOwner { mode: named | first_owner, ownerId, source: named | only_owner | first_owner, reason: payout_owner_required | no_owner_account }.',
+  description: 'Admin: list partner gyms. Directory records (status listed, never commercial) are left out unless ?directory=include. Each row also has payoutOwnerId, owners [{ id, displayName, email }] and payoutOwner { mode: named | first_owner, ownerId, source: named | only_owner | first_owner, reason: payout_owner_required | no_owner_account }.',
   onGuard: chain(requireAuth('admin'), requireAcl('gyms')),
-  onRequest: async (req, res) => res.json(await gymPayoutOwner.decorateAdminGyms(gymService.listAdmin({ full: req.query.full })))
+  onRequest: async (req, res) => res.json(await gymPayoutOwner.decorateAdminGyms(gymService.listAdmin({ full: req.query?.full, directory: req.query?.directory })))
 };
 
 export const adminUpsertGym = {
