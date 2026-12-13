@@ -1,5 +1,6 @@
 // Member-facing subscription (Platform Pass) service — catalogue, subscribe,
 // self profile, check-in history, payment history.
+import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { randomUUID } from 'node:crypto';
 import { CHECKIN_STATUS, publicCheckin } from '../shared/checkin-status.mjs';
 import { PASS_TIERS } from '../shared/constants.mjs';
@@ -27,6 +28,8 @@ export function createSubscriptionService({
   // A renewal paid early becomes active when its start comes: (subs, now) → subs with started ones promoted.
   promoteStarted = async (subs) => subs,
   now = () => Date.now(),
+  // May the gym sell this plan now? (gym directory Phase 1 commerce gate.) Default: its status is 'active'.
+  gymGate = LEGACY_GYM_GATE,
 }) {
   // The legacy pass catalogue (GET /passes), read from Settings like
   // /subscription-tiers: only tiers that may be sold today (owner decision
@@ -102,8 +105,9 @@ export function createSubscriptionService({
     if (!homeGymId) return { error: 'homeGymId_required', status: 400 };
     const gym = gyms.find(g => g.id === homeGymId);
     if (!gym) return { error: 'gym_not_found', status: 404 };
-    // A gym that is not live (pending, suspended, ...) sells nothing.
-    if (gym.status && gym.status !== 'active') return { error: 'gym_not_available', status: 409 };
+    // A gym that is not live (pending, suspended, closed, a directory listing, ...) sells nothing.
+    const sale = await gymGate.check(gym, GYM_PURPOSES.DIRECT_PLAN);
+    if (!sale.allowed) return gymRefusal(sale);
     const days = DIRECT_PLAN_DAYS[plan];
     if (!days) return { error: 'invalid_plan', status: 400 };
     // The price is the gym's own configured rate, never the client's. A period
@@ -166,6 +170,9 @@ export function createSubscriptionService({
   async function trainerPassPurchase({ trainerUserId, gymId, period, trainer = null }) {
     const gym = gyms.find(g => g.id === gymId);
     if (!gym) return { error: 'gym_not_found', status: 404 };
+    // Before Phase 1 nothing checked the gym here: a suspended gym's trainer pass was still on sale.
+    const sale = await gymGate.check(gym, GYM_PURPOSES.TRAINER_PASS);
+    if (!sale.allowed) return gymRefusal(sale);
     const access = trainerGymAccess({ trainer, gym });
     if (access.access === 'home') return { error: 'home_gym_free', status: 409 };
     const options = trainerPassOptions(gym);
@@ -226,6 +233,8 @@ export function createSubscriptionService({
   async function trainerMemberPlanPurchase({ trainerUserId, gymId, plan, trainer = null }) {
     const gym = gyms.find(g => g.id === gymId);
     if (!gym) return { error: 'gym_not_found', status: 404 };
+    const sale = await gymGate.check(gym, GYM_PURPOSES.TRAINER_PASS);
+    if (!sale.allowed) return gymRefusal(sale);
     const access = trainerGymAccess({ trainer, gym });
     if (access.access === 'home') return { error: 'home_gym_free', status: 409 };
     if (access.access === 'trainer_pass') return { error: 'use_trainer_pass', status: 409 };

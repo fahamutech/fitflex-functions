@@ -1,4 +1,5 @@
 // Trainer booking service — member booking creation + trainer/admin session management.
+import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { randomUUID } from 'node:crypto';
 import { priceBooking, passDiscountPct, trainerCommissionPct } from '../shared/trainer-pricing.mjs';
 import { effectiveSubscriptionStatus } from '../shared/subscription-status.mjs';
@@ -90,6 +91,8 @@ export function createTrainerBookingService({
   trainerBookings, trainerSessions, trainers, gyms, users, auditLog, trainerService,
   subscriptions, paymentRequests, notify = async () => {},
   partnerGate = OPEN_GATE,
+  // May a paid session be booked at this gym now? (gym directory Phase 1 commerce gate.) Default: its status is 'active'.
+  gymGate = LEGACY_GYM_GATE,
   onStatusChanged = null,
   // A booking request counts, or stops counting, as a conversion for the promotion that led to it: ({ action, groupId, bookings }).
   onBookingConversion = null,
@@ -248,6 +251,9 @@ export function createTrainerBookingService({
     // An unverified trainer is listed but cannot be booked yet.
     if (!(await partnerGate.isOperational(trainer.userId))) return { error: 'trainer_not_verified', status: 403 };
     if (!trainer.gymIds?.includes(gymId)) return { error: 'trainer_not_available_at_gym', status: 400 };
+    // Before Phase 1 a session could be booked (and paid) at a suspended or closed gym.
+    const venue = await gymGate.check(gyms.find(g => g.id === gymId) || gymId, GYM_PURPOSES.TRAINER_BOOKING);
+    if (!venue.allowed) return gymRefusal(venue);
     const slots = requestedSlots(body);
     if (!slots.length || slots.some(s => !s.date || !s.slot)) return { error: 'date_and_slot_required', status: 400 };
     if (slots.length > MAX_SLOTS_PER_BOOKING) return { error: 'too_many_slots', status: 400 };
@@ -445,6 +451,31 @@ export function createTrainerBookingService({
   }
 
   /**
+   * Gym directory Phase 1 (T13): the money for a session arrived when its gym could no longer take it (suspended,
+   * closed, never commercial). The payment stands, the sessions are not confirmed, and a refund is due — recorded
+   * once; a later or repeated decision never confirms them. Staff cancel the sessions and raise the refund.
+   */
+  async function heldForGym(groupId, actorId) {
+    const group = trainerBookings.filterByColumnAsync
+      ? await trainerBookings.filterByColumnAsync('groupId', groupId)
+      : await trainerBookings.filterAsync(b => b.groupId === groupId);
+    const waiting = group.filter(b => ['payment_pending', 'payment_rejected'].includes(b.status));
+    if (!waiting.length) return false;
+    const trail = (await auditLog.filterByColumnAsync?.('target', groupId)) || [];
+    if (trail.some(a => a.action === 'trainer_booking_fulfilment_held')) return true;
+    const gymId = waiting[0].gymId;
+    if (!gymId) return false;
+    const fulfil = await gymGate.check(gymId, GYM_PURPOSES.PAYMENT_FULFILMENT);
+    // A gym row that no longer exists is a data problem, not a gym decision: handled as before.
+    if (fulfil.allowed || fulfil.code === 'gym_not_found') return false;
+    await auditLog.insertAsync({
+      id: randomUUID(), at: new Date().toISOString(), actor: actorId ?? 'system', action: 'trainer_booking_fulfilment_held', target: groupId,
+      before: null, after: { bookings: waiting.map(b => b.id), gymEligibility: fulfil.code, paymentRequestId: waiting[0].paymentRequestId ?? null, refundDue: true },
+    });
+    return true;
+  }
+
+  /**
    * Payment decided by an admin: move every booking in the group with it. → the group's sessions that
    * follow the payment, or { error: 'group_slot_rebooked', status: 409, bookingIds } when an approval
    * would bring back a rejected session whose slot someone else booked after the check (nothing moved;
@@ -458,6 +489,7 @@ export function createTrainerBookingService({
       pending: 'payment_pending',
     }[paymentStatus];
     if (!next || !groupId) return [];
+    if (next === 'confirmed' && await heldForGym(groupId, actorId)) return [];
     let plan;
     let moved;
     if (slotStore) {

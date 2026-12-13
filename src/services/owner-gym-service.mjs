@@ -1,5 +1,6 @@
 // Owner/operator gym management service — self-registration, gym CRUD scoped
 // to the owner's own gym(s), invoices/earnings, trainer↔gym linking.
+import { initialPartnerState } from './gym-service.mjs';
 import { publicCheckin } from '../shared/checkin-status.mjs';
 import { gymCustomPassesOn } from '../shared/feature-flags.mjs';
 import { randomUUID } from 'node:crypto';
@@ -34,7 +35,18 @@ const OWNER_TRAINER_FIELDS = Object.freeze([
 ]);
 
 // onGymRemoved(gymId): follow-ups once an owner deleted a gym (partner media purge, functions#277 review M2).
-export function createOwnerGymService({ gyms, users, trainers, invoices, auditLog, gymService, trainerService, partnerGate = OPEN_GATE, gymPayoutOwner = null, passLabels = null, onGymRemoved = async () => {} }) {
+export function createOwnerGymService({ gyms, users, trainers, invoices, auditLog, gymService, trainerService, partnerGate = OPEN_GATE, gymPayoutOwner = null, passLabels = null, onGymRemoved = async () => {},
+  // The last owner left a gym (R-03): (gym, actorId) → void. Stops new sales and visits until FitFlex staff decide.
+  onLastOwnerLeft = null }) {
+  const lastOwnerLeft = onLastOwnerLeft || (async (gym) => {
+    // The last owner left a trading gym: it stops taking new sales and visits until an admin decides (R-03). Paid
+    // plans, visits, invoices and payouts are kept; the database flags it for owner review once it has no owner.
+    if (gym.commercialStatus === 'active' || gym.status === 'active') {
+      await gyms.updateAsync(g => g.id === gym.id, {
+        commercialStatus: 'suspended', commercialStatusReason: 'owner_removed_pending_admin_review', listingVisibility: 'unlisted', status: 'suspended',
+      });
+    }
+  });
   // Set by FitFlex, never by the owner: the verified badge, commission,
   // homepage placement, status and payout/tax details. Payout details for new
   // partners come from their verified KYC payout account.
@@ -105,17 +117,19 @@ export function createOwnerGymService({ gyms, users, trainers, invoices, auditLo
         gymData.images = gymData.imagePaths;
         delete gymData.imagePaths;
       }
-      // Always a new gym: an id sent by the caller could name someone else's.
-      gymData.id = `gym_${randomUUID().slice(0, 8)}`;
+      // Always a new gym: an id sent by the caller could name someone else's. The id is drawn when it is saved (R-01).
+      delete gymData.id;
       const row = gymService.normalizeGymPayload(gymData, {});
       // Every gym is checked before any is saved, so a bad photo leaves nothing half-registered.
       const badMedia = await gymMediaProblem(row, null, actorOf(user));
       if (badMedia) return { ...badMedia, gymIndex: index };
       rows.push([g, row]);
     }
-    for (const [g, row] of rows) {
-      row.status = status;
-      await gyms.upsertAsync(x => x.id === row.id, row);
+    for (const [g, draft] of rows) {
+      // Insert only, under a fresh id: never over another gym (R-01).
+      const saved = await gymService.insertNewGym({ ...draft, status, ...initialPartnerState({ status, origin: 'partner_signup', owned: true }) });
+      if (saved.error) return saved;
+      const row = saved.gym;
       createdGyms.push(row);
       gymIds.push(row.id);
 
@@ -197,12 +211,16 @@ export function createOwnerGymService({ gyms, users, trainers, invoices, auditLo
 
   async function createGym({ owner, body }) {
     if (!body.name) return { error: 'name_required', status: 400 };
-    const id = `gym_${randomUUID().slice(0, 8)}`;
-    const row = gymService.normalizeGymPayload({ ...ownerInput(body), id }, {});
-    const badMedia = await gymMediaProblem(row, null, actorOf(owner));
+    const { id: _ignoredId, ...input } = ownerInput(body);
+    const draft = gymService.normalizeGymPayload(input, {});
+    const badMedia = await gymMediaProblem(draft, null, actorOf(owner));
     if (badMedia) return badMedia;
-    row.status = await newGymStatus(owner);
-    await gyms.upsertAsync(g => g.id === row.id, row);
+    // Insert only, under a fresh id: never over another gym (R-01).
+    const status = await newGymStatus(owner);
+    const saved = await gymService.insertNewGym({ ...draft, status, ...initialPartnerState({ status, origin: 'partner_signup', owned: true }) });
+    if (saved.error) return saved;
+    const row = saved.gym;
+    const id = row.id;
     const { notLinked } = Array.isArray(body.trainerIds) && body.trainerIds.length
       ? await syncTrainersForGym(row.id, body.trainerIds, actorOf(owner)) : { notLinked: [] };
     const currentGymIds = ownerGymIdsOf(owner);
@@ -211,18 +229,44 @@ export function createOwnerGymService({ gyms, users, trainers, invoices, auditLo
     return { gym: row, trainersNotLinked: notLinked };
   }
 
+  /**
+   * An owner "removes" a gym from their account (R-03). Nothing is deleted: the gym, its visits, invoices, payouts,
+   * trainers, bookings, plans, reviews and settlements all stay. What changes:
+   *   - this owner's link to the gym ends (their account no longer lists it);
+   *   - when other owners remain, that is all (`owner_unlinked`);
+   *   - when this was the last owner (`removal_requested`): the gym stops taking new sales and visits (suspended,
+   *     reason owner_removed) until FitFlex staff decide what happens to it, and the owner's own photos and logos
+   *     for it are taken down, as before.
+   * → { ok: true, outcome } | { error, status }.
+   */
   async function deleteGym({ owner, gymId }) {
+    // Staff run a gym; they do not own it, so they cannot take it off anyone's account.
+    if (owner?.userType && owner.userType !== 'gym_operator') return { error: 'owner_only', status: 403 };
     const ids = ownerGymIdsOf(owner);
     if (!ids.includes(gymId)) return { error: 'not_your_gym', status: 403 };
-    await gyms.removeAsync(g => g.id === gymId);
-    try { await onGymRemoved(gymId); } catch (err) { console.warn('[owner-gym-delete] follow-up failed:', err?.message); }
+    const gym = await gyms.findByIdAsync(gymId);
     const updatedGymIds = ids.filter(id => id !== gymId);
     await users.updateByIdAsync(owner.id, {
       gymIds: updatedGymIds,
       gymId: updatedGymIds[0] || null,
       onboardingCompleted: updatedGymIds.length > 0,
     });
-    return { ok: true };
+    if (gymPayoutOwner?.clearForRemovedOwner) {
+      try { await gymPayoutOwner.clearForRemovedOwner({ ownerId: owner.id, gymIds: [gymId], actorId: actorOf(owner), reason: 'owner_removed_from_gym' }); } catch (err) { console.warn('[owner-gym-remove] payout owner cleanup failed:', err?.message); }
+    }
+    const others = (await users.filterByColumnAsync('userType', 'gym_operator'))
+      .filter(o => o.id !== owner.id && ownerGymIdsOf(o).includes(gymId));
+    const outcome = gym && !others.length ? 'removal_requested' : 'owner_unlinked';
+    if (outcome === 'removal_requested') {
+      await lastOwnerLeft(gym, actorOf(owner));
+      try { await onGymRemoved(gymId); } catch (err) { console.warn('[owner-gym-remove] follow-up failed:', err?.message); }
+    }
+    await auditLog.insertAsync({
+      id: randomUUID(), at: new Date().toISOString(), actor: actorOf(owner),
+      action: outcome === 'removal_requested' ? 'gym_owner_removal_requested' : 'gym_owner_left',
+      target: gymId, before: { ownerId: owner.id, gymIds: ids }, after: { ownerId: owner.id, gymIds: updatedGymIds, outcome },
+    });
+    return { ok: true, outcome };
   }
 
   /**

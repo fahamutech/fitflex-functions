@@ -892,7 +892,8 @@ test('M2 purge: admin gym delete and owner gym delete purge that gym; a re-creat
   assert.equal((await heroFor(ownClaims, { gymId: g2.gym.id })).status, 201);
   assert.equal((await logoFor(ownClaims, { gymId: g2.gym.id })).status, 201);
   const ownerRow = await db('User').where({ id: own }).first();
-  assert.deepEqual(await ownerGymService.deleteGym({ owner: ownerRow, gymId: g2.gym.id }), { ok: true });
+  // Gym directory R-03: the last owner leaving is a removal request; the gym row and its history stay, its media are purged.
+  assert.deepEqual(await ownerGymService.deleteGym({ owner: ownerRow, gymId: g2.gym.id }), { ok: true, outcome: 'removal_requested' });
   await assertPurged(g2.gym.id, 'ownerGymService.deleteGym');
 });
 

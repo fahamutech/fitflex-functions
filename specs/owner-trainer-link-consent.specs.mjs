@@ -39,7 +39,12 @@ function makeService() {
   ]);
   const audit = [];
   const auditLog = { insert: row => audit.push(row), insertAsync: async row => { audit.push(row); } };
-  const gymService = { normalizeGymPayload: (payload, prior) => ({ ...prior, ...payload }) };
+  let n = 0;
+  const gymService = {
+    normalizeGymPayload: (payload, prior) => ({ ...prior, ...payload }),
+    // Gym directory R-01: new gyms are saved insert-only under a fresh id.
+    insertNewGym: async (row) => { const gym = { ...row, id: `gym_new_${(n += 1)}` }; await gyms.upsertAsync(g => g.id === gym.id, gym); return { gym }; },
+  };
   const service = createOwnerGymService({ gyms, users, trainers, invoices: store(), auditLog, gymService, trainerService: {} });
   const owner = users.rows[0];
   const gymIdsOf = id => trainers.rows.find(t => t.id === id).gymIds;

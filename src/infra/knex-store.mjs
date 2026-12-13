@@ -196,6 +196,10 @@ const AUTO_UPDATED_AT = new Set([
 
 // Collections retained for legacy synchronous service call sites. New service
 // reads must use the *Async methods below, which always query PostgreSQL.
+// Primed collections whose rows the database completes on write (gym directory Phase 1: the Gym table derives its
+// state columns in a trigger). After each awaited write the row is re-read, so the in-memory copy is never stale.
+const REFRESH_AFTER_WRITE = new Set(['gyms']);
+
 const PRIMED_COLLECTIONS = new Set([
   'platform_settings', // single row
   'otps',              // small, ephemeral
@@ -392,6 +396,24 @@ export function collection(name) {
     });
 
     function getSyncData() { return _syncData; }
+    /** Put a row back as it was before a write the database refused. */
+    function restoreRow(pk, id, before) {
+      const i = _syncData.findIndex(r => r[pk] === id);
+      if (i >= 0) _syncData[i] = before;
+      invalidate(name);
+    }
+    /**
+     * Re-read one row after a write, for collections whose rows the database completes itself (REFRESH_AFTER_WRITE):
+     * the in-memory copy then holds exactly what was saved, never a stale state. → the fresh row, or null.
+     */
+    async function refreshRow(pk, id) {
+      const fresh = await _findByIdFromDb(id);
+      if (!fresh) return null;
+      const i = _syncData.findIndex(r => r[pk] === id);
+      if (i >= 0) _syncData[i] = fresh; else _syncData.push(fresh);
+      invalidate(name);
+      return fresh;
+    }
 
     const col = {
       ready: primePromise,
@@ -415,7 +437,18 @@ export function collection(name) {
       insertAsync: async (row) => {
         getSyncData().push(row);
         invalidate(name);
-        await _persistInsert(row);
+        try {
+          await _persistInsert(row);
+        } catch (err) {
+          // The database refused the row (for example an id that is already taken): take it back out of the
+          // in-memory copy, so the cache never holds a row the database does not (gym directory Phase 1A, R-01).
+          const data = getSyncData();
+          const i = data.lastIndexOf(row);
+          if (i >= 0) data.splice(i, 1);
+          invalidate(name);
+          throw err;
+        }
+        if (REFRESH_AFTER_WRITE.has(name) && row[pkField(name)]) return (await refreshRow(pkField(name), row[pkField(name)])) || row;
         return row;
       },
 
@@ -456,12 +489,17 @@ export function collection(name) {
         const data = getSyncData();
         const i = data.findIndex(pred);
         if (i < 0) return null;
+        const before = data[i];
         data[i] = { ...data[i], ...patch };
         const updated = data[i];
         invalidate(name);
         const pk = pkField(name);
         const id = updated[pk];
-        if (id) await _persistUpdate(pk, id, patch);
+        if (id) {
+          // A refused write leaves the in-memory copy as it was.
+          try { await _persistUpdate(pk, id, patch); } catch (err) { restoreRow(pk, id, before); throw err; }
+          if (REFRESH_AFTER_WRITE.has(name)) return (await refreshRow(pk, id)) || updated;
+        }
         return updated;
       },
 
@@ -516,9 +554,18 @@ export function collection(name) {
       upsertAsync: async (pred, row) => {
         const data = getSyncData();
         const i = data.findIndex(pred);
+        const before = i < 0 ? null : data[i];
         if (i < 0) data.push(row); else data[i] = { ...data[i], ...row };
         invalidate(name);
-        await _persistUpsert(row);
+        const pk = pkField(name);
+        try { await _persistUpsert(row); }
+        catch (err) {
+          // A refused write leaves the in-memory copy as it was.
+          if (before) restoreRow(pk, before[pk], before);
+          else { const j = data.lastIndexOf(row); if (j >= 0) data.splice(j, 1); invalidate(name); }
+          throw err;
+        }
+        if (REFRESH_AFTER_WRITE.has(name) && row[pk]) await refreshRow(pk, row[pk]);
         return row;
       },
     };
@@ -686,7 +733,11 @@ export function collection(name) {
 // Unknown fields are silently dropped (preserving JSON-store compat).
 const ALLOWED_FIELDS = {
   users:            new Set(['id','firebaseUid','phone','email','displayName','photoUrl','userType','accountStatus','approvalStatus','passwordHash','approvalNote','onboardingCompleted','portalUser','aclPermissions','memberProfile','gymId','gymIds','vendorProfile','vendorId','vendorRole','vendorPermissions','corporateId','organizerId','organizerRole','termsVersion','termsAcceptedAt','passwordChangeRequired','startPasswordHash','sessionsValidAfter','passwordChangeClaimedAt','createdAt','updatedAt']),
-  gyms:            new Set(['id','name','tier','location','venueType','accessMode','operatingHours','perVisitRate','ratePerDay','ratePerWeek','ratePerMonth','commissionRate','status','homepageVisible','homepagePriority','images','thumbnails','coordinates','amenities','equipment','verified','classes','trainerPass','regionId','cityId','paymentBank','paymentNumber','paymentNotes','tinNumber','rating','reviewCount','payoutOwnerId','createdAt','updatedAt']),
+  gyms:            new Set(['id','name','tier','location','venueType','accessMode','operatingHours','perVisitRate','ratePerDay','ratePerWeek','ratePerMonth','commissionRate','status','homepageVisible','homepagePriority','images','thumbnails','coordinates','amenities','equipment','verified','classes','trainerPass','regionId','cityId','paymentBank','paymentNumber','paymentNotes','tinNumber','rating','reviewCount','payoutOwnerId','createdAt','updatedAt',
+    // Gym directory Phase 1B (M1–M3): state dimensions and directory details.
+    'ownershipStatus','commercialStatus','listingVisibility','operatingStatus','listingOrigin','ownerReviewRequired','commercialStatusReason','stateChangedAt',
+    'publicPhone','publicEmail','publicWebsite','districtId','neighbourhood','description','slug','infoSource','infoVerifiedAt','createdBy','mergedIntoGymId',
+    'publicationBasis','publicationBasisNote','publicationBasisRecordedAt','publicationBasisRecordedBy']),
   subscriptions:    new Set(['id','memberId','type','tier','plan','status','startedAt','cycleStartedAt','renewsAt','expiresAt','homeGymId','paymentRef','createdAt','passPurchaseId','passBeneficiaryId']),
   checkins:         new Set(['id','memberId','gymId','timestamp','method','subscriptionType','passTier','visitNumberInCycle','gymTier','creditsDeductedTzs','visitConsumed',
                               'status','statusReason','statusChangedBy','statusChangedAt','voidedAt','voidedBy','voidReason','subscriptionId','businessDate','source','authSessionId','clientMeta','intentId','passPurchaseId','beneficiaryId']),

@@ -45,6 +45,7 @@ export function createRefundService({
   onRejected = async () => {},      // (refund) → the places the refund covered are free again
   tellEvent = null,                 // (refund, 'requested' | 'requested_by_fitflex' | 'approved' | 'rejected' | 'paid', { note, reference }) → bilingual notice
   enrichRows = async () => new Map(), // (rows) → Map<refundId, { event, orderReference, scope, batchId, policySnapshot, payerPhone, organizationName }>
+  heldByGymGate = async () => false, // (request) → true when the gym commerce gate held its fulfilment (refund due recorded)
   raiseForEventPayment = null,      // ({ body, actorId, secondApprover }) → the unfulfilled-payment refund of an event payment
   // A1: two admins on refunds (MONEY_SECOND_APPROVER). Off: unchanged.
   secondApprover = moneySecondApproverOn,
@@ -203,7 +204,9 @@ export function createRefundService({
     const request = body.paymentRequestId ? await paymentRequests.findByIdAsync(body.paymentRequestId) : null;
     if (!request) return fail('payment_not_found', 404);
     if (isPartnerBillingPayment(request)) return fail('use_partner_billing', 409); // P4: credits and refund requests live in partner billing
-    if (!held && !request.subscriptionId) return fail('cancel_instead', 409);
+    // Gym directory Phase 1: a custom pass or trainer session that was paid for but never started, because its gym could
+    // no longer take it, has nothing to cancel: Finance raises its refund here, like any plan's.
+    if (!held && !request.subscriptionId && !(await heldByGymGate(request))) return fail('cancel_instead', 409);
     if (!held && request.status !== 'approved') return fail('payment_not_confirmed', 409);
     const amountTzs = body.amountTzs ?? (held ? held.maxAmountTzs : null) ?? request.amountTzs;
     if (held && !(Number(amountTzs) > 0)) return fail('nothing_to_refund', 409);
