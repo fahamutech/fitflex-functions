@@ -15,7 +15,7 @@ const created = { users: [], gyms: [] };
 async function fixture() {
   const memberId = uid('usr'); const gymId = uid('gym');
   await db('User').insert({ id: memberId, userType: 'member', displayName: 'Source Migration', updatedAt: new Date() });
-  await db('Gym').insert({ id: gymId, name: 'Source Migration Gym', tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+  await db('Gym').insert({ id: gymId, name: 'Source Migration Gym', tier: 'standard', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
   created.users.push(memberId); created.gyms.push(gymId);
   return { memberId, gymId };
 }

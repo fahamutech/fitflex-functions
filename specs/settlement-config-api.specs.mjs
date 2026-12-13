@@ -24,7 +24,7 @@ async function inRollback(fn) {
 
 async function makeGym(trx, tier, rates = {}) {
   const id = uid('gym');
-  await trx('Gym').insert({ id, name: `Gym ${tier}`, tier, location: 'Dar es Salaam', updatedAt: new Date(), ...rates });
+  await trx('Gym').insert({ id, name: `Gym ${tier}`, tier, status: 'active', location: 'Dar es Salaam', updatedAt: new Date(), ...rates });
   return id;
 }
 
