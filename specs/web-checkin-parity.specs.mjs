@@ -34,7 +34,7 @@ test('settlement pays web visits exactly like in-app scan visits', async () => {
       await trx('B2BBenefitConsumption').whereIn('status', ['approved', 'pending']).update({ status: 'cancelled' });
       const configService = createSettlementConfigService({ db: trx, now: () => new Date('2026-09-01T09:00:00.000Z') });
       const gymId = uid('gymp');
-      await trx('Gym').insert({ id: gymId, name: 'Parity Premium', tier: 'premium', location: 'Dar es Salaam', updatedAt: new Date() });
+      await trx('Gym').insert({ id: gymId, name: 'Parity Premium', tier: 'premium', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
       const card = (await configService.createRateCard({ gymId, retailDailyTzs: 20000, retailWeeklyTzs: 70000, retailMonthlyTzs: 250000, actorId: 'maker' }, { trx })).rateCard;
       assert.ok((await configService.activate({ kind: 'rate_card', id: card.id, effectiveFrom: '2026-10-01', actorId: 'checker' }, { trx })).rateCard);
 

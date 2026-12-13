@@ -20,7 +20,7 @@ async function fixture() {
   const gymId = uid('gym');
   const subscriptionId = uid('sub');
   await db('User').insert({ id: memberId, userType: 'member', displayName: 'Settlement Test', updatedAt: new Date() });
-  await db('Gym').insert({ id: gymId, name: 'Settlement Test Gym', tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+  await db('Gym').insert({ id: gymId, name: 'Settlement Test Gym', tier: 'standard', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
   await db('Subscription').insert({
     id: subscriptionId, memberId, type: 'platform_pass', tier: 'pro', status: 'active',
     startedAt: new Date('2026-10-01T07:00:00Z'), cycleStartedAt: new Date('2026-10-01T07:00:00Z'),

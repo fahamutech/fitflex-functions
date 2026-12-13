@@ -17,7 +17,7 @@ test('an old pass check-in is linked to the cycle that contains it; anything els
       const memberId = uid('usr');
       const gymId = uid('gym');
       await trx('User').insert({ id: memberId, userType: 'member', displayName: 'Old Visits', updatedAt: new Date() });
-      await trx('Gym').insert({ id: gymId, name: 'Old Gym', tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+      await trx('Gym').insert({ id: gymId, name: 'Old Gym', tier: 'standard', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
       const pass = async (start, end, type = 'platform_pass') => {
         const id = uid('sub');
         await trx('Subscription').insert({ id, memberId, type, tier: type === 'platform_pass' ? 'pro' : null, status: 'expired', startedAt: new Date(start), cycleStartedAt: new Date(start), renewsAt: new Date(end), expiresAt: new Date(end), ...(type === 'direct_sub' ? { gymId } : {}) });

@@ -212,7 +212,7 @@ test('provider checks: sponsored usage a settled month missed, settled visits wi
     const trainer = uid('trn');
     const gymId = uid('gym');
     await trx('TrainerProfile').insert({ id: trainer, displayName: 'Watch Coach', updatedAt: new Date() });
-    await trx('Gym').insert({ id: gymId, name: 'Watch Gym', tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+    await trx('Gym').insert({ id: gymId, name: 'Watch Gym', tier: 'standard', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
     const booking = async (date, status = 'completed') => { const id = uid('bk'); await trx('TrainerBooking').insert({ id, memberId: member, trainerId: trainer, gymId, date, slot: '09:00', amountTzs: 20000, status }); return id; };
     const st = uid('ts');
     await trx('TrainerSettlement').insert({ id: st, trainerId: trainer, periodStartDate: '2019-03-04', periodEndDate: '2019-03-11' });

@@ -300,7 +300,7 @@ async function world() {
   await db('ShopOrder').where({ id: shared }).update({ items: JSON.stringify([...row.items, { productId: legacyPid, name: 'Legacy secret line', qty: 1, priceTzs: 777 }]) });
   const onlyB = await paidOrder(buyer, [{ productId: pb, qty: 1 }]);
   const gym = uid('gym');
-  await db('Gym').insert({ id: gym, name: 'Kilele Gym S2', tier: 'standard', location: 'Moshi', updatedAt: new Date() });
+  await db('Gym').insert({ id: gym, name: 'Kilele Gym S2', tier: 'standard', status: 'active', location: 'Moshi', updatedAt: new Date() });
   made.gyms.push(gym);
   const pickup = await paidOrder(buyer, [{ productId: pa, qty: 1 }], { deliveryMethod: 'gym_pickup', pickupGymId: gym, deliveryAddress: undefined });
   const buyerRow = await db('User').where({ id: buyer }).first();

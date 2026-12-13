@@ -149,7 +149,7 @@ test('the owner dashboard shows the rates FitFlex pays, the latest statement, wh
   const { createSettlementConfigService } = await import('../src/services/settlement-config-service.mjs');
   const { createOperatorService } = await import('../src/services/operator-service.mjs');
   const gymId = uid('gym');
-  await trx('Gym').insert({ id: gymId, name: 'Dashboard Gym', tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+  await trx('Gym').insert({ id: gymId, name: 'Dashboard Gym', tier: 'standard', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
   const config = createSettlementConfigService({ db: trx, now: () => new Date('2026-09-01T09:00:00Z') });
   const card = (await config.createRateCard({ gymId, retailDailyTzs: 5000, retailWeeklyTzs: 15000, retailMonthlyTzs: 50000, actorId: 'maker' }, { trx })).rateCard;
   assert.ok((await config.activate({ kind: 'rate_card', id: card.id, effectiveFrom: '2026-06-01', actorId: 'checker' }, { trx })).rateCard);

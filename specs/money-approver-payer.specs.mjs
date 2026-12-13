@@ -99,7 +99,7 @@ const NOW = () => new Date('2026-12-05T09:00:00.000Z');
 
 async function gymStatement(trx) {
   const gymId = uid('gym');
-  await trx('Gym').insert({ id: gymId, name: 'Pay Gym', tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+  await trx('Gym').insert({ id: gymId, name: 'Pay Gym', tier: 'standard', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
   const run = { id: uid('run'), mode: 'live', periodStartDate: '2026-11-01', periodEndDate: '2026-12-01', status: 'draft', engineVersion: 'settlement-engine/1', createdBy: 'system' };
   await trx('SettlementRun').insert(run);
   const id = uid('gs');

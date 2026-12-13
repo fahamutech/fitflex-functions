@@ -367,7 +367,7 @@ test('the company dashboard counts visits only for staff enrolled now, not those
   made.corporates.push(account.id);
   await corporateService.setStatus({ corporateId: account.id, status: 'active', actorId: ADMIN.userId });
   const gymId = uid('gym');
-  await db('Gym').insert({ id: gymId, name: 'Consent Dash Gym', tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+  await db('Gym').insert({ id: gymId, name: 'Consent Dash Gym', tier: 'standard', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
   made.gyms.push(gymId);
   const visit = async (memberId) => {
     const id = uid('chk');

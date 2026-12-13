@@ -61,7 +61,7 @@ async function user(fields) {
 
 before(async () => {
   w.gym = uid('gym');
-  await db('Gym').insert({ id: w.gym, name: 'Mnazi Gym', tier: 'standard', location: uid('Tanga'), updatedAt: new Date() });
+  await db('Gym').insert({ id: w.gym, name: 'Mnazi Gym', tier: 'standard', status: 'active', location: uid('Tanga'), updatedAt: new Date() });
   made.gyms.push(w.gym);
   w.owner = await user({ userType: 'gym_operator', gymIds: [w.gym] });
   for (const name of ['Amani', 'Bahati', 'Cheka']) {

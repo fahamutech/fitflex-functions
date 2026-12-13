@@ -262,7 +262,7 @@ test('a statement moves only along the workflow, freezes once submitted, and a p
 
 test('a payout can only point at a live statement, once', () => inRollback(async (trx) => {
   const gymId = uid('gym');
-  await trx('Gym').insert({ id: gymId, name: 'Payout Gym', tier: 'standard', location: 'Dar', updatedAt: new Date() });
+  await trx('Gym').insert({ id: gymId, name: 'Payout Gym', tier: 'standard', status: 'active', location: 'Dar', updatedAt: new Date() });
   const live = await makeStatement(trx, await makeRun(trx), gymId);
   const shadow = await makeStatement(trx, await makeRun(trx, { mode: 'shadow' }), gymId);
   const payout = (gs, patch = {}) => ({ id: uid('po'), gymId, amount: 1000, status: 'paid', gymSettlementId: gs.id, gymSettlementMode: gs.mode, ...patch });

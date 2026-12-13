@@ -28,7 +28,7 @@ const workflowOn = (trx) => createSettlementWorkflowService({
 
 async function makeGym(trx) {
   const gymId = uid('gym');
-  await trx('Gym').insert({ id: gymId, name: 'Adjustment Gym', tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+  await trx('Gym').insert({ id: gymId, name: 'Adjustment Gym', tier: 'standard', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
   return gymId;
 }
 
