@@ -196,7 +196,8 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       permission: {
         none: of(listings, g => !said.has(g.id)), ...Object.fromEntries(PERMISSION_DECISIONS.map(d => [d, of(listings, g => said.get(g.id)?.decision === d)])),
       },
-      coverage: { regions: cover('region'), districts: cover('district'), listingsWithoutRegion: of(listings, g => !g.regionId), listingsWithoutDistrict: of(listings, g => !g.districtId) },
+      coverage: { regions: cover('region'), districts: cover('district'), listingsWithoutRegion: of(listings, g => !g.regionId), listingsWithoutDistrict: of(listings, g => !g.districtId),
+        activePartnersWithoutRegion: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.regionId), activePartnersWithoutDistrict: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.districtId) },
     };
   }
 

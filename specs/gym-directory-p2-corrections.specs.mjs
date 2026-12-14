@@ -233,14 +233,14 @@ test('E-13 the dashboard counts listings and partner gyms apart; merged and arch
   const a = await get();
   const draft = await listing({ districtId: 'tz-znz-stone-town', regionId: undefined }).catch(() => null) ?? await listing({ cityId: 'tz-znz-city' });
   await published({ cityId: 'tz-arusha-city', coordinates: { lat: -3.37, lng: 36.68 }, checkedToday: true });
-  await partner({ cityId: 'tz-arusha-city' }); await partner({ status: 'pending_verification' }); await partner({ status: 'suspended' });
+  await partner({ cityId: 'tz-arusha-city' }); await partner({ status: 'pending_verification' }); await partner({ status: 'suspended' }); await partner();
   const claimed = await listing(); await owner({ gymId: claimed.id, gymIds: [claimed.id] });
   const away = await listing(); must(await call(routes.adminDirectoryArchive, SUPERVISOR, { id: away.id, body: { reason: 'r' } }));
   const dup = await listing(); must(await call(routes.adminDirectoryMerge, SUPERVISOR, { id: dup.id, body: { intoGymId: draft.id, reason: 'r' } }));
   const b = await get();
   const more = (x, y, keys) => Object.fromEntries(keys.map(k => [k, y[k] - x[k]]));
-  assert.equal(b.uniqueGyms - a.uniqueGyms, 6);
-  assert.deepEqual(more(a.partners, b.partners, ['active', 'onboarding', 'suspended']), { active: 1, onboarding: 1, suspended: 1 });
+  assert.equal(b.uniqueGyms - a.uniqueGyms, 7);
+  assert.deepEqual(more(a.partners, b.partners, ['active', 'onboarding', 'suspended']), { active: 2, onboarding: 1, suspended: 1 });
   assert.deepEqual(more(a.listings, b.listings, ['total', 'unclaimed', 'claimedInactive', 'draft', 'published', 'missingPin', 'merged', 'archived']), { total: 3, unclaimed: 2, claimedInactive: 1, draft: 2, published: 1, missingPin: 2, merged: 1, archived: 1 });
   assert.deepEqual(more(a.verification, b.verification, ['never', 'ok']), { never: 2, ok: 1 });
   // The list has a view behind each of the two ownership counts.
@@ -251,6 +251,8 @@ test('E-13 the dashboard counts listings and partner gyms apart; merged and arch
   assert.deepEqual(more(a.permission, b.permission, ['none', 'granted']), { none: 2, granted: 1 });
   const arusha = o => o.coverage.regions.find(r => r.name === 'Arusha');
   assert.deepEqual(more(arusha(a), arusha(b), ['listings', 'published', 'activePartners']), { listings: 1, published: 1, activePartners: 1 });
+  // A partner gym with no area is said to be missing from the table, not silently left out.
+  assert.deepEqual(more(a.coverage, b.coverage, ['activePartnersWithoutRegion', 'activePartnersWithoutDistrict']), { activePartnersWithoutRegion: 1, activePartnersWithoutDistrict: 2 });
   assert.ok(b.coverage.districts.length >= 1);
 });
 
