@@ -6,8 +6,10 @@
 // for that prompt — with the exact amount. Anything else changes nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCallback, createAzamPayClient } from '../src/integrations/payments/azampay.mjs';
-import { createMobileMoneyService } from '../src/services/mobile-money-service.mjs';
+import { parseCallback, createAzamPayClient, AzamPayError, maybeSent, CHECKOUT_TIMEOUT_MS } from '../src/integrations/payments/azampay.mjs';
+import { createMobileMoneyService, PROMPT_REPLY_WAIT_MS } from '../src/services/mobile-money-service.mjs';
+import { CLAIM_TTL_MS } from '../src/shared/mobile-money-claim.mjs';
+import { redactAuditForDisplay } from '../src/shared/audit-redact.mjs';
 import { createAdminPaymentService } from '../src/services/admin-payment-service.mjs';
 
 const settings = (over = {}) => ({
@@ -107,8 +109,9 @@ function memStore(rows = []) {
   };
 }
 
-function world() {
+function world(over = {}) {
   const now = Date.now();
+  const clock = { t: now };
   const subscriptions = memStore([{ id: 'sub_1', memberId: 'm1', type: 'platform_pass', tier: 'basic', status: 'payment_pending', startedAt: new Date(now).toISOString(), expiresAt: new Date(now + 30 * 86_400_000).toISOString() }]);
   const paymentRequests = memStore([{ id: 'pay_1', memberId: 'm1', subscriptionId: 'sub_1', tier: 'basic', amountTzs: 60_000, status: 'pending', provider: 'admin_approved', reference: null, note: null, requestedAt: new Date(now).toISOString() }]);
   const audit = [];
@@ -119,8 +122,8 @@ function world() {
     environment: 'sandbox', confirmsByCallback: true, parseCallback,
     async initiatePayment() { n += 1; return { transactionId: `TXN_${n}` }; },
   };
-  const service = createMobileMoneyService({ paymentRequests, subscriptions, adminPaymentService, auditLog, client, enabled: () => true, canSettle: () => true });
-  return { service, audit, clientRef: client, req: () => paymentRequests.rows[0], sub: () => subscriptions.rows[0] };
+  const service = createMobileMoneyService({ paymentRequests, subscriptions, adminPaymentService, auditLog, client, enabled: () => true, canSettle: () => true, now: () => clock.t, ...over });
+  return { service, audit, clock, clientRef: client, req: () => paymentRequests.rows[0], sub: () => subscriptions.rows[0] };
 }
 const PAY = { memberId: 'm1', paymentRequestId: 'pay_1', phone: '0754123456' };
 
@@ -221,4 +224,108 @@ test('service: early callbacks are bounded per request (5); the rest are refused
   await w.pay();
   assert.deepEqual(w.seen.map((s) => s.state ?? s.error), [...Array(5).fill('parked'), ...Array(3).fill('unsigned_unmatched')]);
   assert.equal(w.req().status, 'pending');
+});
+
+// ── A slow AzamPay (owner's live sandbox test, 2026-12-13) ────────────────────────────────────────────────────────
+
+const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+/** A world whose AzamPay answers the prompt call only when the test says so; the member waits 5 ms for it. */
+function slowWorld() {
+  const w = world({ replyWaitMs: 5 });
+  const gate = {};
+  w.clientRef.initiatePayment = () => { w.calls += 1; return new Promise((resolve, reject) => { gate.answer = resolve; gate.fail = reject; }); };
+  w.calls = 0;
+  return { ...w, gate, sent: () => w.calls };
+}
+const EARLY = () => body({ utilityref: 'pay_1.a1', transid: 'TXN_1', reference: 'TXN_1', externalreference: 'TXN_1' });
+
+test('slow: the callback comes first and AzamPay answers long after the member\'s request: they are told to wait, and the payment settles once', async () => {
+  const w = slowWorld();
+  const out = await w.service.pay(PAY);
+  assert.deepEqual([out.status, out.state, out.method, out.error], [202, 'in_progress', 'mobile_money', undefined]);
+  assert.equal((await w.service.handleCallback(EARLY(), { signed: false })).state, 'parked');
+  assert.equal(w.req().status, 'pending', 'a callback alone approves nothing');
+  assert.equal((await w.service.refresh({ memberId: 'm1', paymentRequestId: 'pay_1' })).state, 'in_progress');
+  w.gate.answer({ transactionId: 'TXN_1' });
+  await tick();
+  assert.deepEqual([w.req().status, w.sub().status], ['approved', 'active']);
+  assert.equal((await w.service.refresh({ memberId: 'm1', paymentRequestId: 'pay_1' })).state, 'completed');
+  assert.equal((await w.service.handleCallback(EARLY(), { signed: false })).status, 403, 'a repeat activates nothing twice');
+  assert.equal(w.audit.filter((a) => a.action === 'payment_mobile_money_requested').length, 1);
+});
+
+test('slow: a second tap while AzamPay has not answered sends no second prompt', async () => {
+  const w = slowWorld();
+  await w.service.pay(PAY);
+  const again = await w.service.pay(PAY);
+  assert.deepEqual([again.status, again.state, again.alreadyRequested], [200, 'in_progress', true]);
+  assert.equal(w.sent(), 1);
+  w.gate.answer({ transactionId: 'TXN_1' });
+  await tick();
+  assert.equal(w.req().reference, 'TXN_1');
+});
+
+test('slow: a late answer naming ANOTHER transaction, or a callback with the wrong amount, approves nothing', async () => {
+  for (const [cb, transactionId] of [[EARLY(), 'TXN_2'], [{ ...EARLY(), amount: '100' }, 'TXN_1']]) {
+    const w = slowWorld();
+    await w.service.pay(PAY);
+    await w.service.handleCallback(cb, { signed: false });
+    w.gate.answer({ transactionId });
+    await tick();
+    assert.deepEqual([w.req().status, w.sub().status], ['pending', 'payment_pending'], transactionId);
+  }
+});
+
+test('slow: a late refusal frees the request (refresh: none) and the member can ask again', async () => {
+  const w = slowWorld();
+  await w.service.pay(PAY);
+  w.gate.fail(new AzamPayError('no', { code: 'rejected', status: 200 }));
+  await tick();
+  assert.deepEqual([w.req().provider, w.req().reference], ['admin_approved', null]);
+  assert.equal((await w.service.refresh({ memberId: 'm1', paymentRequestId: 'pay_1' })).state, 'none');
+  assert.deepEqual((await w.service.pay(PAY)).status, 202);
+  assert.equal(w.sent(), 2);
+});
+
+test('unclear: a timeout or a 5xx keeps the claim, tells the member to wait, and the audit says why; the claim then expires', async () => {
+  for (const [err, want] of [
+    [new AzamPayError('t', { code: 'unreachable', timedOut: true }), { code: 'unreachable', why: 'timeout', method: 'mobile_money' }],
+    [new AzamPayError('x', { code: 'provider_error', status: 504 }), { code: 'provider_error', why: 'provider_error', httpStatus: 504, method: 'mobile_money' }],
+  ]) {
+    const w = world();
+    w.clientRef.initiatePayment = async () => { throw err; };
+    const out = await w.service.pay(PAY);
+    assert.deepEqual([out.status, out.state, out.error], [202, 'in_progress', undefined]);
+    assert.match(w.req().reference, /^pending:/);
+    const row = w.audit.find((a) => a.action === 'payment_mobile_money_uncertain');
+    assert.deepEqual(row.after, want);
+    assert.equal(redactAuditForDisplay(row.after).why, want.why, 'the audit viewer shows the reason');
+    w.clock.t += 2 * 60_000 + 1000;
+    assert.equal((await w.service.refresh({ memberId: 'm1', paymentRequestId: 'pay_1' })).state, 'none');
+  }
+});
+
+test('not sent: failing while signing in to AzamPay is an error at once and the request is free', async () => {
+  const w = world();
+  w.clientRef.initiatePayment = async () => { throw Object.assign(new AzamPayError('t', { code: 'unreachable', timedOut: true }), { beforeSend: true }); };
+  assert.deepEqual(await w.service.pay(PAY), { error: 'provider_unavailable', status: 503 });
+  assert.deepEqual([w.req().provider, w.req().reference], ['admin_approved', null]);
+  assert.deepEqual(w.audit.find((a) => a.action === 'payment_mobile_money_failed_to_start').after, { code: 'unreachable', why: 'timeout', stage: 'token', method: 'mobile_money' });
+});
+
+test('client: the prompt call may take longer than the others, and giving up on it is reported as a timeout', async () => {
+  const fetchFn = async (url, { signal }) => {
+    if (url.includes('GenerateToken')) return { ok: true, status: 200, text: async () => JSON.stringify({ data: { accessToken: 'tok', expire: new Date(Date.now() + 3600_000).toISOString() } }) };
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => resolve({ ok: true, status: 200, text: async () => JSON.stringify({ success: true, transactionId: 'TXN_S' }) }), 60);
+      signal.addEventListener('abort', () => { clearTimeout(t); reject(signal.reason); });
+    });
+  };
+  const ask = { msisdn: '255754123456', amountTzs: 1000, reference: 'r' };
+  const patient = createAzamPayClient({ settings: settings(), fetchFn, timeoutMs: 20, checkoutTimeoutMs: 2000 });
+  assert.equal((await patient.initiatePayment(ask)).transactionId, 'TXN_S');
+  const hasty = createAzamPayClient({ settings: settings(), fetchFn, timeoutMs: 20, checkoutTimeoutMs: 20 });
+  await assert.rejects(hasty.initiatePayment(ask), (e) => e.code === 'unreachable' && e.timedOut === true && maybeSent(e));
+  assert.ok(CHECKOUT_TIMEOUT_MS < CLAIM_TTL_MS, 'the claim outlives the call');
+  assert.ok(PROMPT_REPLY_WAIT_MS < 12_000, 'shorter than the app waits for a request');
 });

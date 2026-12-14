@@ -192,8 +192,11 @@ test('client: unknown network, a declined checkout and an unreachable AzamPay ar
   await assert.rejects(c.initiatePayment({ msisdn: '255731234567', amountTzs: 1, reference: 'r' }), (e) => e.code === 'unknown_network');
   const declined = createAzamPayClient({ settings: settings(), fetchFn: fakeAzamPay({ onCheckout: (_b, reply) => reply(200, { success: false, message: 'Invalid', transactionId: null }) }).fetchFn });
   await assert.rejects(declined.initiatePayment({ msisdn: '255754123456', amountTzs: 1, reference: 'r' }), (e) => e instanceof AzamPayError && e.code === 'rejected');
-  const down = createAzamPayClient({ settings: settings(), fetchFn: async () => { throw new Error('ECONNRESET'); } });
-  await assert.rejects(down.initiatePayment({ msisdn: '255754123456', amountTzs: 1, reference: 'r' }), (e) => maybeSent(e));
+  const down = createAzamPayClient({ settings: settings(), fetchFn: fakeAzamPay({ onCheckout: () => { throw new Error('ECONNRESET'); } }).fetchFn });
+  await assert.rejects(down.initiatePayment({ msisdn: '255754123456', amountTzs: 1, reference: 'r' }), (e) => maybeSent(e) && e.timedOut === false);
+  // Failing while still getting a token: the payment call was never made, so nothing can be on a phone.
+  const noAuth = createAzamPayClient({ settings: settings(), fetchFn: async () => { throw new Error('ECONNRESET'); } });
+  await assert.rejects(noAuth.initiatePayment({ msisdn: '255754123456', amountTzs: 1, reference: 'r' }), (e) => e.code === 'unreachable' && e.beforeSend === true && !maybeSent(e));
   const five = createAzamPayClient({ settings: settings(), fetchFn: fakeAzamPay({ onCheckout: (_b, reply) => reply(503, {}) }).fetchFn });
   await assert.rejects(five.initiatePayment({ msisdn: '255754123456', amountTzs: 1, reference: 'r' }), (e) => maybeSent(e));
 });
