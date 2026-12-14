@@ -90,6 +90,23 @@ page is on; `returnTo` lists the targets that are configured on the server). `mo
 ### 1. Mobile money — `POST /me/payments/:id/mobile-money` (unchanged)
 Body `{ "phone": "0712345678", "network": "Mpesa" }` → 202 `{ state: "in_progress", paymentRequest, method: "mobile_money" }`.
 
+**A slow or unclear answer (2026-12-13).** AzamPay may answer the prompt call late (its sandbox was seen taking longer
+than 15 s, after its own callback). So:
+- our call to `mno/checkout` waits up to 45 s (`CHECKOUT_TIMEOUT_MS`); every other call to AzamPay stays at 15 s;
+- the member's request is answered after 8 s at most (`PROMPT_REPLY_WAIT_MS`) with the same 202 `in_progress`, and the
+  call goes on in the server. The apps then ask `refresh`, as after any prompt. The app gives up on a request after
+  12 s and the web after 15 s, so this needs no new app version;
+- a prompt that MAY have been sent (no answer, or a 5xx) also answers 202 `in_progress`, no longer 503: the phone may be
+  asking for the money. The claim stands for 2 minutes; then `refresh` says `none` and the member can ask again;
+- a late refusal frees the request: the next `refresh` says `none`;
+- failing while signing in to AzamPay (no prompt can have gone out) is still 503 `provider_unavailable`, and the request
+  is free again at once. This also applies to a bank checkout;
+- what a payment needs to settle (transaction, exact amount, open attempt) is unchanged.
+
+The audit rows `payment_mobile_money_uncertain` and `payment_mobile_money_failed_to_start` now say `why` (`timeout`,
+`unreachable`, `provider_error`, …), `httpStatus` when AzamPay answered with one, and `stage: "token"` when signing in failed.
+Bank checkout and the payment page are waited for as before (their answer is what the payer needs).
+
 ### 2. Bank checkout — `POST /me/payments/:id/bank` (`AZAMPAY_BANK_CHECKOUT`)
 The payer first gets a one-time password **from their own bank** (the app shows these steps; they are AzamPay's):
 - CRDB: dial `*150*03#`, enter the SIM Banking PIN, `7` other services, `5` AzamPay, "Link AzamPay Account".

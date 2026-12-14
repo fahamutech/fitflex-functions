@@ -350,7 +350,7 @@ test('bank checkout, failure and refusal: a refused OTP frees the request at onc
   w.remote.fail = 'rejected';
   assert.deepEqual(await w.service.payByBank(BANK), { error: 'provider_rejected', status: 422 });
   assert.deepEqual([w.req().provider, w.req().reference], ['admin_approved', null]);
-  assert.deepEqual(w.audited('payment_mobile_money_failed_to_start')[0].after, { code: 'rejected', method: 'bank', bankRejections: 1 });
+  assert.deepEqual(w.audited('payment_mobile_money_failed_to_start')[0].after, { code: 'rejected', why: 'rejected', method: 'bank', bankRejections: 1 });
   // a call that may have reached AzamPay keeps its claim (no second charge), then expires
   w.remote.fail = 'unreachable';
   assert.equal((await w.service.payByBank(BANK)).error, 'provider_unavailable');
