@@ -426,6 +426,8 @@ export function collection(name) {
       findAsync: async (pred) => { const rows = await loadAll(name, meta); return rows.find(pred) ?? null; },
       filterAsync: async (pred) => { const rows = await loadAll(name, meta); return rows.filter(pred); },
       findByIdAsync: _findByIdFromDb,
+      /** Bring the in-memory copy of one row up to date after a write made directly in a transaction. */
+      refreshByIdAsync: (id) => refreshRow(pkField(name), id),
 
       insert: (row) => {
         getSyncData().push(row);

@@ -2,6 +2,7 @@
 // consuming a visit, the actual scan-to-checkin flow, recent activity, and
 // analytics for the owner/operator Home dashboard.
 import { localDay } from '../shared/member-progress.mjs';
+import { withoutDirectoryFields } from '../shared/gym-state.mjs';
 import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { resolveOperatorGymSelection, operatorGymIds } from '../shared/operator-gym-selection.mjs';
 import { CHECKIN_STATUS, publicCheckin } from '../shared/checkin-status.mjs';
@@ -326,8 +327,8 @@ export function createOperatorService({
     const memberStats = await memberManagement.getMemberStats({ owner: operator, gymId: gym.id });
 
     return {
-      gym,
-      gyms: ownedGyms,
+      gym: withoutDirectoryFields(gym),
+      gyms: ownedGyms.map(withoutDirectoryFields),
       todayCount,
       monthVisits,
       periodStart: periodStart.toISOString().slice(0, 10),

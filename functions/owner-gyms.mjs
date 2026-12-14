@@ -2,6 +2,7 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireGymAcl } from '../src/auth/jwt.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
+import { withoutDirectoryFields } from '../src/shared/gym-state.mjs';
 import { identityFlag, checkinVisitorNamesOn, partnerDobRequiredOn } from '../src/shared/feature-flags.mjs';
 import { visitorName } from '../src/shared/visitor-name.mjs';
 import { ownerGymService, resolveRequestUser, publicUserId, checkins, users, trainers, usernameService, personalDetailsService } from '../src/bootstrap/services.mjs';
@@ -41,7 +42,7 @@ export const gymOwnerRegister = {
       const result = await ownerGymService.registerOwner({ user, body });
       if (result.error) return res.status(result.status).json(errorBody(result));
       if (declared) await personalDetailsService.saveRegistration({ user, changes: declared.changes, via: 'gym_owner_register' });
-      res.json(result);
+      res.json({ ...result, gyms: result.gyms.map(withoutDirectoryFields) });
     } catch (err) {
       console.error('[gymOwnerRegister] error:', err.message, err.meta || '');
       res.status(500).json({ error: 'registration_failed', detail: err.message });
@@ -56,7 +57,7 @@ export const ownerMyGyms = {
   onRequest: async (req, res) => {
     const owner = await resolveRequestUser(req);
     if (!owner) return res.status(404).json({ error: 'user_not_found' });
-    res.json(await ownerGymService.myGyms(owner));
+    res.json((await ownerGymService.myGyms(owner)).map(withoutDirectoryFields));
   }
 };
 
@@ -126,7 +127,7 @@ export const ownerUpdateGym = {
       const owner = await resolveRequestUser(req);
       const result = await ownerGymService.updateGym({ owner, gymId: req.params.gymId, body: req.body || {} });
       if (result.error) return res.status(result.status).json(errorBody(result));
-      res.json(result.gym);
+      res.json(withoutDirectoryFields(result.gym));
     } catch (err) {
       console.error('[ownerUpdateGym] error:', err.message, err.meta || '');
       res.status(500).json({ error: 'update_gym_failed', detail: err.message });
@@ -144,7 +145,7 @@ export const ownerCreateGym = {
       if (!owner) return res.status(404).json({ error: 'user_not_found' });
       const result = await ownerGymService.createGym({ owner, body: req.body || {} });
       if (result.error) return res.status(result.status).json(errorBody(result));
-      res.status(201).json(result.gym);
+      res.status(201).json(withoutDirectoryFields(result.gym));
     } catch (err) {
       console.error('[ownerCreateGym] error:', err.message, err.meta || '');
       res.status(500).json({ error: 'create_gym_failed', detail: err.message });

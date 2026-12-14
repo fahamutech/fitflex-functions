@@ -38,6 +38,14 @@ export const DIRECTORY_FIELDS = Object.freeze([
   'publicationBasisRecordedBy', 'commercialStatusReason', 'stateChangedAt', 'ownerReviewRequired',
 ]);
 
+/** A gym as its own owner or staff are sent it: FitFlex's internal directory and review fields left out. */
+export function withoutDirectoryFields(gym) {
+  if (!gym || typeof gym !== 'object') return gym;
+  const out = { ...gym };
+  for (const k of DIRECTORY_FIELDS) delete out[k];
+  return out;
+}
+
 /** A new directory record (D-06): unclaimed, never commercial, not shown, no publication basis yet. */
 export const DIRECTORY_DEFAULTS = Object.freeze({
   ownershipStatus: OWNERSHIP.UNCLAIMED, commercialStatus: COMMERCIAL.NONE, listingVisibility: LISTING.DRAFT,
