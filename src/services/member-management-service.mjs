@@ -68,10 +68,11 @@ export function createMemberManagementService({
     return rows.sort((a, b) => +new Date(b.timestamp) - +new Date(a.timestamp));
   }
 
+  // "Today" is the gym's day (Dar es Salaam), as on the check-in itself: a visit at 01:00 belongs to that morning.
   async function hasCheckinToday(memberId, gymIds, now) {
-    const start = +startOfDayUtc(now);
+    const today = localDay(now);
     const rows = await checkins.filterAsync(
-      (c) => c.memberId === memberId && gymIds.includes(c.gymId) && +new Date(c.timestamp) >= start,
+      (c) => c.memberId === memberId && gymIds.includes(c.gymId) && localDay(c.timestamp) === today,
     );
     return rows.length > 0;
   }

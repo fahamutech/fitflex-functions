@@ -1,0 +1,50 @@
+// "Today" on the gym owner's screens is the Dar es Salaam day, not the UTC one: a visit between midnight and 03:00
+// belongs to that day, and yesterday evening's does not. CI database, synthetic data, removed afterwards.
+import { test, after, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { db } from '../src/infra/knex-store.mjs';
+import { users, gyms, checkins } from '../src/bootstrap/collections.mjs';
+import { memberManagement, operatorService } from '../src/bootstrap/services.mjs';
+
+const uid = p => `${p}_today_${randomUUID().slice(0, 8)}`;
+const gymId = uid('gym'); const ownerId = uid('usr');
+const members = { early: uid('usr'), evening: uid('usr'), never: uid('usr') };
+const at = '2026-01-01T00:00:00.000Z';
+
+after(async () => {
+  mock.timers.reset();
+  for (const [t, c] of [['Checkin', 'gymId'], ['Subscription', 'homeGymId'], ['OrgMembership', 'gymId']]) await db(t).where(c, gymId).del();
+  for (const id of [ownerId, ...Object.values(members)]) await users.removeAsync(u => u.id === id).catch(() => {});
+  await db('User').whereIn('id', [ownerId, ...Object.values(members)]).del();
+  await gyms.removeAsync(g => g.id === gymId).catch(() => {});
+  await db('Gym').where({ id: gymId }).del();
+});
+
+test('a visit at 01:30 counts as today all day long; one at 23:30 the evening before does not', async () => {
+  await gyms.ready;
+  await gyms.insertAsync({ id: gymId, name: gymId, tier: 'standard', location: 'Dar es Salaam', status: 'active', venueType: 'physical', accessMode: 'paid_visit', ratePerDay: 5000, perVisitRate: 5000, createdAt: at, updatedAt: at });
+  await users.insertAsync({ id: ownerId, userType: 'gym_operator', displayName: 'Owner', gymId, gymIds: [gymId], accountStatus: 'active', createdAt: at, updatedAt: at });
+  for (const id of Object.values(members)) {
+    await users.insertAsync({ id, userType: 'member', displayName: 'Member', accountStatus: 'active', createdAt: at, updatedAt: at });
+    await memberManagement.activateDirectMembership({ memberId: id, gymId, tier: 'standard', startDate: '2026-06-01', endDate: '2026-12-31' });
+  }
+  const visit = (memberId, timestamp, businessDate) => checkins.insertAsync({ id: uid('chk'), memberId, gymId, timestamp, businessDate, method: 'qr', subscriptionType: 'direct_sub', gymTier: 'standard', visitConsumed: false, status: 'valid' });
+  await visit(members.early, '2026-06-09T22:30:00.000Z', '2026-06-10'); // 01:30 on the 10th in Dar es Salaam
+  await visit(members.evening, '2026-06-09T20:30:00.000Z', '2026-06-09'); // 23:30 on the 9th
+
+  const owner = await users.findByIdAsync(ownerId);
+  const read = async (now) => {
+    mock.timers.enable({ apis: ['Date'], now: new Date(now) });
+    try {
+      const list = await memberManagement.listMembers({ owner, query: { gymId } });
+      const dashboard = await operatorService.dashboard({ operator: owner, query: { gymId } });
+      return { counted: list.stats.activeToday, dashboard: [dashboard.todayCount, dashboard.activeTodayMembers], here: list.members.filter(m => m.status === 'checked_in').map(m => m.id) };
+    } finally { mock.timers.reset(); }
+  };
+  const tenth = { counted: 1, dashboard: [1, 1], here: [members.early] };
+  assert.deepEqual(await read('2026-06-09T23:00:00.000Z'), tenth, '02:00: the UTC day is still the 9th');
+  assert.deepEqual(await read('2026-06-10T18:00:00.000Z'), tenth, '21:00 the same day');
+  assert.deepEqual(await read('2026-06-09T20:45:00.000Z'), { counted: 1, dashboard: [1, 1], here: [members.evening] }, '23:45 on the 9th');
+  assert.deepEqual(await read('2026-06-10T21:30:00.000Z'), { counted: 0, dashboard: [0, 0], here: [] }, '00:30 on the 11th');
+});
