@@ -117,21 +117,8 @@ export const adminDeleteGym = {
   }
 };
 
+// Directory listings have their own routes and permission: functions/gym-directory.mjs.
 // ── Gym directory Phase 1B: admin state tools (GYM_DIRECTORY; 404 feature_disabled while off) ──────────────────────
-
-export const adminCreateDirectoryRecord = {
-  created, method: 'post', path: '/admin/gym-directory/records',
-  description: 'Admin (GYM_DIRECTORY): create a directory record — a gym FitFlex lists for discovery only. Starts unclaimed, never commercial, draft (not shown), with no tier, prices, commission or payment details. Body: { name, infoSource, location?, publicPhone?, publicEmail?, publicWebsite?, regionId?, cityId?, districtId?, neighbourhood?, description?, slug?, infoVerifiedAt? }. It never appears in GET /gyms, discovery, pass lists or any sale. 404 feature_disabled while off.',
-  onGuard: chain(requireAuth('admin'), requireAcl('gyms')),
-  onRequest: async (req, res) => {
-    const result = await gymStateService.createDirectoryRecord({ body: req.body || {}, actorId: req.user?.sub });
-    if (result.error) {
-      const { error, status, ...extra } = result;
-      return res.status(status).json({ error, ...extra });
-    }
-    res.status(201).json({ gym: result.gym });
-  }
-};
 
 export const adminChangeGymState = {
   created, method: 'post', path: '/admin/gyms/:id/state',

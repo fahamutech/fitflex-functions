@@ -180,7 +180,7 @@ import { createShopBannerService } from '../services/shop-banner-service.mjs';
 import { createFlashSaleService } from '../services/flash-sale-service.mjs';
 import { createPgFlashSaleStore } from '../infra/flash-sale-store-pg.mjs';
 import { createPgShopBannerStore } from '../infra/shop-banner-store-pg.mjs';
-import { createPartnerMediaService } from '../services/partner-media-service.mjs';
+import { createJobGate, createPartnerMediaService } from '../services/partner-media-service.mjs';
 import { createPgPartnerMediaStore } from '../infra/partner-media-store-pg.mjs';
 import { orgAuthzMode } from '../shared/feature-flags.mjs';
 import { createDiscoveryService } from '../services/discovery-service.mjs';
@@ -243,6 +243,7 @@ import { createGymVisibility } from '../services/gym-visibility.mjs';
 import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
 import { createGymCommerceGate } from '../services/gym-commerce-gate.mjs';
 import { createGymStateService } from '../services/gym-state-service.mjs';
+import { createGymDirectoryService } from '../services/gym-directory-service.mjs';
 import { createPgTrainerOutcomeStore } from '../infra/trainer-outcome-store-pg.mjs';
 import { createPgTrainerSlotStore } from '../infra/trainer-slot-store-pg.mjs';
 import { createPersonalDetailsService } from '../services/personal-details-service.mjs';
@@ -359,6 +360,8 @@ export const gymStateService = createGymStateService({
   gyms, auditLog, gymService, enabled: gymDirectoryOn,
   ownerKycApproved: gymOwnerKycApproved,
 });
+// Gym directory Phase 2: the admin's tools for listings (permission `directory`).
+export const gymDirectoryService = createGymDirectoryService({ db, gyms, gymService, enabled: gymDirectoryOn, imageGate: createJobGate() });
 // R-04: who may open a gym by id when it is not on the public list.
 export const gymVisibility = createGymVisibility({ users, db, isPubliclyListed: g => gymService.isPubliclyListed(g) });
 // Who is paid for a gym shared by several owners (GYM_PAYOUT_OWNER, dormant by default).

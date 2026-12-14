@@ -48,6 +48,7 @@ export function createGymStateService({ gyms, auditLog, gymService, ownerKycAppr
     return { fields: out };
   }
 
+  // The admin route is functions/gym-directory.mjs (gym-directory-service create); this one is the plain create specs build on.
   async function createDirectoryRecord({ body, actorId }) {
     if (!enabled()) return { error: 'feature_disabled', status: 404 };
     const c = clean(body);
@@ -111,6 +112,11 @@ export function createGymStateService({ gyms, auditLog, gymService, ownerKycAppr
     const bad = invalidCombination(next);
     if (bad) return { error: 'gym_state_invalid', status: 409, reason: bad };
     if (next.commercialStatus === COMMERCIAL.NONE && next.listingVisibility === LISTING.PUBLISHED && next.publicationBasis === PUBLICATION_BASIS.NONE) {
+      return { error: 'publication_basis_required', status: 409 };
+    }
+    // A gym that is not trading cannot be shown on the strength of an agreement that has stopped (doc 19): say why again.
+    if (patch.listingVisibility === LISTING.PUBLISHED && next.commercialStatus === COMMERCIAL.SUSPENDED
+      && [undefined, PUBLICATION_BASIS.NONE, PUBLICATION_BASIS.PARTNER_AGREEMENT].includes(changes.publicationBasis)) {
       return { error: 'publication_basis_required', status: 409 };
     }
     if (patch.commercialStatus || patch.operatingStatus) patch.commercialStatusReason = String(reason).trim().slice(0, 300);
