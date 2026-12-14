@@ -5,6 +5,7 @@
 // where even one image per row is enough to balloon payload size; callers
 // needing the image fetch the gym directly via getGym.
 import { COMMERCIAL, OWNERSHIP, LISTING, OPERATING, ORIGIN, PUBLICATION_BASIS, statusToCommercial, invalidCombination, isDirectoryOnly, countsAsPartner } from '../shared/gym-state.mjs';
+import { DIRECTORY_MANAGE, mayManageListings, mayManagePartners, needsScope } from '../shared/directory-access.mjs';
 import { randomUUID } from 'node:crypto';
 import { normalizeTrainerPassConfig, TRAINER_PASS_PERIODS } from '../shared/trainer-access.mjs';
 
@@ -308,9 +309,11 @@ export function createGymService({ gyms, users, checkins, auditLog, onGymRemoved
    * invoices, payouts, trainers, bookings, plans, reviews, owners, messages …) is refused with the tables that hold
    * it; it is closed, unpublished or archived instead, which keeps every record (R-03).
    */
-  async function remove({ id, actorId }) {
+  async function remove({ id, actor, actorId = actor?.sub }) {
     const prior = findById(id) || await gyms.findByIdAsync(id);
     if (!prior) return { error: 'not_found', status: 404 };
+    // A directory listing is the directory supervisor's (who would rather archive it); a partner gym needs `gyms`.
+    if (isDirectoryOnly(prior) ? !mayManageListings(actor) : !mayManagePartners(actor)) return needsScope(isDirectoryOnly(prior) ? DIRECTORY_MANAGE : 'gyms');
     const assignedOperator = await users.findAsync(u => ['gym_operator', 'gym_staff'].includes(u.userType)
       && (u.gymId === prior.id || (u.gymIds || []).includes(prior.id)));
     const hasCheckins = await checkins.findAsync(c => c.gymId === prior.id);

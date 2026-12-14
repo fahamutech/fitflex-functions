@@ -12,6 +12,10 @@ import { users, gyms } from '../src/bootstrap/collections.mjs';
 import { gymService, gymGate, gymStateService, adminOwnerService, accountService, memberManagement } from '../src/bootstrap/services.mjs';
 import { ALL_GYM_PURPOSES, HISTORICAL_PURPOSES, GYM_PURPOSES } from '../src/shared/gym-eligibility.mjs';
 
+// These specs test the states, not the publication policy: the policy that accepts a public source is set on purpose here.
+// The default (owner permission only) is tested in gym-directory-p2-corrections.specs.mjs.
+process.env.GYM_DIRECTORY_PUBLICATION_BASES = 'public_source,admin_decision';
+
 const uid = p => `${p}_m8l_${randomUUID().slice(0, 8)}`;
 const now = () => new Date().toISOString();
 const ADMIN = 'admin_m8l';
@@ -31,7 +35,7 @@ after(async () => {
 
 const fresh = id => db('Gym').where({ id }).first();
 const state = async id => { const g = await fresh(id); return [g.ownershipStatus, g.commercialStatus, g.listingVisibility, g.operatingStatus]; };
-const set = (gymId, changes) => gymStateService.transition({ gymId, changes, reason: 'synthetic test', actorId: ADMIN });
+const set = (gymId, changes) => gymStateService.transition({ gymId, changes, reason: 'synthetic test', actor: { sub: ADMIN, userType: 'admin' } });
 async function account(userType, extra = {}) {
   const id = uid('usr');
   await users.insertAsync({ id, userType, displayName: 'M8L', email: `${id}@m8l.test`, accountStatus: 'active', approvalStatus: 'approved', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: now(), ...extra });
@@ -76,7 +80,7 @@ async function restricted(id, code, label) {
 }
 /** The same record can still be shown as information, with the basis for showing it on record. */
 async function canBeShown(id, label) {
-  const out = await set(id, { listingVisibility: 'published', publicationBasis: 'public_source' });
+  const out = await set(id, { listingVisibility: 'published', publicationBasis: 'public_source', publicationBasisNote: 'synthetic' });
   assert.ok(!out.error, `${label}: ${JSON.stringify(out)}`);
   assert.equal((await fresh(id)).listingVisibility, 'published', label);
 }
@@ -155,7 +159,7 @@ test('L-6 permanently closed: kept, never sold at, never published; an admin can
   const { id } = await partner();
   await set(id, { operatingStatus: 'permanently_closed' });
   await restricted(id, 'permanently_closed', 'closed');
-  assert.deepEqual(await set(id, { listingVisibility: 'published', publicationBasis: 'public_source' }), { error: 'gym_state_invalid', status: 409, reason: 'closed_gym_cannot_be_published' });
+  assert.deepEqual(await set(id, { listingVisibility: 'published', publicationBasis: 'public_source', publicationBasisNote: 'synthetic' }), { error: 'gym_state_invalid', status: 409, reason: 'closed_gym_cannot_be_published' });
   await assert.rejects(db('Gym').where({ id }).update({ listingVisibility: 'published' }), e => e.code === '23514');
   assert.equal((await set(id, { operatingStatus: 'open' })).gym.status, 'active');
   assert.ok(await db('Subscription').where({ homeGymId: id }).first());

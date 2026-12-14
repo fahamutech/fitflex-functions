@@ -3,13 +3,15 @@
 // Gyms, trainers and products are rows of their own tables; a vendor is a User
 // with userType 'vendor'. This is the one place that knows that. Adding a
 // promotable entity type is one more entry in `resolvers` (and ENTITY_TYPES).
+import { countsAsPartner } from '../shared/gym-state.mjs';
 import { entityEligibility } from '../shared/promotion-rules.mjs';
 
 export function createEntityResolver({ gyms, trainers, users, products, partnerGate, listVendors = null }) {
   const resolvers = {
     gym: {
       get: id => gyms.findByIdAsync(id),
-      all: () => gyms.allAsync(),
+      // Partner gyms only: a directory listing is never promoted, and its queue is the directory's own (its permission too).
+      all: () => gyms.filterAsync(countsAsPartner),
       summary: g => ({ id: g.id, name: g.name, subtitle: g.location || null, status: g.status, tier: g.tier || null }),
       ownerUserId: () => null,
     },

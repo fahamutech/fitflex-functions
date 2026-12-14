@@ -17,6 +17,10 @@ import { resolveWebGym, resetWebGymProfileLimits } from '../functions/web-gym-pr
 import { issueGymQr } from '../src/auth/qr-token.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
 
+// These specs test the states, not the publication policy: the policy that accepts a public source is set on purpose here.
+// The default (owner permission only) is tested in gym-directory-p2-corrections.specs.mjs.
+process.env.GYM_DIRECTORY_PUBLICATION_BASES = 'public_source,admin_decision';
+
 const uid = p => `${p}_${randomUUID().slice(0, 8)}`;
 const made = { users: [], gyms: [] };
 process.env.GYM_DIRECTORY = 'true';
@@ -119,7 +123,7 @@ test('F-4 an owner registers and lists their gyms as the 1.0.5 app does', async 
 
 test('F-5 a published directory record is absent from every public read: list, discovery, by id, and the /g page', async () => {
   const id = await listing();
-  const published = await gymStateService.transition({ gymId: id, changes: { listingVisibility: 'published', publicationBasis: 'public_source', publicationBasisNote: 'synthetic' }, reason: 'test', actorId: 'admin_p1f' });
+  const published = await gymStateService.transition({ gymId: id, changes: { listingVisibility: 'published', publicationBasis: 'public_source', publicationBasisNote: 'synthetic' }, reason: 'test', actor: { sub: 'admin_p1f', userType: 'admin' } });
   assert.ok(!published.error, JSON.stringify(published));
   const member = { sub: await makeUser('member'), userType: 'member' };
   for (const claims of [undefined, member]) {

@@ -92,8 +92,8 @@ async function partner() {
   await makeUser('gym_operator', { gymId: id, gymIds: [id] });
   return id;
 }
-const suspend = gymId => gymStateService.transition({ gymId, changes: { commercialStatus: 'suspended' }, reason: 'synthetic test', actorId: 'admin_p1e' });
-const reactivate = gymId => gymStateService.transition({ gymId, changes: { commercialStatus: 'active' }, reason: 'synthetic test', actorId: 'admin_p1e' });
+const suspend = gymId => gymStateService.transition({ gymId, changes: { commercialStatus: 'suspended' }, reason: 'synthetic test', actor: { sub: 'admin_p1e', userType: 'admin' } });
+const reactivate = gymId => gymStateService.transition({ gymId, changes: { commercialStatus: 'active' }, reason: 'synthetic test', actor: { sub: 'admin_p1e', userType: 'admin' } });
 
 const res = () => ({ statusCode: 200, body: null, headers: {}, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; }, type() { return this; }, set() { return this; }, send(b) { this.body = b; return this; } });
 const call = async (route, memberId, { id, body = {} } = {}) => { const out = res(); await route.onRequest({ user: { sub: memberId, userType: 'member' }, params: { id }, body, query: {} }, out); return out; };
