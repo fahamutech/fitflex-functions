@@ -11,7 +11,8 @@
 //                                        unlisted (owner decision, 2026-12-13): whoever removed the owner — the owner
 //                                        themself, an admin, or an account deletion. Its history is untouched.
 //   never had an owner                 → unclaimed, as it was (an active one stays flagged, not suspended)
-//   claim_pending / disputed           → left alone: those belong to the claims process (Phase 2)
+//   claim_pending / disputed           → the ownership status is left alone: it belongs to the claims process
+//                                        (Phase 2). A trading gym whose last owner goes is still suspended and flagged.
 import { randomUUID } from 'node:crypto';
 import { OWNERSHIP, COMMERCIAL, LISTING } from '../shared/gym-state.mjs';
 
@@ -22,13 +23,17 @@ const linkedGymIds = (u) => (u?.userType === 'gym_operator' ? [...new Set([...(u
 export function createGymOwnershipSync({ users, gyms, auditLog = null }) {
   async function syncGym(gymId) {
     const gym = await gyms.findByIdAsync(gymId);
-    if (!gym || [OWNERSHIP.CLAIM_PENDING, OWNERSHIP.DISPUTED].includes(gym.ownershipStatus)) return null;
+    if (!gym) return null;
+    const contested = [OWNERSHIP.CLAIM_PENDING, OWNERSHIP.DISPUTED].includes(gym.ownershipStatus);
     const owners = (await users.filterByColumnAsync('userType', 'gym_operator')).filter(u => linkedGymIds(u).includes(gymId));
-    const ownershipStatus = owners.length ? OWNERSHIP.CLAIMED : OWNERSHIP.UNCLAIMED;
+    // A dispute never interrupts a partner, so nothing to do while someone still runs it.
+    if (contested && (owners.length || gym.commercialStatus !== COMMERCIAL.ACTIVE)) return null;
+    const ownershipStatus = contested ? gym.ownershipStatus : owners.length ? OWNERSHIP.CLAIMED : OWNERSHIP.UNCLAIMED;
     const patch = {};
     if (gym.ownershipStatus !== ownershipStatus) patch.ownershipStatus = ownershipStatus;
     if (owners.length && gym.commercialStatus === COMMERCIAL.ACTIVE && gym.ownerReviewRequired) patch.ownerReviewRequired = false;
-    const lastOwnerGone = !owners.length && gym.ownershipStatus === OWNERSHIP.CLAIMED
+    // A contested gym gets here only when an account that ran it has just been unlinked.
+    const lastOwnerGone = !owners.length && (contested || gym.ownershipStatus === OWNERSHIP.CLAIMED)
       && [COMMERCIAL.ACTIVE, COMMERCIAL.SUSPENDED].includes(gym.commercialStatus);
     if (lastOwnerGone) {
       patch.ownerReviewRequired = true;
