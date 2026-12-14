@@ -90,6 +90,22 @@ const EARLY_CALLBACK_TTL_MS = 5 * 60_000;
 const EARLY_CALLBACKS_PER_REQUEST = 5;
 const EARLY_CALLBACK_REQUESTS_MAX = 200;
 
+/**
+ * How long the member's own request waits for AzamPay to answer a phone prompt. After this the member is told the
+ * payment is waiting (202 in_progress, what a sent prompt answers too) and the call goes on here: the apps give up on
+ * a request after 12 s and the web after 15 s, while AzamPay may take longer.
+ */
+export const PROMPT_REPLY_WAIT_MS = 8_000;
+
+/** Why a call to AzamPay failed, for the audit log (its viewer removes keys named "code"). Never AzamPay's own text. */
+const failureOf = (err) => ({
+  code: err?.code || 'error',
+  why: err?.timedOut ? 'timeout' : (err?.code || 'error'),
+  ...(err?.beforeSend ? { stage: 'token' } : {}),   // failed while signing in to AzamPay: nothing was sent
+  // Only when AzamPay really answered with one (elsewhere the error's status is our own default).
+  ...(['provider_error', 'unauthorised'].includes(err?.code) && Number.isInteger(err?.status) ? { httpStatus: err.status } : {}),
+});
+
 /** Our reference for one attempt: "<request id>.<attempt>" (unique per prompt). */
 const referenceFor = (requestId, now) => `${requestId}.${now.toString(36)}`;
 /** The request id inside a reference: a checkout-page reference (30 characters), "<request id>.<attempt>", or the id itself. */
@@ -105,6 +121,7 @@ export function createMobileMoneyService({
   enabled = () => false,   // the AZAMPAY_PAYMENTS flag
   canSettle = () => true,  // false against the sandbox unless opted into
   now = () => Date.now(),
+  replyWaitMs = PROMPT_REPLY_WAIT_MS,
   // (tierKey) → boolean: may this FitFlex Pass tier be sold today (Settings)?
   // A pass or upgrade request for a tier that is no longer sold is not sent
   // to the phone. Wired to settingsService.isTierSellable in bootstrap.
@@ -432,6 +449,28 @@ export function createMobileMoneyService({
       await audit('payment_mobile_money_prompt_expired', request.id, { reference: stale, promptedAt: request.promptedAt ?? null }, { retried: true });
     }
 
+    const sending = send({ request, claim, method, prepared });
+    // A bank checkout (its refusal must reach the payer) and a payment page (its address is the answer) are waited for.
+    if (method !== PAYMENT_METHODS.MOBILE_MONEY) return sending;
+    return answerWithin(sending, () => ({ status: 202, state: 'in_progress', paymentRequest: view(fresh), method }), request.id);
+  }
+
+  /** `sending`, or `waiting()` once the member has waited long enough; `sending` then finishes on its own. */
+  async function answerWithin(sending, waiting, requestId) {
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), replyWaitMs); });
+    try {
+      const first = await Promise.race([sending, late]);
+      if (first) return first;
+    } finally { clearTimeout(timer); }
+    // Nobody is waiting for this any more: an error here must not take the process down. The claim expires by itself.
+    sending.catch((err) => console.warn('[azampay] late_answer_failed', JSON.stringify({ paymentRequestId: requestId, message: String(err?.message || err).slice(0, 200) })));
+    return waiting();
+  }
+
+  /** Call AzamPay for a claimed request and record what it answers. Every write is made only on this call's `claim`. */
+  async function send({ request, claim, method, prepared }) {
+    const { msisdn = null } = prepared;
     let transactionId;
     let checkoutUrl = null;
     try {
@@ -460,14 +499,21 @@ export function createMobileMoneyService({
       if (method !== PAYMENT_METHODS.PAGE && maybeSent(err)) {
         // The prompt may be on the phone already: keep the claim (no second prompt, the
         // callback still finds the request by its reference), and let it expire.
-        await audit('payment_mobile_money_uncertain', request.id, null, { code: err?.code || 'error', method });
+        await audit('payment_mobile_money_uncertain', request.id, null, { ...failureOf(err), method });
+        // A phone prompt may still be approved, so the member waits for it (refresh answers `none` once the claim
+        // expires, and they can ask again) instead of reading an error while their phone asks them to pay.
+        if (method === PAYMENT_METHODS.MOBILE_MONEY) {
+          const latest = (await paymentRequests.findByIdAsync(request.id)) ?? request;
+          const settled = latest.status === 'approved';
+          return { status: settled ? 200 : 202, state: settled ? 'completed' : 'in_progress', paymentRequest: view(latest), method };
+        }
         return fail('provider_unavailable', 503);
       }
       // A bank refusal is counted on the request (BANK_REJECTIONS_MAX); the count is written with the release.
       const refusedByBank = method === PAYMENT_METHODS.BANK && err?.code === 'rejected';
       const rejections = Number(request.bankRejections ?? 0) + 1;
       await updateIf(paymentRequests, request.id, { provider: PROVIDER, reference: claim }, { provider: MANUAL, reference: null, ...(refusedByBank ? { bankRejections: rejections } : {}) });
-      await audit('payment_mobile_money_failed_to_start', request.id, null, { code: err?.code || 'error', method, ...(refusedByBank ? { bankRejections: rejections } : {}) });
+      await audit('payment_mobile_money_failed_to_start', request.id, null, { ...failureOf(err), method, ...(refusedByBank ? { bankRejections: rejections } : {}) });
       if (err?.code === 'rejected') return fail('provider_rejected', 422);
       if (err?.code === 'unknown_network') return fail('network_required', 400);
       return fail('provider_unavailable', 503);

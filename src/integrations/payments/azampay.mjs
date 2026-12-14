@@ -272,18 +272,20 @@ export function disburseChecksum(text, publicKeyPem) {
 /**
  * Did the request possibly reach AzamPay? A timeout, a dropped connection or a
  * 5xx can come after AzamPay already put a prompt on the phone; a 4xx or a
- * refused token cannot have.
+ * refused token cannot have, nor can any failure while still getting the token
+ * (`beforeSend`: the payment call itself was never made).
  */
-export const maybeSent = (err) =>
-  err?.code === 'unreachable' || (err?.code === 'provider_error' && Number(err?.status) >= 500);
+export const maybeSent = (err) => !err?.beforeSend && (
+  err?.code === 'unreachable' || (err?.code === 'provider_error' && Number(err?.status) >= 500));
 
 export class AzamPayError extends Error {
-  constructor(message, { status = 502, body = null, code = 'provider_error' } = {}) {
+  constructor(message, { status = 502, body = null, code = 'provider_error', timedOut = false } = {}) {
     super(message);
     this.name = 'AzamPayError';
     this.status = status;
     this.body = body;
     this.code = code;
+    this.timedOut = timedOut; // 'unreachable' because WE stopped waiting, not because the call was refused
   }
 }
 
@@ -321,11 +323,21 @@ const KEY_TTL_MS = 24 * 60 * 60_000;
 export const KEY_REFETCH_MIN_MS = 5 * 60_000;
 
 /**
+ * How long the phone-prompt call (mno/checkout) may take. Longer than the other calls: AzamPay answers it only after
+ * it has reached the wallet, and its sandbox was seen answering later than 15 s (2026-12-13), AFTER its own callback.
+ * Giving up early loses the transaction id, and an unsigned (sandbox) callback can then not be matched. Kept well
+ * under CLAIM_TTL_MS (2 minutes), so the claim still stands when the answer comes.
+ */
+export const CHECKOUT_TIMEOUT_MS = 45_000;
+
+/**
  * A client for one set of settings. `fetchFn` and `now` are injectable for tests.
  * The token is cached until a minute before it expires; AzamPay's public key for
  * 24 hours (fetched again once when a signature does not verify).
  */
-export function createAzamPayClient({ settings, fetchFn = globalThis.fetch, now = () => Date.now(), timeoutMs = 15_000 } = {}) {
+export function createAzamPayClient({
+  settings, fetchFn = globalThis.fetch, now = () => Date.now(), timeoutMs = 15_000, checkoutTimeoutMs = CHECKOUT_TIMEOUT_MS,
+} = {}) {
   let cachedToken = null;
   let cachedKey = null;
   let lastForcedKeyAt = null;
@@ -337,17 +349,21 @@ export function createAzamPayClient({ settings, fetchFn = globalThis.fetch, now 
     message: typeof err?.body?.message === 'string' ? err.body.message.slice(0, 200) : (err instanceof AzamPayError ? err.message.slice(0, 200) : null),
   }));
 
-  async function call(method, url, { body, token, apiKey = false } = {}) {
+  async function call(method, url, { body, token, apiKey = false, waitMs = timeoutMs } = {}) {
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (apiKey && settings.apiKey) headers['X-API-Key'] = settings.apiKey;
     let res;
     try {
-      res = await fetchFn(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs) });
+      res = await fetchFn(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(waitMs) });
     } catch (err) {
-      throw new AzamPayError(`AzamPay unreachable: ${err?.message || err}`, { code: 'unreachable' });
+      throw new AzamPayError(`AzamPay unreachable: ${err?.message || err}`, { code: 'unreachable', timedOut: err?.name === 'TimeoutError' });
     }
-    const text = await res.text();
+    let text;
+    // The time limit covers the body too: an answer cut off half-way is as unclear as none.
+    try { text = await res.text(); } catch (err) {
+      throw new AzamPayError(`AzamPay unreachable: ${err?.message || err}`, { code: 'unreachable', timedOut: err?.name === 'TimeoutError' });
+    }
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* leave null */ }
     if (!res.ok) {
@@ -381,7 +397,7 @@ export function createAzamPayClient({ settings, fetchFn = globalThis.fetch, now 
       out = await call('POST', `${settings.hosts.auth}/AppRegistration/GenerateToken`, {
         body: { appName: settings.appName, clientId: settings.clientId, clientSecret: settings.clientSecret },
       });
-    } catch (err) { logCallError('token', err); throw err; }
+    } catch (err) { logCallError('token', err); if (err instanceof AzamPayError) err.beforeSend = true; throw err; }
     const value = out?.data?.accessToken;
     if (!value || typeof value !== 'string') throw new AzamPayError('AzamPay gave no access token', { code: 'no_token' });
     const expires = Date.parse(out?.data?.expire);
@@ -458,7 +474,7 @@ export function createAzamPayClient({ settings, fetchFn = globalThis.fetch, now 
       let out;
       try {
         out = await authed((t) => call('POST', `${settings.hosts.checkout}/azampay/mno/checkout`, {
-          token: t, apiKey: true,
+          token: t, apiKey: true, waitMs: checkoutTimeoutMs,
           body: { accountNumber: msisdn, amount: String(Math.round(amountTzs)), currency: 'TZS', externalId: reference, provider },
         }));
       } catch (err) { logCallError('mno_checkout', err); throw err; }

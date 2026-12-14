@@ -355,7 +355,8 @@ test('a prompt sent before promptedAt existed keeps waiting (staff or its callba
 
   const c = world();
   c.remote.failInitiate = 'unreachable';            // the prompt may be out: the claim is kept
-  assert.equal((await c.service.pay(PAY)).error, 'provider_unavailable');
+  const unclear = await c.service.pay(PAY);         // the member waits for it; they are not shown an error
+  assert.deepEqual([unclear.status, unclear.state, unclear.error], [202, 'in_progress', undefined]);
   c.remote.failInitiate = null;
   assert.equal((await c.service.pay(PAY)).alreadyRequested, true);
   c.clock.t += CLAIM_TTL_MS + 1000;
