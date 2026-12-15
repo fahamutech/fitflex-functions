@@ -186,3 +186,27 @@ export function capAtListPrice({ remainingTzs, discountPercent = 0, includesTax 
   const taxFactor = includesTax && taxAddedOnTop ? 10000 + taxRateBps : 10000;
   return Math.floor((remainingTzs * 100 * 10000) / ((100 - discountPercent) * taxFactor));
 }
+
+/**
+ * P5a BL-42: wording of the usage warnings a partner would receive. Templates and deduplication only: nothing is sent in
+ * P5a. Swahili is a PLACEHOLDER (the English text) until a native speaker reviews it; no new Swahili is written here.
+ */
+export const USAGE_NOTIFICATION_TEXT = Object.freeze({
+  usage_budget_warning: {
+    en: { title: 'Usage budget: {percent}% used', body: 'Your usage this month has reached {percent}% of the monthly budget you set ({spentTzs} of {budgetTzs} TZS). Usage is not blocked.' },
+    sw: { title: 'Usage budget: {percent}% used', body: 'Your usage this month has reached {percent}% of the monthly budget you set ({spentTzs} of {budgetTzs} TZS). Usage is not blocked.' },
+    swReview: 'pending_native_review',
+  },
+  usage_pack_warning: {
+    en: { title: 'Pack: {usedPercent}% used', body: 'You have used {usedPercent}% of a usage pack. {remainingQty} units are left.' },
+    sw: { title: 'Pack: {usedPercent}% used', body: 'You have used {usedPercent}% of a usage pack. {remainingQty} units are left.' },
+    swReview: 'pending_native_review',
+  },
+});
+/** Fill a template's {placeholders} from a payload (missing values stay visible as {name}). */
+export const renderUsageNotification = (template, lang, payload = {}) => {
+  const t = USAGE_NOTIFICATION_TEXT[template]?.[lang === 'sw' ? 'sw' : 'en'];
+  if (!t) return null;
+  const fill = s => s.replace(/\{(\w+)\}/g, (m, k) => (payload[k] === undefined || payload[k] === null ? m : String(payload[k])));
+  return { title: fill(t.title), body: fill(t.body) };
+};

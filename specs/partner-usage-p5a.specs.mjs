@@ -514,3 +514,31 @@ test('SMS segments: GSM-7 160 / 153, UCS-2 70 / 67, extension characters count t
   assert.equal(smsSegments('ş'.repeat(70)).segments, 1);
   assert.equal(smsSegments('ş'.repeat(71)).segments, 2);
 });
+
+// ── BL-41: one connection per usage transaction ─────────────────────────────
+test('BL-41: as many concurrent usage transactions as the pool has connections complete (no second connection per transaction); a failed transaction leaves nothing and a retry records once', async () => {
+  const m = await meter();
+  const pk = await addOnPack({ [m.key]: 100 });
+  const parts = [];
+  for (let i = 0; i < 10; i += 1) {
+    const p = await trainer({ planVersionId: PLAN.basic.versionId });
+    await approved('addon_grant', { subjectType: 'trainer', subjectId: p.subjectId, addOnVersionId: pk.versionId, source: 'complimentary', quantity: 1, endsAt: new Date(Date.now() + 10 * DAY).toISOString(), agreementRef: 'PU spec' });
+    parts.push(p);
+  }
+  partnerPlanService.invalidate(); // every transaction resolves the plan inside itself
+  const t0 = Date.now();
+  // Width 10 = the pool size (P4c needed width 8: each transaction borrowed a second connection to resolve the plan).
+  await waves(40, i => record(parts[i % 10], m, `bl41-${i}-${tag()}`, { quantity: 1 }), 10);
+  assert.ok(Date.now() - t0 < 30_000, `no pool starvation (took ${Date.now() - t0} ms)`);
+  assert.equal((await db('PartnerUsageEvent').where({ meterId: m.id })).length, 40);
+  // A transaction that fails after recording: nothing stays (ledger, allocation, pack). The retry records exactly once.
+  const p = parts[0];
+  const before = await db('PartnerUsagePack').where({ billingAccountId: p.account.id }).first();
+  const key = `bl41-fail-${tag()}`;
+  await assert.rejects(db.transaction(async (trx) => { await usage.recordEvent(trx, { meterKey: m.key, sourceSystem: 'spec', sourceEventId: key, subjectType: 'trainer', subjectId: p.subjectId, actor: 'spec' }); throw new Error('spec: the operation failed after recording'); }));
+  assert.equal(await db('PartnerUsageEvent').where({ sourceEventId: key }).first(), undefined);
+  assert.equal(Number((await db('PartnerUsagePack').where({ id: before.id }).first()).consumedQty), Number(before.consumedQty));
+  await record(p, m, key); await record(p, m, key);
+  assert.equal((await db('PartnerUsageEvent').where({ sourceEventId: key })).length, 1);
+  assert.equal(Number((await db('PartnerUsagePack').where({ id: before.id }).first()).consumedQty), Number(before.consumedQty) + 1);
+});

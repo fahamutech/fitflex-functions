@@ -548,13 +548,18 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       const pos = budgetPosition({ spentTzs: spent, budgetTzs: n(b.monthlyBudgetTzs), warnAt: b.warnAtPercent?.length ? b.warnAtPercent : DEFAULT_WARN_AT });
       for (const t of pos.crossed) {
         await onceEvent(trx, { kind: 'usage_budget_warning', billingAccountId: account.id, refType: 'usage_budget', refId: b.id, actor: SYSTEM, dedupeKey: `usage_warn:${b.id}:${period.id}:${t}`, data: { threshold: t, percent: pos.percent, spentTzs: spent, budgetTzs: n(b.monthlyBudgetTzs), meterId: b.meterId ?? null } });
+        // BL-42: the partner warning is PREPARED once per budget, period and threshold (suppressed while notifications are off); never sent here.
+        await billing.internals.notify(trx, { billingAccountId: account.id, template: 'usage_budget_warning', key: `${b.id}:${period.id}:${t}`, payload: { threshold: t, percent: pos.percent, spentTzs: spent, budgetTzs: n(b.monthlyBudgetTzs), meterId: b.meterId ?? null, month: monthLabel(period.startsAt) } });
       }
     }
     for (const p of await trx('PartnerUsagePack').where({ billingAccountId: account.id }).whereIn('status', ['active', 'exhausted']).whereRaw('? = ANY("meterIds")', [meter.id])) {
       const s = packShape(p); const total = s.purchasedQty + s.complimentaryQty + s.correctedQty;
       if (!total) continue;
       const usedPct = Math.floor(((total - s.remainingQty) * 100) / total);
-      for (const t of DEFAULT_WARN_AT.filter(x => usedPct >= x)) await onceEvent(trx, { kind: 'usage_pack_warning', billingAccountId: account.id, refType: 'usage_pack', refId: p.id, actor: SYSTEM, dedupeKey: `usage_pack_warn:${p.id}:${t}`, data: { threshold: t, usedPercent: usedPct, remainingQty: s.remainingQty } });
+      for (const t of DEFAULT_WARN_AT.filter(x => usedPct >= x)) {
+        await onceEvent(trx, { kind: 'usage_pack_warning', billingAccountId: account.id, refType: 'usage_pack', refId: p.id, actor: SYSTEM, dedupeKey: `usage_pack_warn:${p.id}:${t}`, data: { threshold: t, usedPercent: usedPct, remainingQty: s.remainingQty } });
+        await billing.internals.notify(trx, { billingAccountId: account.id, template: 'usage_pack_warning', key: `${p.id}:${t}`, payload: { threshold: t, usedPercent: usedPct, remainingQty: s.remainingQty } });
+      }
     }
   }
 
