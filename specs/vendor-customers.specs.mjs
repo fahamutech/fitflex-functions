@@ -611,8 +611,11 @@ test('voids: a credit sale with live payments is refused (sale_has_payments); vo
   assert.equal((await voidAs(staffOf(keeper, v), pm)).body.error, 'already_voided', 'own payment, already voided');
   assert.equal((await voidAs(staffOf(admin, v), byVendor)).status, 200, 'vendor-admin staff void any');
   assert.equal((await voidAs(as(v), backdated)).status, 200, 'the vendor account voids any');
-  const note = await db('MarketplaceNotification').where({ userId: v, type: 'vendor_customer_payment_voided' }).first();
-  assert.equal(note?.data?.number ?? JSON.parse(note?.data || '{}').number, pm.number, 'a staff void is reported to the vendor');
+  // Two staff voids (the keeper's own payment, then admin staff voiding the vendor's), so two notes; the vendor
+  // account's own void is not reported. Read them all: which row comes back first is not fixed.
+  const notes = await db('MarketplaceNotification').where({ userId: v, type: 'vendor_customer_payment_voided' });
+  const voidedNumbers = notes.map(n => (typeof n.data === 'string' ? JSON.parse(n.data) : n.data)?.number).sort();
+  assert.deepEqual(voidedNumbers, [pm.number, byVendor.number].sort(), 'each staff void is reported to the vendor; its own void is not');
   const saleView = (await call(vendorGetSale, as(v), { params: { id: s.id } })).body.sale;
   assert.equal(saleView.allocations[0].number, pm.number);
   assert.equal(saleView.allocations.every(a => a.voided), true, 'every payment towards it is voided');
