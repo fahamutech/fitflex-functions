@@ -48,7 +48,7 @@ const route = (method, path, description, run, { ok = 200, onGuard = guard(metho
   },
 });
 
-const LISTING = 'Answers { listing }: its details, area, version, verification { lastCheckedAt, nextDueAt, status }, checkedBy, permission { status, history[] }, publication { eligible, problems[] }, missing[], can { manage, edit, check }, photos[], duplicates[].';
+const LISTING = 'Answers { listing }: its details, area, version, verification { lastCheckedAt, nextDueAt, status }, checkedBy, permission { status (granted|declined|withdrawn|conflict|none, counting records merged in), own, conflict[], history[] (with from: the merged record) }, mergedRecords[], publication { eligible, problems[] }, missing[], can { manage, edit, check }, photos[], duplicates[].';
 const WRITE = '404 listing_not_found; 409 not_a_directory_listing (a partner gym) | listing_merged | listing_archived | listing_changed (someone saved first; send the latest `version`).';
 
 export const adminDirectoryList = route('get', '/records',
@@ -98,6 +98,8 @@ export const adminDirectoryPhotoAdd = {
 };
 export const adminDirectoryPhotoEdit = route('patch', '/records/:id/photos/:photoId', `change a photo's description or who allowed it (a new permission needs a new permissionNote), or its place (position, 0 = the main photo). ${LISTING} ${WRITE}`, a => svc.editPhoto(a));
 export const adminDirectoryPhotoRemove = route('delete', '/records/:id/photos/:photoId', `remove a photo and delete its file. Body: reason. Works on a merged record too. ${LISTING}`, a => svc.removePhoto(a));
+export const adminDirectoryPhotoWithdraw = route('post', '/records/:id/photos/:photoId/withdraw', `record that permission for a photo is withdrawn: it is kept with its history but never shown or served again (the file answers 410 photo_withdrawn). Body: reason, saidBy, method (visit|phone|message|email|letter). Anyone in the directory, on any record. ${LISTING}`, a => svc.withdrawPhoto(a));
+export const adminDirectoryPhotoReinstate = route('post', '/records/:id/photos/:photoId/reinstate', `a supervisor puts a withdrawn photo back on a new permission. Body: reason, permission, permissionNote (said again). At most 5 photos shown. ${LISTING} ${WRITE}`, a => svc.reinstatePhoto(a));
 export const adminDirectoryPhotoFile = {
   created, method: 'get', path: `${BASE}/records/:id/photos/:photoId/file`,
   description: 'Admin (GYM_DIRECTORY): the picture. ?size = large (default) | small. WebP, never cached. 404 photo_not_found.',

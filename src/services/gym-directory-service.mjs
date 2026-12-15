@@ -17,7 +17,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { COMMERCIAL, LISTING, OPERATING, OWNERSHIP, PUBLICATION_BASIS, DIRECTORY_DEFAULTS, invalidCombination, isDirectoryOnly } from '../shared/gym-state.mjs';
 import {
-  EDITABLE_FIELDS, PERMISSION_DECISIONS, PERMISSION_METHODS, PHOTO_LIMITS, PHOTO_MAX, PHOTO_PERMISSIONS, duplicateReason, hasPin, mapKind, publicationCheck, readListing, textKey, verification,
+  EDITABLE_FIELDS, PERMISSION_DECISIONS, PERMISSION_METHODS, PHOTO_LIMITS, PHOTO_MAX, PHOTO_PERMISSIONS, duplicateReason, effectiveConsent, hasPin, mapKind, publicationCheck, readListing, textKey, verification,
 } from '../shared/gym-directory-rules.mjs';
 import { DIRECTORY, DIRECTORY_MANAGE, mayContributeListings, mayManageListings, needsScope } from '../shared/directory-access.mjs';
 import { cleanReason } from '../shared/admin-reason.mjs';
@@ -73,13 +73,32 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const list = [...new Set(ids.filter(Boolean))];
     return new Map(list.length ? (await q('User').whereIn('id', list).select('id', 'displayName')).map(u => [u.id, u.displayName]) : []);
   }
-  /** The owner's newest answer for each gym: Map gymId → row. */
-  async function answers(q, gymId = null) {
-    const rows = await q('GymPublicationPermission').modify(b => { if (gymId) b.where({ gymId }); }).orderBy('seq', 'desc');
+  /**
+   * The owner's answer for each gym, taking in the records merged into it (effectiveConsent; the database applies the
+   * same rule). Map gymId → { decision: granted | declined | withdrawn | conflict | null, row: the newest answer that
+   * gives that decision (for the publication note), own: the gym's own newest answer, merged: [{ id, name, mergedAt }],
+   * latest: Map gymId → newest answer, for the gym and its merged records }. `ids`: only these gyms (default: all).
+   */
+  async function consents(q, ids = null) {
+    const kids = await q('Gym').whereNotNull('mergedIntoGymId').modify(b => { if (ids) b.whereIn('mergedIntoGymId', ids); }).select('id', 'name', 'mergedIntoGymId', 'mergedAt');
+    const all = ids ? [...new Set([...ids, ...kids.map(k => k.id)])] : null;
+    const rows = await q('GymPublicationPermission').modify(b => { if (all) b.whereIn('gymId', all); }).orderBy('seq', 'desc');
+    const latest = new Map();
+    for (const r of rows) if (!latest.has(r.gymId)) latest.set(r.gymId, r);
+    const kidsOf = new Map();
+    for (const k of kids) kidsOf.set(k.mergedIntoGymId, [...(kidsOf.get(k.mergedIntoGymId) ?? []), k]);
     const out = new Map();
-    for (const r of rows) if (!out.has(r.gymId)) out.set(r.gymId, r);
+    for (const id of ids ?? new Set([...latest.keys(), ...kidsOf.keys()])) {
+      const merged = kidsOf.get(id) ?? [];
+      const lastMergeAt = merged.reduce((m, k) => (k.mergedAt && (!m || +new Date(k.mergedAt) > +new Date(m)) ? k.mergedAt : m), null);
+      const group = [latest.get(id), ...merged.map(k => latest.get(k.id))].filter(Boolean);
+      const decision = effectiveConsent({ gymId: id, latest: group, lastMergeAt });
+      const row = decision && decision !== 'conflict' ? group.filter(r => r.decision === decision).sort((a, b) => Number(b.seq) - Number(a.seq))[0] : null;
+      out.set(id, { decision, row, own: latest.get(id) ?? null, merged, latest, lastMergeAt });
+    }
     return out;
   }
+  const consentOf = async (q, id) => (await consents(q, [id])).get(id);
 
   function summary(g, areas, extra = {}) {
     return {
@@ -131,7 +150,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   // ── Reading ───────────────────────────────────────────────────────────────
   /** Everything the list, the overview and the map are counted from: one light read, no photos. */
   async function everything() {
-    const [stored, place, distinct, said] = await Promise.all([db('Gym').select(LIGHT), placer(), db('GymDirectoryDistinct').select('*'), answers(db)]);
+    const [stored, place, distinct, said] = await Promise.all([db('Gym').select(LIGHT), placer(), db('GymDirectoryDistinct').select('*'), consents(db)]);
     const rows = stored.map(place);
     const areas = await areaMap(db, { wardsOf: rows.map(g => (g.adminWardId ? g.adminDistrictId : null)) });
     const live = rows.filter(g => !g.mergedIntoGymId && !g.archivedAt);
@@ -148,12 +167,13 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     if (!enabled()) return off();
     const { rows, areas, said, pairs, listings, twins } = await everything();
     const answered = (g, d) => said.get(g.id)?.decision === d;
+    const asked = g => Boolean(said.get(g.id)?.decision);
     const tests = {
       all: () => true, unclaimed: g => g.ownershipStatus === OWNERSHIP.UNCLAIMED, claimed: g => g.ownershipStatus === OWNERSHIP.CLAIMED, draft: g => g.listingVisibility === LISTING.DRAFT, published: g => g.listingVisibility === LISTING.PUBLISHED,
       unpublished: g => g.listingVisibility === LISTING.UNLISTED, mine: g => Boolean(query.actorId) && g.createdBy === query.actorId && g.listingVisibility === LISTING.DRAFT,
       due: isDue, never: g => checkOf(g).status === 'never', overdue: g => checkOf(g).status === 'overdue', due_soon: g => checkOf(g).status === 'due_soon',
       no_pin: g => !hasPin(g), duplicate: g => twins.has(g.id),
-      permission_missing: g => !said.has(g.id), permission_granted: g => answered(g, 'granted'), permission_refused: g => answered(g, 'declined') || answered(g, 'withdrawn'),
+      permission_missing: g => !asked(g), permission_granted: g => answered(g, 'granted'), permission_refused: g => answered(g, 'declined') || answered(g, 'withdrawn'), permission_conflict: g => answered(g, 'conflict'),
     };
     const shelved = { merged: rows.filter(g => isDirectoryOnly(g) && g.mergedIntoGymId), archived: rows.filter(g => isDirectoryOnly(g) && g.archivedAt) };
     const view = query.view ? String(query.view) : 'all';
@@ -215,7 +235,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       },
       verification: { months: months(), ...Object.fromEntries([...REVIEW, 'ok'].map(k => [k, checks.filter(c => c === k).length])) },
       permission: {
-        none: of(listings, g => !said.has(g.id)), ...Object.fromEntries(PERMISSION_DECISIONS.map(d => [d, of(listings, g => said.get(g.id)?.decision === d)])),
+        none: of(listings, g => !said.get(g.id)?.decision), ...Object.fromEntries([...PERMISSION_DECISIONS, 'conflict'].map(d => [d, of(listings, g => said.get(g.id)?.decision === d)])),
       },
       coverage: { regions: cover('region'), districts: cover('district'), listingsWithoutRegion: of(listings, g => !g.adminRegionId), listingsWithoutDistrict: of(listings, g => !g.adminDistrictId),
         activePartnersWithoutRegion: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.adminRegionId), activePartnersWithoutDistrict: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.adminDistrictId) },
@@ -234,15 +254,20 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     return { gyms: live.filter(hasPin).map(g => ({ ...light(g), lat: g.coordinates.lat, lng: g.coordinates.lng })).sort(byName), missing: live.filter(g => !hasPin(g)).map(light).sort(byName), areas: areaList(areas) };
   }
 
-  const photoView = p => ({
+  const photoView = (p, names = new Map()) => ({
     id: p.id, position: p.position, description: p.description, permission: p.permission, permissionNote: p.permissionNote, width: p.width, height: p.height, createdAt: iso(p.createdAt),
+    withdrawn: p.withdrawnAt ? { at: iso(p.withdrawnAt), by: names.get(p.withdrawnBy) ?? null, reason: p.withdrawalReason, saidBy: p.withdrawalSaidBy ?? null, method: p.withdrawalMethod ?? null } : null,
   });
+  const shown = photos => photos.filter(p => !p.withdrawnAt);
   const photosOf = (q, gymId) => q('GymListingPhoto').where({ gymId }).orderBy('position').orderBy('createdAt');
 
-  const permissionView = (r, names) => ({ decision: r.decision, saidBy: r.saidBy, method: r.method, decidedOn: r.decidedOn, note: r.note ?? null, recordedBy: names.get(r.recordedBy) ?? null, recordedAt: iso(r.recordedAt) });
+  const permissionView = (r, names, from = null) => ({
+    id: r.id, decision: r.decision, saidBy: r.saidBy, method: r.method, decidedOn: r.decidedOn, note: r.note ?? null, recordedBy: names.get(r.recordedBy) ?? null, recordedAt: iso(r.recordedAt),
+    correctsId: r.correctsId ?? null, from, // from: the merged record it was given on, or null for the gym itself
+  });
   /** What is still to fill in. Nothing here stops a draft from being kept. */
   const missingOf = (g, photos, said) => [
-    ['district', !g.adminDistrictId], ['pin', !hasPin(g)], ['contact', !g.publicPhone && !g.publicEmail && !g.publicWebsite], ['hours', !g.operatingHours], ['description', !g.description], ['photos', !photos.length],
+    ['district', !g.adminDistrictId], ['pin', !hasPin(g)], ['contact', !g.publicPhone && !g.publicEmail && !g.publicWebsite], ['hours', !g.operatingHours], ['description', !g.description], ['photos', !shown(photos).length],
     ['checked', !g.infoVerifiedAt], ['permission', !said],
   ].filter(([, m]) => m).map(([k]) => k);
 
@@ -253,17 +278,33 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const [photos, dups, into] = await Promise.all([
       photosOf(q, g.id), shelved ? [] : duplicatesOf(q, g), g.mergedIntoGymId ? q('Gym').where({ id: g.mergedIntoGymId }).first('id', 'name', 'commercialStatus') : null,
     ]);
-    const said = await q('GymPublicationPermission').where({ gymId: g.id }).orderBy('seq', 'desc');
-    const names = await namesOf(q, [g.infoVerifiedBy, g.createdBy, ...said.map(r => r.recordedBy)]);
+    // The owner's answers on this gym and on every record merged into it, and those records' own checks.
+    const consent = await consentOf(q, g.id);
+    const mergedIds = consent.merged.map(k => k.id);
+    const [said, mergedRows] = await Promise.all([
+      q('GymPublicationPermission').whereIn('gymId', [g.id, ...mergedIds]).orderBy('seq', 'desc'),
+      mergedIds.length ? q('Gym').whereIn('id', mergedIds).orderBy('mergedAt', 'desc').select('id', 'name', 'mergedAt', 'infoVerifiedAt', 'infoVerifiedBy') : [],
+    ]);
+    const names = await namesOf(q, [g.infoVerifiedBy, g.createdBy, ...said.map(r => r.recordedBy), ...mergedRows.map(m => m.infoVerifiedBy), ...photos.map(p => p.withdrawnBy)]);
+    const fromOf = new Map(mergedRows.map(m => [m.id, { id: m.id, name: m.name }]));
     const allowed = bases();
     return {
       listing: {
         ...summary(g, areas), ...pick(g, DETAIL), publicationBasisRecordedAt: iso(g.publicationBasisRecordedAt), amenities: g.amenities ?? [],
         mergedInto: into ? { id: into.id, name: into.name, kind: into.commercialStatus === COMMERCIAL.NONE ? 'listing' : 'partner' } : null,
-        photos: photos.map(photoView), photoLimit: PHOTO_MAX, duplicates: dups.map(m => matchView(m, areas)),
-        checkedBy: names.get(g.infoVerifiedBy) ?? null, addedBy: names.get(g.createdBy) ?? null, reverifyMonths: months(), missing: missingOf(g, photos, said[0]),
-        permission: { status: said[0]?.decision ?? 'none', history: said.map(r => permissionView(r, names)) },
-        publication: { ...publicationCheck({ gym: g, permission: said[0] ?? null, bases: allowed }), acceptedBases: allowed },
+        photos: photos.map(p => photoView(p, names)), photoLimit: PHOTO_MAX, duplicates: dups.map(m => matchView(m, areas)),
+        checkedBy: names.get(g.infoVerifiedBy) ?? null, addedBy: names.get(g.createdBy) ?? null, reverifyMonths: months(), missing: missingOf(g, photos, consent.decision),
+        permission: {
+          status: consent.decision ?? 'none', own: consent.own?.decision ?? 'none',
+          // In a conflict: each record's newest answer, so a supervisor sees what has to be settled by a new answer here.
+          conflict: consent.decision === 'conflict' ? [g.id, ...mergedIds].filter(id => consent.latest.get(id)).map(id => ({ gym: id === g.id ? { id: g.id, name: g.name } : fromOf.get(id), ...permissionView(consent.latest.get(id), names) })) : null,
+          history: said.map(r => permissionView(r, names, r.gymId === g.id ? null : fromOf.get(r.gymId) ?? null)),
+        },
+        mergedRecords: mergedRows.map(m => ({
+          id: m.id, name: m.name, mergedAt: iso(m.mergedAt), permission: consent.latest.get(m.id)?.decision ?? 'none',
+          checkedAt: iso(m.infoVerifiedAt), checkedBy: names.get(m.infoVerifiedBy) ?? null,
+        })),
+        publication: { ...publicationCheck({ gym: g, permission: consent.decision ? { decision: consent.decision } : null, bases: allowed }), acceptedBases: allowed },
         can: { manage, edit: !shelved && (manage || g.listingVisibility === LISTING.DRAFT), check: !shelved },
       },
     };
@@ -346,7 +387,10 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const today = new Date(now().getTime() + 3 * 3_600_000).toISOString().slice(0, 10); // Dar es Salaam
     const decidedOn = p.decidedOn ?? today;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(decidedOn) || Number.isNaN(Date.parse(decidedOn)) || new Date(decidedOn).toISOString().slice(0, 10) !== decidedOn || decidedOn > today) return bad('decidedOn', 'invalid');
-    return { row: { decision: p.decision, saidBy, method: p.method, decidedOn, note } };
+    // A correction is a new answer that names the one it corrects; the earlier one stays as it was.
+    if (p.corrects !== undefined && p.corrects !== null && !/^gpp_[a-z0-9]{1,40}$/.test(String(p.corrects))) return bad('corrects', 'invalid');
+    if (p.corrects && !note) return bad('note', 'required_for_correction');
+    return { row: { decision: p.decision, saidBy, method: p.method, decidedOn, note, ...(p.corrects ? { correctsId: String(p.corrects) } : {}) } };
   }
   async function addPermission(q, gymId, row, actorId) {
     await q('GymPublicationPermission').insert({ id: `gpp_${randomUUID().replace(/-/g, '').slice(0, 20)}`, gymId, ...row, recordedBy: actorId ?? 'system' });
@@ -418,7 +462,8 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     if (to === g.listingVisibility) return fail('nothing_to_change', 400);
     const patch = { listingVisibility: to };
     if (to === LISTING.PUBLISHED) {
-      const permission = (await answers(q, g.id)).get(g.id) ?? null;
+      const c = await consentOf(q, g.id);
+      const permission = c.decision ? { ...(c.row ?? {}), decision: c.decision } : null;
       const check = publicationCheck({ gym: g, permission, bases: bases(), basis: body.publicationBasis ?? null });
       if (!check.eligible) return fail('not_eligible_to_publish', 409, { problems: check.problems });
       // With the owner's permission the record itself is the basis. Any other basis the policy accepts needs its own words.
@@ -440,21 +485,41 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   const recordPermission = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { shelved: true, need: 'check', actor }, async (q, g) => {
     const read = readPermission(body);
     if (read.error) return read;
-    const latest = (await answers(q, g.id)).get(g.id) ?? null;
-    if (read.row.decision === 'withdrawn' && latest?.decision !== 'granted') return fail('nothing_to_withdraw', 409);
+    const mine = await consentOf(q, g.id);
+    if (read.row.correctsId && !mine.latest.size) return fail('invalid_field', 400, { field: 'corrects', reason: 'not_found' });
+    if (read.row.correctsId && !await q('GymPublicationPermission').where({ id: read.row.correctsId }).whereIn('gymId', [g.id, ...mine.merged.map(k => k.id)]).first('id')) {
+      return fail('invalid_field', 400, { field: 'corrects', reason: 'not_found' });
+    }
+    // Something to withdraw: a yes on this gym or on a record merged into it.
+    if (read.row.decision === 'withdrawn' && ![...mine.latest.values()].some(r => r.decision === 'granted')) return fail('nothing_to_withdraw', 409);
     if (read.row.decision === 'granted' && (g.mergedIntoGymId || g.archivedAt)) return fail(g.archivedAt ? 'listing_archived' : 'listing_merged', 409);
-    await addPermission(q, g.id, read.row, actorId);
-    if (read.row.decision === 'granted') { await save(q, g, {}); return undefined; }
+    // The gym this record was merged into: a no given here counts there too (the database takes it down; this records why).
+    const into = g.mergedIntoGymId ? await q('Gym').where({ id: g.mergedIntoGymId }).forUpdate().first() : null;
     const keys = ['listingVisibility', 'publicationBasis', 'publicationBasisNote'];
-    const patch = { publicationBasis: PUBLICATION_BASIS.NONE, publicationBasisNote: null, ...(g.listingVisibility === LISTING.PUBLISHED ? { listingVisibility: LISTING.UNLISTED } : {}) };
-    await save(q, g, patch);
-    if (patch.listingVisibility) await audit(q, { actorId, action: 'gym_directory_unpublished', target: g.id, before: pick(g, keys), after: pick({ ...g, ...patch }, keys), reason: read.row.decision === 'declined' ? 'owner_declined' : 'owner_withdrew' });
+    if (read.row.decision !== 'granted') {
+      const patch = { publicationBasis: PUBLICATION_BASIS.NONE, publicationBasisNote: null, ...(g.listingVisibility === LISTING.PUBLISHED ? { listingVisibility: LISTING.UNLISTED } : {}) };
+      await save(q, g, patch);
+      if (patch.listingVisibility) await audit(q, { actorId, action: 'gym_directory_unpublished', target: g.id, before: pick(g, keys), after: pick({ ...g, ...patch }, keys), reason: read.row.decision === 'declined' ? 'owner_declined' : 'owner_withdrew' });
+    } else await save(q, g, {});
+    await addPermission(q, g.id, read.row, actorId);
+    if (into) await auditTakenDown(q, into, actorId);
     return undefined;
   });
+  /** If `before` (a gym read earlier in this transaction) was published and no longer is, record why. */
+  async function auditTakenDown(q, before, actorId) {
+    if (before.listingVisibility !== LISTING.PUBLISHED) return;
+    const now_ = await q('Gym').where({ id: before.id }).first('listingVisibility', 'publicationBasis', 'publicationBasisNote');
+    if (now_.listingVisibility === LISTING.PUBLISHED) return;
+    const said = (await consentOf(q, before.id)).decision;
+    const keys = ['listingVisibility', 'publicationBasis', 'publicationBasisNote'];
+    const reason = { conflict: 'consent_conflict', declined: 'owner_declined', withdrawn: 'owner_withdrew' }[said] ?? 'owner_permission_missing';
+    await audit(q, { actorId, action: 'gym_directory_unpublished', target: before.id, before: pick(before, keys), after: pick(now_, keys), reason });
+  }
 
   /** For the older admin state route: may a gym that is not trading be published now? → { eligible, basis, note, problems[] } */
   async function publicationCheckOf(gym, basis = null) {
-    const permission = (await answers(db, gym.id)).get(gym.id) ?? null;
+    const c = await consentOf(db, gym.id);
+    const permission = c.decision ? { ...(c.row ?? {}), decision: c.decision } : null;
     const check = publicationCheck({ gym, permission, bases: bases(), basis });
     return { ...check, note: check.basis === PUBLICATION_BASIS.OWNER_CONSENT ? permissionNote(permission) : null };
   }
@@ -526,10 +591,13 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       if (g.archivedAt || into.archivedAt) return fail('listing_archived', 409);
       if (g.ownershipStatus !== OWNERSHIP.UNCLAIMED) return fail('listing_has_owner', 409);
       if (body.version && body.version !== version(g)) return fail('listing_changed', 409, { version: version(g) });
-      const patch = { mergedIntoGymId: into.id, listingVisibility: LISTING.UNLISTED };
+      const patch = { mergedIntoGymId: into.id, mergedAt: now(), listingVisibility: LISTING.UNLISTED };
       await save(q, g, patch);
-      // Records merged into this one earlier follow it, so a pointer always leads to a live gym.
-      await q('Gym').where({ mergedIntoGymId: g.id }).update({ mergedIntoGymId: into.id });
+      // Records merged into this one earlier follow it, so a pointer always leads to a live gym. Their answers now count
+      // for the kept gym as well, from now.
+      await q('Gym').where({ mergedIntoGymId: g.id }).update({ mergedIntoGymId: into.id, mergedAt: now() });
+      // A no on the merged record (or a mix of answers) takes the kept listing down: the database does it, this says why.
+      await auditTakenDown(q, into, actorId);
       const fans = await q('User').whereRaw(`"memberProfile"->'favoriteGymIds' @> ?::jsonb`, [JSON.stringify([g.id])]).forUpdate().select('id', 'memberProfile');
       for (const u of fans) {
         const favoriteGymIds = [...new Set(u.memberProfile.favoriteGymIds.map(x => (x === g.id ? into.id : x)))];
@@ -549,7 +617,10 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const reason = cleanReason(body.reason);
     if (!reason) return fail('reason_required', 400);
     if (!g.mergedIntoGymId) return fail('listing_not_merged', 409);
-    await save(q, g, { mergedIntoGymId: null });
+    // The kept gym may have been published on this record's yes: without it, it comes down (the database does it).
+    const kept = await q('Gym').where({ id: g.mergedIntoGymId }).forUpdate().first();
+    await save(q, g, { mergedIntoGymId: null, mergedAt: null });
+    if (kept) await auditTakenDown(q, kept, actorId);
     await setDistinct(q, g.id, g.mergedIntoGymId, actorId);
     await audit(q, { actorId, action: 'gym_directory_separated', target: g.id, before: { mergedIntoGymId: g.mergedIntoGymId }, after: { mergedIntoGymId: null }, reason });
   });
@@ -627,7 +698,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     return change(id, { need: 'edit', actor }, async (q, g) => {
       // The gym row is locked, so two uploads at once cannot both take the last place.
       const held = await photosOf(q, g.id);
-      if (held.length >= PHOTO_MAX) return fail('too_many_photos', 409, { max: PHOTO_MAX });
+      if (shown(held).length >= PHOTO_MAX) return fail('too_many_photos', 409, { max: PHOTO_MAX });
       const photoId = `glp_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
       const { large } = cleaned.sizes;
       await q('GymListingPhoto').insert({ id: photoId, gymId: g.id, position: held.length ? held[held.length - 1].position + 1 : 0, ...words.fields, peopleConfirmed: true, width: large.width, height: large.height, addedBy: actorId ?? 'system' });
@@ -640,6 +711,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const held = await photosOf(q, g.id);
     const photo = held.find(p => p.id === photoId);
     if (!photo) return fail('photo_not_found', 404);
+    if (photo.withdrawnAt) return fail('photo_withdrawn', 409);
     const words = photoWords(body, photo);
     if (words.error) return words;
     const patch = Object.fromEntries(Object.entries(words.fields).filter(([k, v]) => v !== photo[k]));
@@ -663,11 +735,44 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     for (const [i, p] of held.filter(x => x !== photo).entries()) if (p.position !== i) await q('GymListingPhoto').where({ id: p.id }).update({ position: i });
     await audit(q, { actorId, action: 'gym_directory_photo_removed', target: g.id, before: { photoId, description: photo.description, permission: photo.permission }, reason });
   });
+  /**
+   * The gym (or whoever allowed it) no longer allows this photo. Anyone in the directory may record it, on any record. The
+   * photo and its history are kept, but it is never shown or served again unless a supervisor reinstates it.
+   */
+  const withdrawPhoto = ({ id, photoId, body = {}, actor, actorId = actor?.sub }) => change(id, { shelved: true, need: 'check', actor }, async (q, g) => {
+    const reason = cleanReason(body.reason);
+    if (!reason) return fail('reason_required', 400);
+    const saidBy = typeof body.saidBy === 'string' ? body.saidBy.trim().slice(0, 160) : '';
+    if (!saidBy) return fail('invalid_field', 400, { field: 'saidBy', reason: 'required' });
+    if (!PERMISSION_METHODS.includes(body.method)) return fail('invalid_field', 400, { field: 'method', allowed: PERMISSION_METHODS });
+    const photo = await q('GymListingPhoto').where({ id: String(photoId), gymId: g.id }).forUpdate().first();
+    if (!photo) return fail('photo_not_found', 404);
+    if (photo.withdrawnAt) return fail('photo_withdrawn', 409);
+    const patch = { withdrawnAt: now(), withdrawnBy: actorId ?? 'system', withdrawalReason: reason, withdrawalSaidBy: saidBy, withdrawalMethod: body.method, updatedAt: now() };
+    await q('GymListingPhoto').where({ id: photo.id }).update(patch);
+    await audit(q, { actorId, action: 'gym_directory_photo_withdrawn', target: g.id, before: { photoId, permission: photo.permission, permissionNote: photo.permissionNote }, after: { photoId, saidBy, method: body.method }, reason });
+  });
+  /** A supervisor puts a withdrawn photo back, on a new permission that is said again. The withdrawal stays in the history. */
+  const reinstatePhoto = ({ id, photoId, body = {}, actor, actorId = actor?.sub }) => change(id, { actor }, async (q, g) => {
+    const reason = cleanReason(body.reason);
+    if (!reason) return fail('reason_required', 400);
+    const photo = await q('GymListingPhoto').where({ id: String(photoId), gymId: g.id }).forUpdate().first();
+    if (!photo) return fail('photo_not_found', 404);
+    if (!photo.withdrawnAt) return fail('photo_not_withdrawn', 409);
+    if (body.permissionNote === undefined) return fail('invalid_field', 400, { field: 'permissionNote', reason: 'required' });
+    const words = photoWords({ permission: body.permission, permissionNote: body.permissionNote }, photo);
+    if (words.error) return words;
+    if (shown(await photosOf(q, g.id)).length >= PHOTO_MAX) return fail('too_many_photos', 409, { max: PHOTO_MAX });
+    const was = pick(photo, ['withdrawnAt', 'withdrawalReason', 'withdrawalSaidBy', 'withdrawalMethod', 'permission', 'permissionNote']);
+    await q('GymListingPhoto').where({ id: photo.id }).update({ ...words.fields, withdrawnAt: null, withdrawnBy: null, withdrawalReason: null, withdrawalSaidBy: null, withdrawalMethod: null, updatedAt: now() });
+    await audit(q, { actorId, action: 'gym_directory_photo_reinstated', target: g.id, before: { photoId, ...was, withdrawnAt: iso(was.withdrawnAt) }, after: { photoId, ...words.fields }, reason });
+  });
   async function photoFile({ id, photoId, size }) {
     if (!enabled()) return off();
     const s = size == null || size === '' ? 'large' : String(size);
     if (!PHOTO_SIZES[s]) return fail('invalid_field', 400, { field: 'size', allowed: Object.keys(PHOTO_SIZES) });
-    const f = await db('GymListingPhotoFile as f').join('GymListingPhoto as p', 'p.id', 'f.photoId').where({ 'p.id': String(photoId), 'p.gymId': String(id), 'f.size': s }).first('f.data', 'f.contentType');
+    const f = await db('GymListingPhotoFile as f').join('GymListingPhoto as p', 'p.id', 'f.photoId').where({ 'p.id': String(photoId), 'p.gymId': String(id), 'f.size': s }).first('f.data', 'f.contentType', 'p.withdrawnAt');
+    if (f?.withdrawnAt) return fail('photo_withdrawn', 410); // never served, to anyone, once permission is withdrawn
     return f ? { file: { buffer: f.data, mimeType: f.contentType } } : fail('photo_not_found', 404);
   }
 
@@ -680,5 +785,5 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     return { areas: rows.map(a => ({ ...a, nameSw: a.nameSw ?? null })) };
   }
 
-  return { list, overview, map, areas, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, photoFile };
+  return { list, overview, map, areas, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, withdrawPhoto, reinstatePhoto, photoFile };
 }
