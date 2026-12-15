@@ -27,7 +27,7 @@ const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const iso = v => (v ? new Date(v).toISOString() : null);
 const pick = (row, keys) => Object.fromEntries(keys.map(k => [k, row?.[k] ?? null]));
 const pair = (a, b) => (a < b ? { firstId: a, secondId: b } : { firstId: b, secondId: a });
-const LIGHT = ['id', 'name', 'location', 'neighbourhood', 'regionId', 'cityId', 'districtId', 'coordinates', 'publicPhone', 'status', 'commercialStatus',
+const LIGHT = ['id', 'name', 'location', 'neighbourhood', 'regionId', 'cityId', 'districtId', 'adminRegionId', 'adminDistrictId', 'adminWardId', 'coordinates', 'publicPhone', 'status', 'commercialStatus',
   'ownershipStatus', 'listingVisibility', 'operatingStatus', 'infoVerifiedAt', 'infoVerifiedBy', 'mergedIntoGymId', 'archivedAt', 'createdBy', 'createdAt', 'updatedAt'];
 const DETAIL = [...EDITABLE_FIELDS, 'slug', 'publicationBasis', 'publicationBasisNote', 'publicationBasisRecordedAt', 'listingOrigin', 'archiveReason'];
 const PHOTO_SIZES = { large: { edge: 1600, quality: 80 }, small: { edge: 480, quality: 72 } };
@@ -40,12 +40,26 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     id: randomUUID(), at: new Date(), actor: actorId ?? 'system', action, target, before: before && JSON.stringify(before), after: after && JSON.stringify(after), reason,
   });
 
-  async function areaMap(q = db) {
-    const rows = await q('GeoArea').where({ active: true }).select('id', 'level', 'name', 'nameSw', 'parentId');
+  /** The directory's own areas ("AdminArea"): regions, districts and the wards or shehias of `wardsOf` (a district id or ids). */
+  async function areaMap(q = db, { wardsOf = [], ids = [] } = {}) {
+    const parents = [wardsOf].flat().filter(Boolean).map(String); const exact = [ids].flat().filter(Boolean).map(String);
+    const rows = await q('AdminArea').where({ active: true })
+      .where(b => { b.whereIn('level', ['region', 'district']); if (parents.length) b.orWhereIn('parentId', parents); if (exact.length) b.orWhereIn('id', exact); })
+      .select('id', 'level', 'name', 'nameSw', 'parentId', 'zone');
     return new Map(rows.map(a => [a.id, a]));
   }
+  /** A gym recorded only with the older targeting areas ("GeoArea") is placed by the link between the two; nothing is saved. */
+  async function placer(q = db) {
+    const links = new Map((await q('AdminAreaGeoLink').select('*')).map(l => [l.geoAreaId, l]));
+    return (g) => {
+      if (g.adminRegionId) return g;
+      const l = links.get(g.districtId) ?? links.get(g.cityId) ?? links.get(g.regionId);
+      return l ? { ...g, adminRegionId: l.regionId, adminDistrictId: g.adminDistrictId ?? l.districtId } : g;
+    };
+  }
   const areaOf = (g, areas) => ({
-    region: areas.get(g.regionId)?.name ?? null, city: areas.get(g.cityId)?.name ?? null, district: areas.get(g.districtId)?.name ?? null, neighbourhood: g.neighbourhood ?? null,
+    region: areas.get(g.adminRegionId)?.name ?? null, district: areas.get(g.adminDistrictId)?.name ?? null,
+    ward: areas.get(g.adminWardId)?.name ?? null, wardLevel: areas.get(g.adminWardId)?.level ?? null, neighbourhood: g.neighbourhood ?? null,
   });
   const version = g => iso(g.updatedAt);
   const checkOf = g => verification(g.infoVerifiedAt, { months: months(), now: now() });
@@ -72,7 +86,9 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
 
   /** Why `g` may be another gym already held, leaving out merged records and pairs someone said are different. */
   async function duplicatesOf(q, g, { excluding = [] } = {}) {
-    const others = await q('Gym').select(LIGHT).whereNull('mergedIntoGymId').whereNot('id', g.id ?? '');
+    const place = await placer(q);
+    const others = (await q('Gym').select(LIGHT).whereNull('mergedIntoGymId').whereNot('id', g.id ?? '')).map(place);
+    g = place(g);
     const told = g.id ? await q('GymDirectoryDistinct').where({ firstId: g.id }).orWhere({ secondId: g.id }) : [];
     const different = new Set([...excluding, ...told.map(t => (t.firstId === g.id ? t.secondId : t.firstId))]);
     return others.map(o => ({ gym: o, why: different.has(o.id) ? null : duplicateReason(g, o) })).filter(m => m.why);
@@ -91,7 +107,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       if (g.mergedIntoGymId || g.archivedAt) continue;
       if (textKey(g.name)) put(`n:${textKey(g.name)}`, g);
       if (g.publicPhone) put(`p:${g.publicPhone}`, g);
-      if (g.cityId && textKey(g.location).length >= 8) put(`a:${g.cityId}:${textKey(g.location)}`, g);
+      if (g.adminDistrictId && textKey(g.location).length >= 8) put(`a:${g.adminDistrictId}:${textKey(g.location)}`, g);
     }
     const out = new Map();
     for (const list of groups.values()) {
@@ -110,17 +126,16 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   // ── Reading ───────────────────────────────────────────────────────────────
   /** Everything the list, the overview and the map are counted from: one light read, no photos. */
   async function everything() {
-    const [stored, areas, distinct, said] = await Promise.all([db('Gym').select(LIGHT), areaMap(), db('GymDirectoryDistinct').select('*'), answers(db)]);
-    // An older gym may have only its city: its region is that city's, so it is counted and found there too.
-    const rows = stored.map((g) => {
-      const cityId = g.cityId ?? areas.get(g.districtId)?.parentId ?? null;
-      return { ...g, cityId, regionId: g.regionId ?? areas.get(cityId)?.parentId ?? null };
-    });
+    const [stored, place, distinct, said] = await Promise.all([db('Gym').select(LIGHT), placer(), db('GymDirectoryDistinct').select('*'), answers(db)]);
+    const rows = stored.map(place);
+    const areas = await areaMap(db, { wardsOf: rows.map(g => (g.adminWardId ? g.adminDistrictId : null)) });
     const live = rows.filter(g => !g.mergedIntoGymId && !g.archivedAt);
     const pairs = likelyPairs(rows, distinct);
     return { rows, live, areas, said, pairs, listings: live.filter(isDirectoryOnly), twins: new Set(pairs.flatMap(p => p.gyms.map(g => g.id))) };
   }
-  const areaList = areas => [...areas.values()].filter(a => a.level !== 'country').map(({ id, level, name, nameSw, parentId }) => ({ id, level, name, nameSw: nameSw ?? null, parentId }));
+  /** Regions and districts only: a district's wards or shehias are fetched when it is chosen (areas()). */
+  const areaList = areas => [...areas.values()].filter(a => ['region', 'district'].includes(a.level))
+    .map(({ id, level, name, nameSw, parentId, zone }) => ({ id, level, name, nameSw: nameSw ?? null, parentId, zone }));
   const REVIEW = ['never', 'overdue', 'due_soon'];
 
   async function list({ query = {} } = {}) {
@@ -140,13 +155,13 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     if (query.operating && !Object.values(OPERATING).includes(query.operating)) return fail('invalid_filter', 400, { field: 'operating' });
     if (query.sort && !['name', 'due'].includes(query.sort)) return fail('invalid_filter', 400, { field: 'sort' });
     let shown = shelved[view] ?? listings.filter(tests[view]);
-    if (query.area) shown = shown.filter(g => [g.regionId, g.cityId, g.districtId].includes(String(query.area)));
+    if (query.area) shown = shown.filter(g => [g.adminRegionId, g.adminDistrictId, g.adminWardId].includes(String(query.area)));
     if (query.operating) shown = shown.filter(g => g.operatingStatus === query.operating);
     const words = textKey(query.q); const digits = String(query.q ?? '').replace(/\D/g, '').replace(/^0+/, ''); const asId = String(query.q ?? '').trim().toLowerCase();
     if (words) {
       shown = shown.filter((g) => {
         const a = areaOf(g, areas);
-        return textKey([g.name, g.location, a.neighbourhood, a.district, a.city, a.region].filter(Boolean).join(' ')).includes(words)
+        return textKey([g.name, g.location, a.neighbourhood, a.ward, a.district, a.region].filter(Boolean).join(' ')).includes(words)
           || (digits.length >= 4 && (g.publicPhone ?? '').includes(digits)) || (asId.length >= 6 && g.id.toLowerCase().startsWith(asId.startsWith('gym_') ? asId : `gym_${asId}`));
       });
     }
@@ -175,7 +190,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const of = (list, test) => list.filter(test).length;
     const checks = listings.map(g => checkOf(g).status);
     const cover = level => [...areas.values()].filter(a => a.level === level).map((a) => {
-      const here = live.filter(g => g[`${level}Id`] === a.id);
+      const here = live.filter(g => g[level === 'region' ? 'adminRegionId' : 'adminDistrictId'] === a.id);
       const mine = here.filter(isDirectoryOnly);
       return { id: a.id, name: a.name, parentId: a.parentId, listings: mine.length, published: of(mine, g => g.listingVisibility === LISTING.PUBLISHED), activePartners: of(here, g => g.commercialStatus === COMMERCIAL.ACTIVE) };
     });
@@ -196,8 +211,8 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       permission: {
         none: of(listings, g => !said.has(g.id)), ...Object.fromEntries(PERMISSION_DECISIONS.map(d => [d, of(listings, g => said.get(g.id)?.decision === d)])),
       },
-      coverage: { regions: cover('region'), districts: cover('district'), listingsWithoutRegion: of(listings, g => !g.regionId), listingsWithoutDistrict: of(listings, g => !g.districtId),
-        activePartnersWithoutRegion: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.regionId), activePartnersWithoutDistrict: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.districtId) },
+      coverage: { regions: cover('region'), districts: cover('district'), listingsWithoutRegion: of(listings, g => !g.adminRegionId), listingsWithoutDistrict: of(listings, g => !g.adminDistrictId),
+        activePartnersWithoutRegion: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.adminRegionId), activePartnersWithoutDistrict: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.adminDistrictId) },
     };
   }
 
@@ -207,7 +222,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const { live, areas } = await everything();
     const light = g => ({
       id: g.id, name: g.name, type: isDirectoryOnly(g) ? 'listing' : 'partner', kind: mapKind(g), commercialStatus: g.commercialStatus, operatingStatus: g.operatingStatus, listingVisibility: g.listingVisibility,
-      regionId: g.regionId ?? null, cityId: g.cityId ?? null, districtId: g.districtId ?? null, neighbourhood: g.neighbourhood ?? null,
+      adminRegionId: g.adminRegionId ?? null, adminDistrictId: g.adminDistrictId ?? null, neighbourhood: g.neighbourhood ?? null,
     });
     const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
     return { gyms: live.filter(hasPin).map(g => ({ ...light(g), lat: g.coordinates.lat, lng: g.coordinates.lng })).sort(byName), missing: live.filter(g => !hasPin(g)).map(light).sort(byName), areas: areaList(areas) };
@@ -221,12 +236,13 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   const permissionView = (r, names) => ({ decision: r.decision, saidBy: r.saidBy, method: r.method, decidedOn: r.decidedOn, note: r.note ?? null, recordedBy: names.get(r.recordedBy) ?? null, recordedAt: iso(r.recordedAt) });
   /** What is still to fill in. Nothing here stops a draft from being kept. */
   const missingOf = (g, photos, said) => [
-    ['city', !g.cityId], ['pin', !hasPin(g)], ['contact', !g.publicPhone && !g.publicEmail && !g.publicWebsite], ['hours', !g.operatingHours], ['description', !g.description], ['photos', !photos.length],
+    ['district', !g.adminDistrictId], ['pin', !hasPin(g)], ['contact', !g.publicPhone && !g.publicEmail && !g.publicWebsite], ['hours', !g.operatingHours], ['description', !g.description], ['photos', !photos.length],
     ['checked', !g.infoVerifiedAt], ['permission', !said],
   ].filter(([, m]) => m).map(([k]) => k);
 
-  async function detail(q, g, actor) {
-    const areas = await areaMap(q);
+  async function detail(q, stored, actor) {
+    const g = (await placer(q))(stored);
+    const areas = await areaMap(q, { wardsOf: g.adminDistrictId });
     const manage = mayManageListings(actor); const shelved = Boolean(g.mergedIntoGymId || g.archivedAt);
     const [photos, dups, into] = await Promise.all([
       photosOf(q, g.id), shelved ? [] : duplicatesOf(q, g), g.mergedIntoGymId ? q('Gym').where({ id: g.mergedIntoGymId }).first('id', 'name', 'commercialStatus') : null,
@@ -256,8 +272,8 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
 
   async function duplicates() {
     if (!enabled()) return off();
-    const [rows, areas, distinct] = await Promise.all([db('Gym').select(LIGHT), areaMap(), db('GymDirectoryDistinct').select('*')]);
-    return { pairs: likelyPairs(rows, distinct).map(({ gyms: [a, b], why }) => ({ ...why, gyms: [a, b].map(g => { const { reasons: _r, metres: _m, ...v } = matchView({ gym: g, why }, areas); return v; }) })) };
+    const [stored, place, areas, distinct] = await Promise.all([db('Gym').select(LIGHT), placer(), areaMap(), db('GymDirectoryDistinct').select('*')]);
+    return { pairs: likelyPairs(stored.map(place), distinct).map(({ gyms: [a, b], why }) => ({ ...why, gyms: [a, b].map(g => { const { reasons: _r, metres: _m, ...v } = matchView({ gym: g, why }, areas); return v; }) })) };
   }
 
   // ── Writing ───────────────────────────────────────────────────────────────
@@ -303,7 +319,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const answered = Array.isArray(body.notDuplicateOf) ? body.notDuplicateOf.map(String).slice(0, 50) : [];
     const matches = await duplicatesOf(q, g);
     const open = matches.filter(m => !answered.includes(m.gym.id));
-    if (open.length) { const areas = await areaMap(q); return fail('possible_duplicate', 409, { matches: open.map(m => matchView(m, areas)) }); }
+    if (open.length) { const areas = await areaMap(q, { wardsOf: open.map(m => m.gym.adminDistrictId) }); return fail('possible_duplicate', 409, { matches: open.map(m => matchView(m, areas)) }); }
     return { record: async (id) => { for (const m of matches) await setDistinct(q, id, m.gym.id, actorId); } };
   }
   async function setDistinct(q, a, b, actorId) {
@@ -344,9 +360,9 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const chosen = body.requestId ? `gym_${createHash('sha256').update(`${actorId}:${body.requestId}`).digest('hex').slice(0, 32)}` : null;
     const before = async () => ({ ...await get({ id: chosen, actor }), already: true });
     if (chosen && await db('Gym').where({ id: chosen }).first('id')) return before();
-    const read = readListing(split(body), { areas: await areaMap() });
+    const read = readListing(split(body), { areas: await areaMap(db, { ids: body.adminWardId }) });
     if (read.error) return read;
-    if (body.quick === true) for (const k of ['regionId', 'neighbourhood']) if (!read.fields[k]) return fail('invalid_field', 400, { field: k, reason: 'required' });
+    if (body.quick === true) for (const k of ['adminRegionId', 'neighbourhood']) if (!read.fields[k]) return fail('invalid_field', 400, { field: k, reason: 'required' });
     const said = body.permission ? readPermission(body.permission) : null;
     if (said?.error) return said;
     const dup = await checkDuplicates(db, read.fields, body, actorId);
@@ -373,12 +389,12 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   }
 
   const edit = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { body, versioned: true, need: 'edit', actor }, async (q, g) => {
-    const read = readListing(split(body), { areas: await areaMap(q), prior: g });
+    const read = readListing(split(body), { areas: await areaMap(q, { wardsOf: g.adminDistrictId, ids: body.adminWardId }), prior: g });
     if (read.error) return read;
     const changed = Object.keys(read.fields).filter(k => JSON.stringify(read.fields[k] ?? null) !== JSON.stringify(g[k] ?? null));
     if (!changed.length) return fail('nothing_to_change', 400);
     const patch = pick(read.fields, changed);
-    if (changed.some(k => ['name', 'location', 'cityId', 'publicPhone', 'coordinates'].includes(k))) {
+    if (changed.some(k => ['name', 'location', 'adminRegionId', 'adminDistrictId', 'publicPhone', 'coordinates'].includes(k))) {
       const dup = await checkDuplicates(q, { ...g, ...patch }, body, actorId);
       if (dup.error) return dup;
       await dup.record(g.id);
@@ -649,5 +665,14 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     return f ? { file: { buffer: f.data, mimeType: f.contentType } } : fail('photo_not_found', 404);
   }
 
-  return { list, overview, map, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, photoFile };
+  /** The wards or shehias of one district, for the area picker. */
+  async function areas({ parent }) {
+    if (!enabled()) return off();
+    const d = await db('AdminArea').where({ id: String(parent ?? ''), level: 'district', active: true }).first('id');
+    if (!d) return fail('invalid_filter', 400, { field: 'parent' });
+    const rows = await db('AdminArea').where({ parentId: d.id, active: true }).orderBy('name').select('id', 'level', 'name', 'nameSw', 'parentId', 'zone');
+    return { areas: rows.map(a => ({ ...a, nameSw: a.nameSw ?? null })) };
+  }
+
+  return { list, overview, map, areas, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, photoFile };
 }

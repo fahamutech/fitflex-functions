@@ -7,7 +7,8 @@ import { PUBLICATION_BASIS } from './gym-state.mjs';
 const TEXT = { name: 160, location: 240, neighbourhood: 120, description: 2000, infoSource: 300, internalNotes: 2000 };
 /** Where each social link must point: a link to anything else is refused. */
 export const SOCIAL_HOSTS = Object.freeze({ instagram: ['instagram.com'], facebook: ['facebook.com', 'fb.com'], tiktok: ['tiktok.com'], whatsapp: ['wa.me', 'whatsapp.com'], youtube: ['youtube.com', 'youtu.be'] });
-const AREA_LEVELS = { regionId: 'region', cityId: 'city', districtId: 'district' };
+/** The directory's own areas ("AdminArea"), never the targeting areas ("GeoArea"). A ward is a shehia in Zanzibar. */
+const AREA_LEVELS = { adminRegionId: ['region'], adminDistrictId: ['district'], adminWardId: ['ward', 'shehia'] };
 export const DAYS = Object.freeze(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
 export const EDITABLE_FIELDS = Object.freeze([...Object.keys(TEXT), ...Object.keys(AREA_LEVELS), 'publicPhone', 'publicEmail', 'publicWebsite',
   'coordinates', 'operatingHours', 'amenities', 'socialLinks']);
@@ -75,20 +76,23 @@ export function readListing(body, { areas, prior = null }) {
   for (const [k, level] of Object.entries(AREA_LEVELS)) {
     if (body[k] === undefined) continue;
     if (!body[k]) { out[k] = null; continue; }
-    if (areas.get(String(body[k]))?.level !== level) return bad(k, 'unknown_area');
+    if (!level.includes(areas.get(String(body[k]))?.level)) return bad(k, 'unknown_area');
     out[k] = String(body[k]);
   }
-  // The city says which region it is in, and a district must be in the chosen city.
+  // A ward says which district it is in, and a district which region. A lower area left over from another place is cleared.
   const after = k => (out[k] !== undefined ? out[k] : prior?.[k] ?? null);
-  if (after('cityId') && (out.cityId !== undefined || out.regionId !== undefined)) {
-    const region = areas.get(after('cityId'))?.parentId ?? null;
-    if (out.regionId && out.regionId !== region) return bad('cityId', 'not_in_region');
-    out.regionId = region;
+  if (out.adminWardId) {
+    const district = areas.get(out.adminWardId).parentId;
+    if (out.adminDistrictId && out.adminDistrictId !== district) return bad('adminWardId', 'not_in_district');
+    out.adminDistrictId = district;
   }
-  if (after('districtId') && areas.get(after('districtId'))?.parentId !== after('cityId')) {
-    if (out.districtId) return bad('districtId', 'not_in_city');
-    out.districtId = null; // the city changed and the old district is not in the new one
+  if (out.adminDistrictId) {
+    const region = areas.get(out.adminDistrictId).parentId;
+    if (out.adminRegionId && out.adminRegionId !== region) return bad('adminDistrictId', 'not_in_region');
+    out.adminRegionId = region;
   }
+  if (after('adminDistrictId') && areas.get(after('adminDistrictId'))?.parentId !== after('adminRegionId')) out.adminDistrictId = null;
+  if (after('adminWardId') && areas.get(after('adminWardId'))?.parentId !== after('adminDistrictId')) out.adminWardId = null;
   if (body.publicPhone !== undefined) {
     out.publicPhone = body.publicPhone ? normalizePhone(body.publicPhone) : null;
     if (body.publicPhone && !out.publicPhone) return bad('publicPhone');
@@ -192,8 +196,8 @@ export function metresBetween(a, b) {
   const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
   return Math.round(2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h))));
 }
-/** The same city; or the same region while one of them has no city yet (Quick Add asks for a region only). */
-const samePlace = (a, b) => (a.cityId && b.cityId ? a.cityId === b.cityId : Boolean(a.regionId) && a.regionId === b.regionId);
+/** The same district; or the same region while one of them has no district yet (Quick Add asks for a region only). */
+const samePlace = (a, b) => (a.adminDistrictId && b.adminDistrictId ? a.adminDistrictId === b.adminDistrictId : Boolean(a.adminRegionId) && a.adminRegionId === b.adminRegionId);
 /** Why two gyms may be the same business, or null. With no map pin on one of them, the same name in the same place counts. */
 export function duplicateReason(a, b) {
   const reasons = []; let metres = null;
@@ -201,7 +205,7 @@ export function duplicateReason(a, b) {
     if (hasPin(a) && hasPin(b)) {
       metres = metresBetween(a.coordinates, b.coordinates);
       if (metres <= NEAR_METRES) reasons.push('same_name_nearby');
-    } else if (samePlace(a, b)) reasons.push(a.cityId && b.cityId ? 'same_name_same_city' : 'same_name_same_region');
+    } else if (samePlace(a, b)) reasons.push(a.adminDistrictId && b.adminDistrictId ? 'same_name_same_district' : 'same_name_same_region');
   }
   if (a.publicPhone && a.publicPhone === b.publicPhone) reasons.push('same_phone');
   const address = textKey(a.location);

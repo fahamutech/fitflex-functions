@@ -67,7 +67,7 @@ const allow = async id => must(await call(routes.adminDirectoryPermission, { par
 
 test('D-01 with the flag off every route is 404 before sign-in; with it on, sign-in and the `directory` permission are needed', async () => {
   const all = Object.values(routes).filter(r => r?.path);
-  assert.equal(all.length, 21);
+  assert.equal(all.length, 22); // /areas (national coverage) is the 22nd
   for (const r of all) {
     const params = { id: 'x', photoId: 'y' };
     delete process.env.GYM_DIRECTORY;
@@ -84,18 +84,18 @@ test('D-01 with the flag off every route is 404 before sign-in; with it on, sign
 test('D-02 create: draft, unclaimed, never commercial, no terms; every price, tier, payout, owner or unknown field is refused by name', async () => {
   await users.insertAsync({ id: STAFF, userType: 'admin', displayName: 'Directory Staff', accountStatus: 'active', createdAt: at, updatedAt: at });
   const l = await listing({
-    publicPhone: '0712 000 111', publicEmail: 'Info@Example.Test', publicWebsite: 'https://example.test/gym', cityId: 'tz-arusha-city', neighbourhood: 'Njiro', coordinates: { lat: -3.4, lng: 36.7 },
+    publicPhone: '0712 000 111', publicEmail: 'Info@Example.Test', publicWebsite: 'https://example.test/gym', adminDistrictId: 'tzd-arusha-arusha-city', neighbourhood: 'Njiro', coordinates: { lat: -3.4, lng: 36.7 },
     operatingHours: { mon: { open: '06:00', close: '22:00' }, sun: null }, amenities: ['Showers', 'Showers', ' Parking '], checkedToday: true,
   });
   assert.deepEqual([l.listingVisibility, l.ownershipStatus, l.operatingStatus, l.verification.status, l.hasPin, l.publicPhone, l.publicEmail], ['draft', 'unclaimed', 'open', 'ok', true, '+255712000111', 'info@example.test']);
-  assert.deepEqual([l.area.city, l.area.region, l.amenities, l.operatingHours], ['Arusha', 'Arusha', ['Showers', 'Parking'], { mon: { open: '06:00', close: '22:00' } }]);
+  assert.deepEqual([l.area.district, l.area.region, l.amenities, l.operatingHours], ['Arusha City', 'Arusha', ['Showers', 'Parking'], { mon: { open: '06:00', close: '22:00' } }]);
   const g = await row(l.id);
   assert.deepEqual([g.commercialStatus, g.status, g.tier, g.perVisitRate, g.commissionRate, g.paymentNumber, g.images], ['none', 'listed', null, null, null, null, []]);
   for (const k of ['tier', 'ratePerMonth', 'perVisitRate', 'commissionRate', 'paymentNumber', 'payoutOwnerId', 'commercialStatus', 'status', 'images', 'verified', 'id', 'mergedIntoGymId']) {
     refused(await call(routes.adminDirectoryCreate, { body: { name: 'X', infoSource: 'y', [k]: 1 } }), 400, 'unknown_field', { fields: [k] });
   }
   for (const [body, field] of [[{ infoSource: 'y' }, 'name'], [{ name: 'X' }, 'infoSource'], [{ name: 'X', infoSource: 'y', publicPhone: 'abc' }, 'publicPhone'], [{ name: 'X', infoSource: 'y', publicWebsite: 'javascript:alert(1)' }, 'publicWebsite'],
-    [{ name: 'X', infoSource: 'y', coordinates: { lat: 91, lng: 0 } }, 'coordinates'], [{ name: 'X', infoSource: 'y', cityId: 'nowhere' }, 'cityId'], [{ name: 'X', infoSource: 'y', operatingHours: { mon: { open: '22:00', close: '06:00' } } }, 'operatingHours']]) {
+    [{ name: 'X', infoSource: 'y', coordinates: { lat: 91, lng: 0 } }, 'coordinates'], [{ name: 'X', infoSource: 'y', adminDistrictId: 'nowhere' }, 'adminDistrictId'], [{ name: 'X', infoSource: 'y', operatingHours: { mon: { open: '22:00', close: '06:00' } } }, 'operatingHours']]) {
     refused(await call(routes.adminDirectoryCreate, { body }), 400, 'invalid_field', { field });
   }
 });
@@ -116,7 +116,7 @@ test('D-03 edit: only the changed fields; two people editing the same listing ca
 });
 
 test('D-04 publish needs a reason and the owner’s permission; a published listing is still shown to nobody outside the directory', async () => {
-  const l = await listing({ cityId: 'tz-arusha-city' });
+  const l = await listing({ adminDistrictId: 'tzd-arusha-arusha-city' });
   const post = body => call(routes.adminDirectoryVisibility, { params: { id: l.id }, body });
   refused(await post({ ...publish, reason: ' ' }), 400, 'reason_required');
   for (const publicationBasis of [undefined, 'none', 'partner_agreement']) refused(await post({ ...publish, publicationBasis }), 409, 'not_eligible_to_publish', { problems: ['owner_permission_missing'] });
@@ -165,21 +165,21 @@ test('D-07 history: who, why and what, newest first, without prices or contact w
 
 test('D-08 list: search by name, area and phone, views, counts and paging; a partner gym never appears', async () => {
   const tag = `Zebrafit${run}`;
-  const a = await listing({ name: `${tag} Alpha`, cityId: 'tz-arusha-city', publicPhone: '0754111222', coordinates: { lat: -3.3, lng: 36.6 }, checkedToday: true });
-  const b = await listing({ name: `${tag} Beta`, cityId: 'tz-mwanza-city', neighbourhood: 'Ilemela' });
+  const a = await listing({ name: `${tag} Alpha`, adminDistrictId: 'tzd-arusha-arusha-city', publicPhone: '0754111222', coordinates: { lat: -3.3, lng: 36.6 }, checkedToday: true });
+  const b = await listing({ name: `${tag} Beta`, adminDistrictId: 'tzd-mwanza-mwanza-city', neighbourhood: 'Ilemela' });
   const p = await partner({ name: `${tag} Partner` });
   const get = async query => must(await call(routes.adminDirectoryList, { query }));
   const ids = async query => (await get(query)).items.map(i => i.id);
   assert.deepEqual(await ids({ q: tag }), [a.id, b.id]);
   assert.deepEqual([await ids({ q: `${tag} ilemela`.split(' ')[1] }).then(x => x.includes(b.id)), await ids({ q: '0754 111 222' })], [true, [a.id]]);
   assert.deepEqual([await ids({ q: tag, view: 'due' }), await ids({ q: tag, view: 'no_pin' }), await ids({ q: tag, view: 'published' })], [[b.id], [b.id], []]);
-  assert.deepEqual(await ids({ q: tag, area: 'tz-mwanza-city' }), [b.id]);
+  assert.deepEqual(await ids({ q: tag, area: 'tzd-mwanza-mwanza-city' }), [b.id]);
   const two = await get({ q: tag, limit: '1', page: '2' });
   assert.deepEqual([two.items.map(i => i.id), two.total, two.page], [[b.id], 2, 2]);
   refused(await call(routes.adminDirectoryList, { query: { view: 'nope' } }), 400, 'invalid_filter');
   assert.ok(!(await ids({ limit: '100' })).includes(p));
   const counts = await get({});
-  assert.ok(counts.counts.all >= 2 && counts.areas.some(x => x.level === 'city'));
+  assert.ok(counts.counts.all >= 2 && counts.areas.some(x => x.level === 'district') && counts.areas.filter(x => x.level === 'region').length === 31);
 });
 
 test('D-09 a partner gym can never be opened, edited, published, closed, checked, merged away or given photos here', async () => {
@@ -192,35 +192,41 @@ test('D-09 a partner gym can never be opened, edited, published, closed, checked
 });
 
 test('D-10 duplicates: what counts, and what does not', () => {
-  const at0 = { lat: -6.8, lng: 39.28 }; const g = x => ({ name: 'Iron Gym', location: '', coordinates: at0, cityId: 'c1', ...x });
+  const at0 = { lat: -6.8, lng: 39.28 }; const g = x => ({ name: 'Iron Gym', location: '', coordinates: at0, adminDistrictId: 'c1', ...x });
   assert.equal(textKey('The Iron-Gym Ltd.'), 'iron gym');
   assert.equal(textKey('Sample Gym Two'), textKey('sample gym 2'));
   const why = (a, b) => duplicateReason(g(a), g(b))?.reasons ?? null;
   assert.deepEqual(why({}, { name: 'IRON gym', coordinates: { lat: -6.802, lng: 39.28 } }), ['same_name_nearby']);
   assert.equal(why({}, { coordinates: { lat: -6.81, lng: 39.28 } }), null, 'a branch 1 km away');
-  assert.deepEqual(why({ coordinates: null }, {}), ['same_name_same_city']);
-  assert.equal(why({ coordinates: null }, { cityId: 'c2' }), null);
+  assert.deepEqual(why({ coordinates: null }, {}), ['same_name_same_district']);
+  assert.equal(why({ coordinates: null }, { adminDistrictId: 'c2' }), null);
   assert.deepEqual(why({ name: 'A', publicPhone: '+255700000001' }, { name: 'B', publicPhone: '+255700000001' }), ['same_phone']);
   assert.deepEqual(why({ name: 'A', location: 'Plot 12, Haile Selassie Rd' }, { name: 'B', location: 'plot 12 haile selassie rd' }), ['same_address']);
   assert.equal(why({ name: 'A', location: 'Masaki' }, { name: 'B', location: 'Masaki' }), null, 'an area name alone is not an address');
-  const areas = new Map([['r', { level: 'region' }], ['c', { level: 'city', parentId: 'r' }], ['d', { level: 'district', parentId: 'c' }], ['c2', { level: 'city', parentId: 'r2' }]]);
-  assert.equal(readListing({ districtId: 'd' }, { areas, prior: { cityId: 'c2' } }).reason, 'not_in_city');
-  assert.deepEqual(readListing({ cityId: 'c2' }, { areas, prior: { cityId: 'c', districtId: 'd', regionId: 'r' } }).fields, { cityId: 'c2', regionId: 'r2', districtId: null });
+  const areas = new Map([['r', { level: 'region' }], ['r2', { level: 'region' }], ['d', { level: 'district', parentId: 'r' }], ['d2', { level: 'district', parentId: 'r2' }],
+    ['w', { level: 'ward', parentId: 'd' }], ['s', { level: 'shehia', parentId: 'd2' }]]);
+  // A lower area sets the ones above it; one that contradicts them is refused; a change of region clears what was below.
+  assert.deepEqual(readListing({ adminWardId: 'w' }, { areas, prior: {} }).fields, { adminWardId: 'w', adminDistrictId: 'd', adminRegionId: 'r' });
+  assert.deepEqual(readListing({ adminWardId: 's' }, { areas, prior: {} }).fields, { adminWardId: 's', adminDistrictId: 'd2', adminRegionId: 'r2' });
+  assert.equal(readListing({ adminDistrictId: 'd', adminRegionId: 'r2' }, { areas, prior: {} }).reason, 'not_in_region');
+  assert.equal(readListing({ adminWardId: 'w', adminDistrictId: 'd2' }, { areas, prior: {} }).reason, 'not_in_district');
+  assert.equal(readListing({ adminWardId: 'r' }, { areas, prior: {} }).reason, 'unknown_area');
+  assert.deepEqual(readListing({ adminRegionId: 'r2' }, { areas, prior: { adminRegionId: 'r', adminDistrictId: 'd', adminWardId: 'w' } }).fields, { adminRegionId: 'r2', adminDistrictId: null, adminWardId: null });
 });
 
 test('D-11 a likely duplicate warns and never blocks; "not a duplicate" is remembered and recorded', async () => {
   const name = `Twin ${uid('t')}`;
-  const p = await partner({ name, cityId: 'tz-arusha-city' });
-  const body = { name, infoSource: 'visit', cityId: 'tz-arusha-city' };
+  const p = await partner({ name, cityId: 'tz-arusha-city' }); // a partner placed only by its targeting area
+  const body = { name, infoSource: 'visit', adminDistrictId: 'tzd-arusha-arusha-city' };
   const warned = refused(await call(routes.adminDirectoryCreate, { body }), 409, 'possible_duplicate');
-  assert.deepEqual(warned.matches.map(m => [m.id, m.kind, m.reasons]), [[p, 'partner', ['same_name_same_city']]]);
+  assert.deepEqual(warned.matches.map(m => [m.id, m.kind, m.reasons]), [[p, 'partner', ['same_name_same_district']]]);
   const l = await listing({ ...body, notDuplicateOf: [p] });
   assert.deepEqual(l.duplicates, []);
   assert.ok((await historyOf(l.id)).some(h => h.action === 'gym_directory_not_duplicate'));
   const pairs = async () => must(await call(routes.adminDirectoryDuplicates)).pairs.filter(x => x.gyms.some(g => g.name === name));
   assert.equal((await pairs()).length, 0);
   // A record that becomes a duplicate later is listed, until someone answers.
-  const other = await listing({ infoSource: 'visit', cityId: 'tz-arusha-city' });
+  const other = await listing({ infoSource: 'visit', adminDistrictId: 'tzd-arusha-arusha-city' });
   await db('Gym').where({ id: other.id }).update({ name });
   assert.equal((await pairs()).length, 2);
   must(await call(routes.adminDirectoryNotDuplicate, { params: { id: other.id }, body: { gymId: l.id } }));
