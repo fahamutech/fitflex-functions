@@ -241,6 +241,9 @@ exports.up = async function up(knex) {
 };
 
 exports.down = async function down(knex) {
+  // Approval history is append-only: never delete it to make a rollback fit. Stop, with a clear reason, before changing anything.
+  const used = (await knex('PartnerFinancialRequest').whereIn('kind', NEW_KINDS).count({ c: '*' }).first())?.c;
+  if (Number(used) > 0) throw new Error(`Rollback refused: ${used} request(s) of kinds ${NEW_KINDS.join(', ')} exist. Keep the migration, or export and remove them deliberately first (owner decision).`);
   const def = (await knex.raw(`SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = 'partner_fin_request_kind_ck'`)).rows[0].d;
   const kinds = [...def.matchAll(/'([a-z_0-9]+)'::text/g)].map(m => m[1]).filter(k => !NEW_KINDS.includes(k));
   await knex.raw('ALTER TABLE "PartnerFinancialRequest" DROP CONSTRAINT partner_fin_request_kind_ck');
