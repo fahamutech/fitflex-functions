@@ -122,6 +122,8 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
         const existing = await trx('PartnerUsageMeterVersion').where({ id, meterId: meter.id }).forUpdate().first();
         if (!existing) refuse('not_found', 404);
         if (existing.status !== 'draft') refuse('meter_version_not_draft', 409);
+        // P5c gate (review R-12): what an approver is looking at must not move under them (the publish request locks this row too).
+        if (await trx('PartnerFinancialRequest').where({ kind: 'usage_meter_version_publish', status: 'pending' }).whereRaw(`payload->>'versionId' = ?`, [id]).first('id')) refuse('meter_version_under_review', 409);
         await trx('PartnerUsageMeterVersion').where({ id }).update(norm.version);
       } else {
         id = uid('pumv');
@@ -592,7 +594,8 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   const HANDLERS = {
     usage_meter_version_publish: {
       async prepare(q, p) {
-        const v = await q('PartnerUsageMeterVersion').where({ id: String(p.versionId || '') }).first();
+        // P5c gate (review R-12): locked while the request is filed or approved, as a draft edit locks it.
+        const v = await q('PartnerUsageMeterVersion').where({ id: String(p.versionId || '') }).forUpdate().first();
         if (!v) refuse('not_found', 404);
         if (v.status !== 'draft') refuse('meter_version_not_draft', 409);
         if (v.billable && v.implementationStatus !== 'implemented') refuse('meter_not_reliable', 409);

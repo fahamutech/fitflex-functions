@@ -558,3 +558,17 @@ test('P5b.1 BL-53 the running overage total of every authorisation equals an exa
     count(*) FILTER (WHERE u.ratings > 0) AS used FROM "PartnerUsageOverageAuthorization" o JOIN "PartnerUsageOverageUse" u ON u."authorizationId" = o.id`);
   assert.ok(Number(seen.rows[0].per_meter) > 0 && Number(seen.rows[0].used) > 0, JSON.stringify(seen.rows[0]));
 });
+
+test('R-12 a meter draft under a pending publish request cannot be edited; once decided, editing works again', async () => {
+  const key = `spec.pu_${tag()}`;
+  const m = ok(await upost('/meters', { key, name: `PU meter ${key}`, partnerTypes: ['trainer'], unit: 'unit', sourceSystem: 'spec', sourceEventType: 'unit_used' }, A.cfgMaker), 201).meter;
+  made.meters.push(m.id);
+  const body = { implementationStatus: 'implemented', billable: true, quantityPrecision: 0, completionRule: 'completed', reconciliationPolicy: 'internal_record' };
+  const v = ok(await upost(`/meters/${m.id}/versions`, body, A.cfgMaker), 201).version;
+  const pub = ok(await bill('/requests', { kind: 'usage_meter_version_publish', payload: { versionId: v.id }, reason: 'Spec meter review' }, A.cfgMaker), 201).request;
+  const edit = await upost(`/meters/${m.id}/versions`, { ...body, versionId: v.id, quantityPrecision: 2 }, A.cfgMaker);
+  assert.deepEqual([edit.status, edit.body.error], [409, 'meter_version_under_review']);
+  assert.equal(Number((await db('PartnerUsageMeterVersion').where({ id: v.id }).first()).quantityPrecision), 0);
+  ok(await bill(`/requests/${pub.id}/decide`, { decision: 'reject', note: 'not yet' }, A.cfgChecker));
+  assert.ok([200, 201].includes((await upost(`/meters/${m.id}/versions`, { ...body, versionId: v.id, quantityPrecision: 2 }, A.cfgMaker)).status));
+});

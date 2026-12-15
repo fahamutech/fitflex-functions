@@ -1027,3 +1027,66 @@ test('nothing was charged and nobody lost anything', async () => {
   const svc = createPartnerCommercialService({ db, plans: createPartnerPlanService({ db }) });
   assert.equal((await svc.overview()).charging, false);
 });
+
+// ── P5c entry gate · review R-12: re-checked inside the transaction ──────────────────────────────────────────────
+test('R-12 a draft edit that passed the "no review pending" check before a publish request landed is refused, not written', async () => {
+  const created = await post('/plans', { partnerType: 'trainer', key: `spec_${tag()}`, name: `Spec plan ${tag()}`, rank: 20 });
+  made.plans.push(created.body.plan.id);
+  const draft = (await post(`/plans/${created.body.plan.id}/versions`, { priceTzs: 1000, billingPeriod: 'monthly', entitlements: { features: {}, limits: {} } })).body.version;
+  // A publish request is being filed: it holds the version's lock and has inserted its pending row, not yet committed.
+  let release; const held = new Promise(r => { release = r; });
+  let locked; const lockTaken = new Promise(r => { locked = r; });
+  const filing = db.transaction(async (trx) => {
+    await trx('PartnerPlanVersion').where({ id: draft.id }).forUpdate().first('id');
+    await trx('PartnerCommercialRequest').insert({ id: uid('pcr'), kind: 'plan_version_publish', status: 'pending', targetType: 'plan_version', targetId: draft.id, payload: JSON.stringify({ versionId: draft.id }), reason: 'Spec race', warnings: '[]', requestedBy: A.maker.sub, requestedAt: new Date() });
+    locked(); await held;
+  });
+  await lockTaken;
+  // The edit's early check sees no pending request (uncommitted); it then waits for the lock.
+  const edit = put(`/plan-versions/${draft.id}`, { priceTzs: 999_999 });
+  await new Promise(r => setTimeout(r, 300));
+  release(); await filing;
+  const out = await edit;
+  assert.deepEqual([out.status, out.body.error], [409, 'plan_version_under_review']);
+  assert.equal(Number((await db('PartnerPlanVersion').where({ id: draft.id }).first()).priceTzs), 1000, 'what the approver reads did not move');
+});
+
+test('R-12 the same publish request filed twice at once: one is accepted, the other is refused as already pending', async () => {
+  const created = await post('/plans', { partnerType: 'trainer', key: `spec_${tag()}`, name: `Spec plan ${tag()}`, rank: 20 });
+  made.plans.push(created.body.plan.id);
+  const draft = (await post(`/plans/${created.body.plan.id}/versions`, { priceTzs: 0, entitlements: { features: {}, limits: {} } })).body.version;
+  const both = await Promise.all([1, 2].map(() => post('/requests', { kind: 'plan_version_publish', payload: { versionId: draft.id }, reason: 'Spec twice' })));
+  assert.deepEqual(both.map(r => r.status).sort(), [201, 409], JSON.stringify(both.map(r => r.body)));
+  assert.equal(both.find(r => r.status === 409).body.error, 'request_already_pending');
+  assert.equal((await db('PartnerCommercialRequest').where({ kind: 'plan_version_publish', targetId: draft.id, status: 'pending' })).length, 1);
+});
+
+test('R-12 concurrent draft edits and a publish request: the approved version is exactly what was under review', async () => {
+  const created = await post('/plans', { partnerType: 'trainer', key: `spec_${tag()}`, name: `Spec plan ${tag()}`, rank: 20 });
+  made.plans.push(created.body.plan.id);
+  const draft = (await post(`/plans/${created.body.plan.id}/versions`, { priceTzs: 100, billingPeriod: 'monthly', entitlements: { features: {}, limits: {} } })).body.version;
+  const results = await Promise.all([
+    ...[200, 300, 400].map(priceTzs => put(`/plan-versions/${draft.id}`, { priceTzs })),
+    post('/requests', { kind: 'plan_version_publish', payload: { versionId: draft.id }, reason: 'Spec mixed' }),
+    ...[500, 600].map(priceTzs => put(`/plan-versions/${draft.id}`, { priceTzs })),
+  ]);
+  const req = results[3];
+  assert.equal(req.status, 201, JSON.stringify(req.body));
+  const underReview = Number((await db('PartnerPlanVersion').where({ id: draft.id }).first()).priceTzs);
+  for (const r of results.filter((_, i) => i !== 3)) assert.ok([200, 409].includes(r.status), JSON.stringify(r.body));
+  assert.equal((await decide(req.body.request.id)).status, 200);
+  const published = await db('PartnerPlanVersion').where({ id: draft.id }).first();
+  assert.equal(published.status, 'approved');
+  assert.equal(Number(published.priceTzs), underReview, 'no edit landed after the request was filed');
+});
+
+test('R-12 one request approved by two checkers at once: approved once, the other is told it is no longer pending', async () => {
+  const created = await post('/plans', { partnerType: 'trainer', key: `spec_${tag()}`, name: `Spec plan ${tag()}`, rank: 20 });
+  made.plans.push(created.body.plan.id);
+  const draft = (await post(`/plans/${created.body.plan.id}/versions`, { priceTzs: 0, entitlements: { features: {}, limits: {} } })).body.version;
+  const req = await ask('plan_version_publish', { versionId: draft.id });
+  const both = await Promise.all([decide(req.id), decide(req.id)]);
+  assert.deepEqual(both.map(r => r.status).sort(), [200, 409]);
+  assert.equal(both.find(r => r.status === 409).body.error, 'request_not_pending');
+  assert.equal((await db('PartnerPlanVersion').where({ id: draft.id }).first()).status, 'approved');
+});
