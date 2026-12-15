@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHmac } from 'node:crypto';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { ensureInit } from '../functions/index.mjs';
@@ -533,6 +533,29 @@ test('P5b.1 adoption per partner type (active vs all eligible), upgrade candidat
 // ── P5b.1: least-privilege observation identities, removal, key expiry ─────────
 const asIdentity = (role, pw) => knexFactory({ client: 'pg', connection: urlAs(role, pw), pool: { min: 0, max: 1 } });
 const denied = /permission denied|read-only transaction|does not exist/;
+
+test('P5b.1 rows that share a timestamp across batch boundaries are all collected, and reconciliation counts only what was read', async () => {
+  const { gymId } = await gymWithOwner();
+  const member = await user('member');
+  const owner = await partnerPlanService.billingOwnerOfGym(gymId);
+  ok(await bill('/accounts/tax-jurisdiction', { subjectType: 'gym_owner', subjectId: owner, jurisdiction: 'TZ-PUTEST' }));
+  const account = (await db('PartnerBillingAccount').where({ subjectType: 'gym_owner', subjectId: owner }).first()).id;
+  const same = new Date(Date.now() - 60_000);
+  await db('CommunicationMessage').insert(Array.from({ length: 10 }, (_, i) => message(gymId, member, { id: `p5b1tie_${tag()}_${i}`, updatedAt: same, sentAt: same })));
+  const run = await approvedRun({ sources: ['comms.sms'], batchSize: 3, accountIds: [account] });
+  const key = (await db('PartnerObservationRunKey').where({ runId: run.id }).first()).key;
+  const pseudo = createHmac('sha256', key).update(`account:${account}`).digest('hex');
+  // Part way: reconciliation counts only up to the (time, id) cursor, never rows at the same time not yet read.
+  ok(await ipost(`/observation/runs/${run.id}/collect`));
+  const part = ok(await iget(`/observation/runs/${run.id}/reconciliation`)).rows.find(x => x.meterKey === 'comms.sms');
+  const cur = (await db('PartnerObservationRun').where({ id: run.id }).first()).cursor;
+  assert.ok(cur['comms.sms#id'], 'the cursor keeps the last id as well as the time');
+  for (let i = 0; i < 400; i += 1) if (!ok(await ipost(`/observation/runs/${run.id}/collect`)).read) break;
+  assert.equal(Number((await db('PartnerObservationRecord').where({ runId: run.id, pseudoAccount: pseudo }).count({ c: '*' }).first()).c), 10, 'all ten rows sharing one timestamp are recorded');
+  const full = ok(await iget(`/observation/runs/${run.id}/reconciliation`)).rows.find(x => x.meterKey === 'comms.sms');
+  assert.ok(part.sourceRowsReadWindow <= full.sourceRowsReadWindow);
+  ok(await ipost(`/observation/runs/${run.id}/kill`, { reason: 'Spec end of tie run' }, A.cfgMaker));
+});
 
 test('P5b.1 the real source and store identities cannot write money, entitlements or sources, and read only what they need', async () => {
   const source = asIdentity(ROLES.sourceRole, PASS.source); const store = asIdentity(ROLES.storeRole, PASS.store);

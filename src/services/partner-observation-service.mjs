@@ -204,6 +204,16 @@ export function createPartnerObservationService({ db, billing, plans, observatio
    * Collect one bounded batch for an approved run. Reads in READ ONLY observation transactions; writes only observation
    * records, in an observation transaction. Idempotent: a row seen twice is one record. Returns what it did.
    */
+  /*
+   * P5b.1 rehearsal finding: the cursor was the last row's time alone, so rows sharing that time across a batch boundary
+   * were never read. It is now a keyset (time to the millisecond, id): `cursor[meterKey]` keeps the time (as before) and
+   * `cursor[meterKey + '#id']` the last id. Reads continue strictly after the pair; reconciliation counts up to the pair.
+   * A cursor without an id (written before this change) falls back to the time alone.
+   */
+  const TRUNC = "date_trunc('milliseconds', ??)";
+  const afterCursor = (q, rd, time, lastId) => (lastId == null ? q.where(rd.time, '>', time) : q.whereRaw(`(${TRUNC}, ??) > (?::timestamptz, ?)`, [rd.time, 'id', time, String(lastId)]));
+  const upToCursor = (q, rd, time, lastId) => (lastId == null ? q.where(rd.time, '<=', time) : q.whereRaw(`(${TRUNC}, ??) <= (?::timestamptz, ?)`, [rd.time, 'id', time, String(lastId)]));
+
   async function collect({ id, at = now() }) {
     if (!observationOn()) return off();
     const where = observationEnvironment(env());
@@ -231,8 +241,8 @@ export function createPartnerObservationService({ db, billing, plans, observatio
       // READ ONLY, observation-marked, time-limited read of allowlisted columns.
       const { rows, bands } = await ids.source.transaction(async (trx) => {
         await mark(trx, { readOnly: true, timeoutMs: r.statementTimeoutMs });
-        const rowsRead = await rd.where(trx(rd.table)).where(rd.time, '>', from).where(rd.time, '<=', new Date(Math.min(at.getTime(), new Date(r.endsAt).getTime())))
-          .orderBy(rd.time).orderBy('id').limit(limit).select(rd.cols);
+        const rowsRead = await afterCursor(rd.where(trx(rd.table)), rd, from, cursor[`${meterKey}#id`]).where(rd.time, '<=', new Date(Math.min(at.getTime(), new Date(r.endsAt).getTime())))
+          .orderByRaw(`${TRUNC}, ??`, [rd.time, 'id']).limit(limit).select(rd.cols);
         const bnd = new Map();
         for (const row of rowsRead) {
           const sid = rd.subject === 'gym' ? row.gymId : row.vendorId;
@@ -265,7 +275,7 @@ export function createPartnerObservationService({ db, billing, plans, observatio
       }) : [];
       out.read += rows.length; out.recorded += inserted.length; out.repeat += recs.length - inserted.length; budget -= rows.length;
       out.bySource[meterKey] = { read: rows.length, recorded: inserted.length };
-      if (rows.length) cursor[meterKey] = new Date(rows[rows.length - 1][rd.time]).toISOString();
+      if (rows.length) { const last = rows[rows.length - 1]; cursor[meterKey] = new Date(last[rd.time]).toISOString(); cursor[`${meterKey}#id`] = String(last.id); }
     }
     await db('PartnerObservationRun').where({ id: r.id, status: 'approved' }).update({ cursor, updatedAt: now() });
     return { status: 200, isTestData: true, runId: r.id, ...out };
@@ -284,7 +294,8 @@ export function createPartnerObservationService({ db, billing, plans, observatio
       const until = r.cursor?.[meterKey] ? new Date(r.cursor[meterKey]) : new Date(r.startsAt);
       const source = await ids.source.transaction(async (trx) => {
         await mark(trx, { readOnly: true, timeoutMs: r.statementTimeoutMs });
-        return n((await rd.where(trx(rd.table)).where(rd.time, '>', new Date(r.startsAt)).where(rd.time, '<=', until).count({ c: '*' }).first()).c);
+        const lastId = r.cursor?.[meterKey] ? r.cursor[`${meterKey}#id`] : null;
+        return n((await upToCursor(rd.where(trx(rd.table)).where(rd.time, '>', new Date(r.startsAt)), rd, until, lastId).count({ c: '*' }).first()).c);
       });
       const observed = n((await db('PartnerObservationRecord').where({ runId: r.id, meterKey }).count({ c: '*' }).first()).c);
       rows.push({ meterKey, sourceRowsReadWindow: source, observedRecords: observed, readUntil: iso(until),
