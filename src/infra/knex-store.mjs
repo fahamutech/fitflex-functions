@@ -740,7 +740,7 @@ const ALLOWED_FIELDS = {
     'ownershipStatus','commercialStatus','listingVisibility','operatingStatus','listingOrigin','ownerReviewRequired','commercialStatusReason','stateChangedAt',
     'publicPhone','publicEmail','publicWebsite','districtId','neighbourhood','description','slug','infoSource','infoVerifiedAt','createdBy','mergedIntoGymId',
     'publicationBasis','publicationBasisNote','publicationBasisRecordedAt','publicationBasisRecordedBy',
-    'socialLinks','internalNotes','infoVerifiedBy','archivedAt','archivedBy','archiveReason']),
+    'socialLinks','internalNotes','infoVerifiedBy','archivedAt','archivedBy','archiveReason','adminRegionId','adminDistrictId','adminWardId']),
   subscriptions:    new Set(['id','memberId','type','tier','plan','status','startedAt','cycleStartedAt','renewsAt','expiresAt','homeGymId','paymentRef','createdAt','passPurchaseId','passBeneficiaryId']),
   checkins:         new Set(['id','memberId','gymId','timestamp','method','subscriptionType','passTier','visitNumberInCycle','gymTier','creditsDeductedTzs','visitConsumed',
                               'status','statusReason','statusChangedBy','statusChangedAt','voidedAt','voidedBy','voidReason','subscriptionId','businessDate','source','authSessionId','clientMeta','intentId','passPurchaseId','beneficiaryId']),

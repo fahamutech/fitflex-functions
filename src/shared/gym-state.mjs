@@ -36,7 +36,7 @@ export const DIRECTORY_FIELDS = Object.freeze([
   ...STATE_FIELDS, 'listingOrigin', 'publicPhone', 'publicEmail', 'publicWebsite', 'districtId', 'neighbourhood', 'description', 'slug',
   'infoSource', 'infoVerifiedAt', 'createdBy', 'mergedIntoGymId', 'publicationBasis', 'publicationBasisNote', 'publicationBasisRecordedAt',
   'publicationBasisRecordedBy', 'commercialStatusReason', 'stateChangedAt', 'ownerReviewRequired',
-  'socialLinks', 'internalNotes', 'infoVerifiedBy', 'archivedAt', 'archivedBy', 'archiveReason',
+  'socialLinks', 'internalNotes', 'infoVerifiedBy', 'archivedAt', 'archivedBy', 'archiveReason', 'adminRegionId', 'adminDistrictId', 'adminWardId',
 ]);
 
 /** A gym as its own owner or staff are sent it: FitFlex's internal directory and review fields left out. */

@@ -231,8 +231,8 @@ test('E-12 the policy is relaxed only by naming a known basis in the setting; a 
 test('E-13 the dashboard counts listings and partner gyms apart; merged and archived records leave the totals', async () => {
   const get = async () => must(await call(routes.adminDirectoryOverview, REP));
   const a = await get();
-  const draft = await listing({ districtId: 'tz-znz-stone-town', regionId: undefined }).catch(() => null) ?? await listing({ cityId: 'tz-znz-city' });
-  await published({ cityId: 'tz-arusha-city', coordinates: { lat: -3.37, lng: 36.68 }, checkedToday: true });
+  const draft = await listing({ adminDistrictId: 'tzd-mjini-magharibi-zanzibar-city' });
+  await published({ adminDistrictId: 'tzd-arusha-arusha-city', coordinates: { lat: -3.37, lng: 36.68 }, checkedToday: true });
   await partner({ cityId: 'tz-arusha-city' }); await partner({ status: 'pending_verification' }); await partner({ status: 'suspended' }); await partner();
   const claimed = await listing(); await owner({ gymId: claimed.id, gymIds: [claimed.id] });
   const away = await listing(); must(await call(routes.adminDirectoryArchive, SUPERVISOR, { id: away.id, body: { reason: 'r' } }));
@@ -252,7 +252,7 @@ test('E-13 the dashboard counts listings and partner gyms apart; merged and arch
   const arusha = o => o.coverage.regions.find(r => r.name === 'Arusha');
   assert.deepEqual(more(arusha(a), arusha(b), ['listings', 'published', 'activePartners']), { listings: 1, published: 1, activePartners: 1 });
   // A partner gym with no area is said to be missing from the table, not silently left out.
-  assert.deepEqual(more(a.coverage, b.coverage, ['activePartnersWithoutRegion', 'activePartnersWithoutDistrict']), { activePartnersWithoutRegion: 1, activePartnersWithoutDistrict: 2 });
+  assert.deepEqual(more(a.coverage, b.coverage, ['activePartnersWithoutRegion', 'activePartnersWithoutDistrict']), { activePartnersWithoutRegion: 1, activePartnersWithoutDistrict: 1 });
   assert.ok(b.coverage.districts.length >= 1);
 });
 
@@ -267,7 +267,7 @@ test('E-14 the map: one kind per gym, light rows only, and the gyms that have no
   const kind = Object.fromEntries(m.gyms.map(g => [g.id, g.kind]));
   assert.deepEqual([draft.id, shown, closed.id, claimed.id, p].map(id => kind[id]), ['draft', 'unclaimed', 'temporarily_closed', 'claimed_inactive', 'active_partner']);
   assert.ok([none.id, bare].every(id => m.missing.some(g => g.id === id) && !kind[id]));
-  assert.deepEqual(Object.keys(m.gyms.find(g => g.id === draft.id)).sort(), ['cityId', 'commercialStatus', 'districtId', 'id', 'kind', 'lat', 'listingVisibility', 'lng', 'name', 'neighbourhood', 'operatingStatus', 'regionId', 'type']);
+  assert.deepEqual(Object.keys(m.gyms.find(g => g.id === draft.id)).sort(), ['adminDistrictId', 'adminRegionId', 'commercialStatus', 'id', 'kind', 'lat', 'listingVisibility', 'lng', 'name', 'neighbourhood', 'operatingStatus', 'type']);
   assert.ok(!JSON.stringify(m).includes('SECRET-NOTE'));
 });
 
@@ -321,16 +321,15 @@ test('E-17 search by gym id, social links that go where they say, and internal n
 });
 
 // ── 4. Quick Add ──
-const quick = extra => ({ quick: true, name: `Quick ${uid('q')}`, regionId: 'tz-arusha', neighbourhood: 'Njiro', infoSource: 'Visited', requestId: randomUUID(), ...extra });
+const quick = extra => ({ quick: true, name: `Quick ${uid('q')}`, adminRegionId: 'tzr-arusha', neighbourhood: 'Njiro', infoSource: 'Visited', requestId: randomUUID(), ...extra });
 test('E-18 Quick Add: four facts are enough; always a draft, unclaimed, with nothing to sell; duplicates are checked first', async () => {
-  const regionId = (await db('GeoArea').where({ level: 'region', name: 'Arusha' }).first()).id;
-  const add = (extra, as = REP) => call(routes.adminDirectoryCreate, as, { body: quick({ regionId, ...extra }) });
-  for (const k of ['name', 'regionId', 'neighbourhood', 'infoSource']) refused(await add({ [k]: undefined }), 400, 'invalid_field', { field: k });
+  const add = (extra, as = REP) => call(routes.adminDirectoryCreate, as, { body: quick(extra) });
+  for (const k of ['name', 'adminRegionId', 'neighbourhood', 'infoSource']) refused(await add({ [k]: undefined }), 400, 'invalid_field', { field: k });
   const name = `Quick ${uid('q')}`;
   const { listing: l } = must(await add({ name, permission: { decision: 'granted', saidBy: 'Manager', method: 'visit' } }), 201); made.gyms.push(l.id);
   const g = await row(l.id);
   assert.deepEqual([g.listingVisibility, g.ownershipStatus, g.commercialStatus, g.tier, g.perVisitRate, g.publicationBasis], ['draft', 'unclaimed', 'none', null, null, 'none']);
-  assert.deepEqual([l.permission.status, l.addedBy !== undefined, l.missing], ['granted', true, ['city', 'pin', 'contact', 'hours', 'description', 'photos', 'checked']]);
+  assert.deepEqual([l.permission.status, l.addedBy !== undefined, l.missing], ['granted', true, ['district', 'pin', 'contact', 'hours', 'description', 'photos', 'checked']]);
   refused(await add({ name }), 409, 'possible_duplicate'); // the same name in the same region, with no city or pin to tell them apart
   for (const k of ['listingVisibility', 'commercialStatus', 'ownershipStatus', 'tier', 'perVisitRate', 'publicationBasis']) refused(await add({ [k]: 'active' }), 400, 'unknown_field', { fields: [k] });
   const mine = must(await call(routes.adminDirectoryList, REP, { query: { view: 'mine', limit: '100' } })).items.map(i => i.id);
@@ -339,8 +338,7 @@ test('E-18 Quick Add: four facts are enough; always a draft, unclaimed, with not
 });
 
 test('E-19 the same send twice, one after the other or at the same moment, makes one listing; another person\'s is their own', async () => {
-  const regionId = (await db('GeoArea').where({ level: 'region', name: 'Arusha' }).first()).id;
-  const body = quick({ regionId });
+  const body = quick();
   const both = await Promise.all([1, 2, 3].map(() => call(routes.adminDirectoryCreate, REP, { body })));
   both.push(await call(routes.adminDirectoryCreate, REP, { body }));
   const ids = [...new Set(both.map(b => must(b, 201).listing.id))]; made.gyms.push(...ids);
