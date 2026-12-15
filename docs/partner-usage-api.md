@@ -342,5 +342,5 @@ reports `commercialException.required: true, approved: false`. Writes nothing; o
 
 \* `partner_finance_view`, `partner_billing_verify`, `partner_billing_approve`, `partner_finance_adjust`,
 `partner_finance_approve`, `partner_commercial_approve`. Requests are decided at `POST /admin/partner-billing/requests/:id/decide`.
-Usage additions: `GET /admin/partner-usage/late-reviews`, `GET /admin/partner-usage/capture` (outbox backlog, oldest,
-gave-up count). No partner-facing route was added.
+Usage additions: `GET /admin/partner-usage/late-reviews`, `GET /admin/partner-usage/capture` (capture switch, outbox backlog per source with oldest and attempts,
+outcomes including gave-up, adapter cursors). No partner-facing route was added.
