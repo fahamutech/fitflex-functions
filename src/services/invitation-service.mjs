@@ -19,7 +19,8 @@
 //   vendor staff (slice C) a vendor_staff persona for that Person at the
 //                inviting vendor, with the invitation's role and permissions.
 //                Only the vendor (owner) invites.
-import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { newLinkToken, repairLinkToken } from '../shared/link-token.mjs';
 import { normalizeEmail, normalizePhone } from '../shared/identifiers.mjs';
 
 const OPEN = ['pending', 'claimed'];
@@ -52,7 +53,7 @@ export const invitationLimits = () => ({
 });
 
 const sha256 = value => createHash('sha256').update(String(value)).digest('hex');
-const newToken = () => randomBytes(32).toString('base64url');
+const newToken = () => newLinkToken(); // letters and digits only: survives SMS (link-token.mjs)
 const id = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
 
 /** { type, value } for exactly one phone or email, or null. */
@@ -521,7 +522,8 @@ export function createInvitationService({
   }
 
   /** Open an invitation from its link. The Person must own the identifier it was sent to. */
-  async function open({ personId, token }) {
+  async function open({ personId, token: raw }) {
+    const token = repairLinkToken(raw);
     if (!token) return { error: 'token_required', status: 400 };
     await expireDue();
     await claimFor(personId);
