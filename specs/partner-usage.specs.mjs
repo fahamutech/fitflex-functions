@@ -798,3 +798,19 @@ test('BL-53 reconciliation run alongside concurrent usage, reservations and an a
   assert.deepEqual([after.checked, after.mismatched, after.opened], [2, 0, 0]);
   assert.equal(await db('PartnerUsageOverageUseAlert').where({ billingAccountId: p.account.id }).first(), undefined);
 });
+
+test('CIC services.completed is a non-billable metric: no draft or publication can make it billable', async () => {
+  const sc = await db('PartnerUsageMeter').where({ key: 'services.completed' }).first();
+  assert.ok(sc, 'seeded by the P4c migration');
+  const body = { implementationStatus: 'implemented', billable: true, quantityPrecision: 0, completionRule: 'completed', reconciliationPolicy: 'internal_record' };
+  assert.deepEqual((await upost(`/meters/${sc.id}/versions`, body, A.cfgMaker)).body, { error: 'meter_never_billable', meterKey: 'services.completed' });
+  // A version already in the table (written around the service) still cannot be published as billable.
+  const id = `pumv_spec_${tag()}`;
+  const last = await db('PartnerUsageMeterVersion').where({ meterId: sc.id }).max({ v: 'version' }).first();
+  const base = await db('PartnerUsageMeterVersion').where({ meterId: sc.id }).orderBy('version', 'desc').first();
+  await db('PartnerUsageMeterVersion').insert({ ...base, id, version: Number(last.v) + 1, status: 'draft', billable: true, createdBy: A.cfgMaker.sub, effectiveFrom: null, effectiveTo: null, approvedBy: null, approvedAt: null });
+  try {
+    assert.equal((await bill('/requests', { kind: 'usage_meter_version_publish', payload: { versionId: id }, reason: 'Spec: never billable' }, A.cfgMaker)).body.error, 'meter_never_billable');
+  } finally { await db('PartnerUsageMeterVersion').where({ id }).del(); }
+  assert.deepEqual(await db('PartnerUsageMeterVersion').where({ meterId: sc.id, billable: true }).select('id'), [], 'no billable version exists');
+});

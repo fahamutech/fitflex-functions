@@ -29,6 +29,9 @@ const LIVE_ADDON = ['active', 'grace'];
 const DONE_MESSAGE = ['sent', 'delivered', 'opened', 'clicked'];
 /** P5a: meters whose provider-billed quantity cannot be verified today (no segment or cost figure from the provider). */
 const UNVERIFIED_QUANTITY_METERS = Object.freeze(['comms.sms', 'comms.whatsapp']);
+// P5c entry gate (CIC traceability): metrics that are never billable, whatever a later version says. services.completed
+// records add-on services already paid as the service itself; billing it would charge the same delivery twice.
+export const NEVER_BILLABLE_METERS = Object.freeze(['services.completed']);
 /** P5a: a campaign meter and the message meters it drives; never both billable (no double charge for one campaign). */
 const CAMPAIGN_OR_MESSAGE = Object.freeze(['comms.campaign', 'comms.sms', 'comms.whatsapp', 'comms.push_promotional']);
 
@@ -116,6 +119,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       if (!meter) refuse('not_found', 404);
       const norm = normaliseMeterVersion(body, { registry: await trx('PartnerFeature').select('*'), meter });
       if (norm.error) refuse(norm.error, norm.error === 'meter_not_reliable' ? 409 : 400, { field: norm.field, ...(norm.implementationStatus ? { implementationStatus: norm.implementationStatus } : {}) });
+      if (norm.version.billable && NEVER_BILLABLE_METERS.includes(meter.key)) refuse('meter_never_billable', 409, { meterKey: meter.key });
       if (norm.version.operationalCapKey && !OPERATION_CAPS.some(c => c.key === norm.version.operationalCapKey) && capabilityCap(norm.version.operationalCapKey) === undefined) refuse('invalid_meter_version', 400, { field: 'operationalCapKey' });
       let id = versionId;
       if (id) {
@@ -621,6 +625,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
         const from = dateOr(p.effectiveFrom, now());
         if (from === undefined) refuse('invalid_field', 400, { field: 'effectiveFrom' });
         // P5a I2 §5: message meters stay non-billable while the provider does not confirm billable quantities (segments).
+        if (v.billable && NEVER_BILLABLE_METERS.includes(meter.key)) refuse('meter_never_billable', 409, { meterKey: meter.key });
         if (v.billable && UNVERIFIED_QUANTITY_METERS.includes(meter.key)) refuse('provider_quantities_unverified', 409, { hint: 'The provider reports neither segments nor cost per message; a provider statement source is needed first.' });
         // P5a I1 §3: a campaign and the messages it sends are not charged separately unless contracted as distinct services.
         if (v.billable && CAMPAIGN_OR_MESSAGE.includes(meter.key)) {
