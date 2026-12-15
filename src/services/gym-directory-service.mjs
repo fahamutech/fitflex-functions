@@ -43,9 +43,14 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   /** The directory's own areas ("AdminArea"): regions, districts and the wards or shehias of `wardsOf` (a district id or ids). */
   async function areaMap(q = db, { wardsOf = [], ids = [] } = {}) {
     const parents = [wardsOf].flat().filter(Boolean).map(String); const exact = [ids].flat().filter(Boolean).map(String);
-    const rows = await q('AdminArea').where({ active: true })
-      .where(b => { b.whereIn('level', ['region', 'district']); if (parents.length) b.orWhereIn('parentId', parents); if (exact.length) b.orWhereIn('id', exact); })
-      .select('id', 'level', 'name', 'nameSw', 'parentId', 'zone');
+    // Retired regions and districts are kept: gyms that have one still show it, and an edit never drops it. They cannot be
+    // chosen again (readListing). Retired wards or shehias are left out.
+    const rows = await q('AdminArea')
+      .where(b => {
+        b.whereIn('level', ['region', 'district']);
+        if (parents.length || exact.length) b.orWhere(w => w.where({ active: true }).where(x => { if (parents.length) x.whereIn('parentId', parents); if (exact.length) x.orWhereIn('id', exact); }));
+      })
+      .select('id', 'level', 'name', 'nameSw', 'parentId', 'zone', 'active');
     return new Map(rows.map(a => [a.id, a]));
   }
   /** A gym recorded only with the older targeting areas ("GeoArea") is placed by the link between the two; nothing is saved. */
@@ -134,8 +139,9 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     return { rows, live, areas, said, pairs, listings: live.filter(isDirectoryOnly), twins: new Set(pairs.flatMap(p => p.gyms.map(g => g.id))) };
   }
   /** Regions and districts only: a district's wards or shehias are fetched when it is chosen (areas()). */
+  /** `retired`: no longer an official area. Named on the gyms that have it, never offered for a new choice. */
   const areaList = areas => [...areas.values()].filter(a => ['region', 'district'].includes(a.level))
-    .map(({ id, level, name, nameSw, parentId, zone }) => ({ id, level, name, nameSw: nameSw ?? null, parentId, zone }));
+    .map(({ id, level, name, nameSw, parentId, zone, active }) => ({ id, level, name, nameSw: nameSw ?? null, parentId, zone, ...(active === false ? { retired: true } : {}) }));
   const REVIEW = ['never', 'overdue', 'due_soon'];
 
   async function list({ query = {} } = {}) {
