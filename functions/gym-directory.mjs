@@ -52,7 +52,7 @@ const LISTING = 'Answers { listing }: its details, area, version, verification {
 const WRITE = '404 listing_not_found; 409 not_a_directory_listing (a partner gym) | listing_merged | listing_archived | listing_changed (someone saved first; send the latest `version`).';
 
 export const adminDirectoryList = route('get', '/records',
-  'directory listings. ?q (name, area, phone or gym id), view = all | unclaimed | claimed | mine (your drafts) | draft | published | unpublished | due (never checked or overdue) | never | overdue | due_soon | no_pin | duplicate | permission_missing | permission_granted | permission_refused | merged | archived, area (an area id), operating, sort = name | due, page, limit (≤ 100). Answers { items[], total, page, limit, counts, reverifyMonths, areas[] }. Never lists a partner gym.', a => svc.list({ query: { ...a.query, actorId: a.actor?.sub } }));
+  'directory listings. ?q (name, area, phone or gym id), view = all | unclaimed | claimed | mine (your drafts) | draft | published | unpublished | due (never checked or overdue) | never | overdue | due_soon | no_pin | duplicate | permission_missing | permission_granted | permission_refused | permission_conflict | incomplete (completeness below 100) | merged | archived, area (an area id), operating, completeness = complete | nearly | partial | minimal, missing = a completeness part (name | area | place | gps | contact | hours | amenities | description | photos | verified), addedBy (a person id, or me), from / to (Tanzania days the record was added, inclusive), sort = name | due | completeness, page, limit (≤ 100). Each item has completeness { score, class, missing[] }. Answers { items[], total, page, limit, counts, reverifyMonths, areas[] }. Never lists a partner gym.', a => svc.list({ query: { ...a.query, actorId: a.actor?.sub } }));
 export const adminDirectoryOverview = route('get', '/overview',
   'the dashboard: { uniqueGyms, partners { active, onboarding, suspended, missingPin }, listings { total, unclaimed, claimedInactive, claimPending, draft, published, unpublished, missingPin, duplicatePairs, merged, archived, temporarilyClosed, permanentlyClosed }, verification { months, never, overdue, due_soon, ok }, permission { none, granted, declined, withdrawn }, coverage { regions[], districts[], listingsWithoutRegion, listingsWithoutDistrict, activePartnersWithoutRegion, activePartnersWithoutDistrict } }. Partner gyms and listings are counted apart.', () => svc.overview());
 export const adminDirectoryMap = route('get', '/map',
@@ -113,5 +113,38 @@ export const adminDirectoryPhotoFile = {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.end(result.file.buffer);
+  },
+};
+
+// ---- Reports and exports (Scope A; docs/gym-directory/30-reporting-and-completeness.md). Supervisors only. ----
+export const adminDirectoryTeam = route('get', '/reports/team',
+  'directory_manage only: the team report. ?from, to = Tanzania days YYYY-MM-DD, inclusive (default: the 30 days ending today; at most 366). Answers { from, to, days, timezone, people [{ personId, name, added, duplicatesCreated, archivedOfAdded, addedWithGps, checks, gymsChecked, published, publishEvents, ofTheirsPublished, consentGranted, consentDeclined, consentWithdrawn, draftsOpen, consentPending, overdue, avgDaysToPublish, avgCompleteness, lastActivityAt }], totals }. "In the range" figures count what was done between from and to; draftsOpen, consentPending and overdue are as things stand now. 400 invalid_filter { field, reason?: after_to | range_too_long }.',
+  a => svc.team(a), supervisor('get'));
+export const adminDirectoryResolvedDuplicates = route('get', '/duplicates/resolved',
+  'directory_manage only: settled duplicates, newest first: { items [{ id, at, kind = merged | separated | not_duplicate, by, reason, gym { id, name }, other { id, name } }], page, more }. ?page, limit (≤ 100).',
+  a => svc.resolvedDuplicates(a), supervisor('get'));
+export const adminDirectoryExport = {
+  created, method: 'get', path: `${BASE}/exports/:kind`,
+  description: 'Admin (GYM_DIRECTORY), directory_manage only: a CSV file (UTF-8 with BOM, Excel-ready, formula-safe) of EVERY matching record, all pages. kind = directory (the list filters: q, view, area, operating, completeness, missing, addedBy, from, to, sort) | incomplete (the same, completeness below 100) | team (from, to). Starts with an "about" block (kind, exported at, by, filters, record count), then the header. Never holds internal notes, owner consent evidence, photo notes or private contacts. Recorded in the audit log (gym_directory_exported). 400 invalid_filter.',
+  onGuard: routeGuard('get', [on, requireAuth('admin'), requireAcl('directory_manage')]),
+  onRequest: async (req, res) => {
+    try {
+      const query = { ...(req.query || {}) };
+      const result = await svc.exportCsv({ kind: req.params?.kind, query, actor: req.user });
+      if (result.error) return send(res, result);
+      res.status(200);
+      res.setHeader('Content-Type', result.file.mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="${result.file.filename}"`);
+      res.setHeader('Content-Length', String(result.file.buffer.length));
+      res.setHeader('X-Export-Count', String(result.count));
+      // The portal is on another origin: it needs these two headers to name the file and show the count.
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-Export-Count');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.end(result.file.buffer);
+    } catch (err) {
+      console.error('[gym-directory] export failed:', err?.message);
+      return res.status(500).json({ error: 'gym_directory_failed' });
+    }
   },
 };
