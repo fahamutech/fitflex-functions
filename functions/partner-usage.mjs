@@ -88,6 +88,10 @@ export const partnerUsageKillCapture = act('/capture/kill', 'P5b. Body { reason 
 export const partnerUsageAlerts = get('/alerts', 'P5b (BL-51). Monitoring alert records (late-review age). Filters: status (open, default | all), kind, limit. Alerts are never sent to anyone.', read, req => usage.alerts(q(req)));
 export const partnerUsageAcknowledgeAlert = act('/alerts/:id/acknowledge', 'P5b (BL-51). Mark an alert seen. 404 not_found_or_acknowledged.', operate, (req, actor) => usage.acknowledgeAlert({ id: req.params.id, actor }));
 export const partnerUsageSetMonitor = act('/monitor', 'P5b (BL-51). Body { key: late_review_age, thresholdDays: [1..365] (at most 5) }: alert thresholds. None are set by default.', operate, (req, actor) => usage.setMonitor({ key: body(req).key, thresholdDays: body(req).thresholdDays, actor }));
+// P5c gate (BL-53 follow-up): read-only check of the running overage totals; a difference opens an alert (never sent)
+// and the cap check stops trusting that total until two people repair it (request kind usage_overage_use_repair).
+export const partnerUsageOverageReconcile = act('/overage/reconcile', 'P5c gate. Body { billingAccountId? }: compare every running overage total with an exact recount in one snapshot. Changes no total; each difference opens one alert. 503 reconciliation_unavailable before the migration.', operate, (req, actor) => usage.reconcileOverage({ actor, billingAccountId: body(req).billingAccountId ?? null }));
+export const partnerUsageOverageAlerts = get('/overage/alerts', 'P5c gate. Overage total mismatch alerts. Filters: status (open, default | all), billingAccountId, limit. Never sent to anyone.', read, req => usage.overageAlerts(q(req)));
 export const partnerUsageSweep = act('/jobs/run', 'Run the usage job now (adapters, expired reservations and packs, periods to review, reconciliation). Idempotent.', operate, () => usage.sweep());
 
 // ── The partner's own usage (contracts only; screens come in P6) ────────────

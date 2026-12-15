@@ -357,11 +357,19 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       if (!Number.isSafeInteger(net)) throw new Error('overage total outside the safe integer range');
       return net;
     };
+    // P5c gate (BL-53 follow-up): while a reconciliation alert is open for an authorisation the running total is not
+    // trusted: the check uses the larger of it and the exact sum, so a drifted total can never let more overage through.
+    const usedFor = async (auth, exact) => {
+      const r = await running(auth);
+      if (r == null) return exact();
+      if (await overageAlertOpen(q, auth.id)) return Math.max(r, await exact());
+      return r;
+    };
     const limits = [];
-    if (meterAuth) limits.push({ auth: meterAuth, usedNet: (await running(meterAuth)) ?? await netOf(live.clone().where({ 'a.fundingId': meterAuth.id })) });
+    if (meterAuth) limits.push({ auth: meterAuth, usedNet: await usedFor(meterAuth, () => netOf(live.clone().where({ 'a.fundingId': meterAuth.id }))) });
     if (accountAuth) {
-      limits.push({ auth: accountAuth, usedNet: (await running(accountAuth)) ?? await netOf(live.clone().join('PartnerUsageEvent as e', 'e.id', 'r.eventId')
-        .where('e.occurredAt', '>=', accountAuth.startsAt).where('e.occurredAt', '<', accountAuth.expiresAt)) });
+      limits.push({ auth: accountAuth, usedNet: await usedFor(accountAuth, () => netOf(live.clone().join('PartnerUsageEvent as e', 'e.id', 'r.eventId')
+        .where('e.occurredAt', '>=', accountAuth.startsAt).where('e.occurredAt', '<', accountAuth.expiresAt))) });
     }
     let best = null;
     for (const l of limits) {
@@ -853,6 +861,36 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     },
     // P5a I2 §7: a rating held as unreconciled is only released by two people, AFTER its exceptions are resolved and the
     // rating still matches its allocation and its rate version. It moves to the period open now (void + new row).
+    // P5c gate (BL-53 follow-up): two people set a drifted running total back to the exact recount and close its alert.
+    usage_overage_use_repair: {
+      async prepare(q, p) {
+        const alert = await q('PartnerUsageOverageUseAlert').where({ id: String(p.alertId || '') }).first();
+        if (!alert) refuse('not_found', 404);
+        if (alert.status !== 'open') refuse('alert_not_open', 409);
+        const now_ = (await q.raw(`${RECOUNT_SQL} WHERE o.id = ?`, [alert.authorizationId])).rows[0];
+        return { billingAccountId: alert.billingAccountId, payload: { alertId: alert.id },
+          summary: { title: 'Repair a running overage total (TEST)', authorizationId: alert.authorizationId, runningNetTzs: now_.usedNetTzs == null ? null : n(now_.usedNetTzs), exactNetTzs: n(now_.used), exactRatings: Number(now_.n),
+            warnings: [{ code: 'changes_no_rating_or_charge' }] } };
+      },
+      async apply(trx, r, p, approver) {
+        const peek = await trx('PartnerUsageOverageUseAlert').where({ id: p.alertId }).first('billingAccountId');
+        // The account lock first (every rating writer holds it), then the total's own row, then the recount: a rating
+        // committed while we waited is in the recount, and no trigger can change the row between recount and write.
+        await lockAccount(trx, peek.billingAccountId);
+        const alert = await trx('PartnerUsageOverageUseAlert').where({ id: p.alertId }).forUpdate().first();
+        if (alert.status !== 'open') refuse('alert_not_open', 409);
+        await trx('PartnerUsageOverageUse').where({ authorizationId: alert.authorizationId }).forUpdate().first('authorizationId');
+        const c = (await trx.raw('SELECT c.used, c.n FROM "PartnerUsageOverageAuthorization" o, LATERAL partner_usage_overage_use_count(o) c WHERE o.id = ?', [alert.authorizationId])).rows[0];
+        const before = await trx('PartnerUsageOverageUse').where({ authorizationId: alert.authorizationId }).first();
+        await trx.raw(`INSERT INTO "PartnerUsageOverageUse" ("authorizationId", "usedNetTzs", ratings, "updatedAt") VALUES (?, ?, ?, now())
+          ON CONFLICT ("authorizationId") DO UPDATE SET "usedNetTzs" = EXCLUDED."usedNetTzs", ratings = EXCLUDED.ratings, "updatedAt" = now()`, [alert.authorizationId, c.used, c.n]);
+        await trx('PartnerUsageOverageUseAlert').where({ id: alert.id }).update({ status: 'repaired', closedAt: now(), closedBy: approver, repairRequestId: r.id });
+        await onceEvent(trx, { kind: 'usage_overage_total_repaired', billingAccountId: alert.billingAccountId, refType: 'usage_overage_authorization', refId: alert.authorizationId, actor: approver, dedupeKey: `usage_overage_total_repaired:${alert.id}`,
+          data: { alertId: alert.id, before: before ? { usedNetTzs: n(before.usedNetTzs), ratings: before.ratings } : null, after: { usedNetTzs: n(c.used), ratings: Number(c.n) }, requestedBy: r.requestedBy } });
+        await audit(trx, { actor: approver, action: 'partner_usage_overage_total_repaired', target: alert.authorizationId, before: before ? { usedNetTzs: n(before.usedNetTzs), ratings: before.ratings } : null, after: { usedNetTzs: n(c.used), ratings: Number(c.n) }, reason: r.reason });
+        return { refType: 'usage_overage_alert', refId: alert.id };
+      },
+    },
     usage_held_release: {
       async prepare(q, p) {
         const rt = await q('PartnerUsageRating').where({ id: String(p.ratingId || '') }).first();
@@ -1772,6 +1810,55 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     if (!done) return fail('not_found_or_acknowledged', 404);
     return { status: 200, acknowledged: true };
   }
+  // ── P5c gate · BL-53 follow-up: reconciliation of the running overage total ────────────────────────────────────
+  let alertTable = null;
+  const hasOverageAlerts = async q => (alertTable ??= await q.schema.hasTable('PartnerUsageOverageUseAlert'));
+  async function overageAlertOpen(q, authorizationId) {
+    if (!(await hasOverageAlerts(q))) return false;
+    return !!(await q('PartnerUsageOverageUseAlert').where({ authorizationId, status: 'open' }).first('id'));
+  }
+  const RECOUNT_SQL = `SELECT o.id, o."billingAccountId", u."usedNetTzs", u.ratings, c.used, c.n
+    FROM "PartnerUsageOverageAuthorization" o LEFT JOIN "PartnerUsageOverageUse" u ON u."authorizationId" = o.id,
+    LATERAL partner_usage_overage_use_count(o) c`;
+  /**
+   * Read-only check of every running overage total against an exact recount, in one snapshot (REPEATABLE READ: a total
+   * and the ratings it counts are written in the same transaction, so a busy account never shows a false difference).
+   * Changes no total. Each difference opens one alert (at most one open per authorisation); the cap check then stops
+   * trusting that total until two people repair it (request kind usage_overage_use_repair).
+   */
+  async function reconcileOverage({ actor = 'system', billingAccountId = null } = {}) {
+    if (!usageOn()) return off();
+    if (!(await hasOverageAlerts(db))) return fail('reconciliation_unavailable', 503);
+    return db.transaction(async (trx) => {
+      await trx.raw('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      const rows = (await trx.raw(`${RECOUNT_SQL} WHERE (?::text IS NULL OR o."billingAccountId" = ?)`, [billingAccountId, billingAccountId])).rows;
+      const differ = rows.filter(r => r.usedNetTzs == null || String(r.usedNetTzs) !== String(r.used) || Number(r.ratings) !== Number(r.n));
+      let opened = 0;
+      for (const r of differ) {
+        const id = uid('puoa');
+        const ins = (await trx.raw(`INSERT INTO "PartnerUsageOverageUseAlert" (id, "authorizationId", "billingAccountId", "runningNetTzs", "runningRatings", "exactNetTzs", "exactRatings", status, "detectedBy")
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?) ON CONFLICT ("authorizationId") WHERE status = 'open' DO NOTHING RETURNING id`,
+        [id, r.id, r.billingAccountId, r.usedNetTzs, r.ratings, r.used, r.n, String(actor)])).rows;
+        if (!ins.length) continue;
+        opened += 1;
+        await onceEvent(trx, { kind: 'usage_overage_total_mismatch', billingAccountId: r.billingAccountId, refType: 'usage_overage_authorization', refId: r.id, actor: String(actor), dedupeKey: `usage_overage_total_mismatch:${id}`,
+          data: { alertId: id, runningNetTzs: r.usedNetTzs == null ? null : Number(r.usedNetTzs), runningRatings: r.ratings == null ? null : Number(r.ratings), exactNetTzs: Number(r.used), exactRatings: Number(r.n) } });
+      }
+      return { status: 200, isTestData: true, checked: rows.length, mismatched: differ.length, opened, changedTotals: 0 };
+    });
+  }
+  async function overageAlerts(f = {}) {
+    if (!usageOn()) return off();
+    if (!(await hasOverageAlerts(db))) return fail('reconciliation_unavailable', 503);
+    let q = db('PartnerUsageOverageUseAlert');
+    if (f.status !== 'all') q = q.where({ status: 'open' });
+    if (f.billingAccountId) q = q.where({ billingAccountId: String(f.billingAccountId) });
+    const rows = await q.orderBy('detectedAt', 'desc').limit(pageSize(f.limit));
+    return { status: 200, isTestData: true, sent: false, rows: rows.map(r => ({ id: r.id, authorizationId: r.authorizationId, billingAccountId: r.billingAccountId, status: r.status,
+      runningNetTzs: r.runningNetTzs == null ? null : n(r.runningNetTzs), runningRatings: r.runningRatings, exactNetTzs: n(r.exactNetTzs), exactRatings: r.exactRatings,
+      detectedAt: iso(r.detectedAt), detectedBy: r.detectedBy, closedAt: iso(r.closedAt), closedBy: r.closedBy ?? null, repairRequestId: r.repairRequestId ?? null })) };
+  }
+
   async function captureStatus() {
     if (!usageOn()) return off();
     const sw = await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).first();
@@ -1788,7 +1875,8 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
 
   return {
     registry, createMeter, saveMeterDraft, recordEvent, recordInTransaction, recordSynthetic, confirmByKey, onPackActivated, reserve, confirmReservation, releaseReservation,
-    raiseDispute, reviewDispute, disputes, closePeriod, reviewPeriod, periods, runAdapters, drainOutbox, syncCaptureSwitch, killCapture, checkLateReviews, setMonitor, alerts, acknowledgeAlert, lateReviews, captureStatus, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
+    raiseDispute, reviewDispute, disputes, closePeriod, reviewPeriod, periods, runAdapters, drainOutbox, syncCaptureSwitch, killCapture, checkLateReviews, setMonitor, alerts, acknowledgeAlert, lateReviews, captureStatus,
+    reconcileOverage, overageAlerts, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
     balances, preview, report, mine, ownAccount, accountById, requestOwnOverage, overview,
     internals: { allocate, periodFor, allowancesFor, usablePacks, overageFor, versionAt, rateAt, meterByKey, HANDLERS, MAPPERS, lockAccount },
   };

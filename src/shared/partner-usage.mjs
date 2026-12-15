@@ -21,7 +21,8 @@ export const RATING_MODELS = Object.freeze({
   designed: ['graduated', 'volume', 'minimum_commitment', 'channel', 'time_of_day', 'bundled_allowance', 'contracted_rate'],
 });
 export const USAGE_REQUEST_KINDS = Object.freeze(['usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set',
-  'usage_allowance_end', 'usage_overage_authorize', 'usage_budget_set', 'usage_correction', 'usage_late_review', 'usage_held_release']);
+  'usage_allowance_end', 'usage_overage_authorize', 'usage_budget_set', 'usage_correction', 'usage_late_review', 'usage_held_release',
+  'usage_overage_use_repair']);
 /** Configuration (commercial approvers) versus finance (finance approvers). */
 export const USAGE_CONFIG_KINDS = Object.freeze(['usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end']);
 export const DISPUTE_REASONS = Object.freeze(['not_sent', 'not_received', 'duplicate', 'wrong_account', 'wrong_quantity', 'not_authorised', 'other']);

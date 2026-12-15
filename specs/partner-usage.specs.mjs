@@ -731,3 +731,70 @@ test('R-14 a reservation key: same request → the original; a different quantit
   assert.deepEqual(both.map(r => r.status).sort(), [201, 409], JSON.stringify(both.map(r => r.body)));
   assert.equal((await reserved(p)) + (await reserved(p2)), 5 + 3);
 });
+
+// ── P5c gate · BL-53 follow-up: reconciliation, mismatch alerts, fail-safe and controlled repair ──────────────────────
+test('BL-53 a drifted running total is detected, the cap check stops trusting it, and only two people repair it', async () => {
+  const m = await meter();
+  await approved('usage_rate_set', { meterId: m.id, unitPriceTzs: 10 });
+  const p = await trainer({ planVersionId: PLAN.basic.versionId });
+  await authorise(p, 1000, { meterId: m.id });
+  for (let i = 0; i < 5; i += 1) await record(p, m, `bl-${i}-${tag()}`, { quantity: 1 });
+  const auth = await db('PartnerUsageOverageAuthorization').where({ billingAccountId: p.account.id, meterId: m.id }).first();
+  const account = await db('PartnerBillingAccount').where({ id: p.account.id }).first();
+  const capLeft = async () => (await usage.internals.overageFor(db, account, m.id, new Date())).capRemainingTzs;
+  const honest = await capLeft(); // 50 used, before tax
+  assert.ok(honest < 1000 && honest >= 940, String(honest));
+  assert.deepEqual(ok(await upost('/overage/reconcile', { billingAccountId: p.account.id })), { isTestData: true, checked: 1, mismatched: 0, opened: 0, changedTotals: 0 });
+  // Drift (only possible by a direct write): the running total says nothing was used.
+  await db('PartnerUsageOverageUse').where({ authorizationId: auth.id }).update({ usedNetTzs: 0, ratings: 0 });
+  assert.equal(await capLeft(), 1000, 'before reconciliation the drift is invisible');
+  const found = ok(await upost('/overage/reconcile', { billingAccountId: p.account.id }));
+  assert.deepEqual([found.mismatched, found.opened, found.changedTotals], [1, 1, 0]);
+  assert.equal(ok(await upost('/overage/reconcile', { billingAccountId: p.account.id })).opened, 0, 'one open alert per authorisation');
+  assert.equal(Number((await db('PartnerUsageOverageUse').where({ authorizationId: auth.id }).first()).usedNetTzs), 0, 'reconciliation changes no total');
+  assert.equal(await capLeft(), honest, 'fail-safe: with an alert open the exact use counts');
+  const alerts = ok(await uget(`/overage/alerts?billingAccountId=${p.account.id}`)).rows;
+  assert.deepEqual(alerts.map(a => [a.status, a.runningNetTzs, a.exactNetTzs, a.exactRatings]), [['open', 0, 50, 5]]);
+  assert.ok(await db('PartnerBillingEvent').where({ kind: 'usage_overage_total_mismatch', refId: auth.id }).first());
+  // Repair: finance scope, a second person; nobody approves their own.
+  const req = ok(await bill('/requests', { kind: 'usage_overage_use_repair', payload: { alertId: alerts[0].id }, reason: 'Spec: drift found by reconciliation' }, A.adjMaker), 201).request;
+  assert.deepEqual([req.summary.runningNetTzs, req.summary.exactNetTzs], [0, 50]);
+  assert.equal((await bill(`/requests/${req.id}/decide`, { decision: 'approve' }, A.adjMaker)).status, 403);
+  ok(await bill(`/requests/${req.id}/decide`, { decision: 'approve' }, A.adjApprover));
+  const use = await db('PartnerUsageOverageUse').where({ authorizationId: auth.id }).first();
+  assert.deepEqual([Number(use.usedNetTzs), use.ratings], [50, 5]);
+  assert.equal((await db('PartnerUsageOverageUseAlert').where({ id: alerts[0].id }).first()).status, 'repaired');
+  assert.equal(ok(await upost('/overage/reconcile', { billingAccountId: p.account.id })).mismatched, 0);
+  assert.equal((await bill('/requests', { kind: 'usage_overage_use_repair', payload: { alertId: alerts[0].id }, reason: 'Spec: twice' }, A.adjMaker)).body.error, 'alert_not_open');
+  assert.equal(await capLeft(), honest);
+  // A total that drifted UP is not lowered by the fail-safe: the larger figure is used.
+  await db('PartnerUsageOverageUse').where({ authorizationId: auth.id }).update({ usedNetTzs: 400 });
+  ok(await upost('/overage/reconcile', { billingAccountId: p.account.id }));
+  assert.ok(await capLeft() < honest - 300, 'the higher (drifted) figure is used');
+  await approved('usage_overage_use_repair', { alertId: ok(await uget(`/overage/alerts?billingAccountId=${p.account.id}`)).rows[0].id }, { finance: true });
+  assert.equal(await capLeft(), honest);
+});
+
+test('BL-53 reconciliation run alongside concurrent usage, reservations and an accepted correction never raises a false alarm', async () => {
+  const m = await meter();
+  await approved('usage_rate_set', { meterId: m.id, unitPriceTzs: 7 });
+  const p = await trainer({ planVersionId: PLAN.basic.versionId });
+  await authorise(p, 100_000, { meterId: m.id });
+  await authorise(p, 100_000, { startsAt: new Date(Date.now() - DAY).toISOString() });
+  const recons = [];
+  const out = await waves(24, i => (i % 4 === 3 ? usage.reconcileOverage({ actor: 'spec', billingAccountId: p.account.id }).then(r => { recons.push(r); return r; }) : record(p, m, `blc-${i}-${tag()}`, { quantity: 1 + (i % 3) })), 6);
+  assert.ok(out.filter(r => r.event?.status === 'verified').length >= 18);
+  assert.ok(recons.length >= 6 && recons.every(r => r.opened === 0 && r.mismatched === 0), JSON.stringify(recons));
+  // A reservation and its release, an accepted correction, and reconciliation at the same time.
+  const e = await record(p, m, `blc-d-${tag()}`, { quantity: 6 });
+  const d = ok(await api('POST', '/partner/usage/disputes', p.claims, { eventId: e.event.id, disputedQty: 2, reason: 'duplicate', note: 'Spec concurrent correction' }), 201).dispute;
+  const [, , r1] = await Promise.all([
+    approved('usage_correction', { disputeId: d.id, outcome: 'accept', correctedQty: 2 }, { finance: true }),
+    record(p, m, `blc-x-${tag()}`, { quantity: 3 }),
+    usage.reconcileOverage({ actor: 'spec', billingAccountId: p.account.id }),
+  ]);
+  assert.equal(r1.opened, 0);
+  const after = await usage.reconcileOverage({ actor: 'spec', billingAccountId: p.account.id });
+  assert.deepEqual([after.checked, after.mismatched, after.opened], [2, 0, 0]);
+  assert.equal(await db('PartnerUsageOverageUseAlert').where({ billingAccountId: p.account.id }).first(), undefined);
+});
