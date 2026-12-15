@@ -9,7 +9,8 @@
 //   canonicalFingerprint(body)                sha256 of the body with sorted keys (idempotency)
 //   newJoinCode / normaliseJoinCode / formatJoinCode   team codes (spec §3.9)
 //   newClaimToken / hashToken / isClaimTokenShape      claim links (spec §3.7)
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
+import { newLinkToken } from './link-token.mjs';
 import { normalizeEmail, normalizePhone } from './identifiers.mjs';
 import { isValidDateOfBirth, ageOnDay } from './date-of-birth.mjs';
 
@@ -332,5 +333,5 @@ export const formatJoinCode = code => (code ? `${code.slice(0, 4)}-${code.slice(
 
 export const hashToken = value => createHash('sha256').update(String(value)).digest('hex');
 /** 32 random bytes, base64url (43 chars). The hash is stored; the token is only ever in a link. */
-export const newClaimToken = () => randomBytes(32).toString('base64url');
+export const newClaimToken = () => newLinkToken(); // letters and digits only: survives SMS (link-token.mjs)
 export const isClaimTokenShape = t => typeof t === 'string' && /^[A-Za-z0-9_-]{40,48}$/.test(t);
