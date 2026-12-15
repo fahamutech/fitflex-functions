@@ -474,6 +474,62 @@ test('intelligence on the TEST ledger: metrics with definitions and provenance, 
   assert.equal((await iget('/metrics', A.other)).status, 403);
 });
 
+test('P5b.1 adoption per partner type (active vs all eligible), upgrade candidates with protected accounts apart, and the full set of simulator assumptions', async () => {
+  // The window opens after a pause, so earlier tests' usage (seconds ago) is outside it.
+  await new Promise(r => setTimeout(r, 1500));
+  const from = new Date().toISOString();
+  const win = `partnerType=trainer&from=${encodeURIComponent(from)}&to=${encodeURIComponent(new Date(Date.now() + 3_600_000).toISOString())}`;
+  const m = await meter();
+  await rate(m, 100);
+  const ps = [];
+  for (const qty of [2, 6, 12, 0]) {
+    const p = await trainer();
+    await authorise(p, 1_000_000, { meterId: m.id });
+    if (qty) await record(p, m, `ad-${qty}-${tag()}`, { quantity: qty });
+    ps.push(p);
+  }
+  // The heaviest user holds a protected commitment: it is never an upgrade candidate.
+  await commercial('arrangement_create', { scope: 'account', subjectType: 'trainer', subjectId: ps[2].subjectId, kind: 'discount', terms: { charges: ['usage'], percent: 10 }, startsAt: from, title: `PI protected ${tag()}`, protected: true });
+  // Adoption: 3 active trainers in the window, all on this meter; eligible counts every trainer account.
+  const ad = ok(await iget(`/adoption?${win}`));
+  const tr = ad.rows.find(r => r.partnerType === 'trainer');
+  assert.equal(tr.activeAccounts, 3);
+  assert.ok(tr.eligibleAccounts >= 4);
+  const mr = tr.meters.find(r => r.meterKey === m.key);
+  assert.deepEqual([mr.state, mr.adoptingAccounts, mr.shareOfActive], ['measured', 3, 1]);
+  assert.equal(mr.shareOfEligible, Math.round((3 / tr.eligibleAccounts) * 1000) / 1000);
+  assert.deepEqual([mr.activeAccountDistribution.total, mr.activeAccountDistribution.accountsWithUsage, mr.activeAccountDistribution.zeroUsageShare], [20, 3, 0]);
+  assert.equal(mr.allEligibleDistribution.accountsInScope, tr.eligibleAccounts);
+  assert.ok(mr.allEligibleDistribution.zeroUsageShare > 0, 'eligible non-users are counted as zero');
+  const sc = tr.meters.find(r => r.meterKey === 'services.completed');
+  assert.equal(sc.state, 'excluded'); assert.match(sc.reason, /double/);
+  assert.equal(tr.meters.find(r => r.meterKey === 'promo.impressions').state, 'unavailable');
+  assert.ok(!JSON.stringify(ad).includes(ps[0].account.id) && !JSON.stringify(ad).includes(ps[0].subjectId), 'no account is listed');
+  // Upgrade candidates against draft tiers basic (5) and growth (10): 2 → basic, 6 → growth (candidate), 12 → above all (protected).
+  for (const d of ok(await iget('/draft-plans')).rows) ok(await ipost(`/draft-plans/${d.id}/archive`));
+  ok(await ipost('/draft-plans', { partnerType: 'trainer', tier: 'basic', name: 'PI Basic', allowances: { [m.key]: 5 } }), 201);
+  ok(await ipost('/draft-plans', { partnerType: 'trainer', tier: 'growth', name: 'PI Growth', allowances: { [m.key]: 10 } }), 201);
+  const uc = ok(await iget(`/upgrade-candidates?${win}`));
+  const ut = uc.rows.find(r => r.partnerType === 'trainer');
+  assert.deepEqual([ut.accountsSeen, ut.smallestFittingTier, ut.exceedEveryDraftTier, ut.upgradeCandidates, ut.protectedExcluded], [3, { basic: 1, growth: 1 }, 1, 1, 1]);
+  assert.equal(uc.createsObligation, false);
+  // Simulator: allowance 5, overage 100, cost 10 a use, 1 complimentary unit, 10 % failures, 18 % test tax, 50 % adoption.
+  const body = { partnerType: 'trainer', from, meterKey: m.key, includedAllowance: 5, overageRateTzs: 100, unitCostTzs: 10, complimentaryUnits: 1, deliveryFailureRatePercent: 10, testTaxRateBps: 1800, adoptionPercent: 50 };
+  const si = ok(await ipost('/simulate/allowance', body, A.view));
+  assert.deepEqual([si.result.simulatedExcessUnits, si.result.simulatedExcessAmountTzs, si.result.complimentaryCostTzs, si.result.failedDeliveryCostTzs, si.result.testTaxTzs], [6, 600, 20, 20, 108]);
+  assert.deepEqual([si.result.atAdoption.accounts, si.result.atAdoption.simulatedExcessAmountTzs], [2, 300]);
+  assert.equal(si.assumptions.length, 5);
+  assert.equal(ok(await ipost('/simulate/allowance', { ...body, overageExempt: true }, A.view)).result.simulatedExcessAmountTzs, 0, 'an exemption waives the simulated excess');
+  assert.equal((await ipost('/simulate/allowance', { ...body, adoptionPercent: 101 }, A.view)).status, 400);
+  // Controlled export of adoption: aggregates with definitions, no account.
+  const ex = await fetch(`${base}${I}/export?report=adoption&${win}`, { headers: { authorization: `Bearer ${sign(A.view)}` } });
+  assert.equal(ex.status, 200);
+  const csv = await ex.text();
+  assert.match(csv, /# Definition activeAccountDistribution/); assert.match(csv, new RegExp(m.key.replace('.', '\\.')));
+  for (const p of ps) assert.ok(!csv.includes(p.account.id) && !csv.includes(p.subjectId));
+  assert.equal((await iget(`/adoption?${win}`, A.other)).status, 403);
+});
+
 // ── P5b.1: least-privilege observation identities, removal, key expiry ─────────
 const asIdentity = (role, pw) => knexFactory({ client: 'pg', connection: urlAs(role, pw), pool: { min: 0, max: 1 } });
 const denied = /permission denied|read-only transaction|does not exist/;
