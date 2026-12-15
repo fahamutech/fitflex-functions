@@ -1,7 +1,7 @@
 // Operator (gym-side) check-in + dashboard service — QR verification without
 // consuming a visit, the actual scan-to-checkin flow, recent activity, and
 // analytics for the owner/operator Home dashboard.
-import { localDay } from '../shared/member-progress.mjs';
+import { MEMBER_UTC_OFFSET_MINUTES, localDay } from '../shared/member-progress.mjs';
 import { resolveOperatorGymSelection, operatorGymIds } from '../shared/operator-gym-selection.mjs';
 import { CHECKIN_STATUS, publicCheckin } from '../shared/checkin-status.mjs';
 import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
@@ -227,6 +227,8 @@ export function createOperatorService({
     const now = new Date();
     const today = localDay(now); // the gym's day (Dar es Salaam), the same as on the Members screen
     const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    // "This month" on the card starts at midnight on the 1st in Dar es Salaam, like "today" above. The period filter is unchanged.
+    const startOfLocalMonth = new Date(Date.parse(`${today.slice(0, 7)}-01T00:00:00Z`) - MEMBER_UTC_OFFSET_MINUTES * 60_000);
     const periodStart = query?.periodStart
       ? new Date(`${String(query.periodStart).slice(0, 10)}T00:00:00Z`)
       : startOfMonth;
@@ -286,7 +288,7 @@ export function createOperatorService({
     });
 
     const todayCount = allCheckins.filter(c => c.gymId === gym.id && localDay(c.timestamp) === today).length;
-    const monthVisits = allCheckins.filter(c => c.gymId === gym.id && +new Date(c.timestamp) >= +startOfMonth && isFitFlexVisit(c)).length;
+    const monthVisits = allCheckins.filter(c => c.gymId === gym.id && +new Date(c.timestamp) >= +startOfLocalMonth && isFitFlexVisit(c)).length;
     const gymSummaries = ownedGyms.map(g => {
       const rows = ownedPeriodCheckins.filter(c => c.gymId === g.id);
       const fitflexRows = rows.filter(isFitFlexVisit);

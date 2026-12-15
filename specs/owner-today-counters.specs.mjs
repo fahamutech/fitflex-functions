@@ -68,3 +68,17 @@ test('week, month, year and streak are counted in gym days too', async () => {
     assert.deepEqual([detail.detail.checkInSummary.visits, detail.detail.checkInSummary.streakDays], [3, 2], 'the member page counts the 00:30 visit on the 1st in this month');
   } finally { mock.timers.reset(); }
 });
+
+test('the dashboard month visits card counts from the 1st in Dar es Salaam', async () => {
+  const visit = (timestamp, businessDate) => checkins.insertAsync({ id: uid('chk'), memberId: members.never, gymId, timestamp, businessDate, method: 'qr', subscriptionType: 'platform_pass', gymTier: 'standard', visitConsumed: true, status: 'valid' });
+  const owner = await users.findByIdAsync(ownerId);
+  const monthVisits = async (now) => {
+    mock.timers.enable({ apis: ['Date'], now: new Date(now) });
+    try { return (await operatorService.dashboard({ operator: owner, query: { gymId } })).monthVisits; } finally { mock.timers.reset(); }
+  };
+  await visit('2026-08-31T21:30:00.000Z', '2026-09-01'); // 00:30 on 1 September in Dar es Salaam
+  await visit('2026-09-10T10:00:00.000Z', '2026-09-10');
+  assert.equal(await monthVisits('2026-09-15T12:00:00.000Z'), 2, 'the 00:30 visit on the 1st belongs to September');
+  await visit('2026-09-30T21:30:00.000Z', '2026-10-01'); // 00:30 on 1 October
+  assert.equal(await monthVisits('2026-09-30T22:00:00.000Z'), 1, '01:00 on 1 October: a new month, though the UTC day is still 30 September');
+});
