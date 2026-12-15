@@ -155,6 +155,9 @@ after(async () => {
   const invoicesOf = await db('PartnerInvoice').whereIn('billingAccountId', accounts).pluck('id');
   const versions = await db('PartnerAddOnVersion').whereIn('addOnId', made.addOns).pluck('id');
   const meters = made.meters;
+  await db('PartnerUsageDraftCorrection').whereIn('invoiceId', invoicesOf).del();
+  await db('PartnerUsageDraftHold').whereIn('billingAccountId', accounts).del();
+  await db('PartnerUsageAlert').whereIn('billingAccountId', accounts).del();
   await db('PartnerUsageCorrectionCredit').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerCreditNote').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerUsageLateReview').whereIn('billingAccountId', accounts).del();
@@ -459,14 +462,16 @@ test('an accepted dispute is a correction: the original stays, the pack is resto
   // The partner disputes 4 units of their own event; someone else's event reads as not found.
   const stranger = await trainer();
   assert.equal((await api('POST', '/partner/usage/disputes', stranger.claims, { eventId: e.event.id, reason: 'duplicate' })).status, 404);
-  const d = ok(await api('POST', '/partner/usage/disputes', p.claims, { eventId: e.event.id, disputedQty: 4, reason: 'duplicate', note: 'Sent twice' }), 201).dispute;
+  const first = ok(await api('POST', '/partner/usage/disputes', p.claims, { eventId: e.event.id, disputedQty: 4, reason: 'duplicate', note: 'Sent twice' }), 201).dispute;
   assert.equal((await api('POST', '/partner/usage/disputes', p.claims, { eventId: e.event.id, reason: 'duplicate' })).body.error, 'dispute_already_open');
-  // P5a: usage on a DRAFT invoice is not credited (the draft can still be discarded or issued first).
-  const early = ok(await bill('/requests', { kind: 'usage_correction', payload: { disputeId: d.id, outcome: 'accept', correctedQty: 4 }, reason: 'Spec draft' }, A.adjMaker), 201);
-  const refused = await bill(`/requests/${early.request.id}/decide`, { decision: 'approve' }, A.adjApprover);
-  assert.equal(refused.body.error, 'invoice_not_issued', JSON.stringify(refused.body));
-  ok(await bill(`/requests/${early.request.id}/decide`, { decision: 'reject', note: 'Spec: issue the invoice first' }, A.adjApprover));
-  await db.transaction(async trx => billing.internals.issueIn(trx, await trx('PartnerInvoice').where({ id: line.invoiceId }).first(), A.billing.sub));
+  // P5b: usage on a DRAFT invoice is held while disputed; the draft cannot be issued until the dispute is decided.
+  const blocked = await bill(`/invoices/${line.invoiceId}/issue`);
+  assert.equal(blocked.status, 409); assert.equal(blocked.body.error, 'invoice_has_disputed_usage', JSON.stringify(blocked.body));
+  await approved('usage_correction', { disputeId: first.id, outcome: 'reject', note: 'Spec: decided before issue' }, { finance: true });
+  ok(await bill(`/invoices/${line.invoiceId}/issue`));
+  // Raised again once issued: the issued, unpaid invoice is corrected by credit note (P5A-D2).
+  const d = ok(await api('POST', '/partner/usage/disputes', p.claims, { eventId: e.event.id, disputedQty: 4, reason: 'duplicate', note: 'Sent twice' }), 201).dispute;
+  assert.equal(await db('PartnerUsageDraftHold').where({ disputeId: d.id }).first(), undefined, 'no hold on an issued invoice');
   const decided = await approved('usage_correction', { disputeId: d.id, outcome: 'accept', correctedQty: 4 }, { finance: true });
   assert.ok(decided);
   const corrections = await db('PartnerUsageEvent').where({ correctsEventId: e.event.id });

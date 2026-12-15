@@ -46,6 +46,8 @@ export const PORTAL_ACL_SCOPES = [
   //   partner_finance_approve    financial adjustment approver
   //   partner_finance_view       read-only finance
   'partner_billing', 'partner_billing_verify', 'partner_billing_approve', 'partner_finance_adjust', 'partner_finance_approve', 'partner_finance_view',
+  // P5b (BL-50, P5A-Q3, P5B-D4): finance-only billing-account lookup (business fields and the billing email); grants nothing else.
+  'partner_billing_lookup',
 ];
 
 /** Shortest password accepted when an admin replaces the start password (Firebase's own floor is 6). */

@@ -16,9 +16,13 @@ export const PAYMENT_METHODS = Object.freeze(['bank_transfer', 'mobile_money', '
 export const FINANCIAL_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'one_time_charge', 'charge_release', 'charge_cancel',
   'invoice_void', 'credit_note', 'account_credit', 'debit_adjustment', 'unused_prepaid_credit', 'duplicate_payment_credit',
   'refund_request', 'payment_reversal', 'trial_extension', 'subscription_period_correction',
-  'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_end', 'addon_extend', 'unapplied_resolve', 'usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end', 'usage_overage_authorize', 'usage_budget_set', 'usage_correction', 'usage_late_review', 'usage_held_release', 'cost_rate_publish', 'cost_rate_retire', 'cost_reconciliation_resolve']);
+  'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_end', 'addon_extend', 'unapplied_resolve', 'usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end', 'usage_overage_authorize', 'usage_budget_set', 'usage_correction', 'usage_late_review', 'usage_held_release', 'cost_rate_publish', 'cost_rate_retire', 'cost_reconciliation_resolve',
+  // P5b: capture resume, dead-letter replay, retention (two-person; financial-adjustment scopes)
+  'usage_capture_resume', 'usage_outbox_replay', 'retention_policy_set', 'legal_hold_place', 'legal_hold_release', 'retention_archive_approve',
+  // P5b: observation runs (two-person approval and resume)
+  'observation_run_approve', 'observation_run_resume']);
 /** Which request kinds are commercial configuration, and which are financial adjustments. Decides the scope needed. */
-export const CONFIG_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'trial_extension', 'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_extend', 'usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end', 'cost_rate_publish', 'cost_rate_retire']);
+export const CONFIG_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'trial_extension', 'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_extend', 'usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end', 'cost_rate_publish', 'cost_rate_retire', 'observation_run_approve', 'observation_run_resume']);
 export const MAX_AMOUNT_TZS = 1_000_000_000;
 /** P4 ceiling, the pattern of MAX_ENFORCEMENT_MODE: every document is a test document. */
 export const DOCUMENT_CLASS = 'test';

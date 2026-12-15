@@ -154,6 +154,9 @@ after(async () => {
   const invoicesOf = await db('PartnerInvoice').whereIn('billingAccountId', accounts).pluck('id');
   const versions = await db('PartnerAddOnVersion').whereIn('addOnId', made.addOns).pluck('id');
   const meters = made.meters;
+  await db('PartnerUsageDraftCorrection').whereIn('invoiceId', invoicesOf).del();
+  await db('PartnerUsageDraftHold').whereIn('billingAccountId', accounts).del();
+  await db('PartnerUsageAlert').whereIn('billingAccountId', accounts).del();
   await db('PartnerUsageCorrectionCredit').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerCreditNote').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerUsageLateReview').whereIn('billingAccountId', accounts).del();
