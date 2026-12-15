@@ -22,13 +22,18 @@ import {
 import { DIRECTORY, DIRECTORY_MANAGE, mayContributeListings, mayManageListings, needsScope } from '../shared/directory-access.mjs';
 import { cleanReason } from '../shared/admin-reason.mjs';
 import { looksLikeSvg, prepareHeroUpload, sniffImageType } from '../infra/hero-image-file.mjs';
+import { COMPLETENESS_CLASSES, COMPLETENESS_KEYS, completenessOf, readWeights } from '../shared/gym-directory-completeness.mjs';
+import { eatDay, readRange, teamReport } from '../shared/gym-directory-team-report.mjs';
+import { CSV_BOM, csvRow } from '../shared/csv-export.mjs';
 
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const iso = v => (v ? new Date(v).toISOString() : null);
 const pick = (row, keys) => Object.fromEntries(keys.map(k => [k, row?.[k] ?? null]));
 const pair = (a, b) => (a < b ? { firstId: a, secondId: b } : { firstId: b, secondId: a });
 const LIGHT = ['id', 'name', 'location', 'neighbourhood', 'regionId', 'cityId', 'districtId', 'adminRegionId', 'adminDistrictId', 'adminWardId', 'coordinates', 'publicPhone', 'status', 'commercialStatus',
-  'ownershipStatus', 'listingVisibility', 'operatingStatus', 'infoVerifiedAt', 'infoVerifiedBy', 'mergedIntoGymId', 'archivedAt', 'createdBy', 'createdAt', 'updatedAt'];
+  'ownershipStatus', 'listingVisibility', 'operatingStatus', 'infoVerifiedAt', 'infoVerifiedBy', 'mergedIntoGymId', 'archivedAt', 'createdBy', 'createdAt', 'updatedAt',
+  // For completeness (gym-directory-completeness.mjs).
+  'publicEmail', 'publicWebsite', 'socialLinks', 'operatingHours', 'amenities', 'description'];
 const DETAIL = [...EDITABLE_FIELDS, 'slug', 'publicationBasis', 'publicationBasisNote', 'publicationBasisRecordedAt', 'listingOrigin', 'archiveReason'];
 const PHOTO_SIZES = { large: { edge: 1600, quality: 80 }, small: { edge: 480, quality: 72 } };
 const PHOTO_TYPES = new Set(['jpeg', 'png', 'webp', 'heif']);
@@ -36,6 +41,19 @@ const PHOTO_TYPES = new Set(['jpeg', 'png', 'webp', 'heif']);
 export function createGymDirectoryService({ db, gyms, gymService, enabled = () => false, now = () => new Date(), imageGate,
   bases = () => [PUBLICATION_BASIS.OWNER_CONSENT], months = () => 6 }) {
   const off = () => fail('feature_disabled', 404);
+  /** The completeness weights: GYM_DIRECTORY_COMPLETENESS_WEIGHTS when valid, else the approved default (said once in the log). */
+  let warnedWeights = null;
+  function weights() {
+    const { weights: w, problem } = readWeights();
+    if (problem && warnedWeights !== problem) { warnedWeights = problem; console.warn(`[gym-directory] GYM_DIRECTORY_COMPLETENESS_WEIGHTS not used (${problem}); using the default weights.`); }
+    return w;
+  }
+  /** How many photos each gym shows (withdrawn ones are not counted). */
+  async function shownPhotoCounts(q, ids = null) {
+    const rows = await q('GymListingPhoto').whereNull('withdrawnAt').modify(b => { if (ids) b.whereIn('gymId', ids); }).groupBy('gymId').select('gymId').count({ n: '*' });
+    return new Map(rows.map(r => [r.gymId, Number(r.n)]));
+  }
+  const scoreOf = (g, photoCounts, w = weights()) => completenessOf(g, { photos: photoCounts.get(g.id) ?? 0, verification: checkOf(g).status }, w);
   const audit = (q, { actorId, action, target, before = null, after = null, reason = null }) => q('AuditLog').insert({
     id: randomUUID(), at: new Date(), actor: actorId ?? 'system', action, target, before: before && JSON.stringify(before), after: after && JSON.stringify(after), reason,
   });
@@ -145,22 +163,55 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   // ── Reading ───────────────────────────────────────────────────────────────
   /** Everything the list, the overview and the map are counted from: one light read, no photos. */
   async function everything() {
-    const [stored, place, distinct, said] = await Promise.all([db('Gym').select(LIGHT), placer(), db('GymDirectoryDistinct').select('*'), consents(db)]);
+    const [stored, place, distinct, said, photoCounts] = await Promise.all([db('Gym').select(LIGHT), placer(), db('GymDirectoryDistinct').select('*'), consents(db), shownPhotoCounts(db)]);
     const rows = stored.map(place);
     const areas = await areaMap(db, { wardsOf: rows.map(g => (g.adminWardId ? g.adminDistrictId : null)) });
     const live = rows.filter(g => !g.mergedIntoGymId && !g.archivedAt);
     const pairs = likelyPairs(rows, distinct);
-    return { rows, live, areas, said, pairs, listings: live.filter(isDirectoryOnly), twins: new Set(pairs.flatMap(p => p.gyms.map(g => g.id))) };
+    const w = weights(); const scores = new Map(rows.filter(isDirectoryOnly).map(g => [g.id, scoreOf(g, photoCounts, w)]));
+    return { rows, live, areas, said, pairs, listings: live.filter(isDirectoryOnly), twins: new Set(pairs.flatMap(p => p.gyms.map(g => g.id))), scores, photoCounts };
   }
   /** Regions and districts only: a district's wards or shehias are fetched when it is chosen (areas()). */
   const areaList = areas => [...areas.values()].filter(a => ['region', 'district'].includes(a.level))
     .map(({ id, level, name, nameSw, parentId, zone }) => ({ id, level, name, nameSw: nameSw ?? null, parentId, zone }));
   const REVIEW = ['never', 'overdue', 'due_soon'];
 
-  async function list({ query = {} } = {}) {
-    if (!enabled()) return off();
-    const { rows, areas, said, pairs, listings, twins } = await everything();
+  const pickScore = c => ({ score: c.score, class: c.class, missing: c.missing });
+  /**
+   * The list and export filters beyond the view: completeness (a class), missing (a completeness part), addedBy (a person's
+   * id, or "me"), from / to (the Tanzania day a record was added, inclusive). → { test } | an error.
+   */
+  function narrow(query, scoreOfRow) {
+    const tests = [];
+    if (query.completeness) {
+      if (!COMPLETENESS_CLASSES.includes(String(query.completeness))) return fail('invalid_filter', 400, { field: 'completeness', allowed: COMPLETENESS_CLASSES });
+      tests.push(g => scoreOfRow(g).class === String(query.completeness));
+    }
+    if (query.missing) {
+      if (!COMPLETENESS_KEYS.includes(String(query.missing))) return fail('invalid_filter', 400, { field: 'missing', allowed: COMPLETENESS_KEYS });
+      tests.push(g => scoreOfRow(g).missing.includes(String(query.missing)));
+    }
+    if (query.addedBy) {
+      const who = String(query.addedBy) === 'me' ? query.actorId : String(query.addedBy);
+      tests.push(g => Boolean(who) && g.createdBy === who);
+    }
+    for (const k of ['from', 'to']) {
+      if (!query[k]) continue;
+      const day = readRange({ from: query[k], to: query[k] }, now());
+      if (day.error) return fail('invalid_filter', 400, { field: k });
+      tests.push(k === 'from' ? g => g.createdAt && new Date(g.createdAt) >= day.start : g => g.createdAt && new Date(g.createdAt) < day.end);
+    }
+    return { test: g => tests.every(t => t(g)) };
+  }
+
+  /**
+   * The records a list query asks for, sorted (all pages): used by the list and by the CSV export, so both pick the same.
+   * → { shown, tests, shelved, scoreOfRow } | an error.
+   */
+  function choose(query, data) {
+    const { rows, areas, said, listings, twins, scores } = data;
     const answered = (g, d) => said.get(g.id)?.decision === d;
+    const scoreOfRow = g => scores.get(g.id) ?? { score: 0, class: 'minimal', missing: [] };
     const asked = g => Boolean(said.get(g.id)?.decision);
     const tests = {
       all: () => true, unclaimed: g => g.ownershipStatus === OWNERSHIP.UNCLAIMED, claimed: g => g.ownershipStatus === OWNERSHIP.CLAIMED, draft: g => g.listingVisibility === LISTING.DRAFT, published: g => g.listingVisibility === LISTING.PUBLISHED,
@@ -168,13 +219,16 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       due: isDue, never: g => checkOf(g).status === 'never', overdue: g => checkOf(g).status === 'overdue', due_soon: g => checkOf(g).status === 'due_soon',
       no_pin: g => !hasPin(g), duplicate: g => twins.has(g.id),
       permission_missing: g => !asked(g), permission_granted: g => answered(g, 'granted'), permission_refused: g => answered(g, 'declined') || answered(g, 'withdrawn'), permission_conflict: g => answered(g, 'conflict'),
+      incomplete: g => scoreOfRow(g).score < 100,
     };
     const shelved = { merged: rows.filter(g => isDirectoryOnly(g) && g.mergedIntoGymId), archived: rows.filter(g => isDirectoryOnly(g) && g.archivedAt) };
     const view = query.view ? String(query.view) : 'all';
     if (!shelved[view] && !tests[view]) return fail('invalid_filter', 400, { field: 'view', allowed: [...Object.keys(tests), ...Object.keys(shelved)] });
     if (query.operating && !Object.values(OPERATING).includes(query.operating)) return fail('invalid_filter', 400, { field: 'operating' });
-    if (query.sort && !['name', 'due'].includes(query.sort)) return fail('invalid_filter', 400, { field: 'sort' });
-    let shown = shelved[view] ?? listings.filter(tests[view]);
+    if (query.sort && !['name', 'due', 'completeness'].includes(query.sort)) return fail('invalid_filter', 400, { field: 'sort' });
+    const narrowed = narrow(query, scoreOfRow);
+    if (narrowed.error) return narrowed;
+    let shown = (shelved[view] ?? listings.filter(tests[view])).filter(narrowed.test);
     if (query.area) shown = shown.filter(g => [g.adminRegionId, g.adminDistrictId, g.adminWardId].includes(String(query.area)));
     if (query.operating) shown = shown.filter(g => g.operatingStatus === query.operating);
     const words = textKey(query.q); const digits = String(query.q ?? '').replace(/\D/g, '').replace(/^0+/, ''); const asId = String(query.q ?? '').trim().toLowerCase();
@@ -187,13 +241,24 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     }
     const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || (a.id < b.id ? -1 : 1);
     // The queue: never checked first, then the longest overdue.
-    shown.sort(query.sort === 'due' ? (a, b) => (+new Date(a.infoVerifiedAt ?? 0)) - (+new Date(b.infoVerifiedAt ?? 0)) || byName(a, b) : byName);
+    shown.sort(query.sort === 'due' ? (a, b) => (+new Date(a.infoVerifiedAt ?? 0)) - (+new Date(b.infoVerifiedAt ?? 0)) || byName(a, b)
+      : query.sort === 'completeness' ? (a, b) => scoreOfRow(a).score - scoreOfRow(b).score || byName(a, b) : byName);
+    return { shown, tests, shelved, scoreOfRow };
+  }
+
+  async function list({ query = {} } = {}) {
+    if (!enabled()) return off();
+    const data = await everything();
+    const { areas, said, pairs, listings, twins } = data;
+    const chosen = choose(query, data);
+    if (chosen.error) return chosen;
+    const { shown, tests, shelved, scoreOfRow } = chosen;
     const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 25, 1), 100);
     const page = Math.max(Number.parseInt(query.page, 10) || 1, 1);
     const items = shown.slice((page - 1) * limit, page * limit);
     const names = await namesOf(db, items.map(g => g.infoVerifiedBy));
     return {
-      items: items.map(g => summary(g, areas, { possibleDuplicate: twins.has(g.id), permission: said.get(g.id)?.decision ?? 'none', checkedBy: names.get(g.infoVerifiedBy) ?? null })),
+      items: items.map(g => summary(g, areas, { possibleDuplicate: twins.has(g.id), permission: said.get(g.id)?.decision ?? 'none', checkedBy: names.get(g.infoVerifiedBy) ?? null, completeness: pickScore(scoreOfRow(g)) })),
       total: shown.length, page, limit, reverifyMonths: months(),
       counts: { ...Object.fromEntries(Object.entries(tests).map(([k, t]) => [k, listings.filter(t).length])), merged: shelved.merged.length, archived: shelved.archived.length, duplicatePairs: pairs.length },
       areas: areaList(areas),
@@ -206,13 +271,14 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
    */
   async function overview() {
     if (!enabled()) return off();
-    const { rows, live, areas, said, pairs, listings } = await everything();
+    const { rows, live, areas, said, pairs, listings, scores } = await everything();
     const of = (list, test) => list.filter(test).length;
+    const avg = list => (list.length ? Math.round((list.reduce((n, g) => n + scores.get(g.id).score, 0) / list.length) * 10) / 10 : null);
     const checks = listings.map(g => checkOf(g).status);
     const cover = level => [...areas.values()].filter(a => a.level === level).map((a) => {
       const here = live.filter(g => g[level === 'region' ? 'adminRegionId' : 'adminDistrictId'] === a.id);
       const mine = here.filter(isDirectoryOnly);
-      return { id: a.id, name: a.name, parentId: a.parentId, listings: mine.length, published: of(mine, g => g.listingVisibility === LISTING.PUBLISHED), activePartners: of(here, g => g.commercialStatus === COMMERCIAL.ACTIVE) };
+      return { id: a.id, name: a.name, parentId: a.parentId, listings: mine.length, published: of(mine, g => g.listingVisibility === LISTING.PUBLISHED), activePartners: of(here, g => g.commercialStatus === COMMERCIAL.ACTIVE), averageCompleteness: avg(mine) };
     });
     return {
       uniqueGyms: live.length,
@@ -231,6 +297,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       permission: {
         none: of(listings, g => !said.get(g.id)?.decision), ...Object.fromEntries([...PERMISSION_DECISIONS, 'conflict'].map(d => [d, of(listings, g => said.get(g.id)?.decision === d)])),
       },
+      completeness: { average: avg(listings), ...Object.fromEntries(COMPLETENESS_CLASSES.map(c => [c, of(listings, g => scores.get(g.id).class === c)])), weights: weights() },
       coverage: { regions: cover('region'), districts: cover('district'), listingsWithoutRegion: of(listings, g => !g.adminRegionId), listingsWithoutDistrict: of(listings, g => !g.adminDistrictId),
         activePartnersWithoutRegion: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.adminRegionId), activePartnersWithoutDistrict: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.adminDistrictId) },
     };
@@ -288,6 +355,8 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
         mergedInto: into ? { id: into.id, name: into.name, kind: into.commercialStatus === COMMERCIAL.NONE ? 'listing' : 'partner' } : null,
         photos: photos.map(p => photoView(p, names)), photoLimit: PHOTO_MAX, duplicates: dups.map(m => matchView(m, areas)),
         checkedBy: names.get(g.infoVerifiedBy) ?? null, addedBy: names.get(g.createdBy) ?? null, reverifyMonths: months(), missing: missingOf(g, photos, consent.decision),
+        // A staff measure only: it never decides publication, and the owner's permission is not part of it.
+        completeness: { ...pickScore(scoreOf(g, new Map([[g.id, photos.filter(p => !p.withdrawnAt).length]]))), weights: weights() },
         permission: {
           status: consent.decision ?? 'none', own: consent.own?.decision ?? 'none',
           // In a conflict: each record's newest answer, so a supervisor sees what has to be settled by a new answer here.
@@ -779,5 +848,97 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     return { areas: rows.map(a => ({ ...a, nameSw: a.nameSw ?? null })) };
   }
 
-  return { list, overview, map, areas, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, withdrawPhoto, reinstatePhoto, photoFile };
+  // ---- Reports and exports (Scope A; docs/gym-directory/30-reporting-and-completeness.md). Supervisors only (the routes). ----
+
+  /** The team report for a date range: per person and in all (teamReport has the definitions). */
+  async function team({ query = {} } = {}) {
+    if (!enabled()) return off();
+    const range = readRange(query, now());
+    if (range.error) return fail('invalid_filter', 400, { field: range.field, ...(range.reason ? { reason: range.reason } : {}), ...(range.maxDays ? { maxDays: range.maxDays } : {}) });
+    const { rows, said, scores } = await everything();
+    const listings = rows.filter(isDirectoryOnly); const ids = listings.map(g => g.id);
+    const [events, answers] = await Promise.all([
+      db('AuditLog').where('action', 'like', 'gym\\_directory\\_%').select('actor', 'action', 'target', 'at'),
+      ids.length ? db('GymPublicationPermission').whereIn('gymId', ids).select('gymId', 'decision', 'recordedBy', 'recordedAt') : [],
+    ]);
+    const report = teamReport({
+      range, events, answers,
+      gyms: listings.map(g => ({ id: g.id, createdBy: g.createdBy, createdAt: g.createdAt, listingVisibility: g.listingVisibility, mergedIntoGymId: g.mergedIntoGymId, archivedAt: g.archivedAt,
+        hasPin: hasPin(g), verification: checkOf(g).status, consent: said.get(g.id)?.decision ?? null, completeness: scores.get(g.id).score })),
+    });
+    const names = await namesOf(db, report.people.map(r => r.personId));
+    const people = report.people.map(r => ({ ...r, name: r.personId ? names.get(r.personId) ?? null : null }))
+      .sort((a, b) => (b.added - a.added) || (b.checks - a.checks) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
+    return { from: range.from, to: range.to, days: range.days, timezone: 'Africa/Dar_es_Salaam', people, totals: report.totals };
+  }
+
+  /** Duplicates that have been settled, newest first: merges, undone merges and "not the same gym" answers. */
+  async function resolvedDuplicates({ query = {} } = {}) {
+    if (!enabled()) return off();
+    const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 25, 1), 100);
+    const page = Math.max(Number.parseInt(query.page, 10) || 1, 1);
+    const rows = await db('AuditLog').whereIn('action', ['gym_directory_merged', 'gym_directory_separated', 'gym_directory_not_duplicate'])
+      .orderBy('at', 'desc').orderBy('id', 'desc').offset((page - 1) * limit).limit(limit + 1).select('id', 'at', 'actor', 'action', 'target', 'before', 'after', 'reason');
+    const more = rows.length > limit; const items = rows.slice(0, limit);
+    const other = r => (r.action === 'gym_directory_merged' ? r.after?.mergedIntoGymId : r.action === 'gym_directory_separated' ? r.before?.mergedIntoGymId : r.after?.otherGymId) ?? null;
+    const gymIds = [...new Set(items.flatMap(r => [r.target, other(r)]).filter(Boolean))];
+    const gymNames = new Map(gymIds.length ? (await db('Gym').whereIn('id', gymIds).select('id', 'name')).map(g => [g.id, g.name]) : []);
+    const names = await namesOf(db, items.map(r => r.actor));
+    const kind = { gym_directory_merged: 'merged', gym_directory_separated: 'separated', gym_directory_not_duplicate: 'not_duplicate' };
+    return {
+      items: items.map(r => ({ id: r.id, at: iso(r.at), kind: kind[r.action], by: names.get(r.actor) ?? null, reason: r.reason ?? null,
+        gym: { id: r.target, name: gymNames.get(r.target) ?? null }, other: other(r) ? { id: other(r), name: gymNames.get(other(r)) ?? null } : null })),
+      page, more,
+    };
+  }
+
+  const KINDS = ['directory', 'incomplete', 'team'];
+  const day = v => (v ? eatDay(v) : '');
+  /**
+   * A CSV of every matching record (all pages), for supervisors. Never holds internal notes, who said what for the owner
+   * (consent evidence), photo notes or anyone's private contact: only a gym's public business contact. Recorded in the
+   * audit log (gym_directory_exported: kind, filters, count). → { file: { buffer, mimeType, filename }, count }.
+   */
+  async function exportCsv({ kind, query = {}, actor }) {
+    if (!enabled()) return off();
+    if (!KINDS.includes(kind)) return fail('invalid_filter', 400, { field: 'kind', allowed: KINDS });
+    const filters = Object.fromEntries(Object.entries(query).filter(([k, v]) => !['actorId', 'page', 'limit'].includes(k) && v !== undefined && v !== ''));
+    let header; let rows;
+    if (kind === 'team') {
+      const r = await team({ query });
+      if (r.error) return r;
+      filters.from = r.from; filters.to = r.to;
+      header = ['person', 'person_id', 'added', 'duplicates_created', 'archived_of_added', 'added_with_gps', 'checks', 'gyms_checked', 'published', 'publish_events', 'of_theirs_published',
+        'owner_agreed_recorded', 'owner_declined_recorded', 'owner_withdrew_recorded', 'drafts_open_now', 'owner_answer_pending_now', 'checks_overdue_now', 'avg_days_to_publish', 'avg_completeness', 'last_activity_eat'];
+      const line = (name, id, t) => [name, id, t.added, t.duplicatesCreated, t.archivedOfAdded, t.addedWithGps, t.checks, t.gymsChecked, t.published, t.publishEvents, t.ofTheirsPublished,
+        t.consentGranted, t.consentDeclined, t.consentWithdrawn, t.draftsOpen, t.consentPending, t.overdue, t.avgDaysToPublish, t.avgCompleteness, t.lastActivityAt ? `${eatDay(t.lastActivityAt)} ${new Date(new Date(t.lastActivityAt).getTime() + 3 * 3600e3).toISOString().slice(11, 16)}` : ''];
+      rows = [...r.people.map(p => line(p.name ?? '(unknown)', p.personId ?? '', p)), line('All staff (unique records)', '', r.totals)];
+    } else {
+      const data = await everything();
+      const { areas, said, photoCounts } = data;
+      // The same choice as the list, every page. "incomplete" is the Incomplete view with the same filters.
+      if (kind === 'incomplete') filters.view = 'incomplete';
+      const chosen = choose({ ...query, ...(kind === 'incomplete' ? { view: 'incomplete' } : {}), actorId: actor?.sub }, data);
+      if (chosen.error) return chosen;
+      const { shown: picked, scoreOfRow } = chosen;
+      const names = await namesOf(db, picked.map(g => g.createdBy));
+      header = ['gym_id', 'name', 'region', 'district', 'ward_or_shehia', 'local_area', 'address', 'latitude', 'longitude', 'public_phone', 'public_email', 'public_website',
+        'listing_status', 'operating_status', 'ownership', 'owner_answer', 'last_checked_eat', 'check_status', 'next_check_due_eat', 'completeness_percent', 'completeness_class',
+        'missing_for_completeness', 'photos_shown', 'added_by', 'added_on_eat'];
+      rows = picked.map((g) => {
+        const a = areaOf(g, areas); const c = scoreOfRow(g); const v = checkOf(g);
+        return [g.id, g.name, a.region, a.district, a.ward, a.neighbourhood, g.location || '', g.coordinates?.lat ?? '', g.coordinates?.lng ?? '', g.publicPhone ?? '', g.publicEmail ?? '', g.publicWebsite ?? '',
+          g.listingVisibility, g.operatingStatus, g.ownershipStatus, said.get(g.id)?.decision ?? 'none', day(g.infoVerifiedAt), v.status, day(v.nextDueAt), c.score, c.class,
+          c.missing.join(' '), photoCounts.get(g.id) ?? 0, names.get(g.createdBy) ?? '', day(g.createdAt)];
+      });
+    }
+    const at = now(); const who = (await namesOf(db, [actor?.sub])).get(actor?.sub) ?? actor?.sub ?? '';
+    const about = [['FitFlex gym directory export', kind], ['Exported at (Tanzania time)', `${eatDay(at)} ${new Date(at.getTime() + 3 * 3600e3).toISOString().slice(11, 16)}`],
+      ['Exported by', who], ['Filters', Object.entries(filters).map(([k, v]) => `${k}=${v}`).join('; ') || 'none'], ['Records', rows.length], []];
+    const text = `${CSV_BOM}${[...about, header, ...rows].map(csvRow).join('\r\n')}\r\n`;
+    await audit(db, { actorId: actor?.sub, action: 'gym_directory_exported', target: `export:${kind}`, after: { kind, filters, count: rows.length } });
+    return { file: { buffer: Buffer.from(text, 'utf8'), mimeType: 'text/csv; charset=utf-8', filename: `fitflex-gym-directory-${kind}-${eatDay(at)}.csv` }, count: rows.length };
+  }
+
+  return { team, resolvedDuplicates, exportCsv, list, overview, map, areas, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, withdrawPhoto, reinstatePhoto, photoFile };
 }
