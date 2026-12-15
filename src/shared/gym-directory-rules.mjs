@@ -150,6 +150,25 @@ export function verification(infoVerifiedAt, { months, now = new Date() }) {
  * May this listing be published? `permission`: the newest answer of its owner, or null. `bases`: what the policy accepts.
  * An owner who declined or withdrew is never published, whatever the policy. → { eligible, basis, problems[] }
  */
+/**
+ * The owner's answer for a gym, taking in every record merged into it (the same rule as the database's
+ * gym_effective_permission). `latest`: each record's newest answer ({ gymId, decision, seq, recordedAt }), the kept gym's
+ * included; `lastMergeAt`: when the newest record was merged into it.
+ * → 'granted' | 'declined' | 'withdrawn' | 'conflict' | null. A mix is a conflict until the kept gym's own newest answer
+ * is the newest of all and was given after the last merge: a new answer settles it, nobody's answer is copied or dropped.
+ */
+export function effectiveConsent({ gymId, latest = [], lastMergeAt = null }) {
+  const rows = latest.filter(Boolean);
+  if (!rows.length) return null;
+  const newest = rows.reduce((a, b) => (Number(b.seq) > Number(a.seq) ? b : a));
+  const yes = rows.filter(r => r.decision === 'granted').length;
+  if (yes === rows.length) return 'granted';
+  if (yes === 0) return newest.decision;
+  const own = rows.find(r => r.gymId === gymId);
+  if (own && own === newest && lastMergeAt && +new Date(own.recordedAt) > +new Date(lastMergeAt)) return own.decision;
+  return 'conflict';
+}
+
 export function publicationCheck({ gym, permission, bases, basis = null }) {
   const problems = [];
   if (gym.mergedIntoGymId) problems.push('merged');
@@ -158,6 +177,7 @@ export function publicationCheck({ gym, permission, bases, basis = null }) {
   const said = permission?.decision ?? null;
   if (said === 'declined') problems.push('owner_declined');
   else if (said === 'withdrawn') problems.push('owner_withdrew');
+  else if (said === 'conflict') problems.push('consent_conflict');
   let use = null;
   if (said === 'granted') use = PUBLICATION_BASIS.OWNER_CONSENT;
   else if (!said) {
