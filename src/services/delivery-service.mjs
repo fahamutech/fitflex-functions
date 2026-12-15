@@ -46,7 +46,8 @@ export function createDeliveryService({
 
   /**
    * Claims up to `limit` due rows and marks them `sending`.
-   * The rows are picked once, in a materialized CTE, then updated. Written as `WHERE id IN (SELECT … LIMIT …
+   * The rows are picked once, in a CTE, then updated. Postgres keeps a row-locking CTE as its own step (seen on 18;
+   * before 12 every CTE is); `AS MATERIALIZED` is left out because it needs 12+. Written as `WHERE id IN (SELECT … LIMIT …
    * FOR UPDATE SKIP LOCKED)`, Postgres may run the inner select again during the update, skip the rows it has
    * just changed and take the next ones, so one claim could return more than `limit` (seen in CI: 431 and 477
    * for a limit of 250).
@@ -55,7 +56,7 @@ export function createDeliveryService({
     const at = now();
     const stuck = new Date(+at - STUCK_AFTER_MS);
     const { rows } = await db.raw(`
-      WITH picked AS MATERIALIZED (
+      WITH picked AS (
         SELECT id FROM "CommunicationMessage"
          WHERE (status = 'queued' AND ("nextAttemptAt" IS NULL OR "nextAttemptAt" <= ?))
             OR (status = 'sending' AND "updatedAt" < ?)
