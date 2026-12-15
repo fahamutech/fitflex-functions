@@ -246,6 +246,35 @@ test('a message another dispatcher is working on is skipped, not waited for', as
   await deliverAll(id);
 });
 
+test('a claim never takes more than its limit, even with two dispatchers at once', async () => {
+  const member = await user({ displayName: 'Batch Member' });
+  const now = new Date();
+  const tag = uid('msgbatch');
+  const ids = Array.from({ length: 600 }, (_, i) => `${tag}_${i}`);
+  for (let i = 0; i < ids.length; i += 300) {
+    await db('CommunicationMessage').insert(ids.slice(i, i + 300).map(id => ({
+      id, senderType: 'platform', memberId: member, channel: 'in_app', category: 'marketing', title: 'Batch', body: 'Batch',
+      status: 'queued', attempts: 0, failurePermanent: false, createdAt: now, updatedAt: now,
+    })));
+  }
+  const mineOf = rows => rows.filter(r => r.id.startsWith(tag)).map(r => r.id);
+  const handBack = rows => {
+    const foreign = rows.filter(r => !r.id.startsWith(tag)).map(r => r.id);
+    return foreign.length ? db('CommunicationMessage').whereIn('id', foreign).update({ status: 'queued', attempts: db.raw('"attempts" - 1') }) : null;
+  };
+  const claimed = [];
+  for (let run = 0; run < 20; run += 1) {
+    const [a, b] = await Promise.all([delivery.claim(100), delivery.claim(100)]);
+    assert.ok(a.length <= 100 && b.length <= 100, `batch sizes ${a.length}, ${b.length} for a limit of 100`);
+    await handBack(a); await handBack(b);
+    claimed.push(...mineOf(a), ...mineOf(b));
+    if (!(await db('CommunicationMessage').whereIn('id', ids).where({ status: 'queued' }).first())) break;
+  }
+  assert.equal(claimed.length, ids.length, 'every message claimed');
+  assert.equal(new Set(claimed).size, ids.length, 'none claimed twice');
+  await db('CommunicationMessage').whereIn('id', ids).del();
+});
+
 // ── scheduled campaigns ────────────────────────────────────────────────────
 
 test('a scheduled campaign goes out when due, once; a cancelled one never does', async () => {
