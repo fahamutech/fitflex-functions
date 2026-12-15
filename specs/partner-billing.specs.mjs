@@ -1404,3 +1404,17 @@ test('R-13 one partner reference on two accounts: the second is refused without 
   const second = await post(`/invoices/${ib.id}/payment-notices`, { amountTzs: ib.totalTzs, method: 'bank_transfer', reference: ref.toLowerCase(), paidOn: today() }, A.verifier);
   assert.deepEqual([second.status, second.body.error], [409, 'reference_already_used']);
 });
+
+test('R-13 through adminPaymentService.decide: a member approval of a transaction a partner already holds is refused, not thrown', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const t = `MP${tag().toUpperCase()}E6`;
+  const n = await partnerNotice(invoice.id, invoice.totalTzs, 'mobile_money', t);
+  ok(await post(`/payment-notices/${n.id}/verify`, { note: 'seen' }, A.verifier2));
+  ok(await post(`/payment-notices/${n.id}/decide`, { decision: 'approve' }, A.approver));
+  const id = uid('pay');
+  await db('PaymentRequest').insert({ id, memberId: await user('member'), amountTzs: 1000, status: 'pending', provider: 'azampay', reference: null, requestedAt: new Date() });
+  const out = await adminPaymentService.decide({ id, decision: 'approve', reference: t, actorId: 'provider', amountTzs: 1000, automated: true });
+  assert.equal(out.error, 'reference_already_used', JSON.stringify(out));
+  assert.equal((await db('PaymentRequest').where({ id }).first()).status, 'pending');
+});
