@@ -1570,3 +1570,45 @@ test('R-02 a reversal that fails part-way leaves nothing behind and can be appro
   ok(await post(`/requests/${req.id}/decide`, { decision: 'approve' }, A.adjApprover));
   assert.deepEqual(numbers(await obligationOf(paid.notice.id)), [2000, 2000, 0, 0, 0, 'resolved', 'nothing_owed']);
 });
+
+// ── P5c entry gate · review R-11: database safeguards ───────────────────────────────────────────────────────────────
+/** As production would run it: without the CI test bypass. */
+const strict = async fn => db.transaction(async (trx) => { await trx.raw("SET LOCAL fitflex.audit_test_bypass = 'off'"); return fn(trx); });
+
+test('R-11 a payment notice cannot be rewritten, moved backwards, re-attributed or deleted, even by a direct database write', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const paid = await pay(invoice.id, invoice.totalTzs);
+  const id = paid.notice.id;
+  for (const patch of [{ amountTzs: 1 }, { reference: 'OTHER-REF' }, { invoiceId: invoice.id + 'x' }, { submittedBy: 'someone' }, { paidOn: '2020-01-01' }]) {
+    await assert.rejects(db('PartnerPaymentNotice').where({ id }).update(patch), /partner_notice_fixed|violates foreign key/, JSON.stringify(patch));
+  }
+  await assert.rejects(db('PartnerPaymentNotice').where({ id }).update({ verifiedBy: A.approver.sub }), /partner_notice_people_fixed/);
+  await assert.rejects(db('PartnerPaymentNotice').where({ id }).update({ decidedBy: A.verifier2.sub }), /partner_notice_people_fixed|partner_notice_people_ck/);
+  await assert.rejects(db('PartnerPaymentNotice').where({ id }).update({ status: 'submitted' }), /partner_notice_status: approved cannot become submitted/);
+  await assert.rejects(strict(trx => trx('PartnerPaymentNotice').where({ id }).del()), /partner_notice_kept/);
+  // The submitter can never be recorded as the verifier.
+  const n2 = ok(await post(`/invoices/${invoice.id}/payment-notices`, { amountTzs: 100, method: 'bank_transfer', reference: reference(), paidOn: today() }, A.verifier), 201).notice;
+  await assert.rejects(db('PartnerPaymentNotice').where({ id: n2.id }).update({ status: 'verified', verifiedBy: A.verifier.sub, verifiedAt: new Date() }), /partner_notice_verifier_not_submitter_ck/);
+  // The normal path is untouched: withdraw is still possible.
+  assert.equal((await billing.withdrawNotice({ id: n2.id, actor: A.verifier.sub })).notice.status, 'withdrawn');
+});
+
+test('R-11 what an issued charge costs cannot be changed, and a charge on an issued invoice cannot be deleted', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const charge = await db('PartnerCharge').where({ invoiceId: invoice.id }).first();
+  for (const patch of [{ netTzs: 1, grossTzs: Number(charge.taxTzs) + 1 }, { unitPriceTzs: 1 }, { quantity: 2 }, { billingAccountId: charge.billingAccountId + 'x' }, { sourceKey: 'other' }]) {
+    await assert.rejects(db('PartnerCharge').where({ id: charge.id }).update(patch), /partner_charge_fixed|violates foreign key/, JSON.stringify(patch));
+  }
+  await assert.rejects(strict(trx => trx('PartnerCharge').where({ id: charge.id }).del()), /partner_charge_kept/);
+  // Status and application still move as before.
+  await db('PartnerCharge').where({ id: charge.id }).update({ updatedAt: new Date() });
+});
+
+test('R-11 maker-checker rules are database constraints and are validated', async () => {
+  const rows = (await db.raw(`SELECT conname, convalidated FROM pg_constraint WHERE conname IN ('partner_notice_verifier_not_submitter_ck', 'partner_obs_run_approver_not_creator_ck', 'partner_notice_people_ck', 'partner_fin_request_other_person_ck', 'partner_commercial_request_two_people_ck') ORDER BY 1`)).rows;
+  assert.deepEqual(rows.map(r => [r.conname, r.convalidated]), [
+    ['partner_commercial_request_two_people_ck', true], ['partner_fin_request_other_person_ck', true], ['partner_notice_people_ck', true],
+    ['partner_notice_verifier_not_submitter_ck', true], ['partner_obs_run_approver_not_creator_ck', true]]);
+});
