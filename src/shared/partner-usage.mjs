@@ -3,6 +3,8 @@
 // TEST ONLY AND NON-ENFORCING. Nothing here restricts a partner or charges anyone: these functions decide how a
 // verified unit of consumption is funded and what it would cost, and every number they produce is a test number.
 
+import { formatTsh } from './money-display.mjs';
+
 export const METER_IMPLEMENTATION = Object.freeze(['implemented', 'synthetic', 'unreliable', 'planned']);
 export const COMPLETION_RULES = Object.freeze(['accepted', 'delivered', 'completed']);
 export const RECONCILIATION_POLICIES = Object.freeze(['provider_confirmation', 'internal_record', 'none']);
@@ -19,7 +21,7 @@ export const RATING_MODELS = Object.freeze({
   designed: ['graduated', 'volume', 'minimum_commitment', 'channel', 'time_of_day', 'bundled_allowance', 'contracted_rate'],
 });
 export const USAGE_REQUEST_KINDS = Object.freeze(['usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set',
-  'usage_allowance_end', 'usage_overage_authorize', 'usage_budget_set', 'usage_correction']);
+  'usage_allowance_end', 'usage_overage_authorize', 'usage_budget_set', 'usage_correction', 'usage_late_review', 'usage_held_release']);
 /** Configuration (commercial approvers) versus finance (finance approvers). */
 export const USAGE_CONFIG_KINDS = Object.freeze(['usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end']);
 export const DISPUTE_REASONS = Object.freeze(['not_sent', 'not_received', 'duplicate', 'wrong_account', 'wrong_quantity', 'not_authorised', 'other']);
@@ -149,3 +151,66 @@ export function normaliseMeterVersion(raw, { registry = [], meter }) {
 }
 export const validMeterKey = k => typeof k === 'string' && METER_KEY.test(k) && k.length <= 80;
 export const validCode = v => typeof v === 'string' && CODE.test(v);
+
+// ── P5a: SMS measurement (Instruction 2 §5) ───────────────────────────────────
+// One logical SMS is not always one billed unit. The provider bills segments: GSM-7 text up to 160 characters is one
+// segment, longer text 153 per segment (the extension characters ^{}\[~]|€ count twice); any character outside GSM-7
+// makes the whole message UCS-2: 70 code units, longer text 67 per segment. Beem's send answer reports neither segments
+// nor cost, so this is an ESTIMATE from the text at send time. Only the count is stored, never the text.
+const GSM7_BASIC = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+const GSM7_EXT = '^{}\\[~]|€\f';
+export function smsSegments(text) {
+  const s = String(text ?? '');
+  let septets = 0; let gsm = true;
+  for (const ch of s) {
+    if (GSM7_BASIC.includes(ch)) septets += 1;
+    else if (GSM7_EXT.includes(ch)) septets += 2;
+    else { gsm = false; break; }
+  }
+  if (gsm) return { segments: septets <= 160 ? 1 : Math.ceil(septets / 153), basis: 'estimated_gsm7', length: septets };
+  const units = s.length; // UTF-16 code units, as the network counts UCS-2
+  return { segments: units <= 70 ? 1 : Math.ceil(units / 67), basis: 'estimated_ucs2', length: units };
+}
+
+// ── P5a: spending in a budget's or an authorisation's own basis (Instruction 2 §3) ──
+/** Net of discount; plus tax when the basis is gross and tax is added on top of prices. Integer TZS, half-up. */
+export function spendInBasis({ amountTzs, discountPercent = 0, includesTax = true, taxRateBps = 0, taxAddedOnTop = false }) {
+  const net = amountTzs - Math.round((amountTzs * discountPercent) / 100);
+  return includesTax && taxAddedOnTop ? net + Math.round((net * taxRateBps) / 10000) : net;
+}
+/**
+ * What a remaining cap (in its own basis) is worth in list-price TZS, so the allocation planner can count units at the
+ * list unit price. A fully waived charge costs nothing, so any cap covers it.
+ */
+export function capAtListPrice({ remainingTzs, discountPercent = 0, includesTax = true, taxRateBps = 0, taxAddedOnTop = false }) {
+  if (remainingTzs <= 0) return 0;
+  if (discountPercent >= 100) return Number.MAX_SAFE_INTEGER;
+  const taxFactor = includesTax && taxAddedOnTop ? 10000 + taxRateBps : 10000;
+  return Math.floor((remainingTzs * 100 * 10000) / ((100 - discountPercent) * taxFactor));
+}
+
+/**
+ * P5a BL-42: wording of the usage warnings a partner would receive. Templates and deduplication only: nothing is sent in
+ * P5a. Swahili is a PLACEHOLDER (the English text) until a native speaker reviews it; no new Swahili is written here.
+ */
+export const USAGE_NOTIFICATION_TEXT = Object.freeze({
+  usage_budget_warning: {
+    en: { title: 'Usage budget: {percent}% used', body: 'Your usage this month has reached {percent}% of the monthly budget you set ({spent} of {budget}). Usage is not blocked.' },
+    sw: { title: 'Usage budget: {percent}% used', body: 'Your usage this month has reached {percent}% of the monthly budget you set ({spent} of {budget}). Usage is not blocked.' },
+    swReview: 'pending_native_review',
+  },
+  usage_pack_warning: {
+    en: { title: 'Pack: {usedPercent}% used', body: 'You have used {usedPercent}% of a usage pack. {remainingQty} units are left.' },
+    sw: { title: 'Pack: {usedPercent}% used', body: 'You have used {usedPercent}% of a usage pack. {remainingQty} units are left.' },
+    swReview: 'pending_native_review',
+  },
+});
+/** Fill a template's {placeholders} from a payload (missing values stay visible as {name}). */
+export const renderUsageNotification = (template, lang, payload = {}) => {
+  const t = USAGE_NOTIFICATION_TEXT[template]?.[lang === 'sw' ? 'sw' : 'en'];
+  if (!t) return null;
+  // Amounts are shown with the shared money formatter (never a hand-written currency label).
+  const values = { ...payload, ...(payload.spentTzs != null ? { spent: formatTsh(payload.spentTzs) } : {}), ...(payload.budgetTzs != null ? { budget: formatTsh(payload.budgetTzs) } : {}) };
+  const fill = s => s.replace(/\{(\w+)\}/g, (m, k) => (values[k] === undefined || values[k] === null ? m : String(values[k])));
+  return { title: fill(t.title), body: fill(t.body) };
+};

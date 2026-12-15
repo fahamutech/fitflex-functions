@@ -1,6 +1,7 @@
 # Partner usage (P4c Usage-Based Monetisation): API and design
 
-Owner instructions P4c 1 to 4 (2026-12-12). Owner decisions P4C-D1..D3 (2026-12-12). **TEST ONLY. Switched off.**
+Owner instructions P4c 1 to 4 (2026-12-12). Owner decisions P4C-D1..D3 (2026-12-12). P5a instructions 1 to 4 and owner
+decisions P5A-D1..D4 (2026-12-15): see "P5a" below. **TEST ONLY. Switched off.**
 
 Nothing here charges a real partner, issues a real invoice, tops anything up, collects or refunds money, or restricts
 any operation. Usage becomes ordinary P4 `PartnerCharge` rows (source `usage`) on the consolidated TEST draft invoice,
@@ -15,6 +16,7 @@ paid through the existing verified-and-approved payment notices. There is no sec
 | `PARTNER_USAGE_SYNTHETIC` | `PARTNER_USAGE` | test events for meters with no reliable source (never billable) |
 | `PARTNER_BILLING_JOBS` | `PARTNER_BILLING` | the hourly `partner-usage` job (adapters, expiries, periods to review, reconciliation) |
 | `PARTNER_ADDONS_SELF_SERVICE` | | partner overage requests; off (P4C-D2: an administrator records the partner's written authorisation) |
+| `PARTNER_USAGE_COSTS` | `PARTNER_USAGE` | P5a: every `/admin/partner-costs/*` route (cost registry, provider reconciliation, margin, simulator); 404 `feature_disabled` without it |
 
 ## Owner decisions applied
 
@@ -155,9 +157,13 @@ effect of a hypothetical use and returns a simulated verdict; nothing is blocked
 A dispute (admin, or the partner on their own event) holds the event's uninvoiced ratings. It is decided by request
 `usage_correction` (finance maker, a different finance approver): `reject`, or `accept` with a quantity. Accepting writes
 a negative correction event pointing at the original, gives the funding back (overage first, then packs, then allowance),
-re-rates or voids uninvoiced ratings (history kept as a billing event), and turns invoiced usage into **one** account
-credit (`PartnerCreditEntry` source `usage_correction`, unique per dispute). Never a cash refund. The original event is
-never changed or deleted.
+re-rates or voids uninvoiced ratings (history kept as a billing event). Invoiced usage is corrected **by invoice state**
+(P5A-D2): a draft invoice is refused (`invoice_not_issued`: issue or cancel it first); unpaid → credit note
+`reduce_balance`; part-paid → credit note up to the unpaid balance and the rest as account credit; paid → account credit
+(non-cash). Tax and discount are reversed in proportion. One `PartnerUsageCorrectionCredit` row links each correction
+to its credit note. Repeated disputes on one event are netted per funding source; the total can never exceed what was
+charged (`correction_exceeds_charge`, `already_fully_corrected`). Never a cash refund. The original event and its ratings
+are never changed or deleted.
 
 ## Reporting (`GET /report`)
 
@@ -213,8 +219,128 @@ Ledger, allocations, ratings, pack history, disputes and exceptions are kept ind
 
 ## Known limits
 
-- Each usage transaction may take one extra pooled connection to resolve the plan (pool max 10). Specs run at most 8
-  usage transactions at once; the adapters run sequentially.
+- BL-41 (fixed in P5a): plan resolution now runs on the usage transaction's own connection. A spec runs 10 usage
+  transactions at once (the pool size) and fails with pool starvation if the fix is undone.
 - Warnings are recorded, not sent. No live blocking. No partner screens (P6). Adapters are off; the Meta WhatsApp
   connection is not set up; impressions and clicks are not verifiable.
 - Budgets compare gross (tax-inclusive) amounts by default (`includesTax`).
+
+## P5a (2026-12-15): consumption integrity, costs and margin
+
+Owner instructions P5a 1 to 4 and decisions P5A-D1 (late events in a closed month: review queue, rated in their own
+month's allowance and rate, closed month unchanged), P5A-D2 (corrections by invoice state, above), P5A-D3 (Release 2 =
+P4c only), P5A-D4 (migration rehearsal on a schema rebuilt from main). **TEST ONLY. Switched off.** Every value marked
+"default" below is a technical default, configurable, and not a business decision.
+
+### Durable capture (outbox)
+
+With `PARTNER_USAGE` and `PARTNER_USAGE_ADAPTERS` on, database triggers write one `PartnerUsageOutbox` row in the **same
+transaction** as the source change (gym message sent or delivery status changed, campaign sent, vendor import row
+applied, add-on service delivered). A rolled-back source leaves nothing. The switch is copied into the database by the
+usage job (`syncCaptureSwitch`), also when off, so turning it off stops capture at once.
+
+`drainOutbox` claims rows with `FOR UPDATE SKIP LOCKED` (competing workers never take the same row; a claim is a
+5-minute lease), records the ledger entry, and marks the row done. Retries back off 1, 5, 30, 120 minutes (default);
+after 5 attempts the row gives up and opens a `capture_failed` exception. A source that no longer exists opens
+`missing_source`; a sender with no billing account opens `no_billing_account`. Error text is sanitised (no phone
+numbers, no message text). The sweep still runs the P4c adapters as a safety net; its failures go to the outbox.
+
+### Spending authorisation
+
+Overage authorisations and budgets compare **gross** (tax-inclusive) amounts by default (`includesTax`, P5a M1). The cap
+is account-wide unless a meter is named, converted to pre-tax once, and checked under the account lock, so concurrent
+events cannot overspend it. Revoking an authorisation (approved request, `action: revoke`) stops cover from that moment;
+what was already rated stays. Held ratings and pending reservations count against the cap at the current rate.
+
+### Late events
+
+An event whose month is still open is rated in that month. One whose month is **closed** goes to `PartnerUsageLateReview`
+(`GET /admin/partner-usage/late-reviews`); request `usage_late_review` (finance maker, a different approver) either rates
+it with **its own month's** allowance, pack and rate into the open period (`approve`) or records it unfunded
+(`reject`, exception `late_rejected`). The closed month and its invoice never change. Held ratings in a closed period are
+moved to the open period by request `usage_held_release`. Reconciliation does not report pending late reviews as
+unallocated. Default reconciliation window 3 days and reservation lifetime 15 minutes (configurable).
+
+### SMS measurement
+
+SMS segments are counted from the message text with the GSM-7 / UCS-2 rules (`smsSegments`): 160/153 GSM-7 characters,
+70/67 UCS-2. The text itself is never stored in the ledger, only the count. Delivery status is kept apart from
+consumption: an accepted message is consumed (P4C-D3), an undelivered one is still reported. Publishing a **billable**
+`comms.sms` or `comms.whatsapp` version is refused (`provider_quantities_unverified`) until provider quantities are
+verified against statements; a campaign meter and a message meter cannot both be billable
+(`campaign_and_messages_both_billable`: a campaign is not charged on top of the messages it sends).
+
+### Notifications (BL-42)
+
+`usage_budget_warning` and `usage_pack_warning` templates exist (English; Swahili is the English text pending native
+review). Warnings are prepared through the billing notification queue once per account, period and threshold
+(deduplicated), and are **suppressed** while partner notifications are off. Nothing is sent.
+
+### Cost registry (BL-43)
+
+```
+PartnerCostProvider 1─* PartnerCostService *─0..1 PartnerUsageMeter
+PartnerCostService  1─* PartnerCostRateVersion (draft → approved → retired; approved rows immutable in the database)
+PartnerCostService  1─* PartnerCostEvent (estimate | actual | correction; append-only) *─0..1 PartnerUsageEvent
+PartnerCostStatement 1─* PartnerCostStatementLine (source test_fixture; append-only) 1─0..1 PartnerCostEvent (actual)
+PartnerCostReconciliation 1─* PartnerCostReconciliationItem (open → resolved once) ─0..1 PartnerCostEvent (correction)
+```
+
+The registry ships **empty**: no provider, no service, no tariff. A rate's basis is `fixture`, `quote`, `contract` or
+`statement_derived`; a fixture can never be marked verified. Publishing (`cost_rate_publish`) and retiring
+(`cost_rate_retire`) are commercial requests (maker `partner_commercial`, a different approver
+`partner_commercial_approve`); publishing ends the previous version. Unit costs have four decimals.
+
+Estimates (`POST /estimates/run`, and the usage job when costs are on) add one estimate per allocation at the approved
+rate in force when the usage happened, in provider units (SMS segments for SMS), with the category of the funding:
+`included`, `pack` (bought), `complimentary`, `overage`, `exception`, `non_billable`, `unallocated`, `platform`. A
+correction event gives the cost back. Idempotent (`est:<allocation>`).
+
+### Provider reconciliation
+
+A provider statement is entered as a **TEST fixture** (`POST /statements`): service key, quantity, amount, optional
+provider and source references. Any other field is refused (`raw_payload_refused`); references that look like phone
+numbers are refused. `POST /statements/:id/reconcile` records each line as an **actual** cost and opens one item per
+difference, idempotently: `missing_provider_cost`, `missing_source_event`, `quantity_mismatch`, `unexpected_charge`,
+`duplicate_charge`, `failed_but_billed`, `accepted_undelivered`, `cost_difference` (beyond a technical tolerance),
+`unverified_tariff`. Closing an item is request `cost_reconciliation_resolve` (finance maker / a different approver),
+optionally with a correction amount, which adds a new correction cost event.
+
+### Margin (`GET /admin/partner-costs/margin`)
+
+One EAT month; filters `billingAccountId` **or** `subjectType` + `subjectId` (looked up, never created), `partnerType`.
+Every figure carries its definition:
+
+| Figure | Definition |
+|---|---|
+| subscriptionInvoicedNet / addOnInvoicedNet / packSalesInvoicedNet / usageInvoicedNet | net of issued invoice lines in the month by source; usage net of usage credit notes |
+| overageRatedNet | overage rated in the month, after discount (not yet invoiced) |
+| collectionsVerified | payments verified and allocated to invoices in the month |
+| revenueRecognised | **not computed** (accounting policy not decided) |
+| estimatedProviderCost / actualProviderCost | estimates / reconciled actuals; an estimate is never an expense |
+| includedAllowanceCost, complimentaryCost, nonBillableCost | best cost (actual where reconciled, else estimate) by funding |
+| grossContribution | invoiced net revenue − best provider cost |
+| contributionMarginPercent | gross contribution ÷ invoiced net revenue × 100; empty with no revenue |
+
+Pack consumption is not revenue (the pack sale is). Costs in other currencies are counted, not converted.
+
+### Simulator (`POST /admin/partner-costs/simulate`)
+
+Read-only. Every figure comes from the caller (no price is filled in). Returns revenue, cost, contribution and margin per
+partner and for N partners, and warnings `overage_below_delivery_cost`, `pack_below_delivery_cost`,
+`allowance_uneconomic`, `margin_below_threshold` (default threshold 0 %), `cost_without_revenue`. A loss-making setting
+reports `commercialException.required: true, approved: false`. Writes nothing; obliges nobody.
+
+### Cost routes and permissions
+
+| Route | Read scopes* | `partner_commercial` | `partner_billing` |
+|---|---|---|---|
+| `GET /admin/partner-costs/overview, providers, services, rates, ledger, statements, reconciliation/items, margin, requests, audit` | yes | yes | yes |
+| `POST /simulate` | yes | yes | yes |
+| `POST /providers`, `/services`, `/rates` (draft) | | yes | |
+| `POST /estimates/run`, `/statements`, `/statements/:id/reconcile` | | | yes |
+
+\* `partner_finance_view`, `partner_billing_verify`, `partner_billing_approve`, `partner_finance_adjust`,
+`partner_finance_approve`, `partner_commercial_approve`. Requests are decided at `POST /admin/partner-billing/requests/:id/decide`.
+Usage additions: `GET /admin/partner-usage/late-reviews`, `GET /admin/partner-usage/capture` (capture switch, outbox backlog per source with oldest and attempts,
+outcomes including gave-up, adapter cursors). No partner-facing route was added.

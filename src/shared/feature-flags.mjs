@@ -887,6 +887,8 @@ export const partnerAddOnsSelfServiceOn = () => partnerAddOnsOn() && on('PARTNER
 export const partnerUsageOn = () => partnerBillingOn() && on('PARTNER_USAGE');
 export const partnerUsageAdaptersOn = () => partnerUsageOn() && on('PARTNER_USAGE_ADAPTERS');
 export const partnerUsageSyntheticOn = () => partnerUsageOn() && on('PARTNER_USAGE_SYNTHETIC');
+/** P5a: the service-cost registry, provider reconciliation, margin reports and the pricing simulator (TEST). Off by default. */
+export const partnerCostsOn = () => partnerUsageOn() && on('PARTNER_USAGE_COSTS');
 
 /**
  * Gym directory Phase 1 · the central gym commerce gate (src/services/gym-commerce-gate.mjs), GYM_COMMERCE_GATE:
