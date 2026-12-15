@@ -67,7 +67,7 @@ const allow = async id => must(await call(routes.adminDirectoryPermission, { par
 
 test('D-01 with the flag off every route is 404 before sign-in; with it on, sign-in and the `directory` permission are needed', async () => {
   const all = Object.values(routes).filter(r => r?.path);
-  assert.equal(all.length, 24); // /areas (national coverage) 22nd; photo withdraw and reinstate (consent safety) 23rd and 24th
+  assert.equal(all.length, 27); // /areas (national coverage) 22nd; photo withdraw and reinstate (consent safety) 23rd and 24th; team report, resolved duplicates and exports (Scope A) 25th to 27th
   for (const r of all) {
     const params = { id: 'x', photoId: 'y' };
     delete process.env.GYM_DIRECTORY;
