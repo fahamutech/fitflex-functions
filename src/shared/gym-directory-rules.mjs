@@ -56,7 +56,7 @@ function hours(v) {
 }
 
 /**
- * The changes in `body`, cleaned. `areas`: id → { level, parentId } of active areas. `prior`: the stored row for an edit.
+ * The changes in `body`, cleaned. `areas`: id → { level, parentId, active }; a retired one (active false) can be kept, not chosen. `prior`: the stored row for an edit.
  * null or '' clears a field, except the name and the source, which a listing always has.
  * → { fields } | { error, field, reason, status }
  */
@@ -76,7 +76,10 @@ export function readListing(body, { areas, prior = null }) {
   for (const [k, level] of Object.entries(AREA_LEVELS)) {
     if (body[k] === undefined) continue;
     if (!body[k]) { out[k] = null; continue; }
-    if (!level.includes(areas.get(String(body[k]))?.level)) return bad(k, 'unknown_area');
+    const area = areas.get(String(body[k]));
+    if (!level.includes(area?.level)) return bad(k, 'unknown_area');
+    // A retired area may stay where it is, but is never newly chosen.
+    if (area.active === false && String(body[k]) !== String(prior?.[k] ?? '')) return bad(k, 'retired_area');
     out[k] = String(body[k]);
   }
   // A ward says which district it is in, and a district which region. A lower area left over from another place is cleared.
