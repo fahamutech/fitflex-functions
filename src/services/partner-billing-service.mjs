@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { SUBJECT_TYPES, PARTNER_TYPE_OF_SUBJECT_TYPE, LIVE_SUBSCRIPTION_STATUSES } from '../shared/partner-plans.mjs';
 import {
   BILLING_PERIODS, CHARGE_SOURCES, CHARGE_KIND_OF_SOURCE, TAX_TREATMENTS, TAX_ROUNDINGS, PAYMENT_METHODS, FINANCIAL_REQUEST_KINDS,
-  CONFIG_REQUEST_KINDS, MAX_AMOUNT_TZS, DOCUMENT_CLASS, TEST_DOCUMENT_NOTICE, NOTIFICATION_TEMPLATES, UNAPPLIED_RESOLUTIONS, activationError,
+  CONFIG_REQUEST_KINDS, MAX_AMOUNT_TZS, DOCUMENT_CLASS, TEST_DOCUMENT_NOTICE, NOTIFICATION_TEMPLATES, UNAPPLIED_RESOLUTIONS, REVERSAL_RESOLUTIONS, activationError,
   tzs, priceCharge, invoiceTotals, decideCharge, periodEnd, addDays, eatDayOfMonth, unusedDays, unusedValue, normalisePolicy,
   invoiceBalance, settledStatus, allocatePayment, referenceKey, invoiceSeries, formatNumber, ageingBucket, displayState, divRound,
 } from '../shared/partner-billing.mjs';
@@ -466,6 +466,19 @@ export function createPartnerBillingService({
     const row = await q('PartnerCreditEntry').where({ billingAccountId }).sum({ total: 'amountTzs' }).first();
     return n(row?.total);
   }
+  /**
+   * P5c gate (review R-02): credit-note credit left without paid money behind it by a reversal is kept (never removed)
+   * but held: it cannot be spent or refunded while the reversal's reconciliation is open.
+   */
+  async function heldCredit(billingAccountId, q = db) {
+    if (!(await hasReversalReconciliation(q))) return 0;
+    const row = await q('PartnerReversalReconciliation').where({ billingAccountId, status: 'open' }).sum({ t: 'creditNoteHoldTzs' }).first();
+    return n(row?.t);
+  }
+  let reversalTable = null;
+  const hasReversalReconciliation = async (q) => (reversalTable ??= await q.schema.hasTable('PartnerReversalReconciliation'));
+  /** What can be spent or refunded now: the balance less held credit (never below zero). */
+  const spendableCredit = async (billingAccountId, q = db) => Math.max(0, (await creditBalance(billingAccountId, q)) - (await heldCredit(billingAccountId, q)));
   /** Use the account's credit against an invoice. Never more than the balance due, never more than the credit held. */
   async function applyCredit({ invoiceId, amountTzs, actor }) {
     if (!flags.billing()) return off();
@@ -476,8 +489,8 @@ export function createPartnerBillingService({
       if (!invoice) refuse('not_found', 404);
       if (!['issued', 'partially_paid'].includes(invoice.status) || invoice.lapsedAt) refuse('invoice_not_payable', 409, { invoiceStatus: invoice.status });
       await trx('PartnerBillingAccount').where({ id: invoice.billingAccountId }).forUpdate().first();
-      const held = await creditBalance(invoice.billingAccountId, trx);
-      if (amount > held) refuse('insufficient_credit', 409, { creditTzs: held });
+      const held = await spendableCredit(invoice.billingAccountId, trx);
+      if (amount > held) { const h = await heldCredit(invoice.billingAccountId, trx); refuse('insufficient_credit', 409, { creditTzs: held, ...(h ? { heldTzs: h } : {}) }); }
       if (amount > invoiceBalance(invoice)) refuse('exceeds_balance', 409, { balanceTzs: invoiceBalance(invoice) });
       const entryId = uid('pce');
       await trx('PartnerCreditEntry').insert({ id: entryId, billingAccountId: invoice.billingAccountId, amountTzs: -amount, sourceType: 'applied_to_invoice', sourceId: entryId, invoiceId, createdBy: actor });
@@ -1088,6 +1101,39 @@ export function createPartnerBillingService({
       return { billingAccountId: sub.billingAccountId, extra: { subscriptionId: sub.id } };
     }),
     // P4c slice 0 (BL-38): close a "paid, not applied" case. Finance asks, a second finance person approves. Never a refund.
+    // P5c gate (review R-02): two people close what a reversal left owed. Nothing is charged, refunded or removed here:
+    // 'debit_adjustment' and 'repaid' point at an approved record that already covers the amount; 'written_off' records
+    // the decision. Held credit-note credit is released (kept by the partner) once the obligation is closed.
+    reversal_reconcile: {
+      async prepare(q, p) {
+        const c = await q('PartnerReversalReconciliation').where({ noticeId: String(p.noticeId || '') }).first();
+        if (!c) refuse('not_found', 404);
+        if (c.status !== 'open') refuse('already_resolved', 409, { resolution: c.resolution });
+        if (!REVERSAL_RESOLUTIONS.includes(p.resolution)) refuse('invalid_field', 400, { field: 'resolution', allowed: REVERSAL_RESOLUTIONS });
+        const owedTzs = n(c.consumedCreditTzs) + n(c.creditNoteConsumedTzs);
+        const payload = { noticeId: c.noticeId, resolution: p.resolution };
+        if (p.resolution !== 'written_off') {
+          const ref = str(p.resolutionRef, 80);
+          if (!ref) refuse('invalid_field', 400, { field: 'resolutionRef' });
+          const covered = p.resolution === 'debit_adjustment'
+            ? await q('PartnerFinancialAdjustment').where({ id: ref, billingAccountId: c.billingAccountId, kind: 'debit_adjustment', status: 'applied' }).first('amountTzs')
+            : await q('PartnerPaymentNotice').where({ id: ref, billingAccountId: c.billingAccountId, status: 'approved' }).first('amountTzs');
+          if (!covered) refuse('resolution_ref_not_found', 404, { field: 'resolutionRef' });
+          if (n(covered.amountTzs) < owedTzs) refuse('resolution_ref_too_small', 409, { owedTzs, coveredTzs: n(covered.amountTzs) });
+          if (await q('PartnerReversalReconciliation').where({ resolutionRef: ref, status: 'resolved' }).first('id')) refuse('resolution_ref_already_used', 409);
+          payload.resolutionRef = ref;
+        }
+        return { billingAccountId: c.billingAccountId, payload, summary: { title: 'Close what a reversed payment left owed (TEST)', resolution: p.resolution, owedTzs, heldCreditTzs: n(c.creditNoteHoldTzs), noticeId: c.noticeId } };
+      },
+      async apply(trx, r, p, approver) {
+        const c = await trx('PartnerReversalReconciliation').where({ noticeId: p.noticeId }).forUpdate().first();
+        if (!c || c.status !== 'open') refuse('already_resolved', 409);
+        const at = now();
+        await trx('PartnerReversalReconciliation').where({ id: c.id }).update({ status: 'resolved', resolution: p.resolution, resolutionRef: p.resolutionRef ?? null, resolutionRequestId: r.id, resolvedBy: approver, resolvedAt: at });
+        await event(trx, { kind: 'reversal_obligation_resolved', billingAccountId: c.billingAccountId, refType: 'payment_notice', refId: c.noticeId, actor: approver, data: { resolution: p.resolution, resolutionRef: p.resolutionRef ?? null, releasedHoldTzs: n(c.creditNoteHoldTzs) } });
+        return { refType: 'reversal_reconciliation', refId: c.id, releasedHoldTzs: n(c.creditNoteHoldTzs) };
+      },
+    },
     unapplied_resolve: {
       async prepare(q, p) {
         const c = await q('PartnerUnappliedCase').where({ noticeId: String(p.noticeId || '') }).first();
@@ -1138,13 +1184,13 @@ export function createPartnerBillingService({
       async prepare(q, p) {
         const account = await findAccount(q, p);
         const amount = amountOf(p);
-        const held = await creditBalance(account.id, q);
+        const held = await spendableCredit(account.id, q);
         if (amount > held) refuse('insufficient_credit', 409, { creditTzs: held });
         return { billingAccountId: account.id, payload: { billingAccountId: account.id, amountTzs: amount }, summary: { title: 'Refund request (recorded only; nothing is paid out)', amountTzs: amount, creditTzs: held } };
       },
       async apply(trx, r, p, approver) {
         await trx('PartnerBillingAccount').where({ id: p.billingAccountId }).forUpdate().first();
-        const held = await creditBalance(p.billingAccountId, trx);
+        const held = await spendableCredit(p.billingAccountId, trx);
         if (p.amountTzs > held) refuse('insufficient_credit', 409, { creditTzs: held });
         const id = uid('pfa');
         // Approved, and set aside from the account's credit. P4 never moves money: paying it out is a later, separate step.
@@ -1184,17 +1230,32 @@ export function createPartnerBillingService({
         if (toCredit > 0) {
           await trx('PartnerPaymentAllocation').insert({ id: uid('ppa'), noticeId: notice.id, billingAccountId: notice.billingAccountId, target: 'account_credit', amountTzs: -toCredit, reason: 'reversal', createdBy: approver, createdAt: at });
         }
-        // One reversal entry per payment (unique per source): its overpayment credit and, P5b.1 R-02, credit created from its
-        // unapplied money. The balance may go below zero if that credit was already used: that is money owed, shown as such.
-        if (toCredit + derived.unappliedTzs > 0) {
-          await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: notice.billingAccountId, amountTzs: -(toCredit + derived.unappliedTzs), sourceType: 'reversal', sourceId: notice.id, createdBy: approver, createdAt: at });
+        // P5c gate (review R-02): every part of the credit this payment created is accounted for, under the account lock
+        // (credit is spent under the same lock). The unused part is reversed now (one compensating entry per payment). The
+        // used part is NOT clawed back and NOT left as a negative balance: it becomes an open obligation. Credit-note credit
+        // that no longer has paid money behind it is held, not removed. A person resolves the obligation (two people).
+        await trx('PartnerBillingAccount').where({ id: notice.billingAccountId }).forUpdate().first('id');
+        const paymentCredit = toCredit + derived.unappliedTzs;
+        let available = Math.max(0, (await creditBalance(notice.billingAccountId, trx)) - (await heldCredit(notice.billingAccountId, trx)));
+        const reversedCredit = Math.min(paymentCredit, available);
+        available -= reversedCredit;
+        const creditNoteHold = Math.min(derived.creditNotesTzs, available);
+        const owed = { consumedCreditTzs: paymentCredit - reversedCredit, creditNoteHoldTzs: creditNoteHold, creditNoteConsumedTzs: derived.creditNotesTzs - creditNoteHold };
+        if (reversedCredit > 0) {
+          await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: notice.billingAccountId, amountTzs: -reversedCredit, sourceType: 'reversal', sourceId: notice.id, createdBy: approver, createdAt: at });
         }
+        const open = owed.consumedCreditTzs + owed.creditNoteHoldTzs + owed.creditNoteConsumedTzs > 0;
+        await trx('PartnerReversalReconciliation').insert({
+          id: uid('prr'), noticeId: notice.id, billingAccountId: notice.billingAccountId, invoiceId: invoice.id, reversalRequestId: r.id,
+          paymentCreditTzs: paymentCredit, reversedCreditTzs: reversedCredit, ...owed,
+          status: open ? 'open' : 'resolved', resolution: open ? null : 'nothing_owed', resolvedAt: open ? null : at, resolvedBy: open ? null : SYSTEM, isTest: true,
+        });
         await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ status: 'reversed', reversedAt: at, updatedAt: at });
         await trx('PaymentRequest').where({ id: notice.paymentRequestId }).update({ status: 'cancelled', note: `Reversed: ${r.reason}`.slice(0, 500) });
         const id = uid('pfa');
         await trx('PartnerFinancialAdjustment').insert({ id, billingAccountId: notice.billingAccountId, kind: 'payment_reversal', amountTzs: n(notice.amountTzs), reason: r.reason, status: 'applied', invoiceId: invoice.id, noticeId: notice.id, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
         // A subscription the payment activated is NOT switched off by the system: a person decides what follows.
-        await event(trx, { kind: 'payment_needs_review', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor: SYSTEM, data: { reason: 'payment_reversed', amountTzs: n(notice.amountTzs), invoiceId: invoice.id, reversedUnappliedCreditTzs: derived.unappliedTzs, remainingCreditNoteCreditTzs: derived.creditNotesTzs, subscriptionId: invoice.subscriptionId ?? null } });
+        await event(trx, { kind: 'payment_needs_review', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor: SYSTEM, data: { reason: 'payment_reversed', amountTzs: n(notice.amountTzs), invoiceId: invoice.id, reversedUnappliedCreditTzs: derived.unappliedTzs, remainingCreditNoteCreditTzs: derived.creditNotesTzs, reversedCreditTzs: reversedCredit, ...owed, subscriptionId: invoice.subscriptionId ?? null } });
         return { refType: 'adjustment', refId: id };
       },
     },
@@ -1341,7 +1402,7 @@ export function createPartnerBillingService({
   return {
     // wiring for the payment path and the lifecycle
     beforePaymentDecision, writePaymentDecision, registerRequestKinds,
-    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
+    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
     shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
     configuration, switches,
     draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation, unappliedCases, unappliedCase,

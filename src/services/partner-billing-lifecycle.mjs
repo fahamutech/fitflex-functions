@@ -17,7 +17,7 @@ import { dateFilterError, parseDateFilter } from '../shared/date-filters.mjs';
 const DAY_MS = 86_400_000;
 
 export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () => null, logger = console }) {
-  const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, flags, now, SYSTEM } = billing.internals;
+  const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM } = billing.internals;
   const { subShape, chargeShape, invoiceShape, noticeShape, requestShape } = billing.shapes;
 
   async function sellable(planVersionId, billingPeriod, q) {
@@ -545,6 +545,10 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const accounts = await accountViews([...failed.map(f => f.billingAccountId), ...reviews.map(r => r.billingAccountId), ...credited.map(c => c.billingAccountId), ...unusedReviews.map(u => u.billingAccountId)]);
     return {
       status: 200, isTestData: true,
+      // P5c gate (review R-02): what reversed payments left owed (used credit, held credit-note credit), until two people close it.
+      reversalObligations: (await db.schema.hasTable('PartnerReversalReconciliation'))
+        ? (await db('PartnerReversalReconciliation').where({ status: 'open' }).orderBy('createdAt', 'desc').limit(200)).map(o => ({ noticeId: o.noticeId, invoiceId: o.invoiceId, billingAccountId: o.billingAccountId, owedTzs: n(o.consumedCreditTzs) + n(o.creditNoteConsumedTzs), heldTzs: n(o.creditNoteHoldTzs), createdAt: iso(o.createdAt) }))
+        : [],
       unappliedPayments: unapplied.map(u => ({ noticeId: u.noticeId, invoiceId: u.invoiceId, billingAccountId: u.billingAccountId, paidTzs: n(u.paidTzs), reason: u.reason, failures: u.failures, detectedAt: iso(u.detectedAt) })),
       failedActivations: failed.map(f => ({ ...noticeShape(f), partner: accounts.get(f.billingAccountId) || null })),
       paymentsNeedingReview: reviews.map(r => ({ at: iso(r.at), noticeId: r.refId, partner: accounts.get(r.billingAccountId) || null, ...r.data })),
@@ -574,6 +578,9 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const planOf = subscription ? await versionWithPlan(subscription.planVersionId) : null;
     const resolvedNow = await plans.resolve(account.subjectType, account.subjectId, { at });
     const credit = await creditBalance(account.id);
+    // P5c gate (review R-02): what this reversal left owed, and credit held until that is closed.
+    const obligation = (await db.schema.hasTable('PartnerReversalReconciliation')) ? await db('PartnerReversalReconciliation').where({ noticeId }).first() : null;
+    const spendable = await spendableCredit(account.id);
     const outstanding = ['issued', 'partially_paid'].includes(invoice.status) ? invoiceBalance(invoice) : 0;
     const live = subscription && LIVE_SUBSCRIPTION_STATUSES.includes(subscription.status);
     // Add-ons bought on the same invoice (P4b). The table is absent until that migration has run.
@@ -585,7 +592,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const viaArrangement = resolvedNow?.planSource?.source === 'arrangement';
     const required = [];
     if (outstanding > 0) required.push({ action: 'await_new_payment', why: 'The invoice has an outstanding balance again.', amountTzs: outstanding });
-    if (outstanding > 0 && credit > 0) required.push({ action: 'apply_account_credit', why: 'The account holds credit that can settle part or all of it.', amountTzs: Math.min(credit, outstanding) });
+    if (obligation?.status === 'open') required.push({ action: 'resolve_credit_obligation', why: 'Credit from this payment was already used, or credit-note credit no longer has paid money behind it. Two people close it (debit adjustment, repaid or written off); nothing is clawed back automatically.', amountTzs: n(obligation.consumedCreditTzs) + n(obligation.creditNoteConsumedTzs), heldTzs: n(obligation.creditNoteHoldTzs) });
+    if (outstanding > 0 && spendable > 0) required.push({ action: 'apply_account_credit', why: 'The account holds credit that can settle part or all of it.', amountTzs: Math.min(spendable, outstanding) });
     if (live && viaArrangement) required.push({ action: 'keep_under_commitment', why: 'An existing commercial commitment already gives this partner a plan; the subscription may not be needed.' });
     if (live && outstanding > 0) required.push({ action: 'cancel_at_period_end', why: 'If no payment follows, the subscription can be ended at the period end. It is not switched off automatically.' });
     if (live) required.push({ action: 'period_correction_requested', why: 'If the paid period should change, ask for an approved period correction.' });
@@ -597,7 +605,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       invoice: { id: invoice.id, number: invoice.number, status: invoice.status, totalTzs: n(invoice.totalTzs), paidTzs: n(invoice.paidTzs), creditedTzs: n(invoice.creditedTzs), dueAt: iso(invoice.dueAt) },
       outstandingTzs: outstanding,
       subscription: subscription ? { ...subShape(subscription), plan: planOf ? { name: planOf.plan.name, version: planOf.version.version } : null, accessRemoved: false } : null,
-      addOns, commitments, planSource: resolvedNow?.planSource ?? null, accountCreditTzs: credit,
+      addOns, commitments, planSource: resolvedNow?.planSource ?? null, accountCreditTzs: credit, heldCreditTzs: await heldCredit(account.id),
+      creditObligation: obligation ? { status: obligation.status, paymentCreditTzs: n(obligation.paymentCreditTzs), reversedCreditTzs: n(obligation.reversedCreditTzs), consumedCreditTzs: n(obligation.consumedCreditTzs), creditNoteHoldTzs: n(obligation.creditNoteHoldTzs), creditNoteConsumedTzs: n(obligation.creditNoteConsumedTzs), resolution: obligation.resolution ?? null, resolutionRef: obligation.resolutionRef ?? null } : null,
       requiredActions: required, allowedDecisions: REVERSAL_ACTIONS,
       decision: resolved ? { at: iso(resolved.at), by: resolved.actorId, ...resolved.data } : null,
     };
@@ -618,6 +627,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const found = await reversalCase(noticeId);
     if (found.error) return found;
     if (found.state === 'resolved') return fail('already_resolved', 409);
+    // P5c gate (review R-02): a recorded decision cannot close a case whose money is still unaccounted for.
+    if (found.creditObligation?.status === 'open') return fail('credit_obligation_open', 409, { requiredAction: 'resolve_credit_obligation' });
     return run(async (trx) => {
       const rows = await trx('PartnerBillingEvent').insert({ id: uid('pbe'), at: now(), billingAccountId: found.partner?.billingAccountId ?? null, kind: 'reversal_resolved', refType: 'payment_notice', refId: noticeId, actorId: actor, dedupeKey: `reversal_resolved:${noticeId}`, data: JSON.stringify({ decision, note: why, outstandingTzs: found.outstandingTzs }) }).onConflict('dedupeKey').ignore().returning('id');
       if (!rows.length) refuse('already_resolved', 409);

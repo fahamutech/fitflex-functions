@@ -186,6 +186,7 @@ after(async () => {
   await db('PartnerCreditEntry').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentAllocation').whereIn('billingAccountId', accounts).del();
   await db('PartnerUnappliedCase').whereIn('billingAccountId', accounts).del();
+  if (await db.schema.hasTable('PartnerReversalReconciliation')) await db('PartnerReversalReconciliation').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentNotice').whereIn('billingAccountId', accounts).del();
   await db('PartnerInvoiceLine').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerCharge').whereIn('billingAccountId', accounts).update({ invoiceId: null });

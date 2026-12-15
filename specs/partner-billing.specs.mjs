@@ -182,6 +182,7 @@ after(async () => {
   await db('PartnerCreditNote').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentAllocation').whereIn('billingAccountId', accounts).del();
   await db('PartnerUnappliedCase').whereIn('billingAccountId', accounts).del();
+  if (await db.schema.hasTable('PartnerReversalReconciliation')) await db('PartnerReversalReconciliation').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentNotice').whereIn('billingAccountId', accounts).del();
   await db('PartnerInvoiceLine').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerCharge').whereIn('billingAccountId', accounts).update({ invoiceId: null });
@@ -1417,4 +1418,155 @@ test('R-13 through adminPaymentService.decide: a member approval of a transactio
   const out = await adminPaymentService.decide({ id, decision: 'approve', reference: t, actorId: 'provider', amountTzs: 1000, automated: true });
   assert.equal(out.error, 'reference_already_used', JSON.stringify(out));
   assert.equal((await db('PaymentRequest').where({ id }).first()).status, 'pending');
+});
+
+// ── P5c entry gate · review R-02: reversal of a payment whose credit was used ───────────────────────────────────────
+const credit = async p => billing.internals.creditBalance(await accountId(p));
+const obligationOf = noticeId => db('PartnerReversalReconciliation').where({ noticeId }).first();
+/** A second issued invoice of 11,800 (10,000 + 18% TEST tax) on the partner's account. */
+async function secondInvoice(p) {
+  await approved('one_time_charge', { ...p, description: 'TEST extra', unitPriceTzs: 10000 });
+  return ok(await post(`/invoices/${ok(await post('/invoices', { billingAccountId: await accountId(p) }), 201).invoice.id}/issue`)).invoice;
+}
+const reverse = (noticeId, reason = 'Spec: bank recalled the transfer') => approved('payment_reversal', { noticeId }, { reason });
+async function reconcile(noticeId, resolution, resolutionRef) {
+  return approved('reversal_reconcile', { noticeId, resolution, ...(resolutionRef ? { resolutionRef } : {}) }, { reason: `Spec: ${resolution}` });
+}
+const numbers = o => [Number(o.paymentCreditTzs), Number(o.reversedCreditTzs), Number(o.consumedCreditTzs), Number(o.creditNoteHoldTzs), Number(o.creditNoteConsumedTzs), o.status, o.resolution];
+
+test('R-02 unused overpayment credit is reversed with the payment; nothing is owed and the case can close', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const paid = await pay(invoice.id, invoice.totalTzs + 5000);
+  assert.equal(await credit(p), 5000);
+  await reverse(paid.notice.id);
+  assert.deepEqual(numbers(await obligationOf(paid.notice.id)), [5000, 5000, 0, 0, 0, 'resolved', 'nothing_owed']);
+  assert.equal(await credit(p), 0);
+  const c = ok(await get(`/reconciliation/reversals/${paid.notice.id}`));
+  assert.equal(c.requiredActions.some(a => a.action === 'resolve_credit_obligation'), false);
+  ok(await post(`/reconciliation/reversals/${paid.notice.id}/resolve`, { decision: 'await_new_payment', note: 'Partner will pay again' }));
+});
+
+test('R-02 partly used credit: the rest is reversed, the used part is owed (never a negative balance, never taken back from the other invoice)', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const paid = await pay(invoice.id, invoice.totalTzs + 15000);
+  const inv2 = await secondInvoice(p);
+  ok(await post(`/invoices/${inv2.id}/apply-credit`, { amountTzs: 11800 }));
+  await reverse(paid.notice.id);
+  assert.deepEqual(numbers(await obligationOf(paid.notice.id)), [15000, 3200, 11800, 0, 0, 'open', null]);
+  assert.equal(await credit(p), 0, 'the balance is not driven below zero');
+  assert.equal((await db('PartnerInvoice').where({ id: inv2.id }).first()).status, 'paid', 'the invoice the credit paid stays paid');
+  const c = ok(await get(`/reconciliation/reversals/${paid.notice.id}`));
+  assert.deepEqual(c.requiredActions.find(a => a.action === 'resolve_credit_obligation').amountTzs, 11800);
+  assert.deepEqual(c.creditObligation.consumedCreditTzs, 11800);
+  assert.ok(ok(await get('/reconciliation')).reversalObligations.some(o => o.noticeId === paid.notice.id && o.owedTzs === 11800));
+  // A recorded decision cannot close it while money is unaccounted for.
+  assert.deepEqual((await post(`/reconciliation/reversals/${paid.notice.id}/resolve`, { decision: 'await_new_payment', note: 'Partner will pay again' })).body, { error: 'credit_obligation_open', requiredAction: 'resolve_credit_obligation' });
+  // Two people close it against a debit adjustment that covers the amount (smaller or unknown references are refused).
+  const small = await approved('debit_adjustment', { ...p, description: 'TEST small', amountTzs: 100 });
+  assert.equal((await post('/requests', { kind: 'reversal_reconcile', payload: { noticeId: paid.notice.id, resolution: 'debit_adjustment', resolutionRef: small.result.refId }, reason: 'Spec too small' }, A.adjMaker)).body.error, 'resolution_ref_too_small');
+  assert.equal((await post('/requests', { kind: 'reversal_reconcile', payload: { noticeId: paid.notice.id, resolution: 'debit_adjustment', resolutionRef: 'pfa_nope' }, reason: 'Spec unknown' }, A.adjMaker)).body.error, 'resolution_ref_not_found');
+  const debit = await approved('debit_adjustment', { ...p, description: 'TEST recover used credit', amountTzs: 11800 });
+  await reconcile(paid.notice.id, 'debit_adjustment', debit.result.refId);
+  assert.deepEqual(numbers(await obligationOf(paid.notice.id)).slice(5), ['resolved', 'debit_adjustment']);
+  // The same debit cannot close a second obligation.
+  const q = await partner('trainer');
+  const g = await invoiced(q, PLAN.trainerGrowth.versionId);
+  const gp = await pay(g.invoice.id, g.invoice.totalTzs + 11800);
+  ok(await post(`/invoices/${(await secondInvoice(q)).id}/apply-credit`, { amountTzs: 11800 }));
+  await reverse(gp.notice.id);
+  assert.equal((await post('/requests', { kind: 'reversal_reconcile', payload: { noticeId: gp.notice.id, resolution: 'debit_adjustment', resolutionRef: debit.result.refId }, reason: 'Spec reuse' }, A.adjMaker)).body.error, 'resolution_ref_not_found', 'another account\'s debit is not found');
+  ok(await post(`/reconciliation/reversals/${paid.notice.id}/resolve`, { decision: 'await_new_payment', note: 'Partner will pay again' }));
+});
+
+test('R-02 fully used credit: nothing to reverse, all of it owed; written off by two people', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const paid = await pay(invoice.id, invoice.totalTzs + 11800);
+  ok(await post(`/invoices/${(await secondInvoice(p)).id}/apply-credit`, { amountTzs: 11800 }));
+  await reverse(paid.notice.id);
+  assert.deepEqual(numbers(await obligationOf(paid.notice.id)), [11800, 0, 11800, 0, 0, 'open', null]);
+  assert.equal(await credit(p), 0);
+  await reconcile(paid.notice.id, 'written_off');
+  const o = await obligationOf(paid.notice.id);
+  assert.deepEqual([o.status, o.resolution], ['resolved', 'written_off']);
+  assert.notEqual(o.resolvedBy, (await db('PartnerFinancialRequest').where({ id: o.resolutionRequestId }).first()).requestedBy, 'two people');
+  assert.equal((await db('PartnerFinancialAdjustment').where({ billingAccountId: await accountId(p), kind: 'refund_request' })).length, 0, 'no refund was created');
+});
+
+test('R-02 credit-note credit left without money is held, not removed; released (kept by the partner) once closed', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const paid = await pay(invoice.id, invoice.totalTzs);
+  await approved('credit_note', { invoiceId: invoice.id, amountTzs: 11800, disposition: 'account_credit' });
+  assert.equal(await credit(p), 11800);
+  await reverse(paid.notice.id);
+  assert.deepEqual(numbers(await obligationOf(paid.notice.id)), [0, 0, 0, 11800, 0, 'open', null]);
+  assert.equal(await credit(p), 11800, 'the credit note is not taken back');
+  const inv2 = await secondInvoice(p);
+  assert.deepEqual((await post(`/invoices/${inv2.id}/apply-credit`, { amountTzs: 1 })).body, { error: 'insufficient_credit', creditTzs: 0, heldTzs: 11800 });
+  assert.equal((await post('/requests', { kind: 'refund_request', payload: { billingAccountId: await accountId(p), amountTzs: 1 }, reason: 'Spec refund held' }, A.adjMaker)).body.error, 'insufficient_credit');
+  // The partner pays again; two people close the case against that payment and the credit can be used again.
+  const again = await pay(invoice.id, invoice.totalTzs);
+  await reconcile(paid.notice.id, 'repaid', again.notice.id);
+  ok(await post(`/invoices/${inv2.id}/apply-credit`, { amountTzs: 11800 }));
+});
+
+test('R-02 several payments reversed in turn: every used shilling is owed exactly once', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const a = await pay(invoice.id, invoice.totalTzs + 4000);
+  const b = await pay(invoice.id, 6000); // invoice already paid: all credit
+  assert.equal(await credit(p), 10000);
+  ok(await post(`/invoices/${(await secondInvoice(p)).id}/apply-credit`, { amountTzs: 7000 }));
+  await reverse(b.notice.id);
+  assert.deepEqual(numbers(await obligationOf(b.notice.id)), [6000, 3000, 3000, 0, 0, 'open', null]);
+  await reverse(a.notice.id);
+  assert.deepEqual(numbers(await obligationOf(a.notice.id)), [4000, 0, 4000, 0, 0, 'open', null]);
+  assert.equal(await credit(p), 0);
+  const all = await db('PartnerReversalReconciliation').where({ billingAccountId: await accountId(p) });
+  assert.equal(all.reduce((s, o) => s + Number(o.consumedCreditTzs), 0), 7000, 'owed = the credit that was used');
+});
+
+test('R-02 credit used and the payment reversed at the same moment: books stay whole whichever lands first', async () => {
+  for (let i = 0; i < 3; i += 1) {
+    const p = await partner('trainer');
+    const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+    const paid = await pay(invoice.id, invoice.totalTzs + 10000);
+    const inv2 = await secondInvoice(p);
+    const req = ok(await post('/requests', { kind: 'payment_reversal', payload: { noticeId: paid.notice.id }, reason: 'Spec concurrent reversal' }, A.adjMaker), 201).request;
+    const [use, rev] = await Promise.all([post(`/invoices/${inv2.id}/apply-credit`, { amountTzs: 10000 }), post(`/requests/${req.id}/decide`, { decision: 'approve' }, A.adjApprover)]);
+    assert.equal(rev.status, 200, JSON.stringify(rev.body));
+    const o = await obligationOf(paid.notice.id);
+    const used = use.status === 200 ? 10000 : 0;
+    if (use.status !== 200) assert.equal(use.body.error, 'insufficient_credit');
+    assert.equal(Number(o.reversedCreditTzs) + Number(o.consumedCreditTzs), 10000);
+    assert.equal(Number(o.consumedCreditTzs), used, 'owed = what was used');
+    assert.equal(await credit(p), 0);
+  }
+});
+
+test('R-02 a reversal that fails part-way leaves nothing behind and can be approved again', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const paid = await pay(invoice.id, invoice.totalTzs + 2000);
+  const req = ok(await post('/requests', { kind: 'payment_reversal', payload: { noticeId: paid.notice.id }, reason: 'Spec failing reversal' }, A.adjMaker), 201).request;
+  const before = JSON.stringify([await db('PartnerCreditEntry').where({ billingAccountId: await accountId(p) }).orderBy('id'), await db('PartnerPaymentAllocation').where({ noticeId: paid.notice.id }).orderBy('id'), await db('PartnerInvoice').where({ id: invoice.id }).first()]);
+  // Injected failure at the last write of the reversal (the reconciliation record).
+  await db.raw(`CREATE FUNCTION spec_fail_reconciliation() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'spec injected failure'; END $$ LANGUAGE plpgsql`);
+  await db.raw(`CREATE TRIGGER spec_fail_reconciliation_trg BEFORE INSERT ON "PartnerReversalReconciliation" FOR EACH ROW WHEN (NEW."noticeId" = '${paid.notice.id}') EXECUTE FUNCTION spec_fail_reconciliation()`);
+  try {
+    const failed = await post(`/requests/${req.id}/decide`, { decision: 'approve' }, A.adjApprover);
+    assert.ok(failed.status >= 500, JSON.stringify(failed.body));
+  } finally {
+    await db.raw('DROP TRIGGER IF EXISTS spec_fail_reconciliation_trg ON "PartnerReversalReconciliation"');
+    await db.raw('DROP FUNCTION IF EXISTS spec_fail_reconciliation()');
+  }
+  assert.equal((await db('PartnerFinancialRequest').where({ id: req.id }).first()).status, 'pending');
+  assert.equal((await db('PartnerPaymentNotice').where({ id: paid.notice.id }).first()).status, 'approved');
+  const after = JSON.stringify([await db('PartnerCreditEntry').where({ billingAccountId: await accountId(p) }).orderBy('id'), await db('PartnerPaymentAllocation').where({ noticeId: paid.notice.id }).orderBy('id'), await db('PartnerInvoice').where({ id: invoice.id }).first()]);
+  assert.equal(after, before, 'nothing was written');
+  ok(await post(`/requests/${req.id}/decide`, { decision: 'approve' }, A.adjApprover));
+  assert.deepEqual(numbers(await obligationOf(paid.notice.id)), [2000, 2000, 0, 0, 0, 'resolved', 'nothing_owed']);
 });
