@@ -58,6 +58,8 @@ exports.up = async function up(knex) {
   if (!kinds.includes('payment_reversal')) throw new Error('partner_fin_request_kind_ck: payment_reversal not found');
   await knex.raw('ALTER TABLE "PartnerFinancialRequest" DROP CONSTRAINT partner_fin_request_kind_ck');
   await knex.raw(`ALTER TABLE "PartnerFinancialRequest" ADD CONSTRAINT partner_fin_request_kind_ck CHECK (kind IN (${[...kinds, ...NEW_KINDS.filter(k => !kinds.includes(k))].map(k => `'${k}'`).join(', ')}))`);
+  // Review F3: one record settles one reversal, whatever the timing of two approvals.
+  await knex.raw('CREATE UNIQUE INDEX partner_reversal_ref_uq ON "PartnerReversalReconciliation" ("resolutionRef") WHERE "resolutionRef" IS NOT NULL');
 };
 
 exports.down = async function down(knex) {

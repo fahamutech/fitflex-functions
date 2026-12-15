@@ -1465,10 +1465,12 @@ test('R-02 partly used credit: the rest is reversed, the used part is owed (neve
   // A recorded decision cannot close it while money is unaccounted for.
   assert.deepEqual((await post(`/reconciliation/reversals/${paid.notice.id}/resolve`, { decision: 'await_new_payment', note: 'Partner will pay again' })).body, { error: 'credit_obligation_open', requiredAction: 'resolve_credit_obligation' });
   // Two people close it against a debit adjustment that covers the amount (smaller or unknown references are refused).
-  const small = await approved('debit_adjustment', { ...p, description: 'TEST small', amountTzs: 100 });
+  const untied = await approved('debit_adjustment', { ...p, description: 'TEST not raised for this reversal', amountTzs: 11800 });
+  assert.equal((await post('/requests', { kind: 'reversal_reconcile', payload: { noticeId: paid.notice.id, resolution: 'debit_adjustment', resolutionRef: untied.result.refId }, reason: 'Spec untied' }, A.adjMaker)).body.error, 'resolution_ref_not_found', 'review F2: a debit raised for something else does not count');
+  const small = await approved('debit_adjustment', { ...p, description: 'TEST small', amountTzs: 100, reversalNoticeId: paid.notice.id });
   assert.equal((await post('/requests', { kind: 'reversal_reconcile', payload: { noticeId: paid.notice.id, resolution: 'debit_adjustment', resolutionRef: small.result.refId }, reason: 'Spec too small' }, A.adjMaker)).body.error, 'resolution_ref_too_small');
   assert.equal((await post('/requests', { kind: 'reversal_reconcile', payload: { noticeId: paid.notice.id, resolution: 'debit_adjustment', resolutionRef: 'pfa_nope' }, reason: 'Spec unknown' }, A.adjMaker)).body.error, 'resolution_ref_not_found');
-  const debit = await approved('debit_adjustment', { ...p, description: 'TEST recover used credit', amountTzs: 11800 });
+  const debit = await approved('debit_adjustment', { ...p, description: 'TEST recover used credit', amountTzs: 11800, reversalNoticeId: paid.notice.id });
   await reconcile(paid.notice.id, 'debit_adjustment', debit.result.refId);
   assert.deepEqual(numbers(await obligationOf(paid.notice.id)).slice(5), ['resolved', 'debit_adjustment']);
   // The same debit cannot close a second obligation.
@@ -1648,4 +1650,43 @@ test('R-10 one person sets only the first jurisdiction; any change needs a secon
   assert.equal(await billing.internals.jurisdictionAt(accRow, new Date()), 'TZ-TESTINC');
   assert.equal(await billing.internals.jurisdictionAt(accRow, new Date(+later + 1000)), 'TZ-TEST');
   assert.equal(await billing.internals.jurisdictionAt(accRow, new Date(0)), 'TZ-TEST', 'the initial set-up applies from the start');
+  // Review F5: once the date has come the account's own column follows (lookups read it); idempotent.
+  assert.ok(await billing.internals.syncDueJurisdictions(new Date(+later + 1000)) >= 1);
+  assert.equal((await db('PartnerBillingAccount').where({ id: acc }).first()).taxJurisdiction, 'TZ-TEST');
+  // Review F4: a request with no date carries none; it takes effect when approved.
+  assert.equal((await db('PartnerFinancialRequest').where({ id: req.id }).first()).payload.effectiveFrom, null);
+});
+
+// ── P5c gate · independent review follow-up (F1–F3) ─────────────────────────────────────────────────────────────────
+test('review F1: two payments on one invoice reversed in turn count credit-note credit once', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const a = Math.floor(invoice.totalTzs / 2); const b = invoice.totalTzs - a;
+  const pa = await pay(invoice.id, a); const pb = await pay(invoice.id, b);
+  await approved('credit_note', { invoiceId: invoice.id, amountTzs: invoice.totalTzs, disposition: 'account_credit' });
+  await reverse(pa.notice.id); await reverse(pb.notice.id);
+  const rows = await Promise.all([pa, pb].map(x => obligationOf(x.notice.id)));
+  const creditNote = rows.reduce((s, o) => s + Number(o.creditNoteHoldTzs) + Number(o.creditNoteConsumedTzs), 0);
+  assert.equal(creditNote, invoice.totalTzs, JSON.stringify(rows.map(numbers)));
+  assert.deepEqual(rows.map(o => Number(o.creditNoteHoldTzs)), [a, b]);
+});
+
+test('review F2/F3: an unrelated payment never closes an obligation; one repayment closes one obligation, even when approved at the same moment', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const a = Math.floor(invoice.totalTzs / 2); const b = invoice.totalTzs - a;
+  const pa = await pay(invoice.id, a); const pb = await pay(invoice.id, b);
+  await approved('credit_note', { invoiceId: invoice.id, amountTzs: invoice.totalTzs, disposition: 'account_credit' });
+  await reverse(pa.notice.id); await reverse(pb.notice.id);
+  // A payment of another invoice is not a repayment of this one.
+  const inv2 = await secondInvoice(p);
+  const other = await pay(inv2.id, inv2.totalTzs);
+  assert.equal((await post('/requests', { kind: 'reversal_reconcile', payload: { noticeId: pa.notice.id, resolution: 'repaid', resolutionRef: other.notice.id }, reason: 'Spec unrelated' }, A.adjMaker)).body.error, 'resolution_ref_not_found');
+  // The invoice is paid again once; two requests cite that payment for the two obligations and are approved together.
+  const again = await pay(invoice.id, invoice.totalTzs);
+  const reqs = await Promise.all([pa, pb].map(x => post('/requests', { kind: 'reversal_reconcile', payload: { noticeId: x.notice.id, resolution: 'repaid', resolutionRef: again.notice.id }, reason: 'Spec same repayment' }, A.adjMaker)));
+  const decided = await Promise.all(reqs.map(r => post(`/requests/${ok(r, 201).request.id}/decide`, { decision: 'approve' }, A.adjApprover)));
+  assert.deepEqual(decided.map(d => d.status).sort(), [200, 409], JSON.stringify(decided.map(d => d.body)));
+  assert.equal(decided.find(d => d.status === 409).body.error, 'resolution_ref_already_used');
+  assert.equal((await db('PartnerReversalReconciliation').where({ resolutionRef: again.notice.id })).length, 1);
 });

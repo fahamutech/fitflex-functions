@@ -17,7 +17,7 @@ import { dateFilterError, parseDateFilter } from '../shared/date-filters.mjs';
 const DAY_MS = 86_400_000;
 
 export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () => null, logger = console }) {
-  const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, jurisdictionAt, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM } = billing.internals;
+  const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, jurisdictionAt, syncDueJurisdictions, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM } = billing.internals;
   const { subShape, chargeShape, invoiceShape, noticeShape, requestShape } = billing.shapes;
 
   async function sellable(planVersionId, billingPeriod, q) {
@@ -369,6 +369,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   async function runLifecycle({ at = now(), subscriptionIds = null, addOnInstanceIds = null } = {}) {
     if (!flags.billing() || !flags.jobs()) return { status: 200, ran: false, reason: 'lifecycle_disabled' };
     if (!(await policyAt(at))) return { status: 200, ran: false, reason: 'billing_policy_missing' };
+    await syncDueJurisdictions(at); // P5c gate (review F5)
     const counts = { subscriptions: 0, periodsStarted: 0, trialsEnded: 0, renewalCharges: 0, renewalInvoices: 0, invoicesIssued: 0, pastDue: 0, cancelled: 0, expired: 0, reminders: 0, notifications: 0, failures: 0 };
     // `subscriptionIds` narrows a run to the subscriptions named (a person re-running one account; tests).
     let due = db('PartnerSubscription').whereIn('status', ['trialing', 'payment_pending', 'active', 'past_due', 'grace']).whereNotNull('billingPeriod');

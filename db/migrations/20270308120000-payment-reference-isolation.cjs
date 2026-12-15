@@ -31,8 +31,14 @@ exports.up = async function up(knex) {
       IF TG_OP = 'UPDATE' AND OLD.status = 'approved' AND OLD.reference IS NOT DISTINCT FROM NEW.reference THEN RETURN NEW; END IF;
       k := regexp_replace(upper(NEW.reference), '[^A-Z0-9]', '', 'g');
       IF k = '' THEN RETURN NEW; END IF;
+      -- Review F6: the partner side uses the key the service stored (computed once, in JavaScript), so both sides agree.
+      IF NEW."partnerNoticeId" IS NOT NULL THEN
+        SELECT coalesce(nullif(n."referenceKey", ''), k) INTO k FROM "PartnerPaymentNotice" n WHERE n.id = NEW."partnerNoticeId";
+      END IF;
       PERFORM pg_advisory_xact_lock(hashtextextended('payment-reference:' || k, 0));
       IF NEW."partnerNoticeId" IS NULL THEN
+        -- Review F7: a sponsor invoice share carries FitFlex's own invoice number, not a provider transaction.
+        IF NEW.provider IS NOT DISTINCT FROM 'sponsor_invoice' THEN RETURN NEW; END IF;
         IF EXISTS (SELECT 1 FROM "PaymentRequest" p JOIN "PartnerPaymentNotice" n ON n.id = p."partnerNoticeId"
                    WHERE p.status = 'approved' AND p.id <> NEW.id AND n.method = 'mobile_money' AND n."referenceKey" = k) THEN
           RAISE EXCEPTION 'This transaction already paid a partner invoice' USING ERRCODE = '23505', CONSTRAINT = 'paymentrequest_cross_product_reference';
@@ -41,7 +47,7 @@ exports.up = async function up(knex) {
         SELECT n.method = 'mobile_money' INTO partner_mobile FROM "PartnerPaymentNotice" n WHERE n.id = NEW."partnerNoticeId";
         IF partner_mobile AND EXISTS (SELECT 1 FROM "PaymentRequest" p
                    WHERE p.status = 'approved' AND p.id <> NEW.id AND p."partnerNoticeId" IS NULL AND p.reference IS NOT NULL
-                     AND p.reference NOT LIKE 'ADMIN\\_%' AND regexp_replace(upper(p.reference), '[^A-Z0-9]', '', 'g') = k) THEN
+                     AND p.reference NOT LIKE 'ADMIN\\_%' AND p.provider IS DISTINCT FROM 'sponsor_invoice' AND regexp_replace(upper(p.reference), '[^A-Z0-9]', '', 'g') = k) THEN
           RAISE EXCEPTION 'This transaction already paid another payment' USING ERRCODE = '23505', CONSTRAINT = 'paymentrequest_cross_product_reference';
         END IF;
       END IF;

@@ -1018,13 +1018,21 @@ export function createPartnerBillingService({
         if (!description) refuse('invalid_field', 400, { field: 'description' });
         const amount = amountOf(p);
         const account = await findAccount(q, p);
-        return { billingAccountId: account.id, payload: { billingAccountId: account.id, description, amountTzs: amount }, summary: { title: 'Debit adjustment (TEST)', description, amountTzs: amount } };
+        const payload = { billingAccountId: account.id, description, amountTzs: amount };
+        // P5c gate (review F2): a debit adjustment raised for what a reversal left owed names that reversed payment, so the
+        // obligation can only be settled by the adjustment (and payment) made for it.
+        if (p.reversalNoticeId != null) {
+          const rc = await q('PartnerReversalReconciliation').where({ noticeId: String(p.reversalNoticeId), billingAccountId: account.id, status: 'open' }).first('noticeId');
+          if (!rc) refuse('invalid_field', 400, { field: 'reversalNoticeId' });
+          payload.reversalNoticeId = rc.noticeId;
+        }
+        return { billingAccountId: account.id, payload, summary: { title: 'Debit adjustment (TEST)', description, amountTzs: amount, ...(payload.reversalNoticeId ? { reversalNoticeId: payload.reversalNoticeId } : {}) } };
       },
       async apply(trx, r, p, approver) {
         const account = await accountFrom(trx, p, approver);
         const { charge } = await createCharge(trx, { account, sourceType: 'adjustment', sourceKey: `adjustment:${r.id}`, description: p.description, quantity: 1, unitPriceTzs: p.amountTzs, actor: r.requestedBy, requestId: r.id });
         const id = uid('pfa');
-        await trx('PartnerFinancialAdjustment').insert({ id, billingAccountId: account.id, kind: 'debit_adjustment', amountTzs: p.amountTzs, reason: r.reason, status: 'applied', chargeId: charge.id, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
+        await trx('PartnerFinancialAdjustment').insert({ id, billingAccountId: account.id, kind: 'debit_adjustment', amountTzs: p.amountTzs, reason: r.reason, status: 'applied', chargeId: charge.id, noticeId: p.reversalNoticeId ?? null, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
         return { refType: 'adjustment', refId: id, chargeId: charge.id, chargeStatus: charge.status };
       },
     },
@@ -1121,30 +1129,35 @@ export function createPartnerBillingService({
         const account = await findAccount(q, p);
         const j = p.jurisdiction == null ? null : str(p.jurisdiction, 40);
         if (j && !(await q('PartnerTaxPolicyVersion').where({ jurisdiction: j }).first())) refuse('tax_configuration_missing', 409, { jurisdiction: j });
-        const effectiveFrom = p.effectiveFrom == null ? now() : when(p.effectiveFrom);
+        // Review F4: no date means "when approved" (taken at approval). A given date must still be ahead when approved:
+        // a change dated before its approval would re-price what was invoiced in between, so it is refused (file it again).
+        const onApproval = p.effectiveFrom == null;
+        const effectiveFrom = onApproval ? now() : when(p.effectiveFrom);
         if (!effectiveFrom) refuse('invalid_field', 400, { field: 'effectiveFrom' });
-        if (+effectiveFrom < +now() - 5 * 60_000) refuse('effective_date_in_past', 409);
+        if (!onApproval && +effectiveFrom < +now() - 5 * 60_000) refuse('effective_date_in_past', 409);
         const before = await jurisdictionAt(account, effectiveFrom, q);
         if ((before ?? null) === j) refuse('no_change', 409, { jurisdiction: j });
         if (await q('PartnerTaxJurisdictionAssignment').where({ billingAccountId: account.id }).where('effectiveFrom', '>', now()).first('id')) refuse('change_already_scheduled', 409);
         const drafts = Number((await q('PartnerInvoice').where({ billingAccountId: account.id, status: 'draft' }).count({ c: '*' }).first()).c);
         return {
-          billingAccountId: account.id, payload: { billingAccountId: account.id, jurisdiction: j, effectiveFrom: iso(effectiveFrom) },
-          summary: { title: 'Change the tax jurisdiction (TEST)', from: before ?? null, to: j, effectiveFrom: iso(effectiveFrom), draftInvoices: drafts,
+          billingAccountId: account.id, payload: { billingAccountId: account.id, jurisdiction: j, effectiveFrom: onApproval ? null : iso(effectiveFrom) },
+          summary: { title: 'Change the tax jurisdiction (TEST)', from: before ?? null, to: j, effectiveFrom: onApproval ? 'on_approval' : iso(effectiveFrom), draftInvoices: drafts,
             warnings: [{ code: 'issued_invoices_not_recalculated' }, { code: 'tax_policy_subject_to_accountant_and_counsel' }] },
         };
       },
       async apply(trx, r, p, approver) {
         const account = await trx('PartnerBillingAccount').where({ id: p.billingAccountId }).forUpdate().first();
         const at = now();
-        const from = new Date(p.effectiveFrom);
+        const from = p.effectiveFrom == null ? at : new Date(p.effectiveFrom);
+        // Review F5: re-checked under the account lock, so two approvals at once cannot both schedule a change.
+        if (await trx('PartnerTaxJurisdictionAssignment').where({ billingAccountId: account.id }).where('effectiveFrom', '>', at).first('id')) refuse('change_already_scheduled', 409);
         const previous = await jurisdictionAt(account, from, trx);
         const id = uid('pta');
         await trx('PartnerTaxJurisdictionAssignment').insert({ id, billingAccountId: account.id, jurisdiction: p.jurisdiction, previousJurisdiction: previous ?? null, effectiveFrom: from, source: 'approved', reason: r.reason, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
         if (+from <= +at) await trx('PartnerBillingAccount').where({ id: account.id }).update({ taxJurisdiction: p.jurisdiction, updatedAt: at });
-        await event(trx, { kind: 'tax_jurisdiction_changed', billingAccountId: account.id, refType: 'billing_account', refId: account.id, actor: approver, data: { before: previous ?? null, after: p.jurisdiction, effectiveFrom: p.effectiveFrom, requestedBy: r.requestedBy } });
-        await audit(trx, { actor: approver, action: 'partner_tax_jurisdiction_changed', target: account.id, before: { taxJurisdiction: previous ?? null }, after: { taxJurisdiction: p.jurisdiction, effectiveFrom: p.effectiveFrom }, reason: r.reason });
-        return { refType: 'tax_jurisdiction_assignment', refId: id, effectiveFrom: p.effectiveFrom };
+        await event(trx, { kind: 'tax_jurisdiction_changed', billingAccountId: account.id, refType: 'billing_account', refId: account.id, actor: approver, data: { before: previous ?? null, after: p.jurisdiction, effectiveFrom: iso(from), requestedBy: r.requestedBy } });
+        await audit(trx, { actor: approver, action: 'partner_tax_jurisdiction_changed', target: account.id, before: { taxJurisdiction: previous ?? null }, after: { taxJurisdiction: p.jurisdiction, effectiveFrom: iso(from) }, reason: r.reason });
+        return { refType: 'tax_jurisdiction_assignment', refId: id, effectiveFrom: iso(from) };
       },
     },
     // P5c gate (review R-02): two people close what a reversal left owed. Nothing is charged, refunded or removed here:
@@ -1161,12 +1174,26 @@ export function createPartnerBillingService({
         if (p.resolution !== 'written_off') {
           const ref = str(p.resolutionRef, 80);
           if (!ref) refuse('invalid_field', 400, { field: 'resolutionRef' });
-          const covered = p.resolution === 'debit_adjustment'
-            ? await q('PartnerFinancialAdjustment').where({ id: ref, billingAccountId: c.billingAccountId, kind: 'debit_adjustment', status: 'applied' }).first('amountTzs')
-            : await q('PartnerPaymentNotice').where({ id: ref, billingAccountId: c.billingAccountId, status: 'approved' }).first('amountTzs');
+          // Review F2: the record must belong to THIS obligation. A debit adjustment counts only if it was raised for it (it
+          // names the reversed notice: payload reversalNoticeId). 'repaid' counts only a payment approved after the reversal
+          // on the reversed invoice itself, or on the invoice that carries such a debit adjustment; only what it paid to that
+          // invoice counts. A payment of an unrelated invoice never closes the obligation.
+          let covered = null;
+          if (p.resolution === 'debit_adjustment') {
+            const adj = await q('PartnerFinancialAdjustment').where({ id: ref, billingAccountId: c.billingAccountId, kind: 'debit_adjustment', status: 'applied', noticeId: c.noticeId }).first('amountTzs');
+            covered = adj ? { amountTzs: adj.amountTzs } : null;
+          } else {
+            const tied = await q('PartnerFinancialAdjustment as f').join('PartnerCharge as ch', 'ch.id', 'f.chargeId')
+              .where({ 'f.billingAccountId': c.billingAccountId, 'f.kind': 'debit_adjustment', 'f.status': 'applied', 'f.noticeId': c.noticeId }).whereNotNull('ch.invoiceId').pluck('ch.invoiceId');
+            const paid = await q('PartnerPaymentNotice').where({ id: ref, billingAccountId: c.billingAccountId, status: 'approved' })
+              .whereIn('invoiceId', [c.invoiceId, ...tied]).where('decidedAt', '>=', c.createdAt).first('id');
+            if (paid) covered = { amountTzs: n((await q('PartnerPaymentAllocation').where({ noticeId: ref, target: 'invoice' }).sum({ t: 'amountTzs' }).first())?.t) };
+          }
           if (!covered) refuse('resolution_ref_not_found', 404, { field: 'resolutionRef' });
           if (n(covered.amountTzs) < owedTzs) refuse('resolution_ref_too_small', 409, { owedTzs, coveredTzs: n(covered.amountTzs) });
-          if (await q('PartnerReversalReconciliation').where({ resolutionRef: ref, status: 'resolved' }).first('id')) refuse('resolution_ref_already_used', 409);
+          // Review F3: checked under a lock on the reference, so two approvals at the same moment cannot both use it.
+          await q.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`reversal-ref:${ref}`]);
+          if (await q('PartnerReversalReconciliation').where({ resolutionRef: ref }).first('id')) refuse('resolution_ref_already_used', 409);
           payload.resolutionRef = ref;
         }
         return { billingAccountId: c.billingAccountId, payload, summary: { title: 'Close what a reversed payment left owed (TEST)', resolution: p.resolution, owedTzs, heldCreditTzs: n(c.creditNoteHoldTzs), noticeId: c.noticeId } };
@@ -1433,13 +1460,30 @@ export function createPartnerBillingService({
    * NOT reversed automatically (a credit note is a separate approved decision); the approver is warned and the person who
    * reviews the reversal sees it.
    */
+  let recTable = null;
   async function derivedCredit(q, notice) {
     const unappliedTzs = n((await q('PartnerCreditEntry').where({ sourceType: 'unapplied_payment', sourceId: notice.id }).sum({ t: 'amountTzs' }).first())?.t);
     const invoice = await q('PartnerInvoice').where({ id: notice.invoiceId }).first();
     const toInvoice = n((await q('PartnerPaymentAllocation').where({ noticeId: notice.id, target: 'invoice' }).sum({ t: 'amountTzs' }).first())?.t);
     const credited = n((await q('PartnerCreditNote').where({ invoiceId: notice.invoiceId, disposition: 'account_credit' }).sum({ t: 'totalTzs' }).first())?.t);
     const paidAfterTzs = n(invoice?.paidTzs) - toInvoice;
-    return { unappliedTzs, creditNotesTzs: Math.max(0, credited - Math.max(0, paidAfterTzs)), paidAfterTzs };
+    // Review F1: credit-note credit already accounted for by an earlier reversal on the same invoice is not counted again.
+    const recorded = (recTable ??= await q.schema.hasTable('PartnerReversalReconciliation'))
+      ? n((await q('PartnerReversalReconciliation').where({ invoiceId: notice.invoiceId }).whereNot({ noticeId: notice.id }).sum({ t: q.raw('"creditNoteHoldTzs" + "creditNoteConsumedTzs"') }).first())?.t) : 0;
+    return { unappliedTzs, creditNotesTzs: Math.max(0, credited - Math.max(0, paidAfterTzs) - recorded), paidAfterTzs };
+  }
+
+  /**
+   * Review F5: a future-dated jurisdiction change takes effect for pricing by date (jurisdictionAt); this brings the
+   * account's own column (read by lookups and account views) up to date once that date has come. Idempotent.
+   */
+  async function syncDueJurisdictions(at = now()) {
+    if (!(assignmentTable ??= await db.schema.hasTable('PartnerTaxJurisdictionAssignment'))) return 0;
+    const res = await db.raw(`UPDATE "PartnerBillingAccount" a SET "taxJurisdiction" = d.jurisdiction, "updatedAt" = now()
+      FROM (SELECT DISTINCT ON ("billingAccountId") "billingAccountId", jurisdiction FROM "PartnerTaxJurisdictionAssignment"
+            WHERE "effectiveFrom" <= ? ORDER BY "billingAccountId", "effectiveFrom" DESC, "createdAt" DESC) d
+      WHERE a.id = d."billingAccountId" AND a."taxJurisdiction" IS DISTINCT FROM d.jurisdiction`, [at]);
+    return res.rowCount || 0;
   }
 
   function registerRequestKinds(handlers) { Object.assign(HANDLERS, handlers); }
@@ -1448,7 +1492,7 @@ export function createPartnerBillingService({
   return {
     // wiring for the payment path and the lifecycle
     beforePaymentDecision, writePaymentDecision, registerRequestKinds,
-    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, jurisdictionAt, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
+    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, jurisdictionAt, syncDueJurisdictions, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
     shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
     configuration, switches,
     draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation, unappliedCases, unappliedCase,

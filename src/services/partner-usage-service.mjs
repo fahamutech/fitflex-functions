@@ -1838,18 +1838,26 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       await trx.raw('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       const rows = (await trx.raw(`${RECOUNT_SQL} WHERE (?::text IS NULL OR o."billingAccountId" = ?)`, [billingAccountId, billingAccountId])).rows;
       const differ = rows.filter(r => r.usedNetTzs == null || String(r.usedNetTzs) !== String(r.used) || Number(r.ratings) !== Number(r.n));
-      let opened = 0;
-      for (const r of differ) {
+      return { rows, differ };
+    }).then(async ({ rows, differ }) => {
+      // Review F8: each difference is confirmed again under the account lock (every rating writer and the repair hold it)
+      // before an alert opens, so a repair committed after the snapshot cannot cause a false alert.
+      let opened = 0; let confirmed = 0;
+      for (const cand of differ) await db.transaction(async (trx) => {
+        await lockAccount(trx, cand.billingAccountId);
+        const r = (await trx.raw(`${RECOUNT_SQL} WHERE o.id = ?`, [cand.id])).rows[0];
+        if (!r || !(r.usedNetTzs == null || String(r.usedNetTzs) !== String(r.used) || Number(r.ratings) !== Number(r.n))) return;
+        confirmed += 1;
         const id = uid('puoa');
         const ins = (await trx.raw(`INSERT INTO "PartnerUsageOverageUseAlert" (id, "authorizationId", "billingAccountId", "runningNetTzs", "runningRatings", "exactNetTzs", "exactRatings", status, "detectedBy")
           VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?) ON CONFLICT ("authorizationId") WHERE status = 'open' DO NOTHING RETURNING id`,
         [id, r.id, r.billingAccountId, r.usedNetTzs, r.ratings, r.used, r.n, String(actor)])).rows;
-        if (!ins.length) continue;
+        if (!ins.length) return;
         opened += 1;
         await onceEvent(trx, { kind: 'usage_overage_total_mismatch', billingAccountId: r.billingAccountId, refType: 'usage_overage_authorization', refId: r.id, actor: String(actor), dedupeKey: `usage_overage_total_mismatch:${id}`,
           data: { alertId: id, runningNetTzs: r.usedNetTzs == null ? null : Number(r.usedNetTzs), runningRatings: r.ratings == null ? null : Number(r.ratings), exactNetTzs: Number(r.used), exactRatings: Number(r.n) } });
-      }
-      return { status: 200, isTestData: true, checked: rows.length, mismatched: differ.length, opened, changedTotals: 0 };
+      });
+      return { status: 200, isTestData: true, checked: rows.length, mismatched: confirmed, opened, changedTotals: 0 };
     });
   }
   async function overageAlerts(f = {}) {
