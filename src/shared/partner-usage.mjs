@@ -3,6 +3,8 @@
 // TEST ONLY AND NON-ENFORCING. Nothing here restricts a partner or charges anyone: these functions decide how a
 // verified unit of consumption is funded and what it would cost, and every number they produce is a test number.
 
+import { formatTsh } from './money-display.mjs';
+
 export const METER_IMPLEMENTATION = Object.freeze(['implemented', 'synthetic', 'unreliable', 'planned']);
 export const COMPLETION_RULES = Object.freeze(['accepted', 'delivered', 'completed']);
 export const RECONCILIATION_POLICIES = Object.freeze(['provider_confirmation', 'internal_record', 'none']);
@@ -193,8 +195,8 @@ export function capAtListPrice({ remainingTzs, discountPercent = 0, includesTax 
  */
 export const USAGE_NOTIFICATION_TEXT = Object.freeze({
   usage_budget_warning: {
-    en: { title: 'Usage budget: {percent}% used', body: 'Your usage this month has reached {percent}% of the monthly budget you set ({spentTzs} of {budgetTzs} TZS). Usage is not blocked.' },
-    sw: { title: 'Usage budget: {percent}% used', body: 'Your usage this month has reached {percent}% of the monthly budget you set ({spentTzs} of {budgetTzs} TZS). Usage is not blocked.' },
+    en: { title: 'Usage budget: {percent}% used', body: 'Your usage this month has reached {percent}% of the monthly budget you set ({spent} of {budget}). Usage is not blocked.' },
+    sw: { title: 'Usage budget: {percent}% used', body: 'Your usage this month has reached {percent}% of the monthly budget you set ({spent} of {budget}). Usage is not blocked.' },
     swReview: 'pending_native_review',
   },
   usage_pack_warning: {
@@ -207,6 +209,8 @@ export const USAGE_NOTIFICATION_TEXT = Object.freeze({
 export const renderUsageNotification = (template, lang, payload = {}) => {
   const t = USAGE_NOTIFICATION_TEXT[template]?.[lang === 'sw' ? 'sw' : 'en'];
   if (!t) return null;
-  const fill = s => s.replace(/\{(\w+)\}/g, (m, k) => (payload[k] === undefined || payload[k] === null ? m : String(payload[k])));
+  // Amounts are shown with the shared money formatter (never a hand-written currency label).
+  const values = { ...payload, ...(payload.spentTzs != null ? { spent: formatTsh(payload.spentTzs) } : {}), ...(payload.budgetTzs != null ? { budget: formatTsh(payload.budgetTzs) } : {}) };
+  const fill = s => s.replace(/\{(\w+)\}/g, (m, k) => (values[k] === undefined || values[k] === null ? m : String(values[k])));
   return { title: fill(t.title), body: fill(t.body) };
 };

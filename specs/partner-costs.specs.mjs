@@ -439,4 +439,6 @@ test('BL-42: a usage warning is prepared once per threshold (suppressed while no
   assert.equal((await db('PartnerBillingNotification').where({ billingAccountId: p.account.id, template: 'usage_budget_warning' })).length, 1, 'deduplicated');
   for (const t of Object.values(USAGE_NOTIFICATION_TEXT)) assert.equal(t.swReview, 'pending_native_review');
   assert.equal(renderUsageNotification('usage_budget_warning', 'en', { percent: 80, spentTzs: 80, budgetTzs: 100 }).title, 'Usage budget: 80% used');
+  assert.match(renderUsageNotification('usage_budget_warning', 'en', { percent: 80, spentTzs: 80000, budgetTzs: 100000 }).body, /\(TSh 80,000 of TSh 100,000\)/);
+
 });
