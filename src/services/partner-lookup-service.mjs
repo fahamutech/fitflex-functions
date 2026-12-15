@@ -4,6 +4,7 @@
 // ONLY: account id, business name, partner type, account status, currency, tax jurisdiction and the billing contact
 // email. No phone, address, KYC, member, payment or usage detail. The email is personal data: it is never written to an
 // audit payload or an export; the audit row records only who looked up which account. Switch: PARTNER_BILLING_LOOKUP (off).
+import { createHash } from 'node:crypto';
 import { partnerBillingLookupOn } from '../shared/feature-flags.mjs';
 import { PARTNER_TYPE_OF_SUBJECT_TYPE } from '../shared/partner-plans.mjs';
 
@@ -24,7 +25,9 @@ export function createPartnerLookupService({ db, billing, lookupOn = partnerBill
     if (term.length < 3 || term.length > 80) return fail('invalid_field', 400, { field: 'q', min: 3, max: 80 });
     const like = `%${term.replace(/[\\%_]/g, c => `\\${c}`)}%`;
     const rows = await base().where(b => b.where('a.id', term).orWhereILike('u.displayName', like)).orderBy('u.displayName').limit(20);
-    await audit(db, { actor, action: 'partner_billing_lookup_search', target: 'billing_accounts', after: { results: rows.length } });
+    // P5b.1 (review R-08): which accounts were shown, and a hash of the term (not the term itself).
+    await audit(db, { actor, action: 'partner_billing_lookup_search', target: 'billing_accounts',
+      after: { results: rows.length, accountIds: rows.map(r => r.id), termSha256: createHash('sha256').update(term.toLowerCase()).digest('hex') } });
     return { status: 200, fields: LOOKUP_FIELDS, rows: rows.map(row) };
   }
   async function byId({ id, actor }) {

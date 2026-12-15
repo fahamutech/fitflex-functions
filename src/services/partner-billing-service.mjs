@@ -723,6 +723,8 @@ export function createPartnerBillingService({
       });
     } catch (err) {
       if (err?.code === '23505' && String(err.constraint || err.message).includes('partner_notice_reference_uq')) {
+        // P5b.1 (review R-09): a partner learns only that the reference is taken, never another account's notice.
+        if (role === 'partner') return fail('reference_already_used', 409);
         const holder = await db('PartnerPaymentNotice').where({ referenceKey: key }).whereIn('status', ['submitted', 'verified', 'approved']).first('id', 'invoiceId', 'status');
         return fail('reference_already_used', 409, { noticeId: holder?.id ?? null, noticeStatus: holder?.status ?? null });
       }
