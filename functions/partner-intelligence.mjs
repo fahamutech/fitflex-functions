@@ -9,6 +9,7 @@
 //   draft simulation plans, create runs     partner_commercial
 //   pause / kill / complete a run           partner_commercial | partner_billing (one person may always stop)
 //   approve or resume a run                 request kinds observation_run_approve / observation_run_resume (two people)
+//   remove an ended run's observations      request kind observation_removal (two people; PARTNER_OBSERVATION_REMOVAL, off)
 //   collect (one bounded batch)             partner_commercial
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
@@ -64,5 +65,7 @@ export const partnerObsKill = act('/observation/runs/:id/kill', 'Body { reason (
 export const partnerObsComplete = act('/observation/runs/:id/complete', 'End a run normally and destroy its key.', stop, (req, actor) => obs.control({ id: req.params.id, action: 'complete', actor }));
 export const partnerObsCollect = act('/observation/runs/:id/collect', 'Collect one bounded batch for an approved run inside its window (read-only source reads; observation records only).', configure, req => obs.collect({ id: req.params.id }));
 export const partnerObsReconcile = get('/observation/runs/:id/reconciliation', 'Observed records against the source rows read in the same window, per source.', read, req => obs.reconcile({ id: req.params.id }));
-export const partnerObsRemoval = get('/observation/runs/:id/removal-preview', 'What removing a run would cover. Read-only; removal is not authorised in P5b.', read, req => obs.removalPreview({ id: req.params.id }));
+export const partnerObsRemoval = get('/observation/runs/:id/removal-preview', 'What removing an ended run would cover, its blockers (switch, environment, database, legal holds) and any completed removal. Read-only.', read, req => obs.removalPreview({ id: req.params.id }));
+export const partnerObsRemovals = get('/observation/removals', 'PARTNER_OBSERVATION_REMOVAL. Completed observation removals with their counts, verification and checksum manifest (a checksum, not an archive). Removal itself: request kind observation_removal (two people).', read, () => obs.removals());
+export const partnerObsRemovalVerify = get('/observation/removals/:id/verify', 'Re-check a removal now: nothing of the run may be left in the observation store. Read-only.', read, req => obs.verifyRemoval({ id: req.params.id }));
 export const partnerObsSnapshot = act('/observation/runs/:id/aggregates', `Keep the run's aggregate statistics (append-only). ${FILTERS}`, configure, (req, actor) => intel.snapshot({ ...body(req), runId: req.params.id, actor }));

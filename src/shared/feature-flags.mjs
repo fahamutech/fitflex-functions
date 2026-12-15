@@ -898,6 +898,12 @@ export const partnerBillingLookupOn = () => partnerBillingOn() && on('PARTNER_BI
  * observation of production sources is NOT authorised. PARTNER_OBSERVATION_ENVIRONMENTS lists where it may run (no default).
  */
 export const partnerObservationOn = () => partnerUsageOn() && on('PARTNER_USAGE_OBSERVATION');
+/**
+ * Partner monetisation P5b.1 · controlled removal of an ENDED observation run's records and aggregates (two people),
+ * PARTNER_OBSERVATION_REMOVAL. Off by default. Needs observation on and an allowlisted non-production environment;
+ * production deletion is not authorised.
+ */
+export const partnerObservationRemovalOn = () => partnerObservationOn() && on('PARTNER_OBSERVATION_REMOVAL');
 
 /**
  * Gym directory Phase 1 · the central gym commerce gate (src/services/gym-commerce-gate.mjs), GYM_COMMERCE_GATE:
