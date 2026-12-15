@@ -155,6 +155,12 @@ after(async () => {
   const invoicesOf = await db('PartnerInvoice').whereIn('billingAccountId', accounts).pluck('id');
   const versions = await db('PartnerAddOnVersion').whereIn('addOnId', made.addOns).pluck('id');
   const meters = made.meters;
+  await db('PartnerUsageDraftCorrection').whereIn('invoiceId', invoicesOf).del();
+  await db('PartnerUsageDraftHold').whereIn('billingAccountId', accounts).del();
+  await db('PartnerUsageAlert').whereIn('billingAccountId', accounts).del();
+  await db('PartnerUsageCorrectionCredit').whereIn('invoiceId', invoicesOf).del();
+  await db('PartnerCreditNote').whereIn('invoiceId', invoicesOf).del();
+  await db('PartnerUsageLateReview').whereIn('billingAccountId', accounts).del();
   await db('PartnerUsageDispute').whereIn('billingAccountId', accounts).del();
   await db('PartnerUsageException').where(b => b.whereIn('billingAccountId', accounts).orWhereIn('meterId', meters)).del();
   await db('PartnerUsageRating').whereIn('billingAccountId', accounts).del();
@@ -313,7 +319,7 @@ test('precedence: allowance, then the pack that expires first, then authorised o
   for (const t of ['PartnerCharge', 'PartnerInvoice', 'PartnerPaymentNotice']) assert.equal(Number((await db(t).where({ billingAccountId: p.account.id }).count({ c: '*' }).first()).c), 0, t);
   const packs = await db('PartnerUsagePack').where({ billingAccountId: p.account.id }).orderBy('expiresAt');
   assert.equal(packs.length, 2);
-  await authorise(p, 35 * 10); // ten units of overage at TZS 35
+  await authorise(p, 35 * 10, { includesTax: false }); // ten units of overage at TZS 35 before tax (P5a: caps are gross unless they say net)
   const r = await record(p, M.main, 'big-1', { quantity: 300 });
   assert.deepEqual(r.allocations.map(a => [a.funding, a.fundingId === packs[0].id ? 'first' : a.fundingId === packs[1].id ? 'second' : null, Number(a.quantity)]), [
     ['allowance', null, 200], ['pack', 'first', 30], ['pack', 'second', 50], ['overage', null, 10], ['exception', null, 10],
@@ -440,7 +446,7 @@ test('period close: one deterministic usage charge per meter and rate on the con
 });
 
 // ── Disputes, corrections, reconciliation ───────────────────────────────────
-test('an accepted dispute is a correction: the original stays, the pack is restored, invoiced usage becomes one credit and never a refund', async () => {
+test('an accepted dispute is a correction: the original stays, the pack is restored, invoiced usage becomes a credit note by invoice state (P5A-D2) and never a refund', async () => {
   const m = await meter();
   await approved('usage_rate_set', { meterId: m.id, unitPriceTzs: 100 });
   const p = await trainer({ planVersionId: PLAN.basic.versionId });
@@ -450,20 +456,37 @@ test('an accepted dispute is a correction: the original stays, the pack is resto
   const e = await record(p, m, 'd-1', { quantity: 8 }); // 5 from the pack, 3 overage
   const later = createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, now: () => new Date(Date.now() + 40 * DAY) });
   await later.closePeriod({ periodId: e.event.periodId, actor: A.billing.sub });
-  assert.equal((await db('PartnerUsageRating').where({ eventId: e.event.id }).first()).status, 'invoiced');
+  const rated = await db('PartnerUsageRating').where({ eventId: e.event.id }).first();
+  assert.equal(rated.status, 'invoiced');
+  const line = await db('PartnerInvoiceLine').where({ chargeId: rated.chargeId }).first();
   // The partner disputes 4 units of their own event; someone else's event reads as not found.
   const stranger = await trainer();
   assert.equal((await api('POST', '/partner/usage/disputes', stranger.claims, { eventId: e.event.id, reason: 'duplicate' })).status, 404);
-  const d = ok(await api('POST', '/partner/usage/disputes', p.claims, { eventId: e.event.id, disputedQty: 4, reason: 'duplicate', note: 'Sent twice' }), 201).dispute;
+  const first = ok(await api('POST', '/partner/usage/disputes', p.claims, { eventId: e.event.id, disputedQty: 4, reason: 'duplicate', note: 'Sent twice' }), 201).dispute;
   assert.equal((await api('POST', '/partner/usage/disputes', p.claims, { eventId: e.event.id, reason: 'duplicate' })).body.error, 'dispute_already_open');
+  // P5b: usage on a DRAFT invoice is held while disputed; the draft cannot be issued until the dispute is decided.
+  const blocked = await bill(`/invoices/${line.invoiceId}/issue`);
+  assert.equal(blocked.status, 409); assert.equal(blocked.body.error, 'invoice_has_disputed_usage', JSON.stringify(blocked.body));
+  await approved('usage_correction', { disputeId: first.id, outcome: 'reject', note: 'Spec: decided before issue' }, { finance: true });
+  ok(await bill(`/invoices/${line.invoiceId}/issue`));
+  // Raised again once issued: the issued, unpaid invoice is corrected by credit note (P5A-D2).
+  const d = ok(await api('POST', '/partner/usage/disputes', p.claims, { eventId: e.event.id, disputedQty: 4, reason: 'duplicate', note: 'Sent twice' }), 201).dispute;
+  assert.equal(await db('PartnerUsageDraftHold').where({ disputeId: d.id }).first(), undefined, 'no hold on an issued invoice');
   const decided = await approved('usage_correction', { disputeId: d.id, outcome: 'accept', correctedQty: 4 }, { finance: true });
   assert.ok(decided);
   const corrections = await db('PartnerUsageEvent').where({ correctsEventId: e.event.id });
   assert.equal(corrections.length, 1); assert.equal(Number(corrections[0].quantity), -4);
   assert.equal(Number((await db('PartnerUsageEvent').where({ id: e.event.id }).first()).quantity), 8, 'the original is unchanged');
-  // 3 overage units came back as credit (TZS 300), 1 pack unit restored.
-  const credit = await db('PartnerCreditEntry').where({ sourceType: 'usage_correction', sourceId: d.id });
-  assert.equal(credit.length, 1); assert.equal(Number(credit[0].amountTzs), 300);
+  // 3 overage units (TZS 300 before tax) on an issued, unpaid invoice: one credit note that lowers what is owed, tax
+  // included in the line's proportion (18 %), and no spendable credit. 1 pack unit restored.
+  const expected = Math.round((300 * Number(line.grossTzs)) / Number(line.netTzs));
+  assert.equal(expected, 354);
+  const cc = await db('PartnerUsageCorrectionCredit').where({ disputeId: d.id });
+  assert.deepEqual(cc.map(c => [c.disposition, Number(c.totalTzs)]), [['reduce_balance', 354]]);
+  const note = await db('PartnerCreditNote').where({ id: cc[0].creditNoteId }).first();
+  assert.equal(Number(note.totalTzs), 354); assert.equal(Number(note.taxTzs), 54); assert.equal(note.disposition, 'reduce_balance');
+  assert.equal(Number((await db('PartnerInvoice').where({ id: line.invoiceId }).first()).creditedTzs), 354);
+  assert.equal((await db('PartnerCreditEntry').where({ billingAccountId: p.account.id })).length, 0, 'nothing spendable when the invoice is unpaid');
   const pack = await db('PartnerUsagePack').where({ billingAccountId: p.account.id }).first();
   assert.equal(Number(pack.correctedQty), 1);
   assert.equal(await db('PartnerFinancialAdjustment').where({ billingAccountId: p.account.id, kind: 'refund_request' }).first(), undefined, 'no refund');

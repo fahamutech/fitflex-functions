@@ -16,13 +16,14 @@
 // notification never creates one. Approving or rejecting is a single
 // compare-and-set on the pending status, so a double tap or two devices
 // can't create two friendships or two outcomes.
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { newLinkToken, repairLinkToken } from '../shared/link-token.mjs';
 import { normalizeEmail, normalizePhone } from '../shared/identifiers.mjs';
 
 export const FRIEND_INVITATION_TYPE = 'friend_invitation';
 
 const sha256 = value => createHash('sha256').update(String(value)).digest('hex');
-const newToken = () => randomBytes(32).toString('base64url');
+const newToken = () => newLinkToken(); // letters and digits only: survives SMS (link-token.mjs)
 const newId = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
 const num = (name, fallback) => {
   const v = Number(process.env[name]);
@@ -414,7 +415,8 @@ export function createFriendInvitationService({
 
   // ── Link: preview, claim, attach ───────────────────────────────────────
 
-  async function byToken(token) {
+  async function byToken(raw) {
+    const token = repairLinkToken(raw);
     if (!isTokenShape(token)) return null;
     const hash = sha256(token);
     return (await invites.filterByColumnAsync('tokenHash', hash))[0] ?? null;

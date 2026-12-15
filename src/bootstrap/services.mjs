@@ -97,7 +97,7 @@ import { createPartnerNotifier } from '../services/partner-notifier.mjs';
 import { createSecurityEventService } from '../services/security-event-service.mjs';
 import { createSecurityIncidentService } from '../services/security-incident-service.mjs';
 import { webCheckinAlertsOn, securityIncidentReportsOn, securityReportMaxPerDay } from '../shared/feature-flags.mjs';
-import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn } from '../shared/feature-flags.mjs';
+import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
 import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
@@ -160,6 +160,11 @@ import { createPartnerBillingService } from '../services/partner-billing-service
 import { createPartnerBillingLifecycle } from '../services/partner-billing-lifecycle.mjs';
 import { createPartnerAddOnService } from '../services/partner-addon-service.mjs';
 import { createPartnerUsageService } from '../services/partner-usage-service.mjs';
+import { createPartnerCostService } from '../services/partner-cost-service.mjs';
+import { createPartnerRetentionService } from '../services/partner-retention-service.mjs';
+import { createPartnerLookupService } from '../services/partner-lookup-service.mjs';
+import { createPartnerObservationService } from '../services/partner-observation-service.mjs';
+import { createPartnerIntelligenceService } from '../services/partner-intelligence-service.mjs';
 import { createPartnerShadowService } from '../services/partner-shadow-service.mjs';
 import { exerciseById } from '../shared/exercise-library.mjs';
 import { createTierHolders } from '../services/tier-holders.mjs';
@@ -1979,12 +1984,26 @@ export const partnerAddOnService = createPartnerAddOnService({ db, plans: partne
 // Partner monetisation · P4c (PARTNER_USAGE, off): consumption ledger, allowances, packs, rating, periods, reconciliation
 // and disputes on the same charge, invoice, payment and approval engine. TEST records only; nothing is restricted or charged for real.
 export const partnerUsageService = createPartnerUsageService({ db, plans: partnerPlanService, billing: partnerBillingService });
+export const partnerCostService = createPartnerCostService({ db, billing: partnerBillingService });
+// P5b (PARTNER_USAGE_RETENTION, off): retention policies, legal holds, deletion preview and archival manifests. Never deletes.
+export const partnerRetentionService = createPartnerRetentionService({ db, billing: partnerBillingService });
+// P5b (PARTNER_BILLING_LOOKUP, off): finance-only billing-account lookup, scope partner_billing_lookup.
+export const partnerLookupService = createPartnerLookupService({ db, billing: partnerBillingService });
+// P5b (PARTNER_USAGE_OBSERVATION, off): isolated observation runs (non-production only) and Commercial Intelligence.
+export const partnerObservationService = createPartnerObservationService({ db, billing: partnerBillingService, plans: partnerPlanService });
+export const partnerIntelligenceService = createPartnerIntelligenceService({ db, billing: partnerBillingService });
 opsService.register({
   name: 'partner-usage', hidden: () => !partnerUsageSwitchOn(), title: 'Partner usage (TEST)', schedule: { type: 'every', minutes: 60 }, quiet: true,
   description: 'Partner monetisation (TEST): reads the usage adapters, expires reservations and packs, puts ended periods in review and reconciles. Needs PARTNER_USAGE and PARTNER_BILLING_JOBS.',
   run: async () => {
-    if (!partnerUsageSwitchOn() || !partnerBillingJobsSwitchOn()) return { processed: 0, succeeded: 0, failed: 0, skipped: 'flag_off' };
+    // P5a: the database capture follows the switches even when the job is off, so switching off stops capture.
+    if (!partnerUsageSwitchOn() || !partnerBillingJobsSwitchOn()) {
+      const capture = await partnerUsageService.syncCaptureSwitch().catch(() => null);
+      return { processed: 0, succeeded: 0, failed: 0, skipped: 'flag_off', capture };
+    }
     const r = await partnerUsageService.sweep();
-    return { processed: 1, succeeded: 1, failed: 0, reservationsExpired: r.reservationsExpired, packsExpired: r.packsExpired, periodsInReview: r.periodsInReview };
+    // P5a: cost estimates follow the usage ledger when the cost registry is on (PARTNER_USAGE_COSTS).
+    const costs = partnerCostsSwitchOn() ? await partnerCostService.estimateCosts({}) : null;
+    return { processed: 1, succeeded: 1, failed: 0, reservationsExpired: r.reservationsExpired, packsExpired: r.packsExpired, periodsInReview: r.periodsInReview, costsEstimated: costs?.created ?? null };
   },
 });

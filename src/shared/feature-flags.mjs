@@ -887,6 +887,17 @@ export const partnerAddOnsSelfServiceOn = () => partnerAddOnsOn() && on('PARTNER
 export const partnerUsageOn = () => partnerBillingOn() && on('PARTNER_USAGE');
 export const partnerUsageAdaptersOn = () => partnerUsageOn() && on('PARTNER_USAGE_ADAPTERS');
 export const partnerUsageSyntheticOn = () => partnerUsageOn() && on('PARTNER_USAGE_SYNTHETIC');
+/** P5a: the service-cost registry, provider reconciliation, margin reports and the pricing simulator (TEST). Off by default. */
+export const partnerCostsOn = () => partnerUsageOn() && on('PARTNER_USAGE_COSTS');
+/** P5b: retention policies, legal holds and archival manifests (BL-52; nothing is ever deleted or moved). Off by default. */
+export const partnerRetentionOn = () => partnerUsageOn() && on('PARTNER_USAGE_RETENTION');
+/** P5b: the finance-only billing-account lookup (BL-50, scope partner_billing_lookup). Off by default. */
+export const partnerBillingLookupOn = () => partnerBillingOn() && on('PARTNER_BILLING_LOOKUP');
+/**
+ * P5b: the isolated usage observation store and the Commercial Intelligence routes. TEST / synthetic data only;
+ * observation of production sources is NOT authorised. PARTNER_OBSERVATION_ENVIRONMENTS lists where it may run (no default).
+ */
+export const partnerObservationOn = () => partnerUsageOn() && on('PARTNER_USAGE_OBSERVATION');
 
 /**
  * Gym directory Phase 1 · the central gym commerce gate (src/services/gym-commerce-gate.mjs), GYM_COMMERCE_GATE:

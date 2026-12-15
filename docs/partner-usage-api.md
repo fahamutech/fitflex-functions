@@ -1,6 +1,8 @@
 # Partner usage (P4c Usage-Based Monetisation): API and design
 
-Owner instructions P4c 1 to 4 (2026-12-12). Owner decisions P4C-D1..D3 (2026-12-12). **TEST ONLY. Switched off.**
+Owner instructions P4c 1 to 4 (2026-12-12). Owner decisions P4C-D1..D3 (2026-12-12). P5a instructions 1 to 4 and owner
+decisions P5A-D1..D4 (2026-12-15): see "P5a" below. P5b instructions 1 to 4 and owner decisions P5B-D1..D4 (2026-12-15):
+see "P5b" at the end. **TEST ONLY. Switched off. Production observation is not authorised.**
 
 Nothing here charges a real partner, issues a real invoice, tops anything up, collects or refunds money, or restricts
 any operation. Usage becomes ordinary P4 `PartnerCharge` rows (source `usage`) on the consolidated TEST draft invoice,
@@ -15,6 +17,11 @@ paid through the existing verified-and-approved payment notices. There is no sec
 | `PARTNER_USAGE_SYNTHETIC` | `PARTNER_USAGE` | test events for meters with no reliable source (never billable) |
 | `PARTNER_BILLING_JOBS` | `PARTNER_BILLING` | the hourly `partner-usage` job (adapters, expiries, periods to review, reconciliation) |
 | `PARTNER_ADDONS_SELF_SERVICE` | | partner overage requests; off (P4C-D2: an administrator records the partner's written authorisation) |
+| `PARTNER_USAGE_COSTS` | `PARTNER_USAGE` | P5a: every `/admin/partner-costs/*` route (cost registry, provider reconciliation, margin, simulator); 404 `feature_disabled` without it |
+| `PARTNER_USAGE_RETENTION` | `PARTNER_USAGE` | P5b: `/admin/partner-retention*` (categories, policies, legal holds, read-only preview, manifests). Nothing is ever deleted |
+| `PARTNER_BILLING_LOOKUP` | `PARTNER_BILLING` | P5b: `/admin/partner-billing-lookup*` for the `partner_billing_lookup` scope only |
+| `PARTNER_USAGE_OBSERVATION` | `PARTNER_USAGE` | P5b: every `/admin/partner-intelligence/*` route (Commercial Intelligence and observation runs) |
+| `PARTNER_OBSERVATION_ENVIRONMENT` / `_ENVIRONMENTS` | | P5b: this server's environment name and the allowlist where runs may collect. Unset = nowhere; `production` is always refused |
 
 ## Owner decisions applied
 
@@ -155,9 +162,13 @@ effect of a hypothetical use and returns a simulated verdict; nothing is blocked
 A dispute (admin, or the partner on their own event) holds the event's uninvoiced ratings. It is decided by request
 `usage_correction` (finance maker, a different finance approver): `reject`, or `accept` with a quantity. Accepting writes
 a negative correction event pointing at the original, gives the funding back (overage first, then packs, then allowance),
-re-rates or voids uninvoiced ratings (history kept as a billing event), and turns invoiced usage into **one** account
-credit (`PartnerCreditEntry` source `usage_correction`, unique per dispute). Never a cash refund. The original event is
-never changed or deleted.
+re-rates or voids uninvoiced ratings (history kept as a billing event). Invoiced usage is corrected **by invoice state**
+(P5A-D2): a draft invoice is refused (`invoice_not_issued`: issue or cancel it first); unpaid → credit note
+`reduce_balance`; part-paid → credit note up to the unpaid balance and the rest as account credit; paid → account credit
+(non-cash). Tax and discount are reversed in proportion. One `PartnerUsageCorrectionCredit` row links each correction
+to its credit note. Repeated disputes on one event are netted per funding source; the total can never exceed what was
+charged (`correction_exceeds_charge`, `already_fully_corrected`). Never a cash refund. The original event and its ratings
+are never changed or deleted.
 
 ## Reporting (`GET /report`)
 
@@ -213,8 +224,243 @@ Ledger, allocations, ratings, pack history, disputes and exceptions are kept ind
 
 ## Known limits
 
-- Each usage transaction may take one extra pooled connection to resolve the plan (pool max 10). Specs run at most 8
-  usage transactions at once; the adapters run sequentially.
+- BL-41 (fixed in P5a): plan resolution now runs on the usage transaction's own connection. A spec runs 10 usage
+  transactions at once (the pool size) and fails with pool starvation if the fix is undone.
 - Warnings are recorded, not sent. No live blocking. No partner screens (P6). Adapters are off; the Meta WhatsApp
   connection is not set up; impressions and clicks are not verifiable.
 - Budgets compare gross (tax-inclusive) amounts by default (`includesTax`).
+
+## P5a (2026-12-15): consumption integrity, costs and margin
+
+Owner instructions P5a 1 to 4 and decisions P5A-D1 (late events in a closed month: review queue, rated in their own
+month's allowance and rate, closed month unchanged), P5A-D2 (corrections by invoice state, above), P5A-D3 (Release 2 =
+P4c only), P5A-D4 (migration rehearsal on a schema rebuilt from main). **TEST ONLY. Switched off.** Every value marked
+"default" below is a technical default, configurable, and not a business decision.
+
+### Durable capture (outbox)
+
+With `PARTNER_USAGE` and `PARTNER_USAGE_ADAPTERS` on, database triggers write one `PartnerUsageOutbox` row in the **same
+transaction** as the source change (gym message sent or delivery status changed, campaign sent, vendor import row
+applied, add-on service delivered). A rolled-back source leaves nothing. The switch is copied into the database by the
+usage job (`syncCaptureSwitch`), also when off, so turning it off stops capture at once.
+
+`drainOutbox` claims rows with `FOR UPDATE SKIP LOCKED` (competing workers never take the same row; a claim is a
+5-minute lease), records the ledger entry, and marks the row done. Retries back off 1, 5, 30, 120 minutes (default);
+after 5 attempts the row gives up and opens a `capture_failed` exception. A source that no longer exists opens
+`missing_source`; a sender with no billing account opens `no_billing_account`. Error text is sanitised (no phone
+numbers, no message text). The sweep still runs the P4c adapters as a safety net; its failures go to the outbox.
+
+### Spending authorisation
+
+Overage authorisations and budgets compare **gross** (tax-inclusive) amounts by default (`includesTax`, P5a M1). The cap
+is account-wide unless a meter is named, converted to pre-tax once, and checked under the account lock, so concurrent
+events cannot overspend it. Revoking an authorisation (approved request, `action: revoke`) stops cover from that moment;
+what was already rated stays. Held ratings and pending reservations count against the cap at the current rate.
+
+### Late events
+
+An event whose month is still open is rated in that month. One whose month is **closed** goes to `PartnerUsageLateReview`
+(`GET /admin/partner-usage/late-reviews`); request `usage_late_review` (finance maker, a different approver) either rates
+it with **its own month's** allowance, pack and rate into the open period (`approve`) or records it unfunded
+(`reject`, exception `late_rejected`). The closed month and its invoice never change. Held ratings in a closed period are
+moved to the open period by request `usage_held_release`. Reconciliation does not report pending late reviews as
+unallocated. Default reconciliation window 3 days and reservation lifetime 15 minutes (configurable).
+
+### SMS measurement
+
+SMS segments are counted from the message text with the GSM-7 / UCS-2 rules (`smsSegments`): 160/153 GSM-7 characters,
+70/67 UCS-2. The text itself is never stored in the ledger, only the count. Delivery status is kept apart from
+consumption: an accepted message is consumed (P4C-D3), an undelivered one is still reported. Publishing a **billable**
+`comms.sms` or `comms.whatsapp` version is refused (`provider_quantities_unverified`) until provider quantities are
+verified against statements; a campaign meter and a message meter cannot both be billable
+(`campaign_and_messages_both_billable`: a campaign is not charged on top of the messages it sends).
+
+### Notifications (BL-42)
+
+`usage_budget_warning` and `usage_pack_warning` templates exist (English; Swahili is the English text pending native
+review). Warnings are prepared through the billing notification queue once per account, period and threshold
+(deduplicated), and are **suppressed** while partner notifications are off. Nothing is sent.
+
+### Cost registry (BL-43)
+
+```
+PartnerCostProvider 1─* PartnerCostService *─0..1 PartnerUsageMeter
+PartnerCostService  1─* PartnerCostRateVersion (draft → approved → retired; approved rows immutable in the database)
+PartnerCostService  1─* PartnerCostEvent (estimate | actual | correction; append-only) *─0..1 PartnerUsageEvent
+PartnerCostStatement 1─* PartnerCostStatementLine (source test_fixture; append-only) 1─0..1 PartnerCostEvent (actual)
+PartnerCostReconciliation 1─* PartnerCostReconciliationItem (open → resolved once) ─0..1 PartnerCostEvent (correction)
+```
+
+The registry ships **empty**: no provider, no service, no tariff. A rate's basis is `fixture`, `quote`, `contract` or
+`statement_derived`; a fixture can never be marked verified. Publishing (`cost_rate_publish`) and retiring
+(`cost_rate_retire`) are commercial requests (maker `partner_commercial`, a different approver
+`partner_commercial_approve`); publishing ends the previous version. Unit costs have four decimals.
+
+Estimates (`POST /estimates/run`, and the usage job when costs are on) add one estimate per allocation at the approved
+rate in force when the usage happened, in provider units (SMS segments for SMS), with the category of the funding:
+`included`, `pack` (bought), `complimentary`, `overage`, `exception`, `non_billable`, `unallocated`, `platform`. A
+correction event gives the cost back. Idempotent (`est:<allocation>`).
+
+### Provider reconciliation
+
+A provider statement is entered as a **TEST fixture** (`POST /statements`): service key, quantity, amount, optional
+provider and source references. Any other field is refused (`raw_payload_refused`); references that look like phone
+numbers are refused. `POST /statements/:id/reconcile` records each line as an **actual** cost and opens one item per
+difference, idempotently: `missing_provider_cost`, `missing_source_event`, `quantity_mismatch`, `unexpected_charge`,
+`duplicate_charge`, `failed_but_billed`, `accepted_undelivered`, `cost_difference` (beyond a technical tolerance),
+`unverified_tariff`. Closing an item is request `cost_reconciliation_resolve` (finance maker / a different approver),
+optionally with a correction amount, which adds a new correction cost event.
+
+### Margin (`GET /admin/partner-costs/margin`)
+
+One EAT month; filters `billingAccountId` **or** `subjectType` + `subjectId` (looked up, never created), `partnerType`.
+Every figure carries its definition:
+
+| Figure | Definition |
+|---|---|
+| subscriptionInvoicedNet / addOnInvoicedNet / packSalesInvoicedNet / usageInvoicedNet | net of issued invoice lines in the month by source; usage net of usage credit notes |
+| overageRatedNet | overage rated in the month, after discount (not yet invoiced) |
+| collectionsVerified | payments verified and allocated to invoices in the month |
+| revenueRecognised | **not computed** (accounting policy not decided) |
+| estimatedProviderCost / actualProviderCost | estimates / reconciled actuals; an estimate is never an expense |
+| includedAllowanceCost, complimentaryCost, nonBillableCost | best cost (actual where reconciled, else estimate) by funding |
+| grossContribution | invoiced net revenue − best provider cost |
+| contributionMarginPercent | gross contribution ÷ invoiced net revenue × 100; empty with no revenue |
+
+Pack consumption is not revenue (the pack sale is). Costs in other currencies are counted, not converted.
+
+### Simulator (`POST /admin/partner-costs/simulate`)
+
+Read-only. Every figure comes from the caller (no price is filled in). Returns revenue, cost, contribution and margin per
+partner and for N partners, and warnings `overage_below_delivery_cost`, `pack_below_delivery_cost`,
+`allowance_uneconomic`, `margin_below_threshold` (default threshold 0 %), `cost_without_revenue`. A loss-making setting
+reports `commercialException.required: true, approved: false`. Writes nothing; obliges nobody.
+
+### Cost routes and permissions
+
+| Route | Read scopes* | `partner_commercial` | `partner_billing` |
+|---|---|---|---|
+| `GET /admin/partner-costs/overview, providers, services, rates, ledger, statements, reconciliation/items, margin, requests, audit` | yes | yes | yes |
+| `POST /simulate` | yes | yes | yes |
+| `POST /providers`, `/services`, `/rates` (draft) | | yes | |
+| `POST /estimates/run`, `/statements`, `/statements/:id/reconcile` | | | yes |
+
+\* `partner_finance_view`, `partner_billing_verify`, `partner_billing_approve`, `partner_finance_adjust`,
+`partner_finance_approve`, `partner_commercial_approve`. Requests are decided at `POST /admin/partner-billing/requests/:id/decide`.
+Usage additions: `GET /admin/partner-usage/late-reviews`, `GET /admin/partner-usage/capture` (capture switch, outbox backlog per source with oldest and attempts,
+outcomes including gave-up, adapter cursors). No partner-facing route was added.
+
+## P5b (2026-12-15): remediation, observation and commercial intelligence
+
+Owner instructions P5b 1 to 4 and decisions P5B-D1 (replace on the draft), P5B-D2 (archival manifest only), P5B-D3 (a new
+pseudonymisation key per run, coarse bands only), P5B-D4 (the finance lookup also shows the billing email). Reconciliation:
+`docs/plans/partner-monetisation/p5b-reconciliation-2026-12-15.md` in the parent repository. Migrations
+`20270306120000-partner-usage-p5b.cjs` and `20270306120100-partner-observation-p5b.cjs` (additive; each `down` refuses while
+its records exist).
+
+### Disputes on a draft invoice (P5B-D1)
+
+- Raising a dispute on usage whose charge is on a **draft** (or any not-yet-issued) invoice opens a `PartnerUsageDraftHold`.
+  While a draft has a charge with an open hold it cannot be issued: the service answers 409 `invoice_has_disputed_usage`
+  (with `disputeIds`) and the database refuses the status change too (`partner_invoice_dispute_guard`).
+- Accepted (`usage_correction`, two people): the charge is **cancelled** (`statusReason` `usage_corrected`) and leaves the
+  draft; a replacement charge for the remaining quantity, at the same unit price, discount and tax policy, joins the same
+  draft; line and invoice totals are recalculated from all lines. `PartnerUsageDraftCorrection` records the quantities,
+  charge totals and invoice totals before and after (append-only; one per dispute; the original charge appears at most once).
+  Correcting everything leaves no replacement. A later dispute follows the replacement chain.
+- Rejected: the hold is resolved (`rejected`) and the draft can be issued.
+- The original event, its ratings (which keep pointing at the original charge) and the cancelled charge are kept.
+- Issued invoices are never edited: issued, unpaid, part-paid and paid invoices are corrected by credit note (P5A-D2).
+
+### Capture kill switch, switch lag and the capture boundary
+
+- The database capture triggers read `PartnerUsageCaptureSwitch` (`enabled AND NOT killed`). `enabled` is copied from the
+  server switches (`PARTNER_USAGE` and `PARTNER_USAGE_ADAPTERS`) by the usage job, so **it can lag the server switches by
+  up to one job run (hourly) or until the next job start**. Turning the server switch off is therefore not an immediate
+  capture boundary.
+- `POST /admin/partner-usage/capture/kill` `{ reason }` (one person, `partner_billing`) sets `killed` at once. A transaction
+  that starts after the kill commits captures nothing; the sync never clears it; the outbox drain and the sweep stop.
+- Every change is written to `PartnerUsageCaptureSwitchLog` with its transaction time (`clock_timestamp()`), actor and
+  transaction id (append-only). **The documented capture boundary is that log row's time.**
+- Resuming needs two people (request kind `usage_capture_resume`). After a resume the sweep never reads back into the killed
+  window: rows changed during the kill are not captured. Usage from before the kill is already in the outbox and is drained.
+
+### Outbox resilience
+
+- Acknowledgements are fenced: only the worker that still holds the claim (`claimedBy` and `claimedAt`) can mark a row done.
+  A worker whose lease (5 minutes) ran out and was reclaimed counts `lease_lost` and changes nothing.
+- A crash after the ledger commit but before the acknowledgement leaves the row claimed; after the lease another worker
+  re-reads it and records `repeat` (the ledger key), never a second record.
+- Given-up rows (dead letters) are listed in `GET /capture` (`deadLetters`) and replayed only by two people (request kind
+  `usage_outbox_replay`, `{ outboxIds }`, at most 500, given-up rows only), recorded in `PartnerUsageOutboxReplay`.
+- Specs run real separate worker processes: killed while holding claims, killed after the ledger commit, a database
+  disconnect mid-batch (`pg_terminate_backend`), four processes at once, and the backfill boundary after a kill.
+
+### Late-review age (BL-51)
+
+`POST /admin/partner-usage/monitor` `{ key: late_review_age, thresholdDays: [..] }` (none by default; 1–365, at most 5).
+The usage job opens one `PartnerUsageAlert` per pending late review per threshold passed (deduplicated) and closes them when
+the review is decided. `GET /alerts` (open by default), `POST /alerts/:id/acknowledge`. Alerts are records only; nothing is
+sent (`sent: false`).
+
+### Retention (BL-52, P5B-D2)
+
+Seven categories (`PartnerRetentionCategory`): observation records, usage events*, outbox rows, reconciliation exceptions,
+provider cost records*, disputes*, aggregate statistics (* financial: preserved, the database refuses a period for them).
+Request kinds (two people): `retention_policy_set` `{ category, retainDays? (30–3650), archiveAfterDays?, legalBasisRef }`,
+`legal_hold_place` `{ category?, billingAccountId?, reasonCode, reference? }`, `legal_hold_release` `{ holdId }`,
+`retention_archive_approve` `{ category }` (a manifest: counts and a SHA-256 checksum of the eligible ids; nothing moves).
+`GET /admin/partner-retention` and `GET /admin/partner-retention/preview?basis=retain|archive` (read-only: older than the
+cut-off, under legal hold, eligible). A single DELETE of more than 100 outbox, exception, cost-reconciliation or alert rows
+is refused by the database (`partner_mass_delete_guard`). **No retention period is approved and no deletion exists.**
+
+### Finance-only billing-account lookup (BL-50, P5A-Q3, P5B-D4)
+
+Scope `partner_billing_lookup` (new; grants nothing else). `GET /admin/partner-billing-lookup?q=` (3–80 characters: business
+name or account id; at most 20) and `GET /admin/partner-billing-lookup/:id`. Fields: `billingAccountId`, `businessName`,
+`partnerType`, `status`, `currency`, `taxJurisdiction`, `billingEmail`. No phone, address, KYC, member, payment or usage
+data. The email is personal data: it is never written to the audit log (which records who looked up which account) and is
+never in an export.
+
+### Isolated observation (P5b I2 §6–§8, P5B-D3)
+
+Runs (`PartnerObservationRun`) name their sources (only `comms.sms`, `comms.whatsapp`, `comms.push_promotional`,
+`comms.campaign`, `vendor.bulk_import_rows`), partner types, optional cohort (≤ 200 billing accounts), window (≤ 31 days),
+sampling (basis points, by account), batch size (≤ 500), rows per call and statement timeout (≤ 5 s). They are created as
+drafts (`partner_commercial`), approved by a second person (`observation_run_approve`), paused or killed at once by one
+person, resumed by two (`observation_run_resume`), and completed. Approval creates the run's own 32-byte key; complete and
+kill destroy it, after which its pseudonyms cannot be linked to anyone.
+
+Collection (`POST /observation/runs/:id/collect`) runs only when `PARTNER_USAGE_OBSERVATION` is on, the server's environment
+is allowlisted and not `production`, the run is approved, inside its window and its key exists. Source reads run in
+`READ ONLY` transactions with `statement_timeout` and `lock_timeout`; every observation transaction sets
+`fitflex.observation = on`, and `partner_observation_guard` refuses any insert, update or delete on charges, invoices and
+lines, payment requests, payment allocations, credit entries, packs and pack history, allocations, usage events, ratings,
+reservations, entitlement overrides, subscriptions, arrangements and add-on instances. A record holds an HMAC pseudonym of
+the billing account and of the source row, partner type, a coarse size band (small / medium / large / unknown), the day,
+meter, quantity, outcome (accepted / delivered / failed) and estimated SMS segments. Never ids, names, phone numbers,
+message text, member identities, credentials or raw payloads. Reconciliation and removal preview are read-only.
+
+### Commercial Intelligence (`/admin/partner-intelligence/*`)
+
+Datasets: `ledger` (the TEST usage ledger) or `run:<id>`. Every answer carries provenance (dataset, environment,
+`productionData: false`), period, sample size, definitions, missing-data flags and assumptions.
+
+| Route | What |
+|---|---|
+| `GET /metrics` | per meter: accounts with usage, accounts in scope, zero-usage share, total, average, median, P75, P90, P95, max, top-10 % share (nearest-rank); meters with no reliable source are `unavailable`, never estimated |
+| `GET /segments` | partner type × usage band (by median and P90) × coarse size band; no sensitive attribute |
+| `POST /simulate/allowance` | the P5a simulator applied to every account's usage: within / exceeding, simulated excess units and amount, packs, cost; `createsObligation: false` |
+| `GET/POST /draft-plans`, `POST /draft-plans/:id/archive` | Basic / Growth / Pro draft simulation plans per partner type with allowances; a price is refused (D-8); never real plans |
+| `POST /simulate/plans` | how usage fits each draft plan; prices are inputs only and are not stored |
+| `GET /provider-validation` | SMS / WhatsApp: logical messages, estimated segments, accepted, delivered, failed, billed-but-non-billable, estimated and actual cost, tariff verification, evidence needed; billable publication `blocked`; no provider calls |
+| `GET /accounting` | simulated (never recorded), rated, held, invoiced, collected, recognised and deferred (`pending`: policy undecided), estimated and actual cost, contribution |
+| `GET /export?report=` | CSV of aggregates only (metrics, segments, accounting, provider_validation) with provenance, definitions and assumptions; audited; no ids, pseudonyms or emails |
+
+### BL-53 (investigated, not changed)
+
+`scripts/perf/partner-usage-hot-account.mjs` on a throw-away database: one account, 3,000 authorised-overage events in a
+month. Median per event 3.5 ms (events 1–500) rising to 7.2 ms (2,501–3,000), p95 4.1 → 7.8 ms. Cause: each event reads
+every live overage rating of the account to check the authorisation cap (`overageFor`, summed in the application) and
+`PartnerUsageRating` has no index on `billingAccountId`. A candidate index alone gives 3.5 → 6.1 ms. A real fix (sum in
+SQL per authorisation, or a running total kept under the account lock) changes the rating engine and waits for the owner.
