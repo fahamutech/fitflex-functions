@@ -811,6 +811,38 @@ export function createPartnerBillingService({
 
   // ── Financial requests (maker-checker) ───────────────────────────────────
   const amountOf = (p, field = 'amountTzs') => { const a = tzs(p[field], { min: 1 }); if (a == null) refuse('invalid_field', 400, { field }); return a; };
+  /**
+   * Issue one credit note against an issued invoice (P4; reused by P5a usage corrections). `reduce_balance` lowers what is
+   * owed and is never spendable; `account_credit` is non-cash credit and only up to what was paid. The checks of the
+   * credit_note request run on the locked invoice row; the tax part is in proportion, by the invoice's own rounding.
+   */
+  async function issueCreditNote(trx, { invoiceId, amountTzs, disposition, reason, requestId, requestedBy, approver }) {
+    const i = await trx('PartnerInvoice').where({ id: invoiceId }).forUpdate().first();
+    if (!i) refuse('invoice_not_found', 404);
+    if (!['issued', 'partially_paid', 'paid'].includes(i.status)) refuse('invoice_not_creditable', 409, { invoiceStatus: i.status });
+    if (!['reduce_balance', 'account_credit'].includes(disposition) || !(Number.isInteger(amountTzs) && amountTzs > 0)) refuse('invalid_field', 400, { field: 'amountTzs' });
+    const noted = n((await trx('PartnerCreditNote').where({ invoiceId: i.id }).sum({ t: 'totalTzs' }).first())?.t);
+    if (noted + amountTzs > n(i.totalTzs)) refuse('exceeds_invoice_total', 409, { alreadyCreditedTzs: noted, totalTzs: n(i.totalTzs) });
+    if (disposition === 'reduce_balance' && amountTzs > invoiceBalance(i)) refuse('exceeds_balance', 409, { balanceTzs: invoiceBalance(i) });
+    if (disposition === 'account_credit') {
+      const credited = n((await trx('PartnerCreditNote').where({ invoiceId: i.id, disposition: 'account_credit' }).sum({ t: 'totalTzs' }).first())?.t);
+      if (credited + amountTzs > n(i.paidTzs)) refuse('exceeds_amount_paid', 409, { paidTzs: n(i.paidTzs), alreadyCreditedTzs: credited });
+    }
+    const at = now();
+    const taxTzs = n(i.totalTzs) ? Number(divRound(BigInt(amountTzs) * BigInt(n(i.taxTzs)), BigInt(n(i.totalTzs)), i.taxSnapshot?.rounding || 'half_up')) : 0;
+    const id = uid('pcn');
+    const number = await nextNumber(trx, invoiceSeries(at, 'CN'));
+    await trx('PartnerCreditNote').insert({ id, number, invoiceId: i.id, billingAccountId: i.billingAccountId, netTzs: amountTzs - taxTzs, taxTzs, totalTzs: amountTzs, disposition, reason, requestId, requestedBy, approvedBy: approver, isTest: true, issuedAt: at });
+    if (disposition === 'reduce_balance') {
+      const next = { ...i, creditedTzs: n(i.creditedTzs) + amountTzs };
+      const [updated] = await trx('PartnerInvoice').where({ id: i.id }).update({ creditedTzs: next.creditedTzs, status: settledStatus(next), updatedAt: at }).returning('*');
+      if (updated.status === 'paid' && i.status !== 'paid') await settleSafely(trx, updated, approver, null);
+    } else {
+      await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: i.billingAccountId, amountTzs, sourceType: 'credit_note', sourceId: id, invoiceId: i.id, createdBy: approver, createdAt: at });
+    }
+    return { refType: 'credit_note', refId: id, number, taxTzs };
+  }
+
   const HANDLERS = {
     billing_policy_publish: {
       async prepare(q, p) {
@@ -975,22 +1007,8 @@ export function createPartnerBillingService({
         return { billingAccountId: i.billingAccountId, payload: { invoiceId: i.id, amountTzs: amount, disposition: p.disposition }, summary: { title: `Credit note against ${i.number}`, number: i.number, amountTzs: amount, disposition: p.disposition, balanceTzs: invoiceBalance(i) } };
       },
       async apply(trx, r, p, approver) {
-        const i = await trx('PartnerInvoice').where({ id: p.invoiceId }).forUpdate().first();
-        await HANDLERS.credit_note.prepare(trx, p); // the same checks, against the locked row
-        const at = now();
-        // The tax part of the credit, in proportion, rounded by the invoice's own rule.
-        const taxTzs = n(i.totalTzs) ? Number(divRound(BigInt(p.amountTzs) * BigInt(n(i.taxTzs)), BigInt(n(i.totalTzs)), i.taxSnapshot?.rounding || 'half_up')) : 0;
-        const id = uid('pcn');
-        const number = await nextNumber(trx, invoiceSeries(at, 'CN'));
-        await trx('PartnerCreditNote').insert({ id, number, invoiceId: i.id, billingAccountId: i.billingAccountId, netTzs: p.amountTzs - taxTzs, taxTzs, totalTzs: p.amountTzs, disposition: p.disposition, reason: r.reason, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true, issuedAt: at });
-        if (p.disposition === 'reduce_balance') {
-          const next = { ...i, creditedTzs: n(i.creditedTzs) + p.amountTzs };
-          const [updated] = await trx('PartnerInvoice').where({ id: i.id }).update({ creditedTzs: next.creditedTzs, status: settledStatus(next), updatedAt: at }).returning('*');
-          if (updated.status === 'paid' && i.status !== 'paid') await settleSafely(trx, updated, approver, null);
-        } else {
-          await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: i.billingAccountId, amountTzs: p.amountTzs, sourceType: 'credit_note', sourceId: id, invoiceId: i.id, createdBy: approver, createdAt: at });
-        }
-        return { refType: 'credit_note', refId: id, number };
+        await HANDLERS.credit_note.prepare(trx, p); // the same checks, against the locked row (locked in issueCreditNote)
+        return issueCreditNote(trx, { invoiceId: p.invoiceId, amountTzs: p.amountTzs, disposition: p.disposition, reason: r.reason, requestId: r.id, requestedBy: r.requestedBy, approver });
       },
     },
     account_credit: creditHandler('account_credit', 'Account credit (TEST)'),
@@ -1232,7 +1250,7 @@ export function createPartnerBillingService({
   return {
     // wiring for the payment path and the lifecycle
     beforePaymentDecision, writePaymentDecision, registerRequestKinds,
-    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, names, creditBalance, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
+    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, accountViews, names, creditBalance, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
     shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
     configuration, switches,
     draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation, unappliedCases, unappliedCase,

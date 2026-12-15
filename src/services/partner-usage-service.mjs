@@ -13,7 +13,7 @@
 import {
   idempotencyKey, usageMonth, monthLabel, closesAt as periodClosesAt, planAllocation, rateAmount, percentOf, budgetPosition, normaliseMeterVersion,
   validMeterKey, validCode, toMilli, fromMilli, UNLIMITED, ALLOWANCE_SOURCES, ALLOWANCE_PERIODS, DISPUTE_REASONS, DEFAULT_WARN_AT, RATING_MODELS,
-  USAGE_CONFIG_KINDS, EVENT_LIFECYCLE,
+  USAGE_CONFIG_KINDS, EVENT_LIFECYCLE, smsSegments, spendInBasis, capAtListPrice,
 } from '../shared/partner-usage.mjs';
 import { PARTNER_TYPE_OF_SUBJECT_TYPE, SUBJECT_TYPES, PARTNER_TYPES } from '../shared/partner-plans.mjs';
 import { arrangementIsLive } from '../shared/partner-commercial.mjs';
@@ -27,6 +27,10 @@ import { partnerUsageOn, partnerUsageAdaptersOn, partnerUsageSyntheticOn, partne
 export const ESSENTIAL_SOURCES = Object.freeze(['auth', 'security', 'kyc', 'checkin', 'orders', 'settlement', 'refunds', 'partner_data', 'payments']);
 const LIVE_ADDON = ['active', 'grace'];
 const DONE_MESSAGE = ['sent', 'delivered', 'opened', 'clicked'];
+/** P5a: meters whose provider-billed quantity cannot be verified today (no segment or cost figure from the provider). */
+const UNVERIFIED_QUANTITY_METERS = Object.freeze(['comms.sms', 'comms.whatsapp']);
+/** P5a: a campaign meter and the message meters it drives; never both billable (no double charge for one campaign). */
+const CAMPAIGN_OR_MESSAGE = Object.freeze(['comms.campaign', 'comms.sms', 'comms.whatsapp', 'comms.push_promotional']);
 
 export function createPartnerUsageService({ db, plans, billing, usageOn = partnerUsageOn, adaptersOn = partnerUsageAdaptersOn, syntheticOn = partnerUsageSyntheticOn, selfServiceOn = partnerAddOnsSelfServiceOn, logger = console, now: clock = null, registerKinds = true }) {
   const { event: billingEvent, audit, run, refuse, fail, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, accountFrom, ensureAccount, createCharge, draftOrJoin, accountViews, flags, SYSTEM } = billing.internals;
@@ -39,6 +43,12 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   const num = v => (v == null ? null : Number(v));
   /** A date or now: null/absent → now; unparseable → undefined (the caller refuses). */
   const dateOr = (v, fallback) => { const d = when(v); return d === null ? fallback : d; };
+  /**
+   * P5a: every change to one account's usage, periods, packs and spending runs under ONE lock per account (taken first,
+   * re-entrant inside a transaction). Account-wide caps are shared by several meters, so a lock per meter was not enough
+   * (P5A-X2); a period close and an event for that account can no longer interleave either (Instruction 2 §7).
+   */
+  const lockAccount = (trx, accountId) => trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`partner_usage_account:${accountId}`]);
 
   // ── Registry ──────────────────────────────────────────────────────────────
   const meterShape = m => ({ id: m.id, key: m.key, name: m.name, nameSw: m.nameSw ?? null, partnerTypes: m.partnerTypes, unit: m.unit, sourceSystem: m.sourceSystem, sourceEventType: m.sourceEventType, description: m.description ?? null, status: m.status });
@@ -125,7 +135,9 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   // ── Periods ───────────────────────────────────────────────────────────────
   /**
    * The open period an event goes into. Its own month when that period is still open; otherwise the earliest open one
-   * after it, marked late (never silently moved: the event keeps the month it happened in). → { period, late }.
+   * after it, marked late (never silently moved: the event keeps the month it happened in). → { period, late, entitlement }.
+   * P5a (P5A-D1): `entitlement` is always the period of the month the usage happened in. Its allowance, packs, rate and
+   * plan apply; a closed one is never changed, and late usage waits for a second person's review before it is funded.
    */
   async function periodFor(trx, accountId, at) {
     const rules = (await policyAt(now(), trx))?.rules ?? {};
@@ -136,11 +148,12 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       return trx('PartnerUsagePeriod').where({ billingAccountId: accountId, startsAt }).first();
     };
     let p = await ensure(at);
-    if (p.status !== 'closed') return { period: p, late: false };
+    const entitlement = p;
+    if (p.status !== 'closed') return { period: p, late: false, entitlement };
     let cursor = new Date(p.endsAt);
     for (let i = 0; i < 24; i += 1) {
       p = await ensure(cursor);
-      if (p.status !== 'closed') return { period: p, late: true };
+      if (p.status !== 'closed') return { period: p, late: true, entitlement };
       cursor = new Date(p.endsAt);
     }
     throw new Error('no open usage period within two years');
@@ -174,6 +187,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     const account = ev.account || await accountFrom(trx, { billingAccountId: ev.billingAccountId ?? null, subjectType: ev.subjectType, subjectId: ev.subjectId }, ev.actor || SYSTEM);
     const partnerType = PARTNER_TYPE_OF_SUBJECT_TYPE[account.subjectType];
     if (!meter.partnerTypes.includes(partnerType)) refuse('meter_not_for_partner_type', 409, { partnerType });
+    await lockAccount(trx, account.id);
     const quantity = Number(ev.quantity ?? 1);
     if (!(quantity > 0) || toMilli(quantity) % (10n ** BigInt(3 - version.quantityPrecision)) !== 0n) refuse('invalid_quantity', 400, { precision: version.quantityPrecision });
     let status = ev.status ?? 'verified';
@@ -182,17 +196,19 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     if (status === 'non_billable' && !validCode(reason)) refuse('invalid_field', 400, { field: 'nonBillableReason' });
     // Usage the partner was not allowed to perform never becomes a charge (unauthorised activity).
     if (status === 'verified' && version.requiresFeature) {
-      const r = await plans.resolve(account.subjectType, account.subjectId, { at: occurredAt });
+      const r = await plans.resolve(account.subjectType, account.subjectId, { at: occurredAt, q: trx });
       if (r.features?.find(f => f.key === version.requiresFeature)?.value !== true) { status = 'non_billable'; reason = 'feature_not_held'; }
     }
     const key = idempotencyKey(meter.key, ev.sourceSystem ?? meter.sourceSystem, String(ev.sourceEventId), ev.keySuffix ?? null);
     const existing = await trx('PartnerUsageEvent').where({ idempotencyKey: key }).forUpdate().first();
     if (existing) {
       // A repeat. A confirmation that arrives with it moves the event forward (out of order is fine); nothing is doubled.
-      if (status === 'verified' || status === 'non_billable') return confirm(trx, existing, { status, reason, confirmedAt: ev.confirmedAt ?? occurredAt, providerCostTzs: ev.providerCostTzs, actor: ev.actor });
+      if (status === 'verified' || status === 'non_billable') return confirm(trx, existing, { status, reason, confirmedAt: ev.confirmedAt ?? occurredAt, providerCostTzs: ev.providerCostTzs, deliveryStatus: ev.deliveryStatus, actor: ev.actor });
+      if (ev.deliveryStatus && ev.deliveryStatus !== existing.deliveryStatus) await trx('PartnerUsageEvent').where({ id: existing.id }).update({ deliveryStatus: ev.deliveryStatus });
       return { event: existing, created: false, allocations: [] };
     }
-    const { period, late } = await periodFor(trx, account.id, occurredAt);
+    const { period, late, entitlement } = await periodFor(trx, account.id, occurredAt);
+    const units = measureUnits(ev);
     const row = {
       id: uid('pue'), idempotencyKey: key, billingAccountId: account.id, partnerType, contextType: str(ev.contextType, 40), contextId: str(ev.contextId, 80),
       meterId: meter.id, meterVersionId: version.id, sourceSystem: ev.sourceSystem ?? meter.sourceSystem, sourceEventId: String(ev.sourceEventId).slice(0, 200),
@@ -200,31 +216,60 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       status, nonBillableReason: status === 'non_billable' ? reason : null, correlationId: str(ev.correlationId, 120), authorizationRef: str(ev.authorizationRef, 120),
       correctsEventId: ev.correctsEventId ?? null, providerCostTzs: ev.providerCostTzs == null ? null : tzs(ev.providerCostTzs),
       periodId: period.id, late, belongsToPeriodStart: late ? monthLabel(occurredAt) : null, recordedBy: ev.actor || SYSTEM, isTest: true,
+      entitlementPeriodId: entitlement.id, providerUnits: units.providerUnits, providerUnitsBasis: units.providerUnitsBasis,
+      deliveryStatus: ['unknown', 'pending', 'delivered', 'undelivered'].includes(ev.deliveryStatus) ? ev.deliveryStatus : null,
+      attempts: Number.isInteger(ev.attempts) && ev.attempts >= 0 ? ev.attempts : null,
     };
     const inserted = await trx('PartnerUsageEvent').insert(row).onConflict('idempotencyKey').ignore().returning('*');
     if (!inserted.length) return { event: await trx('PartnerUsageEvent').where({ idempotencyKey: key }).first(), created: false, allocations: [] };
-    const allocations = status === 'verified' && !row.correctsEventId ? await allocate(trx, inserted[0], version, account) : [];
+    const allocations = status === 'verified' && !row.correctsEventId ? await fundOrQueue(trx, inserted[0], version, account) : [];
     return { event: inserted[0], created: true, allocations };
   }
+  /**
+   * P5a (Instruction 2 §5): what the provider bills may differ from the logical quantity. A provider-confirmed count wins;
+   * otherwise SMS text gives an estimated segment count (the text itself is never stored). Other meters: not applicable.
+   */
+  function measureUnits(ev) {
+    const confirmed = Number(ev.providerUnits);
+    if (ev.providerUnitsBasis === 'provider_confirmed' && Number.isFinite(confirmed) && confirmed >= 0) return { providerUnits: confirmed, providerUnitsBasis: 'provider_confirmed' };
+    if (typeof ev.smsText === 'string') { const m = smsSegments(ev.smsText); return { providerUnits: m.segments, providerUnitsBasis: m.basis }; }
+    return { providerUnits: null, providerUnitsBasis: ev.providerUnitsBasis === 'not_applicable' ? 'not_applicable' : null };
+  }
+  /**
+   * A verified event is funded now when its own month is open, or queued for a second person's review when that month is
+   * already closed (P5A-D1). Late usage never takes the new month's allowance and never gets a later price.
+   */
+  async function fundOrQueue(trx, e, version, account) {
+    if (!e.late) return allocate(trx, e, version, account);
+    await trx('PartnerUsageLateReview').insert({ id: uid('pulr'), eventId: e.id, billingAccountId: account.id, meterId: e.meterId, entitlementPeriodId: e.entitlementPeriodId, status: 'pending', isTest: true }).onConflict('eventId').ignore();
+    await onceEvent(trx, { kind: 'usage_late_event_queued', billingAccountId: account.id, refType: 'usage_event', refId: e.id, actor: SYSTEM, dedupeKey: `usage_late_queued:${e.id}`, data: { belongsToMonth: e.belongsToPeriodStart, quantity: num(e.quantity) } });
+    return [];
+  }
   /** Move an event forward to verified or non_billable, once. Allocates when it becomes verified. */
-  async function confirm(trx, e, { status, reason = null, confirmedAt = null, providerCostTzs = null, actor = SYSTEM }) {
+  async function confirm(trx, e, { status, reason = null, confirmedAt = null, providerCostTzs = null, deliveryStatus = null, actor = SYSTEM }) {
+    await lockAccount(trx, e.billingAccountId);
+    const delivery = ['unknown', 'pending', 'delivered', 'undelivered'].includes(deliveryStatus) ? { deliveryStatus } : {};
     if (e.status === 'verified' || e.status === 'non_billable') {
+      if (delivery.deliveryStatus && delivery.deliveryStatus !== e.deliveryStatus) await trx('PartnerUsageEvent').where({ id: e.id }).update(delivery);
       // Already settled: a later contradictory callback is recorded as an exception, never applied twice.
       if (e.status !== status) await openException(trx, { kind: 'conflicting_confirmation', billingAccountId: e.billingAccountId, meterId: e.meterId, eventId: e.id, dedupeKey: `conflict:${e.id}:${status}`, detail: { was: e.status, now: status } });
       return { event: e, created: false, allocations: [] };
     }
-    const patch = { status, confirmedAt: when(confirmedAt) || now(), ...(status === 'non_billable' ? { nonBillableReason: validCode(reason) ? reason : 'not_completed' } : {}), ...(providerCostTzs != null ? { providerCostTzs: tzs(providerCostTzs) } : {}) };
+    const patch = { status, confirmedAt: when(confirmedAt) || now(), ...delivery, ...(status === 'non_billable' ? { nonBillableReason: validCode(reason) ? reason : 'not_completed' } : {}), ...(providerCostTzs != null ? { providerCostTzs: tzs(providerCostTzs) } : {}) };
     const [u] = await trx('PartnerUsageEvent').where({ id: e.id }).update(patch).returning('*');
-    const allocations = status === 'verified' ? await allocate(trx, u, await trx('PartnerUsageMeterVersion').where({ id: u.meterVersionId }).first(), await trx('PartnerBillingAccount').where({ id: u.billingAccountId }).first()) : [];
+    const allocations = status === 'verified' ? await fundOrQueue(trx, u, await trx('PartnerUsageMeterVersion').where({ id: u.meterVersionId }).first(), await trx('PartnerBillingAccount').where({ id: u.billingAccountId }).first()) : [];
     return { event: u, created: false, allocations, actor };
   }
   /** Confirm or fail an event by its idempotency key (provider callbacks). Unknown key: the confirmation itself becomes the event. */
-  async function confirmByKey({ idempotencyKey: key, status, reason, confirmedAt, providerCostTzs, actor }) {
+  async function confirmByKey({ idempotencyKey: key, status, reason, confirmedAt, providerCostTzs, deliveryStatus, actor }) {
     if (!usageOn()) return off();
     return run(async (trx) => {
+      // The account lock first, then the row: the same order as recording, so the two can never deadlock.
+      const peek = await trx('PartnerUsageEvent').where({ idempotencyKey: key }).first('billingAccountId');
+      if (!peek) refuse('event_not_found', 404);
+      await lockAccount(trx, peek.billingAccountId);
       const e = await trx('PartnerUsageEvent').where({ idempotencyKey: key }).forUpdate().first();
-      if (!e) refuse('event_not_found', 404);
-      const out = await confirm(trx, e, { status, reason, confirmedAt, providerCostTzs, actor });
+      const out = await confirm(trx, e, { status, reason, confirmedAt, providerCostTzs, deliveryStatus, actor });
       return { status: 200, event: eventShape(out.event), allocations: out.allocations.map(allocationShape) };
     });
   }
@@ -233,7 +278,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   const allocationShape = a => ({ id: a.id, eventId: a.eventId, funding: a.funding, fundingId: a.fundingId ?? null, quantity: num(a.quantity), reason: a.reason ?? null, periodId: a.periodId, createdAt: iso(a.createdAt) });
   /** Every allowance that applies to this account and meter at `at`, with what is left of it. */
   async function allowancesFor(q, account, meter, period, at, resolved = null) {
-    const r = resolved || await plans.resolve(account.subjectType, account.subjectId, { at });
+    const r = resolved || await plans.resolve(account.subjectType, account.subjectId, { at, q });
     const holdings = await q('PartnerAddOnInstance').where({ billingAccountId: account.id }).whereIn('status', LIVE_ADDON).select('addOnVersionId', 'quantity', 'currentPeriodStart', 'currentPeriodEnd');
     const liveHoldings = holdings.filter(i => (!i.currentPeriodStart || new Date(i.currentPeriodStart) <= at) && (!i.currentPeriodEnd || new Date(i.currentPeriodEnd) > at));
     const arrangementIds = (r.arrangements || []).filter(a => arrangementIsLive(a.row, a.window, at)).map(a => a.row.id);
@@ -257,7 +302,8 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       const total = num(a.quantity) === UNLIMITED ? UNLIMITED : num(a.quantity) * a.times;
       if (total === UNLIMITED) { out.push({ id: a.id, remaining: UNLIMITED, priority: a.priority, effectiveFrom: a.effectiveFrom, sourceType: a.sourceType, period: a.period, total }); continue; }
       let used = q('PartnerUsageAllocation').where({ billingAccountId: account.id, funding: 'allowance', fundingId: a.id });
-      if (a.period === 'usage_period') used = used.where({ periodId: period.id });
+      // P5a: allowance use counts in the month the usage belongs to (its entitlement period), not the month it arrived.
+      if (a.period === 'usage_period') used = used.whereRaw('COALESCE("entitlementPeriodId", "periodId") = ?', [period.id]);
       const u = fromMilli(toMilli((await used.sum({ s: 'quantity' }).first())?.s ?? 0));
       out.push({ id: a.id, remaining: Math.max(0, total - u), priority: a.priority, effectiveFrom: a.effectiveFrom, sourceType: a.sourceType, period: a.period, total, used: u });
     }
@@ -269,34 +315,69 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     if (lock) qq = qq.forUpdate();
     return (await qq).map(p => ({ ...p, remaining: fromMilli(toMilli(p.purchasedQty) + toMilli(p.complimentaryQty) + toMilli(p.correctedQty) - toMilli(p.consumedQty) - toMilli(p.reservedQty) - toMilli(p.expiredQty)) }));
   }
-  /** What an overage authorisation still covers: its cap less what has been rated against it (not void). */
-  async function overageFor(q, accountId, meterId, at) {
-    const auth = await q('PartnerUsageOverageAuthorization').where({ billingAccountId: accountId, status: 'active' }).where(b => b.where({ meterId }).orWhereNull('meterId'))
-      .where('startsAt', '<=', at).where('expiresAt', '>', at).orderBy([{ column: 'meterId', order: 'desc', nulls: 'last' }, { column: 'createdAt' }]).first();
-    if (!auth) return null;
-    const used = n((await q('PartnerUsageRating as r').join('PartnerUsageAllocation as a', 'a.id', 'r.allocationId').where({ 'a.funding': 'overage', 'a.fundingId': auth.id }).whereNot('r.status', 'void').sum({ s: 'r.amountTzs' }).first())?.s);
-    return { auth, remainingTzs: Math.max(0, n(auth.capTzs) - used) };
+  /**
+   * P5a spending authorisation (Instruction 2 §3). What postpaid overage is still authorised for one meter at `at`: the
+   * meter's own authorisation and the account-wide one (no meter) both limit it; at least one must exist and be in force
+   * (not expired, not revoked). Each cap is in its own basis: gross (tax included, the default) or net, always after
+   * discount. Used = every live rating funded under it (rated, held or invoiced; void excluded); the account-wide one
+   * counts every overage rating of the account in its window, whatever meter. → null | { auth, remainingTzs, basis }.
+   * `remainingTzs` is converted to list-price TZS so the planner counts units at the list unit price.
+   */
+  async function overageFor(q, account, meterId, at, { discountPercent = 0 } = {}) {
+    const auths = await q('PartnerUsageOverageAuthorization').where({ billingAccountId: account.id, status: 'active' }).where(b => b.where({ meterId }).orWhereNull('meterId'))
+      .where('startsAt', '<=', at).where('expiresAt', '>', at).orderBy('createdAt');
+    const meterAuth = auths.find(a => a.meterId === meterId) || null;
+    const accountAuth = auths.find(a => a.meterId == null) || null;
+    if (!meterAuth && !accountAuth) return null;
+    const tax = await taxPolicyFor(account, at, q);
+    const taxAddedOnTop = !!(tax && tax.treatment === 'standard' && !tax.pricesIncludeTax);
+    const taxRateBps = taxAddedOnTop ? tax.rateBps : 0;
+    // Usage already counted, before tax (tax is added once per invoice line, so it is applied to the total, not per rating).
+    const netOf = rows => rows.reduce((sum, r) => sum + spendInBasis({ amountTzs: n(r.amountTzs), discountPercent: r.discountPercent, includesTax: false }), 0);
+    const live = q('PartnerUsageRating as r').join('PartnerUsageAllocation as a', 'a.id', 'r.allocationId').where({ 'a.funding': 'overage', 'r.billingAccountId': account.id }).whereNot('r.status', 'void');
+    const limits = [];
+    if (meterAuth) limits.push({ auth: meterAuth, rows: await live.clone().where({ 'a.fundingId': meterAuth.id }).select('r.amountTzs', 'r.discountPercent') });
+    if (accountAuth) {
+      limits.push({ auth: accountAuth, rows: await live.clone().join('PartnerUsageEvent as e', 'e.id', 'r.eventId')
+        .where('e.occurredAt', '>=', accountAuth.startsAt).where('e.occurredAt', '<', accountAuth.expiresAt).select('r.amountTzs', 'r.discountPercent') });
+    }
+    let best = null;
+    for (const l of limits) {
+      const usedNet = netOf(l.rows);
+      // The cap in pre-tax TZS (a gross cap is converted once), less what is used, then at list price for this discount.
+      const capNet = capAtListPrice({ remainingTzs: n(l.auth.capTzs), discountPercent: 0, includesTax: l.auth.includesTax, taxRateBps, taxAddedOnTop });
+      const remainingNet = Math.max(0, capNet - usedNet);
+      const atList = discountPercent >= 100 ? (remainingNet > 0 || usedNet === 0 ? Number.MAX_SAFE_INTEGER : 0) : Math.floor((remainingNet * 100) / (100 - discountPercent));
+      const remainingTzs = Math.max(0, n(l.auth.capTzs) - spendInBasis({ amountTzs: usedNet, includesTax: l.auth.includesTax, taxRateBps, taxAddedOnTop }));
+      if (!best || atList < best.remainingTzs) best = { auth: l.auth, remainingTzs: atList, basis: l.auth.includesTax ? 'gross' : 'net', capRemainingTzs: remainingTzs };
+    }
+    // The allocation is funded under the meter's own authorisation when there is one (it is the narrower promise).
+    return { ...best, auth: meterAuth || accountAuth };
   }
   /**
    * Fund one verified event: allowance → packs (earliest expiry first) → explicitly authorised overage → exception (no
    * charge). Serialised per account and meter (advisory lock), so concurrent events can never overdraw a balance.
    */
-  async function allocate(trx, e, version, account) {
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`partner_usage:${account.id}:${e.meterId}`]);
+  async function allocate(trx, e, version, account, { invoicePeriodId = null } = {}) {
+    await lockAccount(trx, account.id);
     if (await trx('PartnerUsageAllocation').where({ eventId: e.id }).first('id')) return trx('PartnerUsageAllocation').where({ eventId: e.id });
     const at = new Date(e.occurredAt);
     const meter = await trx('PartnerUsageMeter').where({ id: e.meterId }).first();
-    const period = await trx('PartnerUsagePeriod').where({ id: e.periodId }).first();
-    const { allowances, defaultUnlimited, resolved } = await allowancesFor(trx, account, meter, period, at);
+    // The month the usage belongs to decides the allowance; the period it is invoiced in is the event's (or, for late
+    // usage approved after review, the open period at approval).
+    const period = await trx('PartnerUsagePeriod').where({ id: invoicePeriodId || e.periodId }).first();
+    const entitlement = e.entitlementPeriodId ? await trx('PartnerUsagePeriod').where({ id: e.entitlementPeriodId }).first() : period;
+    const { allowances, defaultUnlimited, resolved } = await allowancesFor(trx, account, meter, entitlement, at);
     const unlimited = defaultUnlimited || allowances.some(a => a.remaining === UNLIMITED);
     const packs = unlimited ? [] : await usablePacks(trx, account.id, meter.id, at, { lock: true });
     const rate = version.billable ? await rateAt(meter.id, at, trx) : null;
-    const overage = (!unlimited && rate) ? await overageFor(trx, account.id, meter.id, at) : null;
+    const terms = decideCharge({ chargeKind: 'usage', terms: resolved?.commercialTerms || [], conflicts: resolved?.conflicts || [] });
+    const overage = (!unlimited && rate) ? await overageFor(trx, account, meter.id, at, { discountPercent: terms.outcome === 'waived' ? 100 : (terms.discountPercent || 0) }) : null;
     const plan = planAllocation({ quantity: num(e.quantity), unlimited, allowances: allowances.filter(a => a.remaining !== UNLIMITED), packs, overage: overage ? { authorizationId: overage.auth.id, remainingTzs: overage.remainingTzs, unitPriceTzs: n(rate.unitPriceTzs) } : null });
     const rows = [];
     for (const [i, p] of plan.entries()) {
       const reason = p.funding === 'exception' ? (version.billable ? p.reason : 'meter_not_billable') : null;
-      const row = { id: uid('pua'), eventId: e.id, billingAccountId: account.id, meterId: meter.id, periodId: period.id, funding: p.funding, fundingId: p.fundingId, quantity: p.quantity, reason, dedupeKey: `alloc:${e.id}:${i}`, isTest: true };
+      const row = { id: uid('pua'), eventId: e.id, billingAccountId: account.id, meterId: meter.id, periodId: period.id, entitlementPeriodId: entitlement.id, funding: p.funding, fundingId: p.fundingId, quantity: p.quantity, reason, dedupeKey: `alloc:${e.id}:${i}`, isTest: true };
       await trx('PartnerUsageAllocation').insert(row);
       rows.push(row);
       if (p.funding === 'pack') {
@@ -307,7 +388,8 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       }
       if (p.funding === 'overage') await rateAllocation(trx, row, e, version, rate, resolved);
       if (p.funding === 'exception' && reason !== 'meter_not_billable') {
-        await openException(trx, { kind: 'unfunded_usage', billingAccountId: account.id, meterId: meter.id, eventId: e.id, periodId: period.id, dedupeKey: `unfunded:${e.id}`, detail: { quantity: p.quantity, reason } });
+        // Unauthorised excess: never a charge, never an obligation. Non-enforcing: the operation is not stopped (P5a I2 §3).
+        await openException(trx, { kind: 'unfunded_usage', billingAccountId: account.id, meterId: meter.id, eventId: e.id, periodId: period.id, dedupeKey: `unfunded:${e.id}`, detail: { quantity: p.quantity, reason, obligation: 'none', operationalDecision: 'continue_test_mode', ...(overage ? { authorizationId: overage.auth.id, capRemainingTzs: overage.capRemainingTzs, basis: overage.basis } : {}) } });
       }
     }
     await warnIfNeeded(trx, account, meter, period);
@@ -372,7 +454,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       if (!version) refuse('meter_not_in_force', 409);
       const q = Number(quantity);
       if (!(q > 0)) refuse('invalid_quantity', 400);
-      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`partner_usage:${billingAccountId}:${meter.id}`]);
+      await lockAccount(trx, billingAccountId);
       // The same key asked twice at once: the second waits for the lock, then finds the first.
       const raced = await trx('PartnerUsageReservation').where({ reservationKey }).first();
       if (raced) return { status: 200, reservation: reservationShape(raced), repeated: true };
@@ -399,15 +481,18 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       const at = when(occurredAt) || now();
       const version = await versionAt(meter.id, at, trx) || await versionAt(meter.id, new Date(r.createdAt), trx);
       const account = await trx('PartnerBillingAccount').where({ id: r.billingAccountId }).first();
-      const { period, late } = await periodFor(trx, account.id, at);
+      await lockAccount(trx, account.id);
+      const { period, late, entitlement } = await periodFor(trx, account.id, at);
       // The units were set aside while the pack was valid: they are honoured even if it expired meanwhile.
       const [e] = await trx('PartnerUsageEvent').insert({
         id: uid('pue'), idempotencyKey: idempotencyKey(meter.key, meter.sourceSystem, String(sourceEventId || r.reservationKey)), billingAccountId: account.id, partnerType: PARTNER_TYPE_OF_SUBJECT_TYPE[account.subjectType],
         meterId: meter.id, meterVersionId: version.id, sourceSystem: meter.sourceSystem, sourceEventId: String(sourceEventId || r.reservationKey).slice(0, 200), quantity: r.quantity, unit: meter.unit,
         occurredAt: at, confirmedAt: at, status: 'verified', authorizationRef: `reservation:${r.id}`, periodId: period.id, late, belongsToPeriodStart: late ? monthLabel(at) : null, recordedBy: actor || SYSTEM, isTest: true,
+        entitlementPeriodId: entitlement.id,
       }).returning('*');
       await trx('PartnerUsagePack').where({ id: r.packId }).update({ reservedQty: trx.raw('"reservedQty" - ?', [r.quantity]), consumedQty: trx.raw('"consumedQty" + ?', [r.quantity]), updatedAt: now() });
-      await trx('PartnerUsageAllocation').insert({ id: uid('pua'), eventId: e.id, billingAccountId: account.id, meterId: meter.id, periodId: period.id, funding: 'pack', fundingId: r.packId, quantity: r.quantity, dedupeKey: `alloc:${e.id}:0`, isTest: true });
+      // Funded by units set aside in advance: honoured as reserved, even when late (no allowance or price is involved).
+      await trx('PartnerUsageAllocation').insert({ id: uid('pua'), eventId: e.id, billingAccountId: account.id, meterId: meter.id, periodId: period.id, entitlementPeriodId: entitlement.id, funding: 'pack', fundingId: r.packId, quantity: r.quantity, dedupeKey: `alloc:${e.id}:0`, isTest: true });
       await trx('PartnerUsageReservation').where({ id: r.id }).update({ status: 'confirmed', eventId: e.id, settledAt: now() });
       await packEvent(trx, { packId: r.packId, kind: 'reservation_confirmed', quantity: r.quantity, eventId: e.id, reservationId: r.id, dedupeKey: `pack:${r.packId}:confirmed:${r.id}`, actor });
       return { status: 200, reservation: reservationShape(await trx('PartnerUsageReservation').where({ id: r.id }).first()), event: eventShape(e) };
@@ -432,11 +517,21 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   }
 
   // ── Warnings (simulated; nothing is blocked or sent) ──────────────────────
+  /**
+   * Exposure of one account in one period, in the budget's basis (P5a I2 §3): rated, held and invoiced usage (void
+   * excluded), plus units set aside by pending reservations, valued at the rate in force now.
+   */
   async function spendingFor(q, accountId, periodId, meterId = null, includesTax = true) {
-    let rq = q('PartnerUsageRating').where({ billingAccountId: accountId, periodId }).whereIn('status', ['rated', 'invoiced']);
+    let rq = q('PartnerUsageRating').where({ billingAccountId: accountId, periodId }).whereIn('status', ['rated', 'held', 'invoiced']);
     if (meterId) rq = rq.where({ meterId });
     const rows = await rq.select('amountTzs', 'discountPercent');
-    const net = rows.reduce((s, r) => s + n(r.amountTzs) - percentOf(n(r.amountTzs), r.discountPercent), 0);
+    let net = rows.reduce((s, r) => s + n(r.amountTzs) - percentOf(n(r.amountTzs), r.discountPercent), 0);
+    let held = q('PartnerUsageReservation').where({ billingAccountId: accountId, status: 'held' });
+    if (meterId) held = held.where({ meterId });
+    for (const r of await held.select('meterId', 'quantity')) {
+      const rate = await rateAt(r.meterId, now(), q);
+      if (rate) net += rateAmount(num(r.quantity), n(rate.unitPriceTzs));
+    }
     if (!includesTax) return net;
     const account = await q('PartnerBillingAccount').where({ id: accountId }).first();
     const tax = await taxPolicyFor(account, now(), q);
@@ -479,6 +574,13 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
         const meter = await q('PartnerUsageMeter').where({ id: v.meterId }).first();
         const from = dateOr(p.effectiveFrom, now());
         if (from === undefined) refuse('invalid_field', 400, { field: 'effectiveFrom' });
+        // P5a I2 §5: message meters stay non-billable while the provider does not confirm billable quantities (segments).
+        if (v.billable && UNVERIFIED_QUANTITY_METERS.includes(meter.key)) refuse('provider_quantities_unverified', 409, { hint: 'The provider reports neither segments nor cost per message; a provider statement source is needed first.' });
+        // P5a I1 §3: a campaign and the messages it sends are not charged separately unless contracted as distinct services.
+        if (v.billable && CAMPAIGN_OR_MESSAGE.includes(meter.key)) {
+          const others = await q('PartnerUsageMeter').whereIn('key', CAMPAIGN_OR_MESSAGE.filter(k => (k === 'comms.campaign') !== (meter.key === 'comms.campaign')));
+          for (const o of others) { if ((await versionAt(o.id, from, q))?.billable) refuse('campaign_and_messages_both_billable', 409, { conflictsWith: o.key }); }
+        }
         const current = await versionAt(meter.id, now(), q);
         return { payload: { versionId: v.id, effectiveFrom: iso(from) }, summary: { title: `Publish meter ${meter.key} v${v.version}`, meter: meter.key, billable: v.billable, implementationStatus: v.implementationStatus, completionRule: v.completionRule, becomesBillable: v.billable && !current?.billable, effectiveFrom: iso(from) } };
       },
@@ -583,12 +685,20 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
         if (p.meterId) { const m = await q('PartnerUsageMeter').where({ id: p.meterId }).first(); if (!m) refuse('invalid_field', 400, { field: 'meterId' }); meterId = m.id; }
         const starts = dateOr(p.startsAt, now()); const ends = when(p.expiresAt);
         if (starts === undefined || !ends || ends <= starts || ends > new Date(starts.getTime() + 366 * 86_400_000)) refuse('invalid_field', 400, { field: 'expiresAt', hint: 'An authorisation always expires, within a year.' });
-        return { billingAccountId: account.id, payload: { action: 'authorize', billingAccountId: account.id, meterId, capTzs: cap, startsAt: iso(starts), expiresAt: iso(ends), partnerReference: ref }, summary: { title: 'Record a partner\'s authorisation of postpaid usage (TEST)', capTzs: cap, expiresAt: iso(ends), meterId } };
+        // Owner policy 2026-12-15: caps are gross (tax included) unless the authorisation says net.
+        const includesTax = p.includesTax !== false;
+        return { billingAccountId: account.id, payload: { action: 'authorize', billingAccountId: account.id, meterId, capTzs: cap, startsAt: iso(starts), expiresAt: iso(ends), partnerReference: ref, includesTax }, summary: { title: 'Record a partner\'s authorisation of postpaid usage (TEST)', capTzs: cap, basis: includesTax ? 'gross' : 'net', expiresAt: iso(ends), meterId, scope: meterId ? 'meter' : 'account' } };
       },
       async apply(trx, r, p, approver) {
-        if (p.action === 'revoke') { await trx('PartnerUsageOverageAuthorization').where({ id: p.authorizationId }).update({ status: 'revoked' }); return { refType: 'usage_overage_authorization', refId: p.authorizationId }; }
+        if (p.action === 'revoke') {
+          const a = await trx('PartnerUsageOverageAuthorization').where({ id: p.authorizationId }).first('billingAccountId');
+          await lockAccount(trx, a.billingAccountId);
+          const done = await trx('PartnerUsageOverageAuthorization').where({ id: p.authorizationId, status: 'active' }).update({ status: 'revoked', revokedAt: now(), revokedBy: approver, revokeRequestId: r.id });
+          if (!done) refuse('not_active', 409);
+          return { refType: 'usage_overage_authorization', refId: p.authorizationId };
+        }
         const id = uid('puoa');
-        await trx('PartnerUsageOverageAuthorization').insert({ id, billingAccountId: p.billingAccountId, meterId: p.meterId, capTzs: p.capTzs, startsAt: p.startsAt, expiresAt: p.expiresAt, partnerReference: p.partnerReference, status: 'active', requestId: r.id, recordedBy: r.requestedBy, approvedBy: approver, isTest: true });
+        await trx('PartnerUsageOverageAuthorization').insert({ id, billingAccountId: p.billingAccountId, meterId: p.meterId, capTzs: p.capTzs, startsAt: p.startsAt, expiresAt: p.expiresAt, partnerReference: p.partnerReference, includesTax: p.includesTax !== false, status: 'active', requestId: r.id, recordedBy: r.requestedBy, approvedBy: approver, isTest: true });
         return { refType: 'usage_overage_authorization', refId: id };
       },
     },
@@ -634,69 +744,188 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
           await trx('PartnerUsageDispute').where({ id: d.id }).update({ status: 'rejected', reviewNote: p.note, reviewedBy: approver, requestId: r.id, resolvedAt: now() });
           return { refType: 'usage_dispute', refId: d.id };
         }
-        const correction = await correct(trx, d, p.correctedQty, approver);
+        const correction = await correct(trx, d, p.correctedQty, approver, r);
         await trx('PartnerUsageDispute').where({ id: d.id }).update({ status: 'accepted', reviewNote: p.note, reviewedBy: approver, requestId: r.id, correctionEventId: correction.eventId, resolvedAt: now() });
         return { refType: 'usage_dispute', refId: d.id, ...correction };
       },
     },
+    // P5A-D1: late usage whose month is closed. Approve: funded with ITS OWN month's allowance, packs, plan and rate, and
+    // invoiced in the period open at approval. Reject: recorded as an exception without charge. The closed month never changes.
+    usage_late_review: {
+      async prepare(q, p) {
+        const lr = await q('PartnerUsageLateReview').where({ id: String(p.reviewId || '') }).first();
+        if (!lr) refuse('not_found', 404);
+        if (lr.status !== 'pending') refuse('review_decided', 409, { reviewStatus: lr.status });
+        if (!['approve', 'reject'].includes(p.outcome)) refuse('invalid_field', 400, { field: 'outcome' });
+        const e = await q('PartnerUsageEvent').where({ id: lr.eventId }).first();
+        return { billingAccountId: lr.billingAccountId, payload: { reviewId: lr.id, outcome: p.outcome, note: str(p.note, 500) }, summary: { title: p.outcome === 'approve' ? 'Fund late usage in its own month (TEST)' : 'Reject late usage (no charge)', quantity: num(e.quantity), belongsToMonth: e.belongsToPeriodStart, occurredAt: iso(e.occurredAt) } };
+      },
+      async apply(trx, r, p, approver) {
+        const peek = await trx('PartnerUsageLateReview').where({ id: p.reviewId }).first();
+        await lockAccount(trx, peek.billingAccountId);
+        const lr = await trx('PartnerUsageLateReview').where({ id: p.reviewId }).forUpdate().first();
+        if (lr.status !== 'pending') refuse('review_decided', 409);
+        const e = await trx('PartnerUsageEvent').where({ id: lr.eventId }).first();
+        const account = await trx('PartnerBillingAccount').where({ id: lr.billingAccountId }).first();
+        const { period: open } = await periodFor(trx, account.id, now());
+        let outcome;
+        if (p.outcome === 'approve') {
+          const version = await trx('PartnerUsageMeterVersion').where({ id: e.meterVersionId }).first();
+          const rows = await allocate(trx, e, version, account, { invoicePeriodId: open.id });
+          outcome = { invoicePeriodId: open.id, allocations: rows.map(x => ({ funding: x.funding, quantity: num(x.quantity) })) };
+        } else {
+          await trx('PartnerUsageAllocation').insert({ id: uid('pua'), eventId: e.id, billingAccountId: account.id, meterId: e.meterId, periodId: open.id, entitlementPeriodId: lr.entitlementPeriodId, funding: 'exception', fundingId: null, quantity: e.quantity, reason: 'late_rejected', dedupeKey: `alloc:${e.id}:0`, isTest: true }).onConflict('dedupeKey').ignore();
+          outcome = { invoicePeriodId: open.id, allocations: [{ funding: 'exception', quantity: num(e.quantity) }] };
+        }
+        await trx('PartnerUsageLateReview').where({ id: lr.id }).update({ status: p.outcome === 'approve' ? 'approved' : 'rejected', requestId: r.id, decidedBy: approver, decidedAt: now(), note: p.note, outcome: JSON.stringify(outcome) });
+        return { refType: 'usage_late_review', refId: lr.id };
+      },
+    },
+    // P5a I2 §7: a rating held as unreconciled is only released by two people, AFTER its exceptions are resolved and the
+    // rating still matches its allocation and its rate version. It moves to the period open now (void + new row).
+    usage_held_release: {
+      async prepare(q, p) {
+        const rt = await q('PartnerUsageRating').where({ id: String(p.ratingId || '') }).first();
+        if (!rt) refuse('not_found', 404);
+        if (rt.status !== 'held' || rt.holdReason !== 'unreconciled') refuse('not_held_unreconciled', 409, { ratingStatus: rt.status, holdReason: rt.holdReason ?? null });
+        await validateHeld(q, rt);
+        return { billingAccountId: rt.billingAccountId, payload: { ratingId: rt.id, note: str(p.note, 500) }, summary: { title: 'Release held usage to the open period (TEST)', billableQty: num(rt.billableQty), amountTzs: n(rt.amountTzs) } };
+      },
+      async apply(trx, r, p, approver) {
+        const peek = await trx('PartnerUsageRating').where({ id: p.ratingId }).first('billingAccountId');
+        await lockAccount(trx, peek.billingAccountId);
+        const rt = await trx('PartnerUsageRating').where({ id: p.ratingId }).forUpdate().first();
+        if (rt.status !== 'held' || rt.holdReason !== 'unreconciled') refuse('not_held_unreconciled', 409);
+        await validateHeld(trx, rt);
+        const { period: open } = await periodFor(trx, rt.billingAccountId, now());
+        const replacement = await moveRating(trx, rt, open, 'released_to_open_period');
+        await onceEvent(trx, { kind: 'usage_hold_released', billingAccountId: rt.billingAccountId, refType: 'usage_rating', refId: rt.id, actor: approver, dedupeKey: `usage_hold_released:${rt.id}`, data: { replacement, periodId: open.id, requestId: r.id } });
+        return { refType: 'usage_rating', refId: replacement };
+      },
+    },
   };
+  /** A held rating is only releasable when nothing is open against its event and it still matches its sources. */
+  async function validateHeld(q, rt) {
+    const open = await q('PartnerUsageException').where({ eventId: rt.eventId, status: 'open' }).count({ c: '*' }).first();
+    if (n(open?.c) > 0) refuse('exception_still_open', 409, { open: n(open.c) });
+    const disputed = await q('PartnerUsageDispute').where({ eventId: rt.eventId }).whereIn('status', ['open', 'under_review']).first('id');
+    if (disputed) refuse('dispute_still_open', 409);
+    const alloc = await q('PartnerUsageAllocation').where({ id: rt.allocationId }).first();
+    const rate = await q('PartnerUsageRateVersion').where({ id: rt.rateVersionId }).first();
+    if (!alloc || toMilli(alloc.quantity) < toMilli(rt.billableQty)) refuse('quantity_mismatch', 409);
+    if (!rate || n(rate.unitPriceTzs) !== n(rt.unitPriceTzs) || rateAmount(num(rt.billableQty), n(rt.unitPriceTzs)) !== n(rt.amountTzs)) refuse('price_mismatch', 409);
+  }
+  /** Void a rating and add the same rating in another (open) period. Returns the new rating's id. */
+  async function moveRating(trx, rt, period, why) {
+    await trx('PartnerUsageRating').where({ id: rt.id }).update({ status: 'void', voidReason: why });
+    const id = uid('pur');
+    await trx('PartnerUsageRating').insert({ ...rt, id, periodId: period.id, status: 'rated', holdReason: null, voidReason: null, chargeId: null, supersedesId: rt.id, sourceKey: `usage-rating:${rt.allocationId}:${why}:${rt.id}`, ratedAt: now() });
+    return id;
+  }
   for (const h of Object.values(HANDLERS)) { const prepare = h.prepare; h.prepare = (q, p) => { if (!usageOn()) refuse('feature_disabled', 404); return prepare(q, p); }; }
   if (registerKinds) billing.registerRequestKinds(HANDLERS);
 
   /**
-   * An accepted dispute: a correction event (negative quantity) that points at the original, the funding given back
-   * (pack units restored; allowance use reduced), ratings not yet invoiced voided and re-rated, and for invoiced usage
-   * one account credit (unique per dispute). The original event and its allocations are never changed.
+   * An accepted dispute: a correction event (negative quantity) that points at the original, and the funding given back,
+   * last funded first. The original event, its allocations and its ratings are never changed (P5a: a re-rating voids the
+   * old rating and adds a new one). P5a fixes:
+   *  - P5A-X4: only what is still correctable is given back. Earlier corrections are netted per funding source, under the
+   *    account lock, so no unit, pack restoration or credit is ever given twice, however many partial disputes there are.
+   *  - P5A-X5 / P5A-D2: usage already on an issued invoice is credited by the invoice's state, tax-inclusive in the
+   *    proportion of the invoice line: what is still owed is reduced by a credit note (never spendable); what was already
+   *    paid becomes non-cash account credit. A charge on a draft invoice or on a void invoice is refused (staff issue or
+   *    cancel it first). Never a cash refund.
+   *  - Pack units go back into the pack; if the pack has expired meanwhile they are recorded as expired at once.
    */
-  async function correct(trx, d, qty, approver) {
+  async function correct(trx, d, qty, approver, request) {
+    const peek = await trx('PartnerUsageEvent').where({ id: d.eventId }).first('billingAccountId');
+    await lockAccount(trx, peek.billingAccountId);
     const e = await trx('PartnerUsageEvent').where({ id: d.eventId }).forUpdate().first();
     const meter = await trx('PartnerUsageMeter').where({ id: e.meterId }).first();
+    const corrections = await trx('PartnerUsageEvent').where({ correctsEventId: e.id }).select('id');
+    const already = -num((await trx('PartnerUsageEvent').where({ correctsEventId: e.id }).sum({ s: 'quantity' }).first())?.s ?? 0);
+    if (!(qty > 0) || toMilli(qty) > toMilli(num(e.quantity)) - toMilli(already)) refuse('exceeds_correctable_quantity', 409, { correctable: fromMilli(toMilli(num(e.quantity)) - toMilli(already)) });
     const { period, late } = await periodFor(trx, e.billingAccountId, now());
     const [c] = await trx('PartnerUsageEvent').insert({
       id: uid('pue'), idempotencyKey: `${e.idempotencyKey}:correction:${d.id}`, billingAccountId: e.billingAccountId, partnerType: e.partnerType, meterId: e.meterId, meterVersionId: e.meterVersionId,
       sourceSystem: e.sourceSystem, sourceEventId: e.sourceEventId, quantity: -qty, unit: e.unit, occurredAt: e.occurredAt, confirmedAt: now(), status: 'verified',
       correctsEventId: e.id, periodId: period.id, late, authorizationRef: `dispute:${d.id}`, recordedBy: approver, isTest: true,
+      entitlementPeriodId: e.entitlementPeriodId ?? e.periodId,
     }).returning('*');
-    // Give back the funding, last funded first (overage, then packs, then allowance).
+    // What each funding source still holds for this event, after earlier corrections.
+    const given = new Map();
+    if (corrections.length) {
+      for (const g of await trx('PartnerUsageAllocation').whereIn('eventId', corrections.map(x => x.id)).select('funding', 'fundingId', 'quantity')) {
+        const k = `${g.funding}:${g.fundingId}`; given.set(k, (given.get(k) || 0n) + (-toMilli(g.quantity)));
+      }
+    }
     const rank = { exception: 0, overage: 1, pack: 2, allowance: 3, unlimited: 4 };
     const allocs = (await trx('PartnerUsageAllocation').where({ eventId: e.id }).where('quantity', '>', 0)).sort((a, b) => rank[a.funding] - rank[b.funding]);
-    let left = toMilli(qty); let credit = 0; let i = 0;
+    let left = toMilli(qty); let i = 0;
+    const credits = [];
     for (const a of allocs) {
       if (left <= 0n) break;
-      const back = toMilli(a.quantity) < left ? toMilli(a.quantity) : left;
+      const k = `${a.funding}:${a.fundingId}`;
+      const usedBefore = given.get(k) || 0n;
+      const holds = toMilli(a.quantity) - (usedBefore > toMilli(a.quantity) ? toMilli(a.quantity) : usedBefore);
+      given.set(k, usedBefore > toMilli(a.quantity) ? usedBefore - toMilli(a.quantity) : 0n);
+      if (holds <= 0n) continue;
+      const back = holds < left ? holds : left;
       left -= back;
       const q = fromMilli(back);
-      await trx('PartnerUsageAllocation').insert({ id: uid('pua'), eventId: c.id, billingAccountId: a.billingAccountId, meterId: a.meterId, periodId: a.periodId, funding: a.funding, fundingId: a.fundingId, quantity: -q, reason: 'corrected', dedupeKey: `alloc:${c.id}:${i}`, isTest: true });
+      await trx('PartnerUsageAllocation').insert({ id: uid('pua'), eventId: c.id, billingAccountId: a.billingAccountId, meterId: a.meterId, periodId: a.periodId, entitlementPeriodId: a.entitlementPeriodId ?? a.periodId, funding: a.funding, fundingId: a.fundingId, quantity: -q, reason: 'corrected', dedupeKey: `alloc:${c.id}:${i}`, isTest: true });
       i += 1;
       if (a.funding === 'pack') {
-        await trx('PartnerUsagePack').where({ id: a.fundingId }).update({ correctedQty: trx.raw('"correctedQty" + ?', [q]), status: trx.raw(`CASE WHEN status = 'exhausted' THEN 'active' ELSE status END`), updatedAt: now() });
-        await packEvent(trx, { packId: a.fundingId, kind: 'corrected', quantity: q, eventId: c.id, dedupeKey: `pack:${a.fundingId}:corrected:${c.id}`, actor: approver });
+        const pack = await trx('PartnerUsagePack').where({ id: a.fundingId }).forUpdate().first();
+        const over = pack.status === 'expired' || (pack.expiresAt && new Date(pack.expiresAt) <= now());
+        await trx('PartnerUsagePack').where({ id: pack.id }).update({ correctedQty: trx.raw('"correctedQty" + ?', [q]), ...(over ? { expiredQty: trx.raw('"expiredQty" + ?', [q]) } : { status: trx.raw(`CASE WHEN status = 'exhausted' THEN 'active' ELSE status END`) }), updatedAt: now() });
+        await packEvent(trx, { packId: pack.id, kind: 'corrected', quantity: q, eventId: c.id, dedupeKey: `pack:${pack.id}:corrected:${c.id}`, actor: approver });
+        if (over) await packEvent(trx, { packId: pack.id, kind: 'expired', quantity: q, eventId: c.id, dedupeKey: `pack:${pack.id}:expired:${c.id}`, actor: approver });
       }
       if (a.funding === 'overage') {
-        const rating = await trx('PartnerUsageRating').where({ allocationId: a.id }).forUpdate().first();
-        if (rating) {
-          const keep = num(rating.billableQty) - q;
-          const unitAfter = n(rating.unitPriceTzs);
-          if (rating.status === 'invoiced') {
-            // Already on an issued invoice: the invoice stays as it is; the difference becomes account credit.
-            const back$ = rateAmount(q, unitAfter);
-            credit += back$ - percentOf(back$, rating.discountPercent);
-          } else {
-            // Not invoiced yet: the rating is re-rated on what is left (or voided). The change is kept in the history.
-            const after = keep > 0 ? { billableQty: keep, amountTzs: rateAmount(keep, unitAfter) } : { status: 'void' };
-            await trx('PartnerUsageRating').where({ id: rating.id }).update(after);
-            await onceEvent(trx, { kind: 'usage_rerated', billingAccountId: a.billingAccountId, refType: 'usage_rating', refId: rating.id, actor: approver, dedupeKey: `usage_rerated:${rating.id}:${c.id}`, data: { before: { billableQty: num(rating.billableQty), amountTzs: n(rating.amountTzs), status: rating.status }, after, disputeId: d.id } });
+        const rating = await trx('PartnerUsageRating').where({ allocationId: a.id }).whereNot('status', 'void').forUpdate().first();
+        if (!rating) continue;
+        if (rating.status === 'invoiced') {
+          credits.push(await creditInvoicedUsage(trx, { d, rating, qty: q, approver, request }));
+        } else {
+          // Not invoiced yet: void the rating and rate what is left again, at the same price. Both rows stay.
+          const keep = fromMilli(toMilli(rating.billableQty) - back);
+          await trx('PartnerUsageRating').where({ id: rating.id }).update({ status: 'void', voidReason: 'corrected' });
+          let replacement = null;
+          if (keep > 0) {
+            replacement = uid('pur');
+            await trx('PartnerUsageRating').insert({ ...rating, id: replacement, billableQty: keep, amountTzs: rateAmount(keep, n(rating.unitPriceTzs)), status: rating.status, supersedesId: rating.id, voidReason: null, chargeId: null, sourceKey: `usage-rating:${a.id}:${c.id}`, ratedAt: now() });
           }
+          await onceEvent(trx, { kind: 'usage_rerated', billingAccountId: a.billingAccountId, refType: 'usage_rating', refId: rating.id, actor: approver, dedupeKey: `usage_rerated:${rating.id}:${c.id}`, data: { voided: rating.id, replacement, billableQtyBefore: num(rating.billableQty), billableQtyAfter: keep, disputeId: d.id } });
         }
       }
     }
-    let creditEntryId = null;
-    if (credit > 0) {
-      const ins = await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: e.billingAccountId, amountTzs: credit, sourceType: 'usage_correction', sourceId: d.id, note: `Usage correction (${meter.key})`, createdBy: approver }).onConflict(['sourceType', 'sourceId']).ignore().returning('id');
-      if (!ins.length) refuse('already_credited', 409);
-      creditEntryId = ins[0].id;
+    const creditTzs = credits.reduce((sum, x) => sum + x.totalTzs, 0);
+    return { eventId: c.id, creditTzs, credits };
+  }
+  /** P5A-D2: give back invoiced usage by the invoice's state. Capped per charge across every correction. */
+  async function creditInvoicedUsage(trx, { d, rating, qty, approver, request }) {
+    const line = await trx('PartnerInvoiceLine').where({ chargeId: rating.chargeId }).first();
+    const invoice = line ? await trx('PartnerInvoice').where({ id: line.invoiceId }).forUpdate().first() : null;
+    if (!invoice) refuse('invoice_not_found', 404);
+    if (invoice.status === 'draft') refuse('invoice_not_issued', 409, { invoiceId: invoice.id, hint: 'Issue the invoice or cancel the charge first.' });
+    if (!['issued', 'partially_paid', 'paid'].includes(invoice.status)) refuse('invoice_not_creditable', 409, { invoiceStatus: invoice.status });
+    const listTzs = rateAmount(qty, n(rating.unitPriceTzs));
+    const netTzs = listTzs - percentOf(listTzs, rating.discountPercent);
+    // Tax in the proportion the invoice line carries it (the line's own net and gross).
+    const totalTzs = n(line.netTzs) > 0 ? Math.round((netTzs * n(line.grossTzs)) / n(line.netTzs)) : netTzs;
+    const before = n((await trx('PartnerUsageCorrectionCredit').where({ chargeId: rating.chargeId }).sum({ t: 'totalTzs' }).first())?.t);
+    if (before + totalTzs > n(line.grossTzs)) refuse('correction_exceeds_charge', 409, { chargeGrossTzs: n(line.grossTzs), alreadyCreditedTzs: before });
+    const balance = Number(invoice.totalTzs) - Number(invoice.paidTzs) - Number(invoice.creditedTzs);
+    const reduce = Math.min(totalTzs, Math.max(0, balance));
+    const parts = [['reduce_balance', reduce], ['account_credit', totalTzs - reduce]].filter(([, amt]) => amt > 0);
+    const out = { totalTzs, netTzs, notes: [] };
+    for (const [disposition, amountTzs] of parts) {
+      const note = await billing.internals.issueCreditNote(trx, { invoiceId: invoice.id, amountTzs, disposition, reason: `Usage correction (dispute ${d.id})`, requestId: request?.id ?? null, requestedBy: request?.requestedBy ?? approver, approver });
+      await trx('PartnerUsageCorrectionCredit').insert({ id: uid('pucc'), disputeId: d.id, ratingId: rating.id, chargeId: rating.chargeId, invoiceId: invoice.id, disposition, totalTzs: amountTzs, creditNoteId: note.refId, isTest: true });
+      out.notes.push({ disposition, amountTzs, creditNoteId: note.refId, number: note.number });
     }
-    return { eventId: c.id, creditTzs: credit, creditEntryId };
+    return out;
   }
 
   // ── Disputes ──────────────────────────────────────────────────────────────
@@ -708,8 +937,13 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       const e = await trx('PartnerUsageEvent').where({ id: String(eventId || '') }).first();
       if (!e || (billingAccountId && e.billingAccountId !== billingAccountId)) refuse('not_found', 404);
       if (e.correctsEventId || e.status !== 'verified') refuse('not_disputable', 409);
-      const qty = Number(disputedQty ?? e.quantity);
-      if (!(qty > 0) || qty > num(e.quantity)) refuse('invalid_field', 400, { field: 'disputedQty' });
+      await lockAccount(trx, e.billingAccountId);
+      // P5A-X4: a dispute can only cover what earlier corrections have not already given back.
+      const already = -num((await trx('PartnerUsageEvent').where({ correctsEventId: e.id }).sum({ s: 'quantity' }).first())?.s ?? 0);
+      const correctable = fromMilli(toMilli(num(e.quantity)) - toMilli(already));
+      if (!(correctable > 0)) refuse('already_fully_corrected', 409);
+      const qty = Number(disputedQty ?? correctable);
+      if (!(qty > 0) || toMilli(qty) > toMilli(correctable)) refuse('invalid_field', 400, { field: 'disputedQty', max: correctable });
       const id = uid('pud');
       const ins = await trx('PartnerUsageDispute').insert({ id, billingAccountId: e.billingAccountId, eventId: e.id, disputedQty: qty, reason, note: str(note, 500), supportingRef: str(supportingRef, 300), raisedBy: actor, raisedRole: role === 'partner' ? 'partner' : 'admin', status: 'open', isTest: true }).onConflict().ignore().returning('*');
       if (!ins.length) refuse('dispute_already_open', 409);
@@ -741,11 +975,19 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     });
   }
   /** After a dispute is decided, held ratings of that event go back to rated (rejected) or stay void (accepted). */
-  async function releaseHolds(trx) {
-    const decided = await trx('PartnerUsageDispute').whereIn('status', ['accepted', 'rejected']).select('eventId');
+  async function releaseHolds(trx, accountId, openPeriod) {
+    const decided = await trx('PartnerUsageDispute').where({ billingAccountId: accountId }).whereIn('status', ['accepted', 'rejected']).select('eventId');
     if (!decided.length) return 0;
-    const stillOpen = await trx('PartnerUsageDispute').whereIn('status', ['open', 'under_review']).pluck('eventId');
-    return trx('PartnerUsageRating').whereIn('eventId', decided.map(x => x.eventId)).whereNotIn('eventId', stillOpen.length ? stillOpen : ['-']).where({ status: 'held', holdReason: 'disputed' }).update({ status: 'rated', holdReason: null });
+    const stillOpen = await trx('PartnerUsageDispute').where({ billingAccountId: accountId }).whereIn('status', ['open', 'under_review']).pluck('eventId');
+    const held = await trx('PartnerUsageRating as r').join('PartnerUsagePeriod as p', 'p.id', 'r.periodId').where({ 'r.billingAccountId': accountId, 'r.status': 'held', 'r.holdReason': 'disputed' })
+      .whereIn('r.eventId', decided.map(x => x.eventId)).whereNotIn('r.eventId', stillOpen.length ? stillOpen : ['-']).select('r.*', 'p.status as periodStatus');
+    for (const rt of held) {
+      const { periodStatus, ...row } = rt;
+      // Still in an open period: back to rated. Its period closed meanwhile: moved to the period being closed now.
+      if (periodStatus !== 'closed') await trx('PartnerUsageRating').where({ id: row.id }).update({ status: 'rated', holdReason: null });
+      else await moveRating(trx, row, openPeriod, 'dispute_decided_after_close');
+    }
+    return held.length;
   }
 
   // ── Periods: review and close (idempotent) ────────────────────────────────
@@ -753,13 +995,16 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   async function closePeriod({ periodId, actor }) {
     if (!usageOn()) return off();
     const out = await run(async (trx) => {
+      const peek = await trx('PartnerUsagePeriod').where({ id: periodId }).first('billingAccountId');
+      if (!peek) refuse('not_found', 404);
+      // Same lock as ingestion, rating, corrections and late approvals: none of them can interleave with a close.
+      await lockAccount(trx, peek.billingAccountId);
       const p = await trx('PartnerUsagePeriod').where({ id: periodId }).forUpdate().first();
-      if (!p) refuse('not_found', 404);
       if (p.status === 'closed') return { status: 200, period: periodShape(p), repeated: true };
       const at = now();
       if (at < new Date(p.endsAt)) refuse('period_not_ended', 409, { endsAt: iso(p.endsAt) });
       if (at < new Date(p.closesAt) && p.status !== 'review') refuse('period_in_reconciliation_window', 409, { closesAt: iso(p.closesAt), hint: 'Put the period in review to close it early.' });
-      await releaseHolds(trx);
+      await releaseHolds(trx, p.billingAccountId, p);
       // Unreconciled or disputed usage stays out: held ratings are not charged, and are carried to the next period.
       const blocked = await trx('PartnerUsageException').where({ periodId: p.id, status: 'open' }).whereIn('kind', ['quantity_mismatch', 'price_mismatch', 'unallocated', 'unrated', 'duplicate']).pluck('eventId');
       if (blocked.length) await trx('PartnerUsageRating').where({ periodId: p.id, status: 'rated' }).whereIn('eventId', blocked.filter(Boolean)).update({ status: 'held', holdReason: 'unreconciled' });
@@ -814,10 +1059,134 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     return { status: 200, isTestData: true, rows: rows.map(r => ({ ...periodShape(r), partner: accounts.get(r.billingAccountId) || null })) };
   }
 
-  // ── Real adapters: the source rows are the outbox (read idempotently) ─────
+  // ── Real adapters (P5a: durable capture + sweep) ─────────────────────────
+  // Each source has one mapper: how to load its rows by id and what one row records. Two readers use the same mappers:
+  //  1. the OUTBOX consumer (primary): a database trigger writes an outbox row in the source operation's own transaction,
+  //     so a committed operation is never missed, however late it commits or however long the server is down;
+  //  2. the cursor SWEEP (reconciliation and recovery): re-reads recent source rows with a 10-minute overlap, and catches
+  //     anything from before capture was switched on. The ledger key makes every re-read harmless.
+  // A row that fails to record is never skipped: it stays (or is put) in the outbox and is retried with back-off.
+  const OUTBOX_BACKOFF_MIN = [1, 5, 30, 120, 720];
+  const OUTBOX_MAX_ATTEMPTS = 5;
+  const OUTBOX_LEASE_MS = 5 * 60_000;
+  const gymOwnerCache = () => { const m = new Map(); return async (gymId) => { if (!m.has(gymId)) m.set(gymId, await plans.billingOwnerOfGym(gymId)); return m.get(gymId); }; };
+  const MAPPERS = {
+    communication_messages: {
+      cursorField: 'updatedAt',
+      sweep: (from, at, limit) => db('CommunicationMessage').where({ senderType: 'gym' }).whereIn('status', [...DONE_MESSAGE, 'failed']).where('updatedAt', '>', from).where('updatedAt', '<=', at).orderBy('updatedAt').limit(limit)
+        .select('id', 'gymId', 'channel', 'category', 'status', 'sentAt', 'failedAt', 'campaignId', 'updatedAt', 'body', 'attempts', 'deliveredAt'),
+      load: ids => db('CommunicationMessage').whereIn('id', ids).select('id', 'senderType', 'gymId', 'channel', 'category', 'status', 'sentAt', 'failedAt', 'campaignId', 'updatedAt', 'body', 'attempts', 'deliveredAt'),
+      async map(m, ownerOf) {
+        if (m.senderType && m.senderType !== 'gym') return { skip: 'platform_message' };
+        const meterKey = m.channel === 'sms' ? 'comms.sms' : m.channel === 'whatsapp' ? 'comms.whatsapp' : (m.category === 'marketing' ? 'comms.push_promotional' : null);
+        if (!meterKey) return { skip: 'not_metered' };
+        const ok = DONE_MESSAGE.includes(m.status);
+        if (!ok && m.status !== 'failed') return { skip: 'not_settled' };
+        return {
+          meterKey, sourceId: m.id, subject: { subjectType: 'gym_owner', subjectId: await ownerOf(m.gymId) },
+          payload: {
+            quantity: 1, occurredAt: ok ? (m.sentAt || m.updatedAt) : (m.failedAt || m.updatedAt), status: ok ? 'verified' : 'non_billable', nonBillableReason: ok ? null : 'provider_refused',
+            contextType: 'gym', contextId: m.gymId, correlationId: m.campaignId, attempts: Number.isInteger(m.attempts) ? m.attempts : null,
+            // Delivery is not consumption (P4C-D3): recorded beside it. SMS segments are estimated from the text; the text is not kept.
+            deliveryStatus: m.channel === 'sms' || m.channel === 'whatsapp' ? (m.deliveredAt ? 'delivered' : ok ? 'unknown' : null) : null,
+            ...(m.channel === 'sms' ? { smsText: m.body ?? '' } : { providerUnitsBasis: m.channel === 'whatsapp' ? null : 'not_applicable' }),
+          },
+        };
+      },
+    },
+    communication_campaigns: {
+      cursorField: 'updatedAt',
+      sweep: (from, at, limit) => db('CommunicationCampaign').where({ senderType: 'gym', category: 'marketing' }).whereNotNull('sentAt').where('updatedAt', '>', from).where('updatedAt', '<=', at).orderBy('updatedAt').limit(limit).select('id', 'gymId', 'sentAt', 'updatedAt'),
+      load: ids => db('CommunicationCampaign').whereIn('id', ids).where({ senderType: 'gym', category: 'marketing' }).whereNotNull('sentAt').select('id', 'gymId', 'sentAt', 'updatedAt'),
+      async map(c, ownerOf) { return { meterKey: 'comms.campaign', sourceId: c.id, subject: { subjectType: 'gym_owner', subjectId: await ownerOf(c.gymId) }, payload: { quantity: 1, occurredAt: c.sentAt, status: 'verified', contextType: 'gym', contextId: c.gymId, providerUnitsBasis: 'not_applicable' } }; },
+    },
+    vendor_import_rows: {
+      cursorField: 'appliedAt',
+      sweep: (from, at, limit) => db('VendorImportRow').where({ applyState: 'applied' }).whereNotNull('appliedAt').where('appliedAt', '>', from).where('appliedAt', '<=', at).orderBy('appliedAt').limit(limit).select('id', 'vendorId', 'batchId', 'appliedAt'),
+      load: ids => db('VendorImportRow').whereIn('id', ids).where({ applyState: 'applied' }).whereNotNull('appliedAt').select('id', 'vendorId', 'batchId', 'appliedAt'),
+      async map(r) { return { meterKey: 'vendor.bulk_import_rows', sourceId: r.id, subject: { subjectType: 'vendor', subjectId: r.vendorId }, payload: { quantity: 1, occurredAt: r.appliedAt, status: 'verified', contextType: 'import_batch', contextId: r.batchId, providerUnitsBasis: 'not_applicable' } }; },
+    },
+    delivered_services: {
+      cursorField: 'fulfilledAt',
+      sweep: (from, at, limit) => db('PartnerAddOnInstance as i').join('PartnerBillingAccount as a', 'a.id', 'i.billingAccountId').where('i.fulfilmentStatus', 'delivered').whereNotNull('i.fulfilledAt')
+        .where('i.fulfilledAt', '>', from).where('i.fulfilledAt', '<=', at).orderBy('i.fulfilledAt').limit(limit).select('i.id', 'i.quantity', 'i.fulfilledAt', 'a.id as accountId'),
+      load: ids => db('PartnerAddOnInstance as i').join('PartnerBillingAccount as a', 'a.id', 'i.billingAccountId').whereIn('i.id', ids).where('i.fulfilmentStatus', 'delivered').whereNotNull('i.fulfilledAt').select('i.id', 'i.quantity', 'i.fulfilledAt', 'a.id as accountId'),
+      async map(x) { return { meterKey: 'services.completed', sourceId: x.id, subject: { billingAccountId: x.accountId, subjectId: x.accountId }, payload: { quantity: x.quantity, occurredAt: x.fulfilledAt, status: 'verified', contextType: 'addon_instance', contextId: x.id, providerUnitsBasis: 'not_applicable' } }; },
+    },
+  };
+  /** Record one mapped source row. → recorded | repeat | no_account | skipped:<why> | failed:<code>. Never throws. */
+  async function recordMapped(name, row, ownerOf) {
+    let m;
+    try { m = await MAPPERS[name].map(row, ownerOf); } catch (err) { return `failed:${safeErrorCode(err)}`; }
+    if (m.skip) return `skipped:${m.skip}`;
+    if (!m.subject?.subjectId) {
+      await run(trx => openException(trx, { kind: 'no_billing_account', sourceRef: `${name}:${m.sourceId}`, dedupeKey: `no_account:${name}:${m.sourceId}`, detail: { adapter: name } }));
+      return 'no_account';
+    }
+    try {
+      return await run(async trx => ((await recordEvent(trx, { meterKey: m.meterKey, sourceSystem: (await meterByKey(m.meterKey, trx)).sourceSystem, sourceEventId: m.sourceId, ...m.subject, ...m.payload, actor: `adapter:${name}` })).created ? 'recorded' : 'repeat'));
+    } catch (err) {
+      const code = safeErrorCode(err);
+      logger.warn?.(`[partner-usage] adapter ${name} ${m.sourceId}: ${code}`);
+      return `failed:${code}`;
+    }
+  }
+  /** Keep the capture switch equal to the server switches: off means the triggers write nothing. */
+  async function syncCaptureSwitch() {
+    const enabled = !!(usageOn() && adaptersOn());
+    await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).whereNot({ enabled }).update({ enabled, updatedAt: now() });
+    return enabled;
+  }
+  /** Put a source row in the outbox for a retry (a sweep failure is never lost). */
+  const toRetry = (name, sourceId, code) => db('PartnerUsageOutbox').insert({ source: name, sourceId, state: 'retry', attempts: 1, nextAttemptAt: new Date(now().getTime() + OUTBOX_BACKOFF_MIN[0] * 60_000), lastError: validCode(code) ? code : 'error' })
+    .onConflict(['source', 'sourceId', 'state']).merge({ nextAttemptAt: new Date(now().getTime() + OUTBOX_BACKOFF_MIN[0] * 60_000), doneAt: null, outcome: null, claimedAt: null });
   /**
-   * Read new and changed source rows since the adapter's cursor (with a 10-minute overlap: reading twice records nothing
-   * twice). Gym messages and campaigns go to the gym's billing owner. Platform messages are never metered.
+   * The outbox consumer. Claims due rows with FOR UPDATE SKIP LOCKED (any number of server instances; each row goes to
+   * one), with a lease: a row claimed by a process that died is claimable again after OUTBOX_LEASE_MS.
+   */
+  async function drainOutbox({ limit = 500, worker = `w_${process.pid}` } = {}) {
+    if (!usageOn() || !adaptersOn()) return { skipped: 'adapters_off' };
+    const at = now();
+    const claimed = (await db.raw(`UPDATE "PartnerUsageOutbox" SET "claimedAt" = ?, "claimedBy" = ? WHERE id IN (
+        SELECT id FROM "PartnerUsageOutbox" WHERE "doneAt" IS NULL AND "nextAttemptAt" <= GREATEST(?::timestamptz, clock_timestamp()) AND ("claimedAt" IS NULL OR "claimedAt" < ?)
+        ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED) RETURNING id, source, "sourceId", attempts`, [at, worker, at, new Date(at.getTime() - OUTBOX_LEASE_MS), limit])).rows;
+    const counts = { claimed: claimed.length, recorded: 0, repeat: 0, no_account: 0, skipped: 0, source_missing: 0, retried: 0, gave_up: 0 };
+    const ownerOf = gymOwnerCache();
+    const bySource = new Map();
+    for (const c of claimed) { if (!bySource.has(c.source)) bySource.set(c.source, []); bySource.get(c.source).push(c); }
+    for (const [name, rows] of bySource) {
+      const mapper = MAPPERS[name];
+      const found = mapper ? new Map((await mapper.load(rows.map(r => r.sourceId))).map(x => [x.id, x])) : new Map();
+      for (const c of rows) {
+        const src = found.get(c.sourceId);
+        let outcome;
+        if (!src) {
+          // Archived or deleted before it was read, or no longer qualifying: the ledger keeps what it has; a person is told.
+          outcome = 'source_missing';
+          await run(trx => openException(trx, { kind: 'missing_source', sourceRef: `${name}:${c.sourceId}`, dedupeKey: `outbox_missing:${name}:${c.sourceId}`, detail: { adapter: name } }));
+        } else outcome = await recordMapped(name, src, ownerOf);
+        if (outcome.startsWith('failed:')) {
+          const attempts = c.attempts + 1;
+          if (attempts >= OUTBOX_MAX_ATTEMPTS) {
+            await db('PartnerUsageOutbox').where({ id: c.id }).update({ attempts, doneAt: now(), outcome: 'gave_up', lastError: outcome.slice(7) || 'error', claimedAt: null });
+            await run(trx => openException(trx, { kind: 'capture_failed', sourceRef: `${name}:${c.sourceId}`, dedupeKey: `outbox_gave_up:${name}:${c.sourceId}`, detail: { adapter: name, attempts } }));
+            counts.gave_up += 1;
+          } else {
+            await db('PartnerUsageOutbox').where({ id: c.id }).update({ attempts, nextAttemptAt: new Date(now().getTime() + OUTBOX_BACKOFF_MIN[attempts - 1] * 60_000), lastError: outcome.slice(7) || 'error', claimedAt: null });
+            counts.retried += 1;
+          }
+          continue;
+        }
+        const kind = outcome.startsWith('skipped:') ? 'skipped' : outcome;
+        await db('PartnerUsageOutbox').where({ id: c.id }).update({ attempts: c.attempts + 1, doneAt: now(), outcome: kind, lastError: null, claimedAt: null });
+        counts[kind] = (counts[kind] || 0) + 1;
+      }
+    }
+    return counts;
+  }
+  /**
+   * The sweep: read new and changed source rows since each adapter's cursor (10-minute overlap). Gym messages and
+   * campaigns go to the gym's billing owner. Platform messages are never metered. Failures go to the outbox for retry.
    */
   async function runAdapters({ at = now(), limit = 2000 } = {}) {
     if (!usageOn() || !adaptersOn()) return { skipped: 'adapters_off' };
@@ -825,60 +1194,22 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     const cursorOf = async name => (await db('PartnerUsageSourceCursor').where({ adapter: name }).first())?.readUntil ?? new Date(0);
     const advance = (name, until, batch) => db('PartnerUsageSourceCursor').insert({ adapter: name, readUntil: until, lastBatch: batch, updatedAt: now() }).onConflict('adapter').merge();
     const overlap = d => new Date(new Date(d).getTime() - 10 * 60_000);
-    const gymOwner = new Map();
-    const ownerOf = async (gymId) => { if (!gymOwner.has(gymId)) gymOwner.set(gymId, await plans.billingOwnerOfGym(gymId)); return gymOwner.get(gymId); };
-    const record = async (name, meterKey, sourceId, subject, payload) => {
-      if (!subject?.subjectId) return run(trx => openException(trx, { kind: 'no_billing_account', sourceRef: `${name}:${sourceId}`, dedupeKey: `no_account:${name}:${sourceId}`, detail: { adapter: name } })).then(() => 'no_account');
-      try {
-        return await run(async trx => ((await recordEvent(trx, { meterKey, sourceSystem: (await meterByKey(meterKey, trx)).sourceSystem, sourceEventId: sourceId, ...subject, ...payload, actor: `adapter:${name}` })).created ? 'recorded' : 'repeat'));
-      } catch (err) { logger.warn?.(`[partner-usage] adapter ${name} ${sourceId}: ${safeErrorCode(err)}`); return 'failed'; }
-    };
-    // Gym messages: SMS and WhatsApp count when the provider accepts them (P4C-D3); marketing push and in-app count when sent.
-    {
-      const name = 'communication_messages'; const from = overlap(await cursorOf(name));
-      const rows = await db('CommunicationMessage').where({ senderType: 'gym' }).whereIn('status', [...DONE_MESSAGE, 'failed']).where('updatedAt', '>', from).where('updatedAt', '<=', at).orderBy('updatedAt').limit(limit)
-        .select('id', 'gymId', 'channel', 'category', 'status', 'sentAt', 'failedAt', 'failureReason', 'campaignId', 'updatedAt');
+    const ownerOf = gymOwnerCache();
+    for (const [name, mapper] of Object.entries(MAPPERS)) {
+      const rows = await mapper.sweep(overlap(await cursorOf(name)), at, limit);
       const counts = { recorded: 0, repeat: 0, failed: 0, no_account: 0, skipped: 0 };
-      for (const m of rows) {
-        const meterKey = m.channel === 'sms' ? 'comms.sms' : m.channel === 'whatsapp' ? 'comms.whatsapp' : (m.category === 'marketing' ? 'comms.push_promotional' : null);
-        if (!meterKey) { counts.skipped += 1; continue; }
-        const owner = await ownerOf(m.gymId);
-        const ok = DONE_MESSAGE.includes(m.status);
-        counts[await record(name, meterKey, m.id, { subjectType: 'gym_owner', subjectId: owner }, {
-          quantity: 1, occurredAt: ok ? (m.sentAt || m.updatedAt) : (m.failedAt || m.updatedAt), status: ok ? 'verified' : 'non_billable', nonBillableReason: ok ? null : 'provider_refused',
-          contextType: 'gym', contextId: m.gymId, correlationId: m.campaignId,
-        })] += 1;
+      for (const row of rows) {
+        const outcome = await recordMapped(name, row, ownerOf);
+        if (outcome.startsWith('failed:')) { counts.failed += 1; await toRetry(name, row.id, outcome.slice(7)); continue; }
+        const kind = outcome.startsWith('skipped:') ? 'skipped' : outcome;
+        counts[kind] += 1;
       }
-      if (rows.length) await advance(name, rows[rows.length - 1].updatedAt, rows.length);
-      out[name] = { read: rows.length, ...counts };
-    }
-    {
-      const name = 'communication_campaigns'; const from = overlap(await cursorOf(name));
-      const rows = await db('CommunicationCampaign').where({ senderType: 'gym', category: 'marketing' }).whereNotNull('sentAt').where('updatedAt', '>', from).where('updatedAt', '<=', at).orderBy('updatedAt').limit(limit).select('id', 'gymId', 'sentAt', 'updatedAt');
-      const counts = { recorded: 0, repeat: 0, failed: 0, no_account: 0 };
-      for (const c of rows) counts[await record(name, 'comms.campaign', c.id, { subjectType: 'gym_owner', subjectId: await ownerOf(c.gymId) }, { quantity: 1, occurredAt: c.sentAt, status: 'verified', contextType: 'gym', contextId: c.gymId })] += 1;
-      if (rows.length) await advance(name, rows[rows.length - 1].updatedAt, rows.length);
-      out[name] = { read: rows.length, ...counts };
-    }
-    {
-      const name = 'vendor_import_rows'; const from = overlap(await cursorOf(name));
-      const rows = await db('VendorImportRow').where({ applyState: 'applied' }).whereNotNull('appliedAt').where('appliedAt', '>', from).where('appliedAt', '<=', at).orderBy('appliedAt').limit(limit).select('id', 'vendorId', 'batchId', 'appliedAt');
-      const counts = { recorded: 0, repeat: 0, failed: 0, no_account: 0 };
-      for (const r of rows) counts[await record(name, 'vendor.bulk_import_rows', r.id, { subjectType: 'vendor', subjectId: r.vendorId }, { quantity: 1, occurredAt: r.appliedAt, status: 'verified', contextType: 'import_batch', contextId: r.batchId })] += 1;
-      if (rows.length) await advance(name, rows[rows.length - 1].appliedAt, rows.length);
-      out[name] = { read: rows.length, ...counts };
-    }
-    {
-      const name = 'delivered_services'; const from = overlap(await cursorOf(name));
-      const rows = await db('PartnerAddOnInstance as i').join('PartnerBillingAccount as a', 'a.id', 'i.billingAccountId').where('i.fulfilmentStatus', 'delivered').whereNotNull('i.fulfilledAt')
-        .where('i.fulfilledAt', '>', from).where('i.fulfilledAt', '<=', at).orderBy('i.fulfilledAt').limit(limit).select('i.id', 'i.quantity', 'i.fulfilledAt', 'a.id as accountId');
-      const counts = { recorded: 0, repeat: 0, failed: 0, no_account: 0 };
-      for (const s of rows) counts[await record(name, 'services.completed', s.id, { billingAccountId: s.accountId, subjectId: s.accountId }, { quantity: s.quantity, occurredAt: s.fulfilledAt, status: 'verified', contextType: 'addon_instance', contextId: s.id })] += 1;
-      if (rows.length) await advance(name, rows[rows.length - 1].fulfilledAt, rows.length);
+      if (rows.length) await advance(name, rows[rows.length - 1][mapper.cursorField], rows.length);
       out[name] = { read: rows.length, ...counts };
     }
     return out;
   }
+
   /**
    * The synthetic adapter: test events for meters that have no reliable source (planned, synthetic, unreliable).
    * They are recorded like any other but can never be billed (their meter versions cannot be billable).
@@ -894,10 +1225,13 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   /** An internal operation records its usage in ITS OWN transaction (atomic with the operation). */
   const recordInTransaction = (trx, ev) => (usageOn() ? recordEvent(trx, ev) : null);
 
+
   // ── Scheduled work ────────────────────────────────────────────────────────
   async function sweep({ at = now() } = {}) {
-    if (!usageOn()) return { skipped: 'usage_off' };
-    const out = { adapters: await runAdapters({ at }), reservationsExpired: 0, packsExpired: 0, periodsInReview: 0 };
+    // Runs even when switched off, so that turning the switches off also stops the database capture.
+    const capture = await syncCaptureSwitch();
+    if (!usageOn()) return { skipped: 'usage_off', capture };
+    const out = { capture, outbox: await drainOutbox({}), adapters: await runAdapters({ at }), reservationsExpired: 0, packsExpired: 0, periodsInReview: 0 };
     for (const r of await db('PartnerUsageReservation').where({ status: 'held' }).where('expiresAt', '<=', at).select('reservationKey')) {
       await run(trx => settleReservation(trx, r.reservationKey, 'expired', SYSTEM)); out.reservationsExpired += 1;
     }
@@ -942,6 +1276,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     const sums = await db.raw(`SELECT e.id, e."billingAccountId", e."meterId", e."periodId", e.quantity, COALESCE(SUM(a.quantity), 0) AS allocated
       FROM "PartnerUsageEvent" e LEFT JOIN "PartnerUsageAllocation" a ON a."eventId" = e.id
       WHERE e.status = 'verified' ${billingAccountId ? 'AND e."billingAccountId" = ?' : ''} ${periodId ? 'AND e."periodId" = ?' : ''}
+        AND NOT EXISTS (SELECT 1 FROM "PartnerUsageLateReview" lr WHERE lr."eventId" = e.id AND lr.status = 'pending')
       GROUP BY e.id HAVING COALESCE(SUM(a.quantity), 0) <> e.quantity`, [billingAccountId, periodId].filter(Boolean));
     await add('unallocated', sums.rows.filter(r => Number(r.allocated) === 0).map(r => ({ key: r.id, eventId: r.id, billingAccountId: r.billingAccountId, meterId: r.meterId, periodId: r.periodId, detail: { quantity: Number(r.quantity) } })));
     await add('quantity_mismatch', sums.rows.filter(r => Number(r.allocated) !== 0).map(r => ({ key: r.id, eventId: r.id, billingAccountId: r.billingAccountId, meterId: r.meterId, periodId: r.periodId, detail: { quantity: Number(r.quantity), allocated: Number(r.allocated) } })));
@@ -1057,13 +1392,13 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       const v = await versionAt(m.id, at);
       const { allowances, defaultUnlimited } = await allowancesFor(db, account, m, period, at, r);
       const pk = await usablePacks(db, account.id, m.id, at);
-      const ov = v?.billable ? await overageFor(db, account.id, m.id, at) : null;
+      const ov = v?.billable ? await overageFor(db, account, m.id, at) : null;
       const rate = v?.billable ? await rateAt(m.id, at) : null;
       out.push({
         meter: meterShape(m), billable: v?.billable === true, unlimited: defaultUnlimited || allowances.some(a => a.remaining === UNLIMITED), unlimitedBecause: defaultUnlimited ? 'operational_default_plan' : null,
         allowances: allowances.map(a => ({ id: a.id, sourceType: a.sourceType, period: a.period, total: a.total, used: a.used ?? 0, remaining: a.remaining })),
         packs: pk.map(p => ({ id: p.id, remaining: p.remaining, reserved: num(p.reservedQty), expiresAt: iso(p.expiresAt) })),
-        overage: ov ? { authorizationId: ov.auth.id, capTzs: n(ov.auth.capTzs), remainingTzs: ov.remainingTzs, expiresAt: iso(ov.auth.expiresAt) } : null, rate: rate ? { unitPriceTzs: n(rate.unitPriceTzs), version: rate.version } : null,
+        overage: ov ? { authorizationId: ov.auth.id, capTzs: n(ov.auth.capTzs), remainingTzs: ov.capRemainingTzs, basis: ov.basis, expiresAt: iso(ov.auth.expiresAt) } : null, rate: rate ? { unitPriceTzs: n(rate.unitPriceTzs), version: rate.version } : null,
       });
     }
     return out;
@@ -1090,9 +1425,9 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     const unlimited = defaultUnlimited || allowances.some(a => a.remaining === UNLIMITED);
     const pk = unlimited ? [] : await usablePacks(db, account.id, meter.id, date);
     const rate = v.billable ? await rateAt(meter.id, date) : null;
-    const ov = !unlimited && rate ? await overageFor(db, account.id, meter.id, date) : null;
-    const plan = planAllocation({ quantity: q, unlimited, allowances: allowances.filter(a => a.remaining !== UNLIMITED), packs: pk, overage: ov ? { authorizationId: ov.auth.id, remainingTzs: ov.remainingTzs, unitPriceTzs: n(rate.unitPriceTzs) } : null });
     const decision = decideCharge({ chargeKind: 'usage', terms: resolved.commercialTerms || [], conflicts: resolved.conflicts || [] });
+    const ov = !unlimited && rate ? await overageFor(db, account, meter.id, date, { discountPercent: decision.outcome === 'waived' ? 100 : (decision.discountPercent || 0) }) : null;
+    const plan = planAllocation({ quantity: q, unlimited, allowances: allowances.filter(a => a.remaining !== UNLIMITED), packs: pk, overage: ov ? { authorizationId: ov.auth.id, remainingTzs: ov.remainingTzs, unitPriceTzs: n(rate.unitPriceTzs) } : null });
     const overQty = plan.filter(p => p.funding === 'overage').reduce((s, p) => s + p.quantity, 0);
     const gross = rate ? rateAmount(overQty, n(rate.unitPriceTzs)) : 0;
     const discount = decision.outcome === 'waived' ? gross : percentOf(gross, decision.discountPercent || 0);
@@ -1236,10 +1571,30 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     return { status: 200, isTestData: true, enforcement: false, adapters: adaptersOn(), synthetic: syntheticOn(), meters: n(meters.c), billableMeters: n(billable.c), events: n(events.c), openExceptions: n(open.c), activePacks: n(packsActive.c), openPeriods: n(periodsOpen.c), openDisputes: n(disputesOpen.c) };
   }
 
+  /** P5A-D1: late usage waiting for (or decided by) a second person. Filters: status (default pending), billingAccountId. */
+  async function lateReviews(f = {}) {
+    if (!usageOn()) return off();
+    let q = db('PartnerUsageLateReview as r').join('PartnerUsageEvent as e', 'e.id', 'r.eventId');
+    if (f.status !== 'all') q = q.whereIn('r.status', String(f.status || 'pending').split(','));
+    if (f.billingAccountId) q = q.where('r.billingAccountId', f.billingAccountId);
+    const rows = await q.orderBy('r.createdAt').limit(pageSize(f.limit)).select('r.*', 'e.quantity', 'e.occurredAt', 'e.confirmedAt', 'e.belongsToPeriodStart', 'e.meterId as eventMeterId');
+    const accounts = await accountViews(rows.map(r => r.billingAccountId));
+    return { status: 200, isTestData: true, rows: rows.map(r => ({ id: r.id, eventId: r.eventId, billingAccountId: r.billingAccountId, partner: accounts.get(r.billingAccountId) || null, meterId: r.meterId, entitlementPeriodId: r.entitlementPeriodId, belongsToMonth: r.belongsToPeriodStart, quantity: num(r.quantity), occurredAt: iso(r.occurredAt), confirmedAt: iso(r.confirmedAt), status: r.status, requestId: r.requestId ?? null, decidedBy: r.decidedBy ?? null, decidedAt: iso(r.decidedAt), outcome: r.outcome ?? null, createdAt: iso(r.createdAt) })) };
+  }
+  /** Durable capture health: switch, backlog, retries, oldest waiting row, outcomes (counts only). */
+  async function captureStatus() {
+    if (!usageOn()) return off();
+    const sw = await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).first();
+    const backlog = await db('PartnerUsageOutbox').whereNull('doneAt').select('source').count({ c: '*' }).min({ oldest: 'capturedAt' }).max({ attempts: 'attempts' }).groupBy('source');
+    const outcomes = await db('PartnerUsageOutbox').whereNotNull('doneAt').select('source', 'outcome').count({ c: '*' }).groupBy('source', 'outcome');
+    const cursors = await db('PartnerUsageSourceCursor').select('adapter', 'readUntil', 'lastBatch', 'updatedAt');
+    return { status: 200, isTestData: true, captureEnabled: sw?.enabled === true, backlog: backlog.map(b => ({ source: b.source, waiting: n(b.c), oldestCapturedAt: iso(b.oldest), maxAttempts: n(b.attempts) })), outcomes: outcomes.map(o => ({ source: o.source, outcome: o.outcome, count: n(o.c) })), cursors: cursors.map(c => ({ adapter: c.adapter, readUntil: iso(c.readUntil), lastBatch: c.lastBatch, updatedAt: iso(c.updatedAt) })) };
+  }
+
   return {
     registry, createMeter, saveMeterDraft, recordEvent, recordInTransaction, recordSynthetic, confirmByKey, onPackActivated, reserve, confirmReservation, releaseReservation,
-    raiseDispute, reviewDispute, disputes, closePeriod, reviewPeriod, periods, runAdapters, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
+    raiseDispute, reviewDispute, disputes, closePeriod, reviewPeriod, periods, runAdapters, drainOutbox, syncCaptureSwitch, lateReviews, captureStatus, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
     balances, preview, report, mine, ownAccount, accountById, requestOwnOverage, overview,
-    internals: { allocate, periodFor, allowancesFor, usablePacks, overageFor, versionAt, rateAt, meterByKey, HANDLERS },
+    internals: { allocate, periodFor, allowancesFor, usablePacks, overageFor, versionAt, rateAt, meterByKey, HANDLERS, MAPPERS, lockAccount },
   };
 }
