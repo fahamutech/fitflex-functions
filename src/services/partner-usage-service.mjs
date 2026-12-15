@@ -467,9 +467,17 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     if (!usageOn()) return off();
     if (!validCode(String(reservationKey || '').replace(/[:.-]/g, '_'))) return fail('invalid_field', 400, { field: 'reservationKey' });
     return run(async (trx) => {
-      const existing = await trx('PartnerUsageReservation').where({ reservationKey }).first();
-      if (existing) return { status: 200, reservation: reservationShape(existing), repeated: true };
       const meter = await meterByKey(meterKey, trx);
+      // P5c gate (review R-14): a repeated key returns the original reservation only for the same canonical request
+      // (account, meter, quantity). A materially different request under the same key is refused with a stable code.
+      const repeat = (r) => {
+        if (r.billingAccountId !== billingAccountId) refuse('idempotency_key_conflict', 409);
+        const fields = [...(!meter || r.meterId !== meter.id ? ['meterKey'] : []), ...(num(r.quantity) !== Number(quantity) ? ['quantity'] : [])];
+        if (fields.length) refuse('idempotency_key_conflict', 409, { fields });
+        return { status: 200, reservation: reservationShape(r), repeated: true };
+      };
+      const existing = await trx('PartnerUsageReservation').where({ reservationKey }).first();
+      if (existing) return repeat(existing);
       if (!meter) refuse('meter_not_found', 404);
       const at = now();
       const version = await versionAt(meter.id, at, trx);
@@ -479,13 +487,15 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       await lockAccount(trx, billingAccountId);
       // The same key asked twice at once: the second waits for the lock, then finds the first.
       const raced = await trx('PartnerUsageReservation').where({ reservationKey }).first();
-      if (raced) return { status: 200, reservation: reservationShape(raced), repeated: true };
+      if (raced) return repeat(raced);
       const packs = (await usablePacks(trx, billingAccountId, meter.id, at, { lock: true })).sort((a, b) => ((a.expiresAt ? +new Date(a.expiresAt) : Infinity) - (b.expiresAt ? +new Date(b.expiresAt) : Infinity)) || (+new Date(a.activatesAt) - +new Date(b.activatesAt)) || a.id.localeCompare(b.id));
       const pack = packs.find(p => p.remaining >= q);
       if (!pack) refuse('insufficient_pack_balance', 409, { available: packs.reduce((s, p) => s + p.remaining, 0) });
       const id = uid('pur_');
+      // The key may have been taken meanwhile under another account's lock: nothing is set aside then (R-14).
+      const [took] = await trx('PartnerUsageReservation').insert({ id, reservationKey, billingAccountId, meterId: meter.id, packId: pack.id, quantity: q, status: 'held', expiresAt: new Date(at.getTime() + version.reservationMinutes * 60_000), isTest: true }).onConflict('reservationKey').ignore().returning('id');
+      if (!took) return repeat(await trx('PartnerUsageReservation').where({ reservationKey }).first());
       await trx('PartnerUsagePack').where({ id: pack.id }).update({ reservedQty: trx.raw('"reservedQty" + ?', [q]), updatedAt: at });
-      await trx('PartnerUsageReservation').insert({ id, reservationKey, billingAccountId, meterId: meter.id, packId: pack.id, quantity: q, status: 'held', expiresAt: new Date(at.getTime() + version.reservationMinutes * 60_000), isTest: true });
       await packEvent(trx, { packId: pack.id, kind: 'reserved', quantity: q, reservationId: id, dedupeKey: `pack:${pack.id}:reserved:${id}`, actor });
       return { status: 201, reservation: reservationShape(await trx('PartnerUsageReservation').where({ id }).first()) };
     });

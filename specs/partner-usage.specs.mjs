@@ -705,3 +705,28 @@ test('P5b.1 BL-53 the running overage total of every authorisation equals an exa
     count(*) FILTER (WHERE u.ratings > 0) AS used FROM "PartnerUsageOverageAuthorization" o JOIN "PartnerUsageOverageUse" u ON u."authorizationId" = o.id`);
   assert.ok(Number(seen.rows[0].per_meter) > 0 && Number(seen.rows[0].used) > 0, JSON.stringify(seen.rows[0]));
 });
+
+test('R-14 a reservation key: same request → the original; a different quantity, meter or account → idempotency_key_conflict; nothing extra set aside', async () => {
+  const [m, m2] = [await meter(), await meter()];
+  const [p, p2] = [await trainer({ planVersionId: PLAN.basic.versionId }), await trainer({ planVersionId: PLAN.basic.versionId })];
+  const pk = await addOnPack({ [m.key]: 20, [m2.key]: 20 });
+  for (const who of [p, p2]) await approved('addon_grant', { subjectType: 'trainer', subjectId: who.subjectId, addOnVersionId: pk.versionId, source: 'complimentary', quantity: 1, endsAt: new Date(Date.now() + 10 * DAY).toISOString(), agreementRef: 'PU spec' });
+  const key = `res-${tag()}`;
+  const first = ok(await upost('/reservations', { billingAccountId: p.account.id, meterKey: m.key, quantity: 5, reservationKey: key }), 201).reservation;
+  const again = ok(await upost('/reservations', { billingAccountId: p.account.id, meterKey: m.key, quantity: 5, reservationKey: key }));
+  assert.equal(again.reservation.id, first.id); assert.equal(again.repeated, true);
+  const q = await upost('/reservations', { billingAccountId: p.account.id, meterKey: m.key, quantity: 6, reservationKey: key });
+  assert.deepEqual([q.status, q.body], [409, { error: 'idempotency_key_conflict', fields: ['quantity'] }]);
+  const mk = await upost('/reservations', { billingAccountId: p.account.id, meterKey: m2.key, quantity: 5, reservationKey: key });
+  assert.deepEqual([mk.status, mk.body], [409, { error: 'idempotency_key_conflict', fields: ['meterKey'] }]);
+  // Another account's request under this key learns nothing about the first account.
+  const acc = await upost('/reservations', { billingAccountId: p2.account.id, meterKey: m.key, quantity: 5, reservationKey: key });
+  assert.deepEqual([acc.status, acc.body], [409, { error: 'idempotency_key_conflict' }]);
+  const reserved = async who => Number((await db('PartnerUsagePack').where({ billingAccountId: who.account.id }).sum({ s: 'reservedQty' }).first()).s);
+  assert.equal(await reserved(p), 5); assert.equal(await reserved(p2), 0);
+  // At once, from two accounts, one key: one reservation, the other refused; exactly one account has units set aside.
+  const k2 = `res-${tag()}`;
+  const both = await Promise.all([p, p2].map(who => upost('/reservations', { billingAccountId: who.account.id, meterKey: m.key, quantity: 3, reservationKey: k2 })));
+  assert.deepEqual(both.map(r => r.status).sort(), [201, 409], JSON.stringify(both.map(r => r.body)));
+  assert.equal((await reserved(p)) + (await reserved(p2)), 5 + 3);
+});
