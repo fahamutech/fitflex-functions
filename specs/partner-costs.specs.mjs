@@ -404,6 +404,12 @@ test('margin: invoiced, collected and recognised kept apart; pack consumption is
   assert.equal(best, 160, 'the actual replaces the estimate for the same usage');
   assert.equal(v('result', 'grossContribution').value, 40);
   assert.equal(v('result', 'contributionMarginPercent').value, 20);
+  // BL-49: the same report for a partner picked by subject; a partner with no account gets an empty report (none is created).
+  const bySubject = ok(await cget(`/margin?month=${month}&subjectType=trainer&subjectId=${p.subjectId}`));
+  assert.equal(bySubject.result.find(x => x.key === 'grossContribution').value, 40);
+  const accountsBefore = Number((await db('PartnerBillingAccount').count({ c: '*' }).first()).c);
+  assert.equal(ok(await cget(`/margin?month=${month}&subjectType=trainer&subjectId=nobody_${Date.now()}`)).noBillingAccount, true);
+  assert.equal(Number((await db('PartnerBillingAccount').count({ c: '*' }).first()).c), accountsBefore);
   assert.equal((await cget('/margin?month=2026-13x')).status, 400);
 });
 

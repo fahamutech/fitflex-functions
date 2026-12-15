@@ -355,8 +355,14 @@ export function createPartnerCostService({ db, billing, costsOn = partnerCostsOn
    * Margin for one EAT month (M4). Invoiced, collected and recognised are kept apart; estimates are never shown as an
    * expense. Filters: billingAccountId, partnerType. Only TZS amounts are added up (others are counted and listed).
    */
-  async function margin({ month, billingAccountId = null, partnerType = null } = {}) {
+  async function margin({ month, billingAccountId = null, partnerType = null, subjectType = null, subjectId = null } = {}) {
     if (off()) return off();
+    // A partner picked in the portal (BL-49): look the account up; never create one for a report.
+    if (!billingAccountId && subjectType && subjectId) {
+      const acc = await db('PartnerBillingAccount').where({ subjectType: String(subjectType), subjectId: String(subjectId) }).first('id');
+      if (!acc) return { status: 200, isTestData: true, month: month || monthLabel(now()), noBillingAccount: true, revenue: [], costs: [], result: [], costByCategory: {}, unconvertedCosts: { count: 0, currencies: [] }, notes: ['This partner has no billing account yet: nothing to report.'] };
+      billingAccountId = acc.id;
+    }
     const label = month || monthLabel(now());
     if (!/^\d{4}-\d{2}$/.test(label)) return fail('invalid_field', 400, { field: 'month' });
     const { startsAt, endsAt } = usageMonth(new Date(`${label}-15T00:00:00Z`));
