@@ -1459,6 +1459,15 @@ test('P4c BL-38: a payment whose benefit can no longer be applied opens one case
   const row = await db('PartnerUnappliedCase').where({ noticeId: notice.id }).first();
   await assert.rejects(db('PartnerUnappliedCase').where({ id: row.id }).update({ resolution: 'alternative_fulfilment' }), /final/);
   await assert.rejects(db('PartnerUnappliedCase').where({ id: row.id }).update({ paidTzs: 1 }), /final|cannot be changed/);
+  // P5b.1 (review R-02): if that payment is reversed, the credit it created is reversed with it (the approver is told).
+  const rev = ok(await bill('/requests', { kind: 'payment_reversal', payload: { noticeId: notice.id }, reason: 'Bank recalled the transfer' }, A.adjMaker), 201).request;
+  assert.deepEqual(rev.summary.warnings, [{ code: 'reverses_unapplied_credit', amountTzs: Number(invoice.totalTzs) }]);
+  ok(await bill(`/requests/${rev.id}/decide`, { decision: 'approve' }, A.adjApprover));
+  const after = await db('PartnerCreditEntry').where({ billingAccountId: acc }).orderBy('createdAt');
+  assert.deepEqual(after.map(x => [x.sourceType, Number(x.amountTzs)]), [['unapplied_payment', Number(invoice.totalTzs)], ['reversal', -Number(invoice.totalTzs)]]);
+  assert.equal(after.reduce((t, x) => t + Number(x.amountTzs), 0), 0, 'no credit is left from a payment that no longer exists');
+  const review = await db('PartnerBillingEvent').where({ billingAccountId: acc, kind: 'payment_needs_review', refId: notice.id }).first();
+  assert.equal(Number(review.data.reversedUnappliedCreditTzs), Number(invoice.totalTzs));
 
   // Another case, fixed by retrying once the capability can be delivered again: by approval.
   process.env.PA_SPEC_RELEASE = '1';
