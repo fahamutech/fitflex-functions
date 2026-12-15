@@ -2,6 +2,7 @@
 // link for someone not on FitFlex, Approve / Reject from Notifications.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { smsUnsafeCharacters } from '../src/shared/link-token.mjs';
 import { createFriendInvitationService } from '../src/services/friend-invitation-service.mjs';
 
 function store(rows = []) {
@@ -377,6 +378,10 @@ test('link format: /friend-invite/#<token> in the share link and in both languag
     assert.ok(r.share.text.includes(r.share.link), `${locale} text carries the link`);
     assert.ok(!/friend-invite\/[A-Za-z0-9_-]/.test(r.share.text), `${locale} text never puts the token in the path`);
     assert.equal((await s.svc.preview(link.hash.slice(1))).invitation.status, 'pending');
+    // The message goes out by SMS: the link must reach the phone unchanged (Beem turns "_" into "§"). The inviter's
+    // handle is the person's own text (this one, neema_star, would show as neema§star) and is not checked here.
+    assert.deepEqual(smsUnsafeCharacters(r.share.link), [], `${locale} link is SMS-safe`);
+    assert.deepEqual(smsUnsafeCharacters(r.share.text.replace('neema_star', 'neema')), [], `${locale} message text is SMS-safe`);
   }
 });
 

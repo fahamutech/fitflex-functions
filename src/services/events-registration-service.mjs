@@ -20,6 +20,7 @@
 // come from EVENTS_ORG_DISCOUNTS only; every refusal is { error, status, ...extra } (D5), never thrown.
 // Logs carry ids and codes only, never participant fields (spec §7.3).
 import { randomUUID } from 'node:crypto';
+import { repairLinkToken } from '../shared/link-token.mjs';
 import { quoteLines } from '../shared/events-pricing.mjs';
 import { summaryView, detailView, ticketAvailability, availabilityOf, DEFAULT_CLOSING_SOON_HOURS } from '../shared/events-document.mjs';
 import {
@@ -1021,7 +1022,8 @@ export function createEventsRegistrationService({
   }
 
   /** Public, by link: masked data only (the token proves possession of a link, not identity). */
-  async function claimPreview({ token }) {
+  async function claimPreview({ token: raw }) {
+    const token = repairLinkToken(raw); // a link sent by SMS may come back with "§" for "_" (link-token.mjs)
     if (!isClaimTokenShape(token)) return fail('claim_token_invalid', 404);
     const r = await db('EventRegistration').where({ claimTokenHash: hashToken(token) }).first();
     if (!r) return fail('claim_token_invalid', 404);
@@ -1042,14 +1044,16 @@ export function createEventsRegistrationService({
   }
 
   /** POST /me/event-registrations/claim { token }: the registration is the one behind the token. */
-  async function claimByToken({ userId, token }) {
+  async function claimByToken({ userId, token: raw }) {
+    const token = repairLinkToken(raw);
     if (!isClaimTokenShape(token)) return fail('claim_token_invalid', 400);
     const r = await db('EventRegistration').where({ claimTokenHash: hashToken(token) }).first('id');
     if (!r) return fail('claim_token_invalid', 400);
     return claim({ userId, registrationId: r.id, token });
   }
 
-  async function claim({ userId, registrationId, token = null, via = 'in_app' }) {
+  async function claim({ userId, registrationId, token: raw = null, via = 'in_app' }) {
+    const token = repairLinkToken(raw);
     const r = await db('EventRegistration').where({ id: registrationId }).first();
     if (!r) return fail('registration_not_found', 404);
     if (token !== null && token !== undefined) {

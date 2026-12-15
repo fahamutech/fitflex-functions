@@ -655,6 +655,27 @@ test('S4 seam: inviteClaims is built (templates, token rotation, bookkeeping) bu
 });
 
 
+test('a claim link damaged by SMS ("§" for "_") still opens and claims the place; new tokens have no "_"', async () => {
+  flagsOn();
+  const f = await h.publishedEvent();
+  const b = await buyer({ name: 'Neema Abdallah' });
+  const friendPhone = phone();
+  const r = await call(createEventOrder, b.claims, { headers: { 'Idempotency-Key': key() }, body: orderBody(f.event.id, [{ ticketTypeId: f.ticket.id, quantity: 2 }], [self(f.ticket.id, b), participant(f.ticket.id, { phone: friendPhone })]) });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const other = r.body.registrations.find(x => !x.isSelf);
+  // A token minted before this fix (base64url, with "_"), as the SMS delivered it.
+  const old = 'UDRzgQnia0jDf-r_KO7gYDlLKNik4wal2kx0Pz2_ISE';
+  await db('EventRegistration').where({ id: other.id }).update({ claimTokenHash: hashToken(old), claimTokenExpiresAt: new Date(Date.now() + 86_400_000) });
+  const asReceived = old.replaceAll('_', '§');
+  const preview = await eventsRegistrationService.claimPreview({ token: asReceived });
+  assert.ok(!preview.error, JSON.stringify(preview));
+  assert.equal(preview.participant.firstNameMasked.length > 0, true);
+  const encoded = await eventsRegistrationService.claimPreview({ token: old.replaceAll('_', '%C2%A7') });
+  assert.ok(!encoded.error, 'percent-encoded "§" too');
+  assert.equal((await eventsRegistrationService.claimPreview({ token: 'X'.repeat(43) })).error, 'claim_token_invalid', 'a wrong token is still refused');
+  for (let i = 0; i < 50; i += 1) assert.match(newClaimToken(), /^[A-Za-z0-9]{43}$/);
+});
+
 // ── Security review fixes ────────────────────────────────────────────────
 
 test('M2: expectedTotalTzs is required to place an order (the quote stays free of it)', async () => {
