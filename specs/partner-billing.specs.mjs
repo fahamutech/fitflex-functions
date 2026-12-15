@@ -1308,3 +1308,99 @@ test('past due, then grace, then expiry: a policy with a past-due window is foll
     await approved('billing_policy_publish', { rules: PROPOSED_TEST_POLICY }, { config: true });
   }
 });
+
+// ── P5c entry gate · review R-13: payment reference isolation between products ─────────────────────────────────────
+const { createPaymentReferenceStore } = await import('../src/infra/payment-reference-store.mjs');
+/** A member's approved provider payment (as mobile money records it), straight into the table the guard protects. */
+async function memberPaid(reference) {
+  const id = uid('pay');
+  await db('PaymentRequest').insert({ id, memberId: await user('member'), amountTzs: 1000, status: 'approved', provider: 'azampay', reference, requestedAt: new Date() });
+  return id;
+}
+async function partnerNotice(invoiceId, amountTzs, method, ref) {
+  return ok(await post(`/invoices/${invoiceId}/payment-notices`, { amountTzs, method, reference: ref, paidOn: today() }, A.verifier), 201).notice;
+}
+const crossProduct = err => err?.code === '23505' && err.constraint === 'paymentrequest_cross_product_reference';
+
+test('R-13 a partner bank, cheque or cash reference never blocks a member transaction with the same letters', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const ref = `MP${tag().toUpperCase()}X1`;
+  await pay(invoice.id, invoice.totalTzs, { ref });
+  assert.equal((await db('PaymentRequest').where({ partnerNoticeId: (await db('PartnerPaymentNotice').where({ invoiceId: invoice.id }).first()).id }).first()).status, 'approved');
+  // A member's provider transaction with the same letters is approved, and the member reference check does not see the partner row.
+  const member = await memberPaid(ref.toLowerCase());
+  assert.equal((await db('PaymentRequest').where({ id: member }).first()).status, 'approved');
+  assert.deepEqual(await createPaymentReferenceStore({ db }).holders(referenceKey(ref), { excludeId: member }), []);
+});
+
+test('R-13 a provider transaction pays one product only: partner mobile money and member payments refuse each other, whatever the spelling', async () => {
+  const p = await partner('trainer');
+  // Member first: a partner notice paid by mobile money naming the same transaction is refused at verification.
+  const { invoice: i1 } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const t1 = `MP${tag().toUpperCase()}A1`;
+  await memberPaid(`${t1.slice(0, 4)}-${t1.slice(4).toLowerCase()}`);
+  const n1 = await partnerNotice(i1.id, i1.totalTzs, 'mobile_money', t1);
+  const v1 = await post(`/payment-notices/${n1.id}/verify`, { note: 'seen' }, A.verifier2);
+  assert.deepEqual([v1.status, v1.body.error], [409, 'reference_used_by_another_payment']);
+  // A member's transaction letters as a partner BANK reference are a different namespace: accepted and approved.
+  const t2 = `MP${tag().toUpperCase()}A2`;
+  await memberPaid(t2);
+  const p2 = await partner('trainer');
+  const { invoice: i2 } = await invoiced(p2, PLAN.trainerGrowth.versionId);
+  assert.ok(await pay(i2.id, i2.totalTzs, { ref: t2.toLowerCase() }));
+  // Partner first: once a partner's mobile money payment is approved, a member payment with that transaction is refused.
+  const p3 = await partner('trainer');
+  const { invoice: i3 } = await invoiced(p3, PLAN.trainerGrowth.versionId);
+  const t3 = `MP${tag().toUpperCase()}B3`;
+  const n3 = await partnerNotice(i3.id, i3.totalTzs, 'mobile_money', t3);
+  ok(await post(`/payment-notices/${n3.id}/verify`, { note: 'seen' }, A.verifier2));
+  ok(await post(`/payment-notices/${n3.id}/decide`, { decision: 'approve' }, A.approver));
+  await assert.rejects(memberPaid(t3.toLowerCase()), e => crossProduct(e));
+  // Verified first, member approved meanwhile: the partner approval is refused by the database; nothing is allocated.
+  const p4 = await partner('trainer');
+  const { invoice: i4 } = await invoiced(p4, PLAN.trainerGrowth.versionId);
+  const t4 = `MP${tag().toUpperCase()}C4`;
+  const n4 = await partnerNotice(i4.id, i4.totalTzs, 'mobile_money', t4);
+  ok(await post(`/payment-notices/${n4.id}/verify`, { note: 'seen' }, A.verifier2));
+  await memberPaid(t4);
+  const d4 = await post(`/payment-notices/${n4.id}/decide`, { decision: 'approve' }, A.approver);
+  assert.deepEqual([d4.status, d4.body.error], [409, 'reference_used_by_another_payment']);
+  assert.equal((await db('PartnerPaymentNotice').where({ id: n4.id }).first()).status, 'verified');
+  assert.equal(await db('PartnerPaymentAllocation').where({ noticeId: n4.id }).first(), undefined);
+  assert.equal((await db('PaymentRequest').where({ partnerNoticeId: n4.id }).first()).status, 'pending');
+});
+
+test('R-13 concurrent approvals of one transaction by two products: exactly one wins, the other is refused', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const t = `MP${tag().toUpperCase()}D5`;
+  const n = await partnerNotice(invoice.id, invoice.totalTzs, 'mobile_money', t);
+  ok(await post(`/payment-notices/${n.id}/verify`, { note: 'seen' }, A.verifier2));
+  const memberId = await user('member');
+  // The member approval holds the transaction's lock (uncommitted) while the partner approval starts.
+  let release; const held = new Promise(r => { release = r; });
+  let locked; const lockTaken = new Promise(r => { locked = r; });
+  const memberTx = db.transaction(async (trx) => {
+    await trx('PaymentRequest').insert({ id: uid('pay'), memberId, amountTzs: 1000, status: 'approved', provider: 'azampay', reference: t, requestedAt: new Date() });
+    locked(); await held;
+  });
+  await lockTaken;
+  const partnerDecision = post(`/payment-notices/${n.id}/decide`, { decision: 'approve' }, A.approver);
+  await new Promise(r => setTimeout(r, 300));
+  release(); await memberTx;
+  const d = await partnerDecision;
+  assert.deepEqual([d.status, d.body.error], [409, 'reference_used_by_another_payment']);
+  const approved = await db('PaymentRequest').where({ status: 'approved' }).whereRaw(`regexp_replace(upper(reference), '[^A-Z0-9]', '', 'g') = ?`, [referenceKey(t)]);
+  assert.equal(approved.length, 1, 'one approved payment holds the transaction');
+  assert.equal(approved[0].partnerNoticeId, null);
+});
+
+test('R-13 one partner reference on two accounts: the second is refused without naming the first account', async () => {
+  const [a, b] = [await partner('trainer'), await partner('trainer')];
+  const [{ invoice: ia }, { invoice: ib }] = [await invoiced(a, PLAN.trainerGrowth.versionId), await invoiced(b, PLAN.trainerGrowth.versionId)];
+  const ref = `BANK${tag().toUpperCase()}`;
+  await partnerNotice(ia.id, ia.totalTzs, 'bank_transfer', ref);
+  const second = await post(`/invoices/${ib.id}/payment-notices`, { amountTzs: ib.totalTzs, method: 'bank_transfer', reference: ref.toLowerCase(), paidOn: today() }, A.verifier);
+  assert.deepEqual([second.status, second.body.error], [409, 'reference_already_used']);
+});

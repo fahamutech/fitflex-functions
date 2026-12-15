@@ -740,6 +740,9 @@ export function createPartnerBillingService({
       if (!notice) refuse('not_found', 404);
       if (notice.status !== 'submitted') refuse('notice_not_open', 409, { noticeStatus: notice.status });
       if (notice.submittedBy === actor) refuse('cannot_verify_own_notice', 403);
+      // P5c gate (R-13): a notice paid by mobile money names a provider transaction, which pays one payment only. Another
+      // product's approved payment already holding it is refused here (early) and at approval by the database guard.
+      if (notice.method === 'mobile_money' && await providerTransactionTaken(trx, notice.referenceKey)) refuse('reference_used_by_another_payment', 409);
       const at = now();
       const [updated] = await trx('PartnerPaymentNotice').where({ id }).update({ status: 'verified', verifiedBy: actor, verifiedAt: at, verificationNote: str(note), updatedAt: at }).returning('*');
       await trx('PaymentRequest').where({ id: notice.paymentRequestId, status: 'pending' }).update({ verifiedBy: actor, verifiedAt: at, reference: notice.reference });
@@ -855,8 +858,15 @@ export function createPartnerBillingService({
       });
     } catch (err) {
       if (err instanceof Refusal) return err.out;
+      if (err?.code === '23505' && err.constraint === 'paymentrequest_cross_product_reference') return { error: 'reference_used_by_another_payment', status: 409 };
       throw err;
     }
+  }
+  /** P5c gate (R-13): an approved member, shop or event payment already holds this provider transaction (letters+digits key). */
+  async function providerTransactionTaken(q, key) {
+    if (!key) return false;
+    return Boolean(await q('PaymentRequest').where({ status: 'approved' }).whereNull('partnerNoticeId').whereNotNull('reference')
+      .whereRaw(`reference NOT LIKE 'ADMIN\\_%'`).whereRaw(`regexp_replace(upper(reference), '[^A-Z0-9]', '', 'g') = ?`, [key]).first('id'));
   }
 
   // ── Financial requests (maker-checker) ───────────────────────────────────

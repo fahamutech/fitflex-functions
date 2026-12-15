@@ -16,6 +16,9 @@ export function createPaymentReferenceStore({ db }) {
         .andWhere(b => b.where('memberReferenceKey', key)
           .orWhereRaw(`(reference IS NOT NULL AND ${REFERENCE_KEY_SQL} = ?)`, [key]));
       if (excludeId) q.andWhereNot('id', excludeId);
+      // P5c gate (R-13): a partner billing notice's reference never blocks a member's reference; the one case that is the
+      // same money (a partner notice paid by mobile money) is refused at approval by payment_reference_cross_product_guard.
+      q.whereNull('partnerNoticeId');
       return q;
     },
     /** Refused duplicates this member made since `since` (audit log; indexed on actor). */
