@@ -172,6 +172,17 @@ export function smsSegments(text) {
   return { segments: units <= 70 ? 1 : Math.ceil(units / 67), basis: 'estimated_ucs2', length: units };
 }
 
+/**
+ * P5b.1: the same estimate from a length the database computed (partner_observation_src.obs_comms_message), so the
+ * observation identity never reads message text. `units` is GSM-7 septets or UCS-2 code units, as `encoding` says.
+ */
+export function smsSegmentsFromUnits({ units, encoding }) {
+  const u = Number(units);
+  if (!Number.isInteger(u) || u < 0 || !['gsm7', 'ucs2'].includes(encoding)) return null;
+  if (encoding === 'gsm7') return { segments: u <= 160 ? 1 : Math.ceil(u / 153), basis: 'estimated_gsm7', length: u };
+  return { segments: u <= 70 ? 1 : Math.ceil(u / 67), basis: 'estimated_ucs2', length: u };
+}
+
 // ── P5a: spending in a budget's or an authorisation's own basis (Instruction 2 §3) ──
 /** Net of discount; plus tax when the basis is gross and tax is added on top of prices. Integer TZS, half-up. */
 export function spendInBasis({ amountTzs, discountPercent = 0, includesTax = true, taxRateBps = 0, taxAddedOnTop = false }) {

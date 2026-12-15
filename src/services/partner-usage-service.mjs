@@ -32,7 +32,7 @@ const UNVERIFIED_QUANTITY_METERS = Object.freeze(['comms.sms', 'comms.whatsapp']
 /** P5a: a campaign meter and the message meters it drives; never both billable (no double charge for one campaign). */
 const CAMPAIGN_OR_MESSAGE = Object.freeze(['comms.campaign', 'comms.sms', 'comms.whatsapp', 'comms.push_promotional']);
 
-export function createPartnerUsageService({ db, plans, billing, usageOn = partnerUsageOn, adaptersOn = partnerUsageAdaptersOn, syntheticOn = partnerUsageSyntheticOn, selfServiceOn = partnerAddOnsSelfServiceOn, logger = console, now: clock = null, registerKinds = true }) {
+export function createPartnerUsageService({ db, plans, billing, usageOn = partnerUsageOn, adaptersOn = partnerUsageAdaptersOn, syntheticOn = partnerUsageSyntheticOn, selfServiceOn = partnerAddOnsSelfServiceOn, logger = console, now: clock = null, registerKinds = true, overageSum = 'running' }) {
   const { event: billingEvent, audit, run, refuse, fail, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, accountFrom, ensureAccount, createCharge, draftOrJoin, accountViews, flags, SYSTEM } = billing.internals;
   // A clock can be given (specs close a month without waiting for it); the request handlers are registered by the main instance only.
   const now = clock || billing.internals.now;
@@ -333,17 +333,37 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     const taxAddedOnTop = !!(tax && tax.treatment === 'standard' && !tax.pricesIncludeTax);
     const taxRateBps = taxAddedOnTop ? tax.rateBps : 0;
     // Usage already counted, before tax (tax is added once per invoice line, so it is applied to the total, not per rating).
-    const netOf = rows => rows.reduce((sum, r) => sum + spendInBasis({ amountTzs: n(r.amountTzs), discountPercent: r.discountPercent, includesTax: false }), 0);
+    // P5b.1 BL-53: modes 'running' (default: the trigger-kept total), 'sql' (summed in the database) and 'rows' (the P5b
+    // behaviour: rows summed here). Per rating: amount − round_half_up(amount × discount / 100), exactly what spendInBasis
+    // does (amount and discount are integers, so the numeric division is exact). 'sql' and 'rows' stay to prove all three
+    // give the same answer (specs, BL-53 measurement) and as the fallback.
     const live = q('PartnerUsageRating as r').join('PartnerUsageAllocation as a', 'a.id', 'r.allocationId').where({ 'a.funding': 'overage', 'r.billingAccountId': account.id }).whereNot('r.status', 'void');
+    const NET_SQL = `coalesce(sum(r."amountTzs" - floor((r."amountTzs" * r."discountPercent")::numeric / 100 + 0.5)), 0)::text AS net`;
+    const netOf = async (query) => {
+      if (overageSum === 'rows') return (await query.select('r.amountTzs', 'r.discountPercent')).reduce((sum, r) => sum + spendInBasis({ amountTzs: n(r.amountTzs), discountPercent: r.discountPercent, includesTax: false }), 0);
+      const net = Number((await query.select(q.raw(NET_SQL)).first()).net);
+      if (!Number.isSafeInteger(net)) throw new Error('overage total outside the safe integer range');
+      return net;
+    };
+    // P5b.1 BL-53 running total: PartnerUsageOverageUse holds the same figure, kept by database triggers on every rating
+    // write (migration 20270307120200). A missing row (never expected) falls back to the exact sum.
+    const running = async (auth) => {
+      if (overageSum !== 'running') return null;
+      const row = await q('PartnerUsageOverageUse').where({ authorizationId: auth.id }).first('usedNetTzs');
+      if (!row) return null;
+      const net = Number(row.usedNetTzs);
+      if (!Number.isSafeInteger(net)) throw new Error('overage total outside the safe integer range');
+      return net;
+    };
     const limits = [];
-    if (meterAuth) limits.push({ auth: meterAuth, rows: await live.clone().where({ 'a.fundingId': meterAuth.id }).select('r.amountTzs', 'r.discountPercent') });
+    if (meterAuth) limits.push({ auth: meterAuth, usedNet: (await running(meterAuth)) ?? await netOf(live.clone().where({ 'a.fundingId': meterAuth.id })) });
     if (accountAuth) {
-      limits.push({ auth: accountAuth, rows: await live.clone().join('PartnerUsageEvent as e', 'e.id', 'r.eventId')
-        .where('e.occurredAt', '>=', accountAuth.startsAt).where('e.occurredAt', '<', accountAuth.expiresAt).select('r.amountTzs', 'r.discountPercent') });
+      limits.push({ auth: accountAuth, usedNet: (await running(accountAuth)) ?? await netOf(live.clone().join('PartnerUsageEvent as e', 'e.id', 'r.eventId')
+        .where('e.occurredAt', '>=', accountAuth.startsAt).where('e.occurredAt', '<', accountAuth.expiresAt)) });
     }
     let best = null;
     for (const l of limits) {
-      const usedNet = netOf(l.rows);
+      const { usedNet } = l;
       // The cap in pre-tax TZS (a gross cap is converted once), less what is used, then at list price for this discount.
       const capNet = capAtListPrice({ remainingTzs: n(l.auth.capTzs), discountPercent: 0, includesTax: l.auth.includesTax, taxRateBps, taxAddedOnTop });
       const remainingNet = Math.max(0, capNet - usedNet);

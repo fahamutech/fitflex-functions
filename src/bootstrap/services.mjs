@@ -243,6 +243,7 @@ import { mustChangeStartCredential } from '../shared/credential-change.mjs';
 import { createHeroImageService } from '../services/hero-image-service.mjs';
 import { createPgHeroImageStore } from '../infra/hero-image-store-pg.mjs';
 import { db } from '../infra/knex-store.mjs';
+import knexFactory from 'knex';
 import { createGymReferences } from '../infra/gym-references-pg.mjs';
 import { createGymVisibility } from '../services/gym-visibility.mjs';
 import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
@@ -1990,7 +1991,24 @@ export const partnerRetentionService = createPartnerRetentionService({ db, billi
 // P5b (PARTNER_BILLING_LOOKUP, off): finance-only billing-account lookup, scope partner_billing_lookup.
 export const partnerLookupService = createPartnerLookupService({ db, billing: partnerBillingService });
 // P5b (PARTNER_USAGE_OBSERVATION, off): isolated observation runs (non-production only) and Commercial Intelligence.
-export const partnerObservationService = createPartnerObservationService({ db, billing: partnerBillingService, plans: partnerPlanService });
+// P5b.1: observation reads and writes go through two dedicated least-privilege identities, connected only when both
+// URLs are set (never the application's own connection). Small pools; nothing connects while observation is off.
+let partnerObservationIdentities = null;
+const observationIdentities = () => {
+  const src = process.env.PARTNER_OBSERVATION_SOURCE_DATABASE_URL; const st = process.env.PARTNER_OBSERVATION_STORE_DATABASE_URL;
+  if (!src || !st) return null;
+  if (!partnerObservationIdentities) {
+    const pool = { min: 0, max: 2, idleTimeoutMillis: 10_000 };
+    partnerObservationIdentities = { source: knexFactory({ client: 'pg', connection: src, pool }), store: knexFactory({ client: 'pg', connection: st, pool }) };
+  }
+  return partnerObservationIdentities;
+};
+export const partnerObservationService = createPartnerObservationService({ db, billing: partnerBillingService, plans: partnerPlanService, identities: observationIdentities });
+/** Close the observation identities' pools (tests and shutdown). */
+export async function closeObservationIdentities() {
+  const ids = partnerObservationIdentities; partnerObservationIdentities = null;
+  if (ids) await Promise.all([ids.source.destroy(), ids.store.destroy()]);
+}
 export const partnerIntelligenceService = createPartnerIntelligenceService({ db, billing: partnerBillingService });
 opsService.register({
   name: 'partner-usage', hidden: () => !partnerUsageSwitchOn(), title: 'Partner usage (TEST)', schedule: { type: 'every', minutes: 60 }, quiet: true,

@@ -712,6 +712,12 @@ test('corrections never rewrite history: void, credit note, reversal and refund 
   assert.deepEqual([after.invoice.totalTzs, after.invoice.paidTzs, after.invoice.status, after.creditNotes.length], [41300, 41300, 'paid', 1]);
   assert.equal(await billing.internals.creditBalance(await accountId(q)), 11800);
   await assert.rejects(db('PartnerCreditNote').where({ id: cn.id }).update({ totalTzs: 1 }), /append-only/);
+  // P5b.1 (review R-02): reversing the payment behind that account credit is allowed (a person decides what follows), but the
+  // approver is warned that credit-note credit remains, and the review event carries the amount.
+  const backing = await db('PartnerPaymentNotice').where({ invoiceId: b.invoice.id, status: 'approved' }).first();
+  const warned = ok(await post('/requests', { kind: 'payment_reversal', payload: { noticeId: backing.id }, reason: 'Spec reversal with credit standing' }, A.adjMaker), 201);
+  assert.deepEqual(warned.request.summary.warnings, [{ code: 'account_credit_from_credit_notes_remains', amountTzs: 11800 }]);
+  ok(await post(`/requests/${warned.request.id}/decide`, { decision: 'reject', note: 'Spec: not reversing' }, A.adjApprover));
 
   // A reversal undoes the allocation with negative rows; the subscription is left for a person to decide.
   const r = await partner('vendor');

@@ -723,6 +723,8 @@ export function createPartnerBillingService({
       });
     } catch (err) {
       if (err?.code === '23505' && String(err.constraint || err.message).includes('partner_notice_reference_uq')) {
+        // P5b.1 (review R-09): a partner learns only that the reference is taken, never another account's notice.
+        if (role === 'partner') return fail('reference_already_used', 409);
         const holder = await db('PartnerPaymentNotice').where({ referenceKey: key }).whereIn('status', ['submitted', 'verified', 'approved']).first('id', 'invoiceId', 'status');
         return fail('reference_already_used', 409, { noticeId: holder?.id ?? null, noticeStatus: holder?.status ?? null });
       }
@@ -1146,11 +1148,17 @@ export function createPartnerBillingService({
         const notice = await q('PartnerPaymentNotice').where({ id: String(p.noticeId || '') }).first();
         if (!notice) refuse('notice_not_found', 404);
         if (notice.status !== 'approved') refuse('notice_not_approved', 409, { noticeStatus: notice.status });
-        return { billingAccountId: notice.billingAccountId, payload: { noticeId: notice.id }, summary: { title: 'Reverse an approved payment', amountTzs: n(notice.amountTzs), reference: notice.reference, invoiceId: notice.invoiceId } };
+        const derived = await derivedCredit(q, notice);
+        const warnings = [];
+        if (derived.unappliedTzs > 0) warnings.push({ code: 'reverses_unapplied_credit', amountTzs: derived.unappliedTzs });
+        if (derived.creditNotesTzs > 0) warnings.push({ code: 'account_credit_from_credit_notes_remains', amountTzs: derived.creditNotesTzs });
+        return { billingAccountId: notice.billingAccountId, payload: { noticeId: notice.id }, summary: { title: 'Reverse an approved payment', amountTzs: n(notice.amountTzs), reference: notice.reference, invoiceId: notice.invoiceId, ...(warnings.length ? { warnings } : {}) } };
       },
       async apply(trx, r, p, approver) {
         const notice = await trx('PartnerPaymentNotice').where({ id: p.noticeId }).forUpdate().first();
         if (notice.status !== 'approved') refuse('notice_not_approved', 409);
+        await trx('PartnerInvoice').where({ id: notice.invoiceId }).forUpdate().first('id');
+        const derived = await derivedCredit(trx, notice);
         const at = now();
         const rows = await trx('PartnerPaymentAllocation').where({ noticeId: notice.id });
         const invoice = await trx('PartnerInvoice').where({ id: notice.invoiceId }).forUpdate().first();
@@ -1165,14 +1173,18 @@ export function createPartnerBillingService({
         }
         if (toCredit > 0) {
           await trx('PartnerPaymentAllocation').insert({ id: uid('ppa'), noticeId: notice.id, billingAccountId: notice.billingAccountId, target: 'account_credit', amountTzs: -toCredit, reason: 'reversal', createdBy: approver, createdAt: at });
-          await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: notice.billingAccountId, amountTzs: -toCredit, sourceType: 'reversal', sourceId: notice.id, createdBy: approver, createdAt: at });
+        }
+        // One reversal entry per payment (unique per source): its overpayment credit and, P5b.1 R-02, credit created from its
+        // unapplied money. The balance may go below zero if that credit was already used: that is money owed, shown as such.
+        if (toCredit + derived.unappliedTzs > 0) {
+          await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: notice.billingAccountId, amountTzs: -(toCredit + derived.unappliedTzs), sourceType: 'reversal', sourceId: notice.id, createdBy: approver, createdAt: at });
         }
         await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ status: 'reversed', reversedAt: at, updatedAt: at });
         await trx('PaymentRequest').where({ id: notice.paymentRequestId }).update({ status: 'cancelled', note: `Reversed: ${r.reason}`.slice(0, 500) });
         const id = uid('pfa');
         await trx('PartnerFinancialAdjustment').insert({ id, billingAccountId: notice.billingAccountId, kind: 'payment_reversal', amountTzs: n(notice.amountTzs), reason: r.reason, status: 'applied', invoiceId: invoice.id, noticeId: notice.id, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
         // A subscription the payment activated is NOT switched off by the system: a person decides what follows.
-        await event(trx, { kind: 'payment_needs_review', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor: SYSTEM, data: { reason: 'payment_reversed', amountTzs: n(notice.amountTzs), invoiceId: invoice.id, subscriptionId: invoice.subscriptionId ?? null } });
+        await event(trx, { kind: 'payment_needs_review', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor: SYSTEM, data: { reason: 'payment_reversed', amountTzs: n(notice.amountTzs), invoiceId: invoice.id, reversedUnappliedCreditTzs: derived.unappliedTzs, remainingCreditNoteCreditTzs: derived.creditNotesTzs, subscriptionId: invoice.subscriptionId ?? null } });
         return { refType: 'adjustment', refId: id };
       },
     },
@@ -1292,6 +1304,27 @@ export function createPartnerBillingService({
     });
   }
   /** P4b: another module adds its own request kinds to the same two-person approval engine. */
+  /**
+   * P5b.1 (independent review R-02): a payment cannot be reversed while account credit that came from it still stands:
+   * credit from its unapplied-payment resolution, or account-credit notes on its invoice that would exceed what stays
+   * paid after the reversal. A person first resolves that credit; the reversal never leaves credit with no money behind it.
+   */
+  /**
+   * P5b.1 (review R-02): credit that exists only because of this payment. `unappliedTzs` is credit created from this
+   * payment's unapplied money (it is reversed with the payment, as the payment's own overpayment credit already was).
+   * `creditNotesTzs` is account credit from credit notes on the invoice beyond what stays paid after the reversal: it is
+   * NOT reversed automatically (a credit note is a separate approved decision); the approver is warned and the person who
+   * reviews the reversal sees it.
+   */
+  async function derivedCredit(q, notice) {
+    const unappliedTzs = n((await q('PartnerCreditEntry').where({ sourceType: 'unapplied_payment', sourceId: notice.id }).sum({ t: 'amountTzs' }).first())?.t);
+    const invoice = await q('PartnerInvoice').where({ id: notice.invoiceId }).first();
+    const toInvoice = n((await q('PartnerPaymentAllocation').where({ noticeId: notice.id, target: 'invoice' }).sum({ t: 'amountTzs' }).first())?.t);
+    const credited = n((await q('PartnerCreditNote').where({ invoiceId: notice.invoiceId, disposition: 'account_credit' }).sum({ t: 'totalTzs' }).first())?.t);
+    const paidAfterTzs = n(invoice?.paidTzs) - toInvoice;
+    return { unappliedTzs, creditNotesTzs: Math.max(0, credited - Math.max(0, paidAfterTzs)), paidAfterTzs };
+  }
+
   function registerRequestKinds(handlers) { Object.assign(HANDLERS, handlers); }
   const kindOfRequest = async (id) => (await db('PartnerFinancialRequest').where({ id }).first('kind'))?.kind ?? null;
 

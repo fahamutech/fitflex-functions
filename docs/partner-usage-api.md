@@ -457,10 +457,98 @@ Datasets: `ledger` (the TEST usage ledger) or `run:<id>`. Every answer carries p
 | `GET /accounting` | simulated (never recorded), rated, held, invoiced, collected, recognised and deferred (`pending`: policy undecided), estimated and actual cost, contribution |
 | `GET /export?report=` | CSV of aggregates only (metrics, segments, accounting, provider_validation) with provenance, definitions and assumptions; audited; no ids, pseudonyms or emails |
 
-### BL-53 (investigated, not changed)
+### BL-53 (investigated in P5b; changed in P5b.1, see below)
 
 `scripts/perf/partner-usage-hot-account.mjs` on a throw-away database: one account, 3,000 authorised-overage events in a
 month. Median per event 3.5 ms (events 1–500) rising to 7.2 ms (2,501–3,000), p95 4.1 → 7.8 ms. Cause: each event reads
 every live overage rating of the account to check the authorisation cap (`overageFor`, summed in the application) and
 `PartnerUsageRating` has no index on `billingAccountId`. A candidate index alone gives 3.5 → 6.1 ms. A real fix (sum in
 SQL per authorisation, or a running total kept under the account lock) changes the rating engine and waits for the owner.
+
+## P5b.1 (2026-12-15): observation readiness
+
+Nothing here runs in production. Production observation and production deletion are not authorised; no retention
+period is approved. New switch `PARTNER_OBSERVATION_REMOVAL` (off; needs `PARTNER_USAGE_OBSERVATION`).
+
+### Least-privilege observation identities
+
+Collection and reconciliation no longer use the application's database user for source reads or record writes:
+
+| Setting | What |
+|---|---|
+| `PARTNER_OBSERVATION_SOURCE_DATABASE_URL` | login of the **source** role: `SELECT` on the five views in schema `partner_observation_src` only, sessions read-only |
+| `PARTNER_OBSERVATION_STORE_DATABASE_URL` | login of the **store** role: `SELECT, INSERT` on `PartnerObservationRecord` only |
+| `PARTNER_OBSERVATION_DATABASES` | comma-separated database names observation may touch; all three connections must report one of them (review R-05) |
+
+`node scripts/db/partner-observation-roles.mjs provision | check | drop` creates, inspects or removes the roles (needs
+`CREATEROLE`; refuses when `PARTNER_OBSERVATION_ENVIRONMENT` is unset or `production`; prints no URL or password). Both
+roles: no superuser, create, replication, RLS bypass or inheritance; 4 connections; 5 s statement, 1 s lock, 10 s idle
+timeouts. Collection checks each identity live and refuses `observation_identities_missing`,
+`observation_identity_unsafe` (with the problems), `observation_database_mismatch` or `observation_database_not_allowed`.
+The `fitflex.observation` transaction guard and its triggers stay in force.
+
+Views: `obs_comms_message` (no body, recipient or payload; SMS units and encoding computed in SQL), `obs_comms_campaign`,
+`obs_vendor_import_row`, `obs_gym_size` (a count), `obs_vendor_size` (a count).
+
+**Cursor.** Collection reads strictly after a `(time to the millisecond, id)` pair (`cursor[meterKey]`,
+`cursor[meterKey + '#id']`), and reconciliation counts source rows up to the same pair. Before P5b.1 the cursor was the
+time alone and rows sharing a timestamp across a batch boundary were skipped (found by the rehearsal: 293 of 2,700).
+
+**Key expiry.** A run past its window is completed by `system:window_ended` and its key destroyed (review R-07).
+
+### BL-53 running overage total
+
+The cap check used to sum every live overage rating of the account on every event: about 46 ms at 68k ratings,
+growing linearly. A full scan is the right plan there (every row matches), so indexes and SQL aggregation could not
+fix it. `PartnerUsageOverageUse` (migration `20270307120200`) keeps, per authorisation, the same figure. For a meter
+authorisation that is the ratings funded under it; for an account-wide one, the account's overage ratings whose
+event falls in its window. The figure is net after discount, rounded half-up per rating.
+
+- AFTER triggers on `PartnerUsageRating` insert, update and delete keep it, and an AFTER INSERT trigger on the
+  authorisation counts existing ratings.
+- `overageFor` reads it (mode `running`, the default). A missing row falls back to the exact SQL sum.
+- Modes `sql` and `rows` remain for parity checks.
+- `partner_usage_overage_use_count(authorisation)` recounts one authorisation exactly. Specs require every
+  authorisation to match it after all usage flows.
+- Test-only (`isTest` check) and observation-guarded.
+
+Measured 2026-12-16 on an isolated database, one account, the same data measured three ways at each checkpoint (median per
+event, sequential): 1k: 15.2 / 15.8 / 9.9 ms; 10k: 27.0 / 23.4 / 8.4 ms; 100k: 69.8 / 43.0 / 4.6 ms (rows / sql / running).
+Cap check identical in all three modes and zero drift at every checkpoint. Script: `scripts/perf/partner-usage-bl53-compare.mjs`.
+
+### Controlled removal
+
+| Route / kind | What |
+|---|---|
+| `GET /observation/runs/:id/removal-preview` | counts of records, aggregates, key; legal holds covering observation data; blockers (`removal_switch_off`, `environment_not_allowed`, `run_from_another_environment`, `database_not_allowed`, `run_not_ended`, `already_removed`, `legal_hold`); pending request; what is kept |
+| request kind `observation_removal` `{ runId }` | two people (partner_commercial asks, a second person approves); refused `removal_not_allowed` with the blockers |
+| `GET /observation/removals` | removals with counts, checksum and verification |
+| `GET /observation/removals/:id/verify` | re-checks that nothing of the run is left |
+
+Applying locks the run, re-checks blockers, records an `in_progress` removal, computes a SHA-256 manifest of the sorted
+record keys and aggregate ids (evidence, **not an archive**), deletes records, aggregates and key, verifies, completes,
+and audits `partner_observation_removed`. Database guards: records and aggregates are never updated and are deleted only
+inside a transaction naming an `in_progress` removal of the same run; `TRUNCATE` refused; a completed removal is final;
+`requestedBy <> approvedBy`, `environment <> 'production'`, `isTest` are checks. The run row, requests, holds and audit
+log are kept.
+
+### Intelligence additions
+
+| Route | What |
+|---|---|
+| `GET /adoption` | per partner type (gym owners, trainers, vendors; billing accounts only): eligible and active accounts, adopting accounts per meter, share of eligible and of active, and two separate distributions (all eligible; active only). `services.completed` is `excluded` (already paid as the service: metering it would double count); meters without a source stay `unavailable` |
+| `GET /upgrade-candidates` | counts of accounts whose usage does not fit the lowest draft tier; accounts with a protected arrangement or in a protected cohort are excluded and counted apart; nobody is listed, contacted or moved |
+| `POST /simulate/allowance` | also `overageExempt`, `testTaxRateBps` (information only), `complimentaryUnits`, `deliveryFailureRatePercent`, `adoptionPercent`; returns their costs and a stated assumption list |
+| `GET /export?report=adoption` | aggregates only, with definitions |
+
+### Review fixes in other modules (independent read-only review, 2026-12-15)
+
+- R-01: only a super-admin may give the partner checker scopes (`partner_commercial_approve`, `partner_billing_verify`,
+  `partner_billing_approve`, `partner_finance_approve`); `checker_scope_super_admin_only`.
+- R-02: a payment reversal also reverses account credit created from that payment's unapplied money; remaining
+  credit-note credit is shown to the approver (`summary.warnings`) and on the review event.
+- R-03: the person who drafted a plan version, add-on, meter or cost cannot approve it (`cannot_approve_own_draft`).
+- R-04: partner search and the simulator show a masked billing email and no phone number.
+- R-08: billing-account lookups audit the accounts returned and a hash of the search term.
+- R-09: a partner who reuses a payment reference gets `reference_already_used` with no detail about another account.
+

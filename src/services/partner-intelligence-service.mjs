@@ -150,11 +150,17 @@ export function createPartnerIntelligenceService({ db, billing, usageCosts = nul
     const s = scope(f); if (s.error) return s;
     if (!s.meterKey) return fail('invalid_filter', 400, { field: 'meterKey' });
     const prov = await provenance(s); if (!prov) return fail('not_found', 404, { field: 'dataset' });
-    const inputs = { includedAllowance: f.includedAllowance, overageRateTzs: f.overageRateTzs ?? 0, packQuantity: f.packQuantity ?? 0, packPriceTzs: f.packPriceTzs ?? 0, unitCostTzs: f.unitCostTzs ?? 0, providerUnitsPerUse: f.providerUnitsPerUse ?? 1, subscriptionPriceTzs: f.subscriptionPriceTzs ?? 0, discountPercent: f.discountPercent ?? 0 };
+    const inputs = { includedAllowance: f.includedAllowance, overageRateTzs: f.overageRateTzs ?? 0, packQuantity: f.packQuantity ?? 0, packPriceTzs: f.packPriceTzs ?? 0, unitCostTzs: f.unitCostTzs ?? 0, providerUnitsPerUse: f.providerUnitsPerUse ?? 1, subscriptionPriceTzs: f.subscriptionPriceTzs ?? 0, discountPercent: f.discountPercent ?? 0,
+      // P5b.1 (Instruction 3): exemption, test tax, complimentary units and delivery-failure assumptions, all inputs only.
+      overageExempt: f.overageExempt === true || f.overageExempt === 'true', testTaxRateBps: f.testTaxRateBps ?? 0, complimentaryUnits: f.complimentaryUnits ?? 0, deliveryFailureRatePercent: f.deliveryFailureRatePercent ?? 0 };
+    // Adoption assumption: the share of accounts with usage expected to take the allowance up (100 % = all of them).
+    const adoptionPercent = f.adoptionPercent == null || f.adoptionPercent === '' ? 100 : Number(f.adoptionPercent);
+    if (!Number.isFinite(adoptionPercent) || adoptionPercent < 0 || adoptionPercent > 100) return fail('invalid_field', 400, { fields: ['adoptionPercent'] });
     const check = simulatePure({ ...inputs, expectedUses: 0 });
     if (check.error) return { status: 400, ...check };
     const m = (await totals(s)).get(s.meterKey) || new Map();
     let within = 0; let exceeding = 0; let excessUnits = 0; let excessAmount = 0; let cost = 0; let packsNeeded = 0;
+    let complimentaryCost = 0; let failedCost = 0; let testTax = 0;
     const excesses = [];
     for (const x of m.values()) {
       if (x.total <= 0) continue;
@@ -162,13 +168,81 @@ export function createPartnerIntelligenceService({ db, billing, usageCosts = nul
       const over = r.perPartner.usage.overageUnits;
       if (over > 0) { exceeding += 1; excesses.push(over); } else within += 1;
       excessUnits += over; excessAmount += r.perPartner.revenue.overageNetTzs; cost += r.perPartner.cost.totalTzs;
+      complimentaryCost += r.perPartner.cost.complimentaryTzs; failedCost += r.perPartner.cost.failedDeliveriesTzs; testTax += r.perPartner.revenue.testTaxTzs;
       if (Number(inputs.packQuantity) > 0) packsNeeded += Math.ceil(over / Number(inputs.packQuantity));
     }
     return { status: 200, isTestData: true, simulationOnly: true, createsObligation: false, provenance: prov, period: { from: iso(s.from), to: iso(s.to) }, meterKey: s.meterKey, inputs,
       result: { accountsWithUsage: within + exceeding, withinAllowance: within, exceedingAllowance: exceeding, exceedingShare: within + exceeding ? Math.round((exceeding / (within + exceeding)) * 1000) / 1000 : null,
         simulatedExcessUnits: excessUnits, simulatedExcessAmountTzs: Math.round(excessAmount * 100) / 100, packsToCoverExcess: Number(inputs.packQuantity) > 0 ? packsNeeded : null,
-        estimatedDeliveryCostTzs: Math.round(cost * 100) / 100, excessDistribution: distribution(excesses) },
+        estimatedDeliveryCostTzs: Math.round(cost * 100) / 100, excessDistribution: distribution(excesses),
+        complimentaryCostTzs: Math.round(complimentaryCost * 100) / 100, failedDeliveryCostTzs: Math.round(failedCost * 100) / 100, testTaxTzs: Math.round(testTax * 100) / 100,
+        // The same totals if only adoptionPercent of these accounts took the allowance up (a straight proportion, labelled as such).
+        atAdoption: { adoptionPercent, accounts: Math.round(((within + exceeding) * adoptionPercent) / 100), simulatedExcessAmountTzs: Math.round(excessAmount * adoptionPercent) / 100, estimatedDeliveryCostTzs: Math.round(cost * adoptionPercent) / 100 } },
+      assumptions: [
+        inputs.overageExempt ? 'Overage exemption assumed for every account: excess is simulated at no charge.' : `Discount assumed: ${Number(inputs.discountPercent) || 0} % on subscription, packs and overage.`,
+        `Test tax rate assumed: ${(Number(inputs.testTaxRateBps) || 0) / 100} %; tax is shown for information and is not revenue. No real tax position is implied.`,
+        `Complimentary units assumed per account: ${Number(inputs.complimentaryUnits) || 0}, used after the allowance and before packs.`,
+        `Delivery-failure rate assumed: ${Number(inputs.deliveryFailureRatePercent) || 0} %; failed deliveries still cost money and are shown apart.`,
+        `Adoption assumed: ${adoptionPercent} % of accounts with usage (a straight proportion of the totals).`],
       notes: ['Simulated excess is not an obligation and is never charged.', 'The Free plan is unchanged: this tests an allowance for analysis only and changes no plan, entitlement or price.', 'Every price and cost here is an input, not a FitFlex price or a provider tariff.'] };
+  }
+
+  // ── 3b. Partner activity and feature adoption (P5b.1, Instruction 3) ──────
+  // Account level only: counts and distributions over billing accounts of gym owners, trainers and vendors. No member
+  // identity, health or training detail is read: the only inputs are the usage ledger (or a run's pseudonymous records)
+  // and the billing accounts table. No account id is returned.
+  const EXCLUDED_METERS = Object.freeze({
+    'services.completed': 'Excluded: it records add-on services that are already paid as the service itself. Counting it as usage would double count (and, if ever billed, double charge) the same delivery, so it is not an adoption or usage signal here.',
+  });
+  async function adoption(f = {}) {
+    if (!intelligenceOn()) return off();
+    const s = scope({ ...f, meterKey: null }); if (s.error) return s;
+    const prov = await provenance(s); if (!prov) return fail('not_found', 404, { field: 'dataset' });
+    const all = await totals(s);
+    const states = await meterStates();
+    const meterTypes = new Map((await db('PartnerUsageMeter').select('key', 'partnerTypes')).map(m => [m.key, m.partnerTypes || []]));
+    const ledger = s.dataset === 'ledger';
+    const eligibleBy = {};
+    if (ledger) {
+      for (const r of await db('PartnerBillingAccount').whereIn('subjectType', subjectTypesOf(s.types)).groupBy('subjectType').select('subjectType').count({ c: '*' })) {
+        const t = PARTNER_TYPE_OF_SUBJECT_TYPE[r.subjectType]; eligibleBy[t] = (eligibleBy[t] || 0) + n(r.c);
+      }
+    }
+    const activeBy = {}; // partnerType → Set(account): any measured usage in the window (excluded meters do not count).
+    for (const [key, m] of all) {
+      if (EXCLUDED_METERS[key]) continue;
+      for (const [acct, x] of m) if (x.total > 0) { if (!activeBy[x.partnerType]) activeBy[x.partnerType] = new Set(); activeBy[x.partnerType].add(acct); }
+    }
+    const share = (a, b) => (b ? Math.round((a / b) * 1000) / 1000 : null);
+    const types = s.types.map((partnerType) => {
+      const eligible = ledger ? (eligibleBy[partnerType] || 0) : null;
+      const active = activeBy[partnerType]?.size || 0;
+      const meters = states.filter(st => (meterTypes.get(st.key) || []).includes(partnerType)).map((st) => {
+        if (EXCLUDED_METERS[st.key]) return { meterKey: st.key, state: 'excluded', reason: EXCLUDED_METERS[st.key] };
+        const measurable = st.implementationStatus === 'implemented' && (ledger || st.observable);
+        if (!measurable) return { meterKey: st.key, state: 'unavailable', reason: st.implementationStatus === 'implemented' ? 'not_observed_by_this_run' : `no_reliable_source:${st.implementationStatus}` };
+        const values = [...(all.get(st.key) || new Map()).values()].filter(x => x.partnerType === partnerType && x.total > 0).map(x => x.total);
+        return {
+          meterKey: st.key, state: 'measured', adoptingAccounts: values.length,
+          shareOfEligible: ledger ? share(values.length, eligible) : null, shareOfActive: share(values.length, active),
+          // Two distributions, never mixed: over every eligible account (non-users as zero) and over active accounts only.
+          allEligibleDistribution: ledger ? distribution(values, { zeros: Math.max(0, eligible - values.length) }) : null,
+          activeAccountDistribution: distribution(values, { zeros: Math.max(0, active - values.length) }),
+          missing: ledger ? [] : ['eligible_accounts_not_visible'],
+        };
+      });
+      return { partnerType, eligibleAccounts: eligible, activeAccounts: active, activeShareOfEligible: ledger ? share(active, eligible) : null, meters };
+    });
+    return { status: 200, isTestData: true, provenance: prov, period: { from: iso(s.from), to: iso(s.to) }, partnerTypes: s.types, sampleSize: { eligibleAccounts: ledger ? Object.values(eligibleBy).reduce((a, b) => a + b, 0) : null }, rows: types,
+      definitions: {
+        eligibleAccounts: 'Billing accounts of this partner type (ledger dataset only; an observation run cannot see accounts with no activity).',
+        activeAccounts: 'Accounts of this partner type with measured usage above zero on any meter in the window (excluded meters do not count).',
+        adoptingAccounts: 'Accounts with usage above zero on this meter in the window.',
+        allEligibleDistribution: 'Per-account totals over every eligible account, non-users counted as zero.',
+        activeAccountDistribution: 'Per-account totals over active accounts only, active non-users of this meter counted as zero.',
+        unavailable: DEFINITIONS.unavailable,
+      },
+      assumptions: ['Account level only: gym owners, trainers and vendors. No member identity, health or training detail is used.', 'Unavailable meters have no reliable source and are not estimated.'] };
   }
 
   // ── 4. Draft simulation plans (no prices; never real plans) ───────────────
@@ -228,6 +302,55 @@ export function createPartnerIntelligenceService({ db, billing, usageCosts = nul
     });
     return { status: 200, isTestData: true, simulationOnly: true, createsObligation: false, provenance: prov, period: { from: iso(s.from), to: iso(s.to) }, rows,
       notes: ['Draft plans are test records; they never become real plans and change nobody\'s plan.', 'A price, when given, is an input for this simulation only and is not stored.', 'Meters without an allowance in a plan are not limited by it.'] };
+  }
+
+  // ── 4b. Upgrade candidates against draft tiers, protected arrangements apart (P5b.1, Instruction 3) ─
+  const TIER_ORDER = ['basic', 'growth', 'pro'];
+  /** Accounts with an active protected commitment in the window: a protected arrangement, or membership of a protected cohort. */
+  async function protectedAccounts(s) {
+    const live = q => q.where('x.status', 'approved').where(b => b.whereNull('x.startsAt').orWhere('x.startsAt', '<', s.to)).where(b => b.whereNull('x.endsAt').orWhere('x.endsAt', '>', s.from));
+    const direct = await live(db('PartnerCommercialArrangement as x')).where({ 'x.scope': 'account', 'x.protected': true }).whereNotNull('x.billingAccountId').select('x.billingAccountId as id');
+    const viaArrangement = await live(db('PartnerCommercialArrangement as x')).where({ 'x.scope': 'cohort', 'x.protected': true })
+      .join('PartnerCohortMember as cm', 'cm.cohortId', 'x.cohortId').where('cm.startsAt', '<', s.to).where(b => b.whereNull('cm.endsAt').orWhere('cm.endsAt', '>', s.from)).select('cm.billingAccountId as id');
+    const viaCohort = await db('PartnerCohortMember as cm').join('PartnerCohort as c', 'c.id', 'cm.cohortId').where('c.protected', true)
+      .where('cm.startsAt', '<', s.to).where(b => b.whereNull('cm.endsAt').orWhere('cm.endsAt', '>', s.from)).select('cm.billingAccountId as id');
+    return new Set([...direct, ...viaArrangement, ...viaCohort].map(r => r.id));
+  }
+  async function upgradeCandidates(f = {}) {
+    if (!intelligenceOn()) return off();
+    const s = scope({ ...f, meterKey: null }); if (s.error) return s;
+    const prov = await provenance(s); if (!prov) return fail('not_found', 404, { field: 'dataset' });
+    const ledger = s.dataset === 'ledger';
+    const all = await totals(s);
+    const plansRows = await db('PartnerDraftPlan').where({ status: 'draft' }).whereIn('partnerType', s.types);
+    const protectedSet = ledger ? await protectedAccounts(s) : new Set();
+    const rows = s.types.map((partnerType) => {
+      const tiers = plansRows.filter(p => p.partnerType === partnerType).sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier));
+      if (!tiers.length) return { partnerType, state: 'no_draft_plans' };
+      const use = new Map();
+      for (const [meterKey, m] of all) {
+        if (EXCLUDED_METERS[meterKey]) continue;
+        for (const [acct, x] of m) if (x.partnerType === partnerType && x.total > 0) { if (!use.has(acct)) use.set(acct, {}); use.get(acct)[meterKey] = x.total; }
+      }
+      const fits = (plan, u) => Object.entries(u).every(([k, q]) => plan.allowances[k] === undefined || q <= plan.allowances[k]);
+      const byTier = Object.fromEntries(tiers.map(t => [t.tier, 0])); let aboveAll = 0; let candidates = 0; let protectedCount = 0;
+      for (const [acct, u] of use) {
+        const tier = tiers.find(t => fits(t, u));
+        if (tier) byTier[tier.tier] += 1; else aboveAll += 1;
+        const needsMore = !tier || tier.tier !== tiers[0].tier;
+        if (!needsMore) continue;
+        if (protectedSet.has(acct)) protectedCount += 1; else candidates += 1;
+      }
+      return { partnerType, state: 'measured', accountsSeen: use.size, smallestFittingTier: byTier, exceedEveryDraftTier: aboveAll,
+        upgradeCandidates: candidates, protectedExcluded: ledger ? protectedCount : null, missing: ledger ? [] : ['protected_arrangements_not_visible_in_a_run'] };
+    });
+    return { status: 200, isTestData: true, simulationOnly: true, createsObligation: false, provenance: prov, period: { from: iso(s.from), to: iso(s.to) }, rows,
+      definitions: {
+        upgradeCandidates: 'Accounts whose usage does not fit the lowest draft tier of their partner type, excluding protected accounts. Counts only.',
+        protectedExcluded: 'Accounts that would count but hold a protected commitment in the window (a protected arrangement, or membership of a protected cohort). Never candidates.',
+        smallestFittingTier: 'For each account with usage, the lowest draft tier whose allowances cover all its usage.',
+      },
+      notes: ['Counts only: no account, name or contact is listed, and nobody is contacted or moved.', 'Draft tiers are test records; no plan or price changes.', 'In an observation run, protection cannot be checked (pseudonymous accounts): counts are flagged.'] };
   }
 
   // ── 5. Provider cost validation (P5a registry; no provider calls) ─────────
@@ -298,8 +421,8 @@ export function createPartnerIntelligenceService({ db, billing, usageCosts = nul
   const csv = v => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
   async function exportReport({ report, actor, ...f }) {
     if (!intelligenceOn()) return off();
-    const make = { metrics, segments, accounting, provider_validation: providerValidation }[report];
-    if (!make) return fail('invalid_field', 400, { field: 'report', allowed: ['metrics', 'segments', 'accounting', 'provider_validation'] });
+    const make = { metrics, segments, accounting, provider_validation: providerValidation, adoption }[report];
+    if (!make) return fail('invalid_field', 400, { field: 'report', allowed: ['metrics', 'segments', 'accounting', 'provider_validation', 'adoption'] });
     const out = await make(f);
     if (out.error) return out;
     const head = [`# FitFlex partner commercial intelligence export: ${report}`, '# TEST / non-production data only. Not production figures.', `# Provenance: ${out.provenance?.label ?? 'TEST ledger'}`,
@@ -312,6 +435,11 @@ export function createPartnerIntelligenceService({ db, billing, usageCosts = nul
       head.push(...Object.entries(DEFINITIONS).map(([k, d]) => `# Definition ${k}: ${d}`));
     } else if (report === 'segments') {
       lines = [['partnerType', 'usageBand', 'sizeBand', 'accounts', 'total', 'shareOfUsage'].join(','), ...out.rows.map(r => [r.partnerType, r.usageBand, r.sizeBand, r.accounts, r.total, r.shareOfUsage].map(csv).join(','))];
+    } else if (report === 'adoption') {
+      lines = [['partnerType', 'eligibleAccounts', 'activeAccounts', 'meterKey', 'state', 'adoptingAccounts', 'shareOfEligible', 'shareOfActive', 'eligibleMedian', 'eligibleP90', 'activeMedian', 'activeP90'].join(','),
+        ...out.rows.flatMap(t => t.meters.map(m => [t.partnerType, t.eligibleAccounts, t.activeAccounts, m.meterKey, m.state, m.adoptingAccounts, m.shareOfEligible, m.shareOfActive,
+          m.allEligibleDistribution?.median, m.allEligibleDistribution?.p90, m.activeAccountDistribution?.median, m.activeAccountDistribution?.p90].map(csv).join(',')))];
+      head.push(...Object.entries(out.definitions).map(([k, d]) => `# Definition ${k}: ${d}`));
     } else if (report === 'accounting') {
       lines = [['line', 'value', 'state', 'definition'].join(','), ...Object.entries(out.rows).map(([k, r]) => [k, r.value, r.state, r.definition].map(csv).join(','))];
     } else {
@@ -333,5 +461,5 @@ export function createPartnerIntelligenceService({ db, billing, usageCosts = nul
     return { status: 201, saved: rows.length };
   }
 
-  return { metrics, segments, simulateAllowance, draftPlans, saveDraftPlan, archiveDraftPlan, simulatePlans, providerValidation, accounting, exportReport, snapshot, internals: { totals, scope, DEFINITIONS } };
+  return { metrics, segments, adoption, upgradeCandidates, simulateAllowance, draftPlans, saveDraftPlan, archiveDraftPlan, simulatePlans, providerValidation, accounting, exportReport, snapshot, internals: { totals, scope, DEFINITIONS, EXCLUDED_METERS, protectedAccounts } };
 }

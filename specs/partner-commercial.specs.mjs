@@ -989,6 +989,18 @@ test('approval centre, history and overview; an approval that can no longer be m
   assert.equal((await get('/overview')).body.restrictionsApplied, false, 'whatever the mode says, this phase restricts nothing');
 });
 
+test('P5b.1 (review R-03): whoever drafted a plan version cannot approve its publication, even if someone else asked', async () => {
+  const created = await post('/plans', { partnerType: 'vendor', key: `spec_${tag()}`, name: `Spec R03 ${tag()}`, rank: 25 });
+  made.plans.push(created.body.plan.id);
+  const draft = await post(`/plans/${created.body.plan.id}/versions`, { priceTzs: 0, billingPeriod: null, entitlements: { features: {}, limits: {} } }, A.both);
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  const req = await ask('plan_version_publish', { versionId: draft.body.version.id }, { reason: 'R-03 spec' });
+  const d = await decide(req.id, 'approve', A.both);
+  assert.equal(d.body.error, 'cannot_approve_own_draft', JSON.stringify(d.body));
+  assert.equal((await db('PartnerPlanVersion').where({ id: draft.body.version.id }).first()).status, 'draft');
+  assert.equal((await decide(req.id, 'approve', A.checker)).status, 200);
+});
+
 test('nothing was charged and nobody lost anything', async () => {
   assert.equal(Number((await db('PaymentRequest').count('* as n').first()).n), paymentRequestsBefore, 'no payment request was created');
   // P4 added the billing tables (all switches off here). Nothing in this module writes to them: no charge, invoice or

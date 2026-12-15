@@ -87,7 +87,14 @@ test('backfill: vendorRole admin staff, their membership and pending admin invit
   assert.deepEqual((await db('OrgMembership').where({ personaId: admin }).first()).aclPermissions, ['products', 'import']);
   assert.deepEqual((await db('Invitation').where({ id: adminInvite.id }).first()).aclPermissions, ['orders', 'import']);
   assert.deepEqual((await db('Invitation').where({ id: salesInvite.id }).first()).aclPermissions, ['orders']);
-  // reversible: down removes the permission and the tables, up brings both back
+  // reversible: down removes the permission and the tables, up brings both back. A later migration (P5b.1 observation)
+  // reads VendorImportRow through a view; it is set aside for the round trip and put back exactly as it was.
+  const VIEW = 'partner_observation_src.obs_vendor_import_row';
+  const saved = (await db.raw('SELECT to_regclass(?) AS v', [VIEW])).rows[0].v ? {
+    def: (await db.raw('SELECT pg_get_viewdef(?::regclass, true) AS d', [VIEW])).rows[0].d,
+    grants: (await db.raw(`SELECT grantee, privilege_type FROM information_schema.role_table_grants WHERE table_schema = 'partner_observation_src' AND table_name = 'obs_vendor_import_row' AND grantee <> current_user`)).rows,
+  } : null;
+  if (saved) await db.raw(`DROP VIEW ${VIEW}`);
   await migration.down(db);
   assert.deepEqual(await perms(admin), ['products', 'staff']);
   assert.deepEqual(await perms(noPerms), []);
@@ -96,6 +103,10 @@ test('backfill: vendorRole admin staff, their membership and pending admin invit
   assert.equal(await db.schema.hasTable('VendorImportBatch'), false);
   assert.equal(await db.schema.hasTable('VendorImportRow'), false);
   await migration.up(db);
+  if (saved) {
+    await db.raw(`CREATE VIEW ${VIEW} AS ${saved.def}`);
+    for (const g of saved.grants) await db.raw(`GRANT ${g.privilege_type} ON ${VIEW} TO ??`, [g.grantee]);
+  }
   assert.equal(await db.schema.hasTable('VendorImportBatch'), true);
   assert.equal(await db.schema.hasTable('VendorImportRow'), true);
   assert.deepEqual(await perms(admin), ['products', 'staff', 'import']);
