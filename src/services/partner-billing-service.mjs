@@ -165,9 +165,22 @@ export function createPartnerBillingService({
     const row = await inForce(q('PartnerBillingPolicyVersion'), at).orderBy('version', 'desc').first();
     return row ? { id: row.id, version: row.version, rules: row.rules, effectiveFrom: iso(row.effectiveFrom), effectiveTo: iso(row.effectiveTo), isTest: row.isTest === true } : null;
   }
+  /**
+   * P5c gate (review R-10): the jurisdiction in force for an account at `at`: the latest approved / initial assignment
+   * from then; before the first one, what the account had before it; an account with no history keeps its column.
+   */
+  let assignmentTable = null;
+  async function jurisdictionAt(account, at = now(), q = db) {
+    if (!(assignmentTable ??= await q.schema.hasTable('PartnerTaxJurisdictionAssignment'))) return account.taxJurisdiction ?? null;
+    const rows = await q('PartnerTaxJurisdictionAssignment').where({ billingAccountId: account.id }).orderBy([{ column: 'effectiveFrom', order: 'desc' }, { column: 'createdAt', order: 'desc' }]);
+    if (!rows.length) return account.taxJurisdiction ?? null;
+    const current = rows.find(r => new Date(r.effectiveFrom) <= at);
+    return current ? (current.jurisdiction ?? null) : (rows[rows.length - 1].previousJurisdiction ?? null);
+  }
   async function taxPolicyFor(account, at = now(), q = db) {
-    if (!account.taxJurisdiction) return null;
-    return (await inForce(q('PartnerTaxPolicyVersion').where({ jurisdiction: account.taxJurisdiction }), at).orderBy('version', 'desc').first()) || null;
+    const jurisdiction = await jurisdictionAt(account, at, q);
+    if (!jurisdiction) return null;
+    return (await inForce(q('PartnerTaxPolicyVersion').where({ jurisdiction }), at).orderBy('version', 'desc').first()) || null;
   }
   async function priceFor(planVersionId, billingPeriod, at = now(), q = db) {
     return (await q('PartnerPlanPrice').where({ planVersionId, billingPeriod }).where('effectiveFrom', '<=', at)
@@ -1101,6 +1114,39 @@ export function createPartnerBillingService({
       return { billingAccountId: sub.billingAccountId, extra: { subscriptionId: sub.id } };
     }),
     // P4c slice 0 (BL-38): close a "paid, not applied" case. Finance asks, a second finance person approves. Never a refund.
+    // P5c gate (review R-10): a partner's tax jurisdiction changes by two people, with a reason and an effective date that
+    // is not in the past. Issued invoices are never re-priced (their tax snapshot is fixed); drafts are priced when issued.
+    tax_jurisdiction_change: {
+      async prepare(q, p) {
+        const account = await findAccount(q, p);
+        const j = p.jurisdiction == null ? null : str(p.jurisdiction, 40);
+        if (j && !(await q('PartnerTaxPolicyVersion').where({ jurisdiction: j }).first())) refuse('tax_configuration_missing', 409, { jurisdiction: j });
+        const effectiveFrom = p.effectiveFrom == null ? now() : when(p.effectiveFrom);
+        if (!effectiveFrom) refuse('invalid_field', 400, { field: 'effectiveFrom' });
+        if (+effectiveFrom < +now() - 5 * 60_000) refuse('effective_date_in_past', 409);
+        const before = await jurisdictionAt(account, effectiveFrom, q);
+        if ((before ?? null) === j) refuse('no_change', 409, { jurisdiction: j });
+        if (await q('PartnerTaxJurisdictionAssignment').where({ billingAccountId: account.id }).where('effectiveFrom', '>', now()).first('id')) refuse('change_already_scheduled', 409);
+        const drafts = Number((await q('PartnerInvoice').where({ billingAccountId: account.id, status: 'draft' }).count({ c: '*' }).first()).c);
+        return {
+          billingAccountId: account.id, payload: { billingAccountId: account.id, jurisdiction: j, effectiveFrom: iso(effectiveFrom) },
+          summary: { title: 'Change the tax jurisdiction (TEST)', from: before ?? null, to: j, effectiveFrom: iso(effectiveFrom), draftInvoices: drafts,
+            warnings: [{ code: 'issued_invoices_not_recalculated' }, { code: 'tax_policy_subject_to_accountant_and_counsel' }] },
+        };
+      },
+      async apply(trx, r, p, approver) {
+        const account = await trx('PartnerBillingAccount').where({ id: p.billingAccountId }).forUpdate().first();
+        const at = now();
+        const from = new Date(p.effectiveFrom);
+        const previous = await jurisdictionAt(account, from, trx);
+        const id = uid('pta');
+        await trx('PartnerTaxJurisdictionAssignment').insert({ id, billingAccountId: account.id, jurisdiction: p.jurisdiction, previousJurisdiction: previous ?? null, effectiveFrom: from, source: 'approved', reason: r.reason, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
+        if (+from <= +at) await trx('PartnerBillingAccount').where({ id: account.id }).update({ taxJurisdiction: p.jurisdiction, updatedAt: at });
+        await event(trx, { kind: 'tax_jurisdiction_changed', billingAccountId: account.id, refType: 'billing_account', refId: account.id, actor: approver, data: { before: previous ?? null, after: p.jurisdiction, effectiveFrom: p.effectiveFrom, requestedBy: r.requestedBy } });
+        await audit(trx, { actor: approver, action: 'partner_tax_jurisdiction_changed', target: account.id, before: { taxJurisdiction: previous ?? null }, after: { taxJurisdiction: p.jurisdiction, effectiveFrom: p.effectiveFrom }, reason: r.reason });
+        return { refType: 'tax_jurisdiction_assignment', refId: id, effectiveFrom: p.effectiveFrom };
+      },
+    },
     // P5c gate (review R-02): two people close what a reversal left owed. Nothing is charged, refunded or removed here:
     // 'debit_adjustment' and 'repaid' point at an approved record that already covers the amount; 'written_off' records
     // the decision. Held credit-note credit is released (kept by the partner) once the obligation is closed.
@@ -1402,7 +1448,7 @@ export function createPartnerBillingService({
   return {
     // wiring for the payment path and the lifecycle
     beforePaymentDecision, writePaymentDecision, registerRequestKinds,
-    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
+    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, jurisdictionAt, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
     shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
     configuration, switches,
     draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation, unappliedCases, unappliedCase,

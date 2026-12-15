@@ -17,7 +17,7 @@ import { dateFilterError, parseDateFilter } from '../shared/date-filters.mjs';
 const DAY_MS = 86_400_000;
 
 export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () => null, logger = console }) {
-  const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM } = billing.internals;
+  const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, jurisdictionAt, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM } = billing.internals;
   const { subShape, chargeShape, invoiceShape, noticeShape, requestShape } = billing.shapes;
 
   async function sellable(planVersionId, billingPeriod, q) {
@@ -196,7 +196,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       const sub = await trx('PartnerSubscription').where({ id: subscriptionId }).first();
       if (!sub) refuse('not_found', 404);
       const account = await trx('PartnerBillingAccount').where({ id: sub.billingAccountId }).first();
-      const tax = account.taxJurisdiction ? await trx('PartnerTaxPolicyVersion').where({ jurisdiction: account.taxJurisdiction }).orderBy('version', 'desc').first() : null;
+      const jurisdiction = await jurisdictionAt(account, now(), trx);
+      const tax = jurisdiction ? await trx('PartnerTaxPolicyVersion').where({ jurisdiction }).orderBy('version', 'desc').first() : null;
       const id = uid('psa');
       const rows = await trx('PartnerSubscriptionAgreement').insert({ id, billingAccountId: sub.billingAccountId, subscriptionId, agreementVersion: version, termsRef: terms, planVersionId: sub.planVersionId, refundPolicyRef: str(refundPolicyRef, 300), taxPolicyVersionId: tax?.id ?? null, acceptedAt: at, acceptedBy: by, effectiveAt: sub.currentPeriodStart || at, recordedBy: actor }).onConflict(['subscriptionId', 'agreementVersion']).ignore().returning('id');
       if (!rows.length) refuse('agreement_already_recorded', 409);
@@ -210,6 +211,15 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     return run(async (trx) => {
       const account = await accountFrom(trx, { billingAccountId, subjectType, subjectId }, actor);
       if (j && !(await trx('PartnerTaxPolicyVersion').where({ jurisdiction: j }).first())) refuse('tax_configuration_missing', 409, { jurisdiction: j });
+      // P5c gate (review R-10): one person only sets the FIRST jurisdiction of an account that has no issued invoice. Any
+      // change after that needs a second person (request kind tax_jurisdiction_change), with a reason and an effective date.
+      await trx('PartnerBillingAccount').where({ id: account.id }).forUpdate().first('id');
+      if ((account.taxJurisdiction ?? null) === j) return { status: 200, billingAccountId: account.id, taxJurisdiction: j, unchanged: true };
+      const issued = await trx('PartnerInvoice').where({ billingAccountId: account.id }).whereNot({ status: 'draft' }).first('id');
+      const hasHistory = await trx.schema.hasTable('PartnerTaxJurisdictionAssignment');
+      const history = hasHistory ? await trx('PartnerTaxJurisdictionAssignment').where({ billingAccountId: account.id }).first('id') : null;
+      if (account.taxJurisdiction || issued || history || !j) refuse('tax_jurisdiction_needs_approval', 409, { requestKind: 'tax_jurisdiction_change' });
+      if (hasHistory) await trx('PartnerTaxJurisdictionAssignment').insert({ id: uid('pta'), billingAccountId: account.id, jurisdiction: j, previousJurisdiction: null, effectiveFrom: new Date(0), source: 'initial', requestedBy: actor, isTest: true });
       await trx('PartnerBillingAccount').where({ id: account.id }).update({ taxJurisdiction: j, updatedAt: now() });
       await event(trx, { kind: 'tax_jurisdiction_set', billingAccountId: account.id, refType: 'billing_account', refId: account.id, actor, data: { before: account.taxJurisdiction ?? null, after: j } });
       await audit(trx, { actor, action: 'partner_tax_jurisdiction_set', target: account.id, before: { taxJurisdiction: account.taxJurisdiction ?? null }, after: { taxJurisdiction: j } });

@@ -196,6 +196,7 @@ after(async () => {
   await db('PartnerBillingPolicyVersion').whereIn('requestedBy', staff).del();
   await db('PartnerFinancialRequest').whereIn('id', finReq).del();
   await db('PartnerCommercialRequest').whereIn('id', comReq).del();
+  if (await db.schema.hasTable('PartnerTaxJurisdictionAssignment')) await db('PartnerTaxJurisdictionAssignment').whereIn('billingAccountId', accounts).del();
   await db('PartnerBillingAccount').whereIn('id', accounts).del();
   await db('PartnerPlanVersion').whereIn('planId', made.plans).del();
   await db('PartnerPlan').whereIn('id', made.plans).del();
@@ -1611,4 +1612,40 @@ test('R-11 maker-checker rules are database constraints and are validated', asyn
   assert.deepEqual(rows.map(r => [r.conname, r.convalidated]), [
     ['partner_commercial_request_two_people_ck', true], ['partner_fin_request_other_person_ck', true], ['partner_notice_people_ck', true],
     ['partner_notice_verifier_not_submitter_ck', true], ['partner_obs_run_approver_not_creator_ck', true]]);
+});
+
+// ── P5c entry gate · review R-10: tax jurisdiction by two people ───────────────────────────────────────────────────
+test('R-10 one person sets only the first jurisdiction; any change needs a second person, a reason and a date, and never re-prices an issued invoice', async () => {
+  const p = await partner('trainer'); // first assignment: TZ-TEST, by one person (set-up)
+  ok(await post('/accounts/tax-jurisdiction', { subjectType: p.subjectType, subjectId: p.subjectId, jurisdiction: 'TZ-TEST' })); // same value: no change
+  for (const j of ['TZ-TESTINC', null]) {
+    assert.deepEqual((await post('/accounts/tax-jurisdiction', { subjectType: p.subjectType, subjectId: p.subjectId, jurisdiction: j })).body, { error: 'tax_jurisdiction_needs_approval', requestKind: 'tax_jurisdiction_change' });
+  }
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const issuedBefore = await db('PartnerInvoice').where({ id: invoice.id }).first();
+  const acc = await accountId(p);
+  // Configuration scope, two different people; no past dates; no no-op; unknown jurisdictions refused.
+  const ask = body => post('/requests', { kind: 'tax_jurisdiction_change', payload: { billingAccountId: acc, ...body }, reason: 'Spec: partner registered elsewhere' }, A.cfgMaker);
+  assert.equal((await post('/requests', { kind: 'tax_jurisdiction_change', payload: { billingAccountId: acc, jurisdiction: 'TZ-TESTINC' }, reason: 'Spec scope' }, A.adjMaker)).status, 403);
+  assert.equal((await ask({ jurisdiction: 'TZ-TEST' })).body.error, 'no_change');
+  assert.equal((await ask({ jurisdiction: 'TZ-NOPE' })).body.error, 'tax_configuration_missing');
+  assert.equal((await ask({ jurisdiction: 'TZ-TESTINC', effectiveFrom: new Date(Date.now() - DAY).toISOString() })).body.error, 'effective_date_in_past');
+  const req = ok(await ask({ jurisdiction: 'TZ-TESTINC' }), 201).request;
+  assert.deepEqual(req.summary.warnings.map(w => w.code), ['issued_invoices_not_recalculated', 'tax_policy_subject_to_accountant_and_counsel']);
+  assert.equal((await post(`/requests/${req.id}/decide`, { decision: 'approve' }, A.cfgMaker)).status, 403, 'not by the person who asked');
+  ok(await post(`/requests/${req.id}/decide`, { decision: 'approve' }, A.cfgChecker));
+  assert.equal((await db('PartnerBillingAccount').where({ id: acc }).first()).taxJurisdiction, 'TZ-TESTINC');
+  const row = await db('PartnerTaxJurisdictionAssignment').where({ billingAccountId: acc, source: 'approved' }).first();
+  assert.deepEqual([row.previousJurisdiction, row.jurisdiction, row.requestedBy !== row.approvedBy, row.reason.length >= 5], ['TZ-TEST', 'TZ-TESTINC', true, true]);
+  await assert.rejects(db('PartnerTaxJurisdictionAssignment').where({ id: row.id }).update({ jurisdiction: 'TZ-TEST' }), /append-only/);
+  assert.equal(JSON.stringify(await db('PartnerInvoice').where({ id: invoice.id }).first()), JSON.stringify(issuedBefore), 'the issued invoice is untouched');
+  // A future-dated change applies from its date only; one scheduled change at a time.
+  const later = new Date(Date.now() + 10 * DAY);
+  await approved('tax_jurisdiction_change', { billingAccountId: acc, jurisdiction: 'TZ-TEST', effectiveFrom: later.toISOString() }, { config: true });
+  assert.equal((await ask({ jurisdiction: 'TZ-TESTNONE' })).body.error, 'change_already_scheduled');
+  const accRow = await db('PartnerBillingAccount').where({ id: acc }).first();
+  assert.equal(accRow.taxJurisdiction, 'TZ-TESTINC', 'not yet');
+  assert.equal(await billing.internals.jurisdictionAt(accRow, new Date()), 'TZ-TESTINC');
+  assert.equal(await billing.internals.jurisdictionAt(accRow, new Date(+later + 1000)), 'TZ-TEST');
+  assert.equal(await billing.internals.jurisdictionAt(accRow, new Date(0)), 'TZ-TEST', 'the initial set-up applies from the start');
 });
