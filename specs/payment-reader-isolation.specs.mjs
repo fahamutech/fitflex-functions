@@ -175,6 +175,9 @@ const DB_OBJECTS = {
   'zz_paymentrequest_gym_must_be_commercial': 'gym-bound member payments only (gymId); a partner billing row has no gymId',
   'payment_reference_cross_product_trg': 'R-13: one provider transaction approves one payment across products, on purpose',
 };
+const DB_FUNCTIONS = {
+  payment_reference_cross_product_guard: 'R-13 trigger function: one provider transaction approves one payment across products, on purpose',
+};
 test('R-15 every trigger on PaymentRequest is classified', async () => {
   if (process.env.FITFLEX_USE_CI_DB !== '1') return;
   const { db } = await import('../src/infra/knex-store.mjs');
@@ -182,4 +185,9 @@ test('R-15 every trigger on PaymentRequest is classified', async () => {
   assert.deepEqual(rows.map(r => r.tgname).sort(), Object.keys(DB_OBJECTS).sort(), 'classify every trigger on PaymentRequest in DB_OBJECTS');
   const views = await db.raw(`select schemaname || '.' || viewname as v from pg_views where definition ilike '%paymentrequest%'`);
   assert.deepEqual(views.rows, [], 'a view over PaymentRequest must be classified here before it ships');
+  // Review F9: materialized views and database functions (on any table) that read PaymentRequest are classified too.
+  const mviews = await db.raw(`select matviewname from pg_matviews where definition ilike '%paymentrequest%'`);
+  assert.deepEqual(mviews.rows, [], 'a materialized view over PaymentRequest must be classified here before it ships');
+  const fns = await db.raw(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosrc ilike '%"PaymentRequest"%' order by 1`);
+  assert.deepEqual(fns.rows.map(r => r.proname), Object.keys(DB_FUNCTIONS).sort(), 'classify every database function that reads PaymentRequest in DB_FUNCTIONS');
 });
