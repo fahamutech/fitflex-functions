@@ -1146,11 +1146,14 @@ export function createPartnerBillingService({
         const notice = await q('PartnerPaymentNotice').where({ id: String(p.noticeId || '') }).first();
         if (!notice) refuse('notice_not_found', 404);
         if (notice.status !== 'approved') refuse('notice_not_approved', 409, { noticeStatus: notice.status });
+        await refuseIfDerivedCredit(q, notice);
         return { billingAccountId: notice.billingAccountId, payload: { noticeId: notice.id }, summary: { title: 'Reverse an approved payment', amountTzs: n(notice.amountTzs), reference: notice.reference, invoiceId: notice.invoiceId } };
       },
       async apply(trx, r, p, approver) {
         const notice = await trx('PartnerPaymentNotice').where({ id: p.noticeId }).forUpdate().first();
         if (notice.status !== 'approved') refuse('notice_not_approved', 409);
+        await trx('PartnerInvoice').where({ id: notice.invoiceId }).forUpdate().first('id');
+        await refuseIfDerivedCredit(trx, notice);
         const at = now();
         const rows = await trx('PartnerPaymentAllocation').where({ noticeId: notice.id });
         const invoice = await trx('PartnerInvoice').where({ id: notice.invoiceId }).forUpdate().first();
@@ -1292,6 +1295,23 @@ export function createPartnerBillingService({
     });
   }
   /** P4b: another module adds its own request kinds to the same two-person approval engine. */
+  /**
+   * P5b.1 (independent review R-02): a payment cannot be reversed while account credit that came from it still stands:
+   * credit from its unapplied-payment resolution, or account-credit notes on its invoice that would exceed what stays
+   * paid after the reversal. A person first resolves that credit; the reversal never leaves credit with no money behind it.
+   */
+  async function refuseIfDerivedCredit(q, notice) {
+    const fromNotice = n((await q('PartnerCreditEntry').where({ sourceType: 'unapplied_payment', sourceId: notice.id }).sum({ t: 'amountTzs' }).first())?.t);
+    const invoice = await q('PartnerInvoice').where({ id: notice.invoiceId }).first();
+    const toInvoice = n((await q('PartnerPaymentAllocation').where({ noticeId: notice.id, target: 'invoice' }).sum({ t: 'amountTzs' }).first())?.t);
+    const credited = n((await q('PartnerCreditNote').where({ invoiceId: notice.invoiceId, disposition: 'account_credit' }).sum({ t: 'totalTzs' }).first())?.t);
+    const paidAfter = n(invoice?.paidTzs) - toInvoice;
+    if (fromNotice > 0 || credited > paidAfter) {
+      refuse('reversal_blocked_by_derived_credit', 409, { unappliedCreditTzs: fromNotice, accountCreditNotesTzs: credited, paidAfterReversalTzs: paidAfter,
+        hint: 'Resolve the account credit that came from this payment before reversing it.' });
+    }
+  }
+
   function registerRequestKinds(handlers) { Object.assign(HANDLERS, handlers); }
   const kindOfRequest = async (id) => (await db('PartnerFinancialRequest').where({ id }).first('kind'))?.kind ?? null;
 

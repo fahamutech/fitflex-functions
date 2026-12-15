@@ -5,6 +5,14 @@ import { normalizeEmail, sameEmail } from '../shared/identifiers.mjs';
 
 // Must cover every requireAcl(scope) in functions/*.mjs (enforced by specs/portal-acl-scopes.specs.mjs)
 // plus the scopes the portal's Users page offers, or admins can't grant them.
+/**
+ * Partner monetisation P5b.1 (independent review R-01): the second-person ("checker") scopes of partner billing and
+ * commercial work. Only a super-admin may grant them, so one person cannot make themselves a second account and approve
+ * their own request. Other approval scopes (refunds, settlements, B2B billing, promotions) are unchanged pending an owner
+ * decision. Removing one of these scopes follows the normal rule.
+ */
+export const SUPER_ADMIN_GRANT_ONLY_SCOPES = Object.freeze(['partner_commercial_approve', 'partner_billing_verify', 'partner_billing_approve', 'partner_finance_approve']);
+
 export const PORTAL_ACL_SCOPES = [
   'gyms', 'owners', 'trainers', 'members', 'shop', 'payments', 'approvals', 'settings', 'users',
   'analytics', 'challenges', 'rewards', 'social', 'corporate', 'vendors', 'communications',
@@ -146,6 +154,13 @@ export function createPortalUserService({
       return refuse('portal_user_create_refused', { actorId, target: email, requested, error: 'actor_not_found', message: 'The signed-in account could not be found.' });
     }
     if (!caller.superAdmin) {
+      const checker = aclPermissions.filter(p => SUPER_ADMIN_GRANT_ONLY_SCOPES.includes(p));
+      if (checker.length) {
+        return refuse('portal_user_create_refused', {
+          actorId: caller.id, target: email, requested, error: 'checker_scope_super_admin_only',
+          message: 'Only a super-admin can give an approver permission for partner billing or commercial work.', extra: { scopes: checker },
+        });
+      }
       const exceeding = aclPermissions.filter(p => !caller.scopes.includes(p));
       if (exceeding.length) {
         return refuse('portal_user_create_refused', {
@@ -343,6 +358,10 @@ export function createPortalUserService({
       if (scopesChange) {
         const added = patch.aclPermissions.filter(p => !currentScopes.includes(p));
         const removed = currentScopes.filter(p => !patch.aclPermissions.includes(p));
+        const checker = added.filter(p => SUPER_ADMIN_GRANT_ONLY_SCOPES.includes(p));
+        if (checker.length) {
+          return refused('checker_scope_super_admin_only', 'Only a super-admin can give an approver permission for partner billing or commercial work.', { scopes: checker });
+        }
         const exceeding = [...added, ...removed].filter(p => !caller.scopes.includes(p));
         if (exceeding.length) {
           return refused('acl_grant_exceeds_own', 'You can only grant or remove permissions you hold yourself.', { exceeding });

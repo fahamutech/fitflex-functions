@@ -441,6 +441,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       },
       async apply(trx, r, { approver, at }) {
         const version = await trx('PartnerPlanVersion').where({ id: r.payload.versionId }).forUpdate().first();
+        // P5b.1 (review R-03): whoever drafted the version cannot approve it, even when someone else filed the request.
+        if (version.createdBy && version.createdBy === approver) return fail('cannot_approve_own_draft', 403);
         await trx('PartnerPlan').where({ id: version.planId }).forUpdate().first('id');
         const start = later(r.effectiveFrom ? new Date(r.effectiveFrom) : null, at);
         const approved = await trx('PartnerPlanVersion').where({ planId: version.planId, status: 'approved' });
@@ -1325,7 +1327,13 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
 
   // ── Partners and the simulator ─────────────────────────────────────────────
 
-  /** GET /partners: find partners by name, email or phone, with the plan each resolves to. */
+  /**
+   * An email shown only enough to tell partners apart (P5b.1, review R-04): the first two characters and the domain.
+   * The full billing email is the finance lookup's (partner_billing_lookup, audited); phone numbers are never returned.
+   */
+  const maskEmail = (e) => { if (!e || !String(e).includes('@')) return null; const [u, d] = String(e).split('@'); return `${u.slice(0, 2)}***@${d}`; };
+
+  /** GET /partners: find partners by name, email or phone (matched, never returned in full), with the plan each resolves to. */
   async function searchPartners({ q: term, partnerType, limit } = {}) {
     if (given(partnerType) && !PARTNER_TYPES.includes(partnerType)) return fail('invalid_filter', 400, { field: 'partnerType' });
     const types = (given(partnerType) ? [partnerType] : PARTNER_TYPES).map(t => USER_TYPE_OF_SUBJECT_TYPE[SUBJECT_TYPE_OF_PARTNER_TYPE[t]]);
@@ -1341,8 +1349,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       const subjectType = Object.keys(USER_TYPE_OF_SUBJECT_TYPE).find(k => USER_TYPE_OF_SUBJECT_TYPE[k] === u.userType);
       const r = await plans.resolve(subjectType, u.id);
       items.push({
-        subjectType, subjectId: u.id, partnerType: PARTNER_TYPE_OF_SUBJECT_TYPE[subjectType], name: u.displayName || u.email || u.id,
-        email: u.email ?? null, phone: u.phone ?? null, accountStatus: u.accountStatus ?? null, onboardedAt: iso(u.createdAt),
+        subjectType, subjectId: u.id, partnerType: PARTNER_TYPE_OF_SUBJECT_TYPE[subjectType], name: u.displayName || maskEmail(u.email) || u.id,
+        email: maskEmail(u.email), accountStatus: u.accountStatus ?? null, onboardedAt: iso(u.createdAt),
         billingAccountId: r.billingAccountId ?? null, plan: r.error ? null : { key: r.plan.key, name: r.plan.name, version: r.version.version, source: r.planSource.source },
         cohorts: r.error ? [] : r.cohorts.map(c => c.key), conflicts: r.error ? 0 : r.conflicts.length,
       });
@@ -1372,7 +1380,7 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     ]);
     const versions = subs.length ? await db('PartnerPlanVersion as v').join('PartnerPlan as p', 'p.id', 'v.planId').whereIn('v.id', subs.map(s => s.planVersionId)).select('v.id', 'v.version', 'v.status', 'p.key', 'p.name') : [];
     return {
-      partner: { subjectType, subjectId: user.id, partnerType: r.partnerType, name: user.displayName || user.email || user.id, email: user.email ?? null, accountStatus: user.accountStatus ?? null, onboardedAt: iso(user.createdAt) },
+      partner: { subjectType, subjectId: user.id, partnerType: r.partnerType, name: user.displayName || maskEmail(user.email) || user.id, email: maskEmail(user.email), accountStatus: user.accountStatus ?? null, onboardedAt: iso(user.createdAt) },
       at: iso(t), billingAccountId: r.billingAccountId,
       // Nothing is charged and nothing is refused, whatever this page shows.
       charging: false, enforcement: enforceMode(), restrictionsApplied: false,
