@@ -19,7 +19,8 @@
 // (they are blocked from that buyer's passes), a cap on SMS/WhatsApp sends per purchase, a sanitised buyer name in
 // every outgoing text, and a rule that the buyer may resume only what the buyer suspended.
 import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { newLinkToken, repairLinkToken } from '../shared/link-token.mjs';
 import { friendInvitationLimits } from './friend-invitation-service.mjs';
 import { gymPassMessage, gymPassNotice } from '../shared/gym-pass-texts.mjs';
 import { eatParts } from '../shared/eat-time.mjs';
@@ -32,7 +33,7 @@ import {
 import { parseContact, maskName } from './friend-invitation-service.mjs';
 
 const sha256 = (v) => createHash('sha256').update(String(v)).digest('hex');
-const newToken = () => randomBytes(32).toString('base64url');
+const newToken = () => newLinkToken(); // letters and digits only: survives SMS (link-token.mjs)
 const isTokenShape = (t) => typeof t === 'string' && /^[A-Za-z0-9_-]{20,128}$/.test(t);
 const inviteExpiryDays = () => {
   const n = Number(process.env.GYM_PASS_INVITE_EXPIRY_DAYS);
@@ -567,7 +568,8 @@ export function createGymPassService({
    * which stops the link being used. It does not stop the person: signing up and VERIFYING the invited contact still
    * attaches them (claim without a token, or GET /me/gym-passes) until the pass itself ends.
    */
-  async function previewInvite(token) {
+  async function previewInvite(raw) {
+    const token = repairLinkToken(raw);
     if (!isTokenShape(token)) return { error: 'invalid_invitation', status: 404 };
     const b = await store.findByToken(sha256(token));
     if (!b) return { error: 'invalid_invitation', status: 404 };
@@ -588,7 +590,8 @@ export function createGymPassService({
    * is also an answer to "is this link for me": it must match one of their verified contacts, else 403
    * contact_mismatch; the token alone attaches nothing. Idempotent.
    */
-  async function claimForUser(userId, { token = null } = {}) {
+  async function claimForUser(userId, { token: raw = null } = {}) {
+    const token = repairLinkToken(raw);
     if (!(await memberOk(userId))) return { error: 'not_allowed', status: 403 };
     const mine = await verifiedContactsOf(userId);
     let wanted = null;

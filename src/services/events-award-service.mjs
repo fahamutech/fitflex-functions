@@ -154,12 +154,13 @@ export function createEventsAwardService({ db, results, medals, rewards, notice 
 
   /**
    * The job: claim a batch (SKIP LOCKED), run each task, keep failures visible.
-   * The batch is picked once, in a materialized CTE: as `WHERE id IN (SELECT … LIMIT … FOR UPDATE SKIP LOCKED)`
+   * The batch is picked once, in a CTE (Postgres keeps a row-locking CTE as its own step; `AS MATERIALIZED` is left
+   * out because it needs Postgres 12+): as `WHERE id IN (SELECT … LIMIT … FOR UPDATE SKIP LOCKED)`
    * Postgres may run the inner select again during the update and take more than `batch()` tasks.
    */
   async function runBatch() {
     const claimed = (await db.raw(
-      `WITH picked AS MATERIALIZED (
+      `WITH picked AS (
          SELECT id FROM "EventAwardTask" WHERE state = 'pending' AND "runAfter" <= ? ORDER BY "createdAt" LIMIT ? FOR UPDATE SKIP LOCKED)
        UPDATE "EventAwardTask" t SET state = 'running', "startedAt" = ?
          FROM picked WHERE t.id = picked.id RETURNING t.*`,

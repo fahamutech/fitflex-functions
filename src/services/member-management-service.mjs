@@ -12,7 +12,7 @@ import { toSessionUser } from '../shared/session-user.mjs';
 import { normalizeEmail, sameEmail } from '../shared/identifiers.mjs';
 import { CHECKIN_STATUS, CHECKIN_SOURCE, currentStatus, isDuplicateVisit, publicCheckin } from '../shared/checkin-status.mjs';
 import { maskContact } from '../shared/gym-pass-rules.mjs';
-import { localDay } from '../shared/member-progress.mjs';
+import { MEMBER_UTC_OFFSET_MINUTES, addDays, localDay, weekStart } from '../shared/member-progress.mjs';
 
 /** A renewal's client reference: 8 to 100 letters, digits, `_` or `-` (a UUID fits). */
 const RENEW_REF_RE = /^[A-Za-z0-9_-]{8,100}$/;
@@ -45,13 +45,9 @@ export function createMemberManagementService({
     return s.length <= 10 ? new Date(`${s}T00:00:00.000Z`).toISOString() : new Date(s).toISOString();
   };
 
-  const dateKey = (d) => new Date(d).toISOString().slice(0, 10);
-
-  function startOfDayUtc(now) {
-    const d = new Date(now);
-    d.setUTCHours(0, 0, 0, 0);
-    return d;
-  }
+  // The instant a gym day ("YYYY-MM-DD", Dar es Salaam) begins. Weeks, months, years and streaks are counted in
+  // gym days, as "today" is: a visit at 01:00 on the 1st belongs to the new month, not the old one.
+  const startOfLocalDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) - MEMBER_UTC_OFFSET_MINUTES * 60_000);
 
   async function latestDirectSub(memberId, gymIds) {
     return latestDirectSubscription(await subscriptions.filterAsync((s) => s.memberId === memberId), gymIds);
@@ -96,16 +92,16 @@ export function createMemberManagementService({
   }
 
   function computeStreak(sortedDesc, now) {
-    const days = new Set(sortedDesc.map((c) => dateKey(c.timestamp)));
-    let cursor = startOfDayUtc(now);
-    if (!days.has(dateKey(cursor))) {
-      cursor = new Date(+cursor - 86_400_000);
-      if (!days.has(dateKey(cursor))) return 0;
+    const days = new Set(sortedDesc.map((c) => localDay(c.timestamp)));
+    let cursor = localDay(now);
+    if (!days.has(cursor)) {
+      cursor = addDays(cursor, -1);
+      if (!days.has(cursor)) return 0;
     }
     let streak = 0;
-    while (days.has(dateKey(cursor))) {
+    while (days.has(cursor)) {
       streak += 1;
-      cursor = new Date(+cursor - 86_400_000);
+      cursor = addDays(cursor, -1);
     }
     return streak;
   }
@@ -151,19 +147,18 @@ export function createMemberManagementService({
   // Resolves the [start, end] window (end may be null = open-ended) for a named
   // period preset or an explicit custom from/to range. `to` is inclusive (EOD).
   function periodRange(period, from, to, now) {
+    const today = localDay(now);
     if (period === 'week') {
-      const d = startOfDayUtc(now);
-      const dow = (d.getUTCDay() + 6) % 7; // Monday = 0
-      return { start: new Date(+d - dow * 86_400_000), end: null };
+      return { start: startOfLocalDay(weekStart(today)), end: null }; // Monday
     }
     if (period === 'year') {
-      return { start: new Date(Date.UTC(now.getUTCFullYear(), 0, 1)), end: null };
+      return { start: startOfLocalDay(`${today.slice(0, 4)}-01-01`), end: null };
     }
     if (period === 'custom') {
       return customRange(from, to);
     }
     // default: this month
-    return { start: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)), end: null };
+    return { start: startOfLocalDay(`${today.slice(0, 7)}-01`), end: null };
   }
 
   function customRange(from, to) {
@@ -404,7 +399,7 @@ export function createMemberManagementService({
       return { id: c.id, timestamp: c.timestamp, gymId: c.gymId, gymName: gym?.name || null };
     });
 
-    const startMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const startMonth = startOfLocalDay(`${localDay(now).slice(0, 7)}-01`);
     const visits = sorted.filter((c) => +new Date(c.timestamp) >= +startMonth).length;
 
     const allPayments = await gymPayments(memberId, gymIds);
