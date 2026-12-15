@@ -2,10 +2,15 @@
 //
 //   createDirectoryRecord({ body, actorId })   a new directory record: unclaimed / none / draft, no prices, no
 //                                              commission, no payment details, no tier (D-06, no fabricated terms)
-//   transition({ gymId, changes, reason, actorId })
+//   transition({ gymId, changes, reason, actor })
 //                                              change one or more of the four dimensions, the operating status or the
 //                                              publication basis, with a reason; refused when the result is not an
 //                                              allowed combination. Every change is audited (before/after).
+//
+// Who: `actor` is the signed-in admin's claims, and the role is judged per gym and per change (directory-access.mjs):
+//   a partner gym            `gyms`
+//   a directory listing      `directory_manage`; its commercialStatus needs `gyms` (commercial activation is not a directory tool)
+//   publishing any gym that is not trading also needs `directory_manage` and the same owner permission as functions/gym-directory.mjs
 //
 // What this never does:
 //   - make a directory record commercial. Activation of a gym that began as a listing is Phase 2+ (claim, KYC,
@@ -14,14 +19,16 @@
 //   - cancel or change any member plan, visit, invoice or payout. Suspending or closing only stops new sales/visits.
 import { randomUUID } from 'node:crypto';
 import {
-  COMMERCIAL, OWNERSHIP, LISTING, OPERATING, ORIGIN, PUBLICATION_BASIS, DIRECTORY_DEFAULTS, invalidCombination,
+  COMMERCIAL, OWNERSHIP, LISTING, OPERATING, ORIGIN, PUBLICATION_BASIS, DIRECTORY_DEFAULTS, invalidCombination, isDirectoryOnly,
 } from '../shared/gym-state.mjs';
+import { DIRECTORY_MANAGE, mayManageListings, mayManagePartners, needsScope } from '../shared/directory-access.mjs';
 
 const TEXT_FIELDS = { name: 160, location: 240, publicPhone: 40, publicEmail: 160, publicWebsite: 300, neighbourhood: 120, description: 2000, infoSource: 300 };
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const STATE_KEYS = ['ownershipStatus', 'commercialStatus', 'listingVisibility', 'operatingStatus'];
 
-export function createGymStateService({ gyms, auditLog, gymService, ownerKycApproved = async () => false, enabled = () => false }) {
+export function createGymStateService({ gyms, auditLog, gymService, ownerKycApproved = async () => false, enabled = () => false,
+  publicationCheckOf = async () => ({ eligible: false, basis: null, problems: ['owner_permission_missing'] }) }) {
   const audit = (actorId, action, target, before, after) => auditLog.insertAsync({
     id: randomUUID(), at: new Date().toISOString(), actor: actorId ?? 'system', action, target, before, after,
   });
@@ -73,11 +80,28 @@ export function createGymStateService({ gyms, auditLog, gymService, ownerKycAppr
     return { gym: saved.gym };
   }
 
-  async function transition({ gymId, changes = {}, reason, actorId }) {
+  /** The permission these changes need that the person does not have, or null. */
+  function roleProblem(prior, changes, actor) {
+    const asked = Object.keys(changes).filter(k => changes[k] !== undefined);
+    const listing = isDirectoryOnly(prior);
+    const directory = asked.some(k => (listing ? k !== 'commercialStatus' : k === 'listingVisibility' && changes[k] === LISTING.PUBLISHED && prior.commercialStatus !== COMMERCIAL.ACTIVE));
+    if (directory && !mayManageListings(actor)) return needsScope(DIRECTORY_MANAGE);
+    if ((!listing || asked.includes('commercialStatus')) && !mayManagePartners(actor)) return needsScope('gyms');
+    return null;
+  }
+
+  async function transition({ gymId, changes = {}, reason, actor }) {
+    const actorId = actor?.sub;
     if (!enabled()) return { error: 'feature_disabled', status: 404 };
     if (!reason || !String(reason).trim()) return { error: 'reason_required', status: 400 };
     const prior = await gyms.findByIdAsync(gymId);
     if (!prior) return { error: 'gym_not_found', status: 404 };
+    const notAllowed = roleProblem(prior, changes, actor);
+    if (notAllowed) return notAllowed;
+    if (isDirectoryOnly(prior)) {
+      if (prior.mergedIntoGymId) return { error: 'listing_merged', status: 409, mergedIntoGymId: prior.mergedIntoGymId };
+      if (prior.archivedAt) return { error: 'listing_archived', status: 409 };
+    }
     const patch = {};
     for (const k of STATE_KEYS) if (changes[k] !== undefined && changes[k] !== prior[k]) patch[k] = changes[k];
     if (changes.publicationBasis !== undefined) {
@@ -111,13 +135,13 @@ export function createGymStateService({ gyms, auditLog, gymService, ownerKycAppr
     const next = { ...prior, ...patch };
     const bad = invalidCombination(next);
     if (bad) return { error: 'gym_state_invalid', status: 409, reason: bad };
-    if (next.commercialStatus === COMMERCIAL.NONE && next.listingVisibility === LISTING.PUBLISHED && next.publicationBasis === PUBLICATION_BASIS.NONE) {
-      return { error: 'publication_basis_required', status: 409 };
-    }
-    // A gym that is not trading cannot be shown on the strength of an agreement that has stopped (doc 19): say why again.
-    if (patch.listingVisibility === LISTING.PUBLISHED && next.commercialStatus === COMMERCIAL.SUSPENDED
-      && [undefined, PUBLICATION_BASIS.NONE, PUBLICATION_BASIS.PARTNER_AGREEMENT].includes(changes.publicationBasis)) {
-      return { error: 'publication_basis_required', status: 409 };
+    // A gym that is not trading is shown only with its owner's recorded permission, or on another basis the policy accepts
+    // (directoryPublicationBases): the same check as the directory's own publish. Trading partners are not asked.
+    if (patch.listingVisibility === LISTING.PUBLISHED && next.commercialStatus !== COMMERCIAL.ACTIVE) {
+      const check = await publicationCheckOf(prior, changes.publicationBasis ?? null);
+      if (!check.eligible) return { error: 'not_eligible_to_publish', status: 409, problems: check.problems };
+      if (!check.note && !patch.publicationBasisNote) return { error: 'publication_basis_note_required', status: 400 };
+      Object.assign(patch, { publicationBasis: check.basis, publicationBasisNote: check.note ?? patch.publicationBasisNote, publicationBasisRecordedAt: new Date().toISOString(), publicationBasisRecordedBy: actorId ?? null });
     }
     if (patch.commercialStatus || patch.operatingStatus) patch.commercialStatusReason = String(reason).trim().slice(0, 300);
     let updated;

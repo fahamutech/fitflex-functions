@@ -150,7 +150,7 @@ test('M8A-8 every table with a visit, sale or settlement column for a gym is gua
   // Tables that name a gym and sell, admit or pay nothing.
   const NOT_COMMERCE = new Set([
     'Activity', 'AutomationRun', 'ChallengeTeam', 'CommunicationAutomation', 'CommunicationCampaign', 'CommunicationMessage', 'CommunicationTemplate',
-    'Gym', 'GymListingPhoto', 'GymMemberSharing', 'GymReview', 'Invitation', 'Notification', 'OrgMembership', 'PartnerDocument', 'PartnerGymBillingOwner',
+    'Gym', 'GymListingPhoto', 'GymMemberSharing', 'GymPublicationPermission', 'GymReview', 'Invitation', 'Notification', 'OrgMembership', 'PartnerDocument', 'PartnerGymBillingOwner',
     'PartnerShadowObservation', 'SecurityEvent', 'TrainerEngagement', 'TrainerProfile', 'TrainerProfileGym', 'TrainerSession',
     'TrainerSettlementLine', 'User', 'Workout',
   ]);

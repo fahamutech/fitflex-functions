@@ -4,22 +4,44 @@
 import { normalizeEmail, normalizePhone } from './identifiers.mjs';
 import { PUBLICATION_BASIS } from './gym-state.mjs';
 
-const TEXT = { name: 160, location: 240, neighbourhood: 120, description: 2000, infoSource: 300 };
+const TEXT = { name: 160, location: 240, neighbourhood: 120, description: 2000, infoSource: 300, internalNotes: 2000 };
+/** Where each social link must point: a link to anything else is refused. */
+export const SOCIAL_HOSTS = Object.freeze({ instagram: ['instagram.com'], facebook: ['facebook.com', 'fb.com'], tiktok: ['tiktok.com'], whatsapp: ['wa.me', 'whatsapp.com'], youtube: ['youtube.com', 'youtu.be'] });
 const AREA_LEVELS = { regionId: 'region', cityId: 'city', districtId: 'district' };
 export const DAYS = Object.freeze(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
 export const EDITABLE_FIELDS = Object.freeze([...Object.keys(TEXT), ...Object.keys(AREA_LEVELS), 'publicPhone', 'publicEmail', 'publicWebsite',
-  'coordinates', 'operatingHours', 'amenities']);
+  'coordinates', 'operatingHours', 'amenities', 'socialLinks']);
 /** Why FitFlex may show a gym that is not a partner. 'partner_agreement' is never one of them. */
 export const LISTING_BASES = Object.freeze([PUBLICATION_BASIS.OWNER_CONSENT, PUBLICATION_BASIS.PUBLIC_SOURCE, PUBLICATION_BASIS.ADMIN_DECISION]);
 export const PHOTO_PERMISSIONS = Object.freeze(['taken_with_permission', 'supplied_by_gym', 'licensed']);
 export const PHOTO_MAX = 5;
 export const PHOTO_LIMITS = Object.freeze({ maxBytes: 15 * 1024 * 1024, minWidth: 640, minHeight: 400 });
-export const DUE_CHECK_MONTHS = 6;
+export const PERMISSION_DECISIONS = Object.freeze(['granted', 'declined', 'withdrawn']);
+export const PERMISSION_METHODS = Object.freeze(['visit', 'phone', 'message', 'email', 'letter']);
+/** A check is "due soon" this many days before its date. */
+export const DUE_SOON_DAYS = 30;
 
 const bad = (field, reason = 'invalid', extra = {}) => ({ error: 'invalid_field', field, reason, status: 400, ...extra });
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const CLOSE = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
 
+function social(v) {
+  if (typeof v !== 'object' || Array.isArray(v)) return null;
+  const out = {};
+  for (const [k, raw] of Object.entries(v)) {
+    if (!SOCIAL_HOSTS[k]) return null;
+    if (!raw) continue;
+    let text = String(raw).trim();
+    // "@gymname" is how people write it; the full address is what is kept.
+    if (/^@[A-Za-z0-9._-]{1,60}$/.test(text) && ['instagram', 'tiktok', 'facebook', 'youtube'].includes(k)) text = `https://www.${SOCIAL_HOSTS[k][0]}/${k === 'instagram' || k === 'facebook' ? text.slice(1) : text}`;
+    let url; try { url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`); } catch { return null; }
+    const host = url.hostname.toLowerCase().replace(/^(www|m)\./, '');
+    if (!SOCIAL_HOSTS[k].includes(host) || url.username || url.pathname === '/' || url.href.length > 300) return null;
+    url.protocol = 'https:';
+    out[k] = url.href;
+  }
+  return Object.keys(out).length ? out : null;
+}
 function hours(v) {
   if (typeof v !== 'object' || Array.isArray(v)) return null;
   const out = {};
@@ -100,15 +122,55 @@ export function readListing(body, { areas, prior = null }) {
     if (!Array.isArray(list) || list.length > 30 || list.some(a => typeof a !== 'string' || a.trim().length > 60)) return bad('amenities');
     out.amenities = [...new Set(list.map(a => a.trim()).filter(Boolean))];
   }
+  if (body.socialLinks !== undefined) {
+    out.socialLinks = body.socialLinks === null ? null : social(body.socialLinks);
+    if (body.socialLinks !== null && !out.socialLinks && Object.values(body.socialLinks).some(Boolean)) return bad('socialLinks');
+  }
   return { fields: out };
 }
 
-/** The details were never confirmed, or longer ago than DUE_CHECK_MONTHS. A flag only: nothing is unpublished. */
-export function dueCheck(infoVerifiedAt, now = new Date()) {
-  if (!infoVerifiedAt) return true;
-  const limit = new Date(now);
-  limit.setUTCMonth(limit.getUTCMonth() - DUE_CHECK_MONTHS);
-  return new Date(infoVerifiedAt) < limit;
+/**
+ * When the details were last checked, when they are due again, and where that leaves them:
+ * never | overdue | due_soon | ok. A flag only: nothing is unpublished or deleted because of it.
+ */
+export function verification(infoVerifiedAt, { months, now = new Date() }) {
+  if (!infoVerifiedAt) return { lastCheckedAt: null, nextDueAt: null, status: 'never' };
+  const last = new Date(infoVerifiedAt); const due = new Date(last);
+  due.setUTCMonth(due.getUTCMonth() + months);
+  if (due.getUTCDate() !== last.getUTCDate()) due.setUTCDate(0); // 31 August + 6 months = the last day of February
+  const status = due <= now ? 'overdue' : due - now <= DUE_SOON_DAYS * 86_400_000 ? 'due_soon' : 'ok';
+  return { lastCheckedAt: last.toISOString(), nextDueAt: due.toISOString(), status };
+}
+
+/**
+ * May this listing be published? `permission`: the newest answer of its owner, or null. `bases`: what the policy accepts.
+ * An owner who declined or withdrew is never published, whatever the policy. → { eligible, basis, problems[] }
+ */
+export function publicationCheck({ gym, permission, bases, basis = null }) {
+  const problems = [];
+  if (gym.mergedIntoGymId) problems.push('merged');
+  if (gym.archivedAt) problems.push('archived');
+  if (gym.operatingStatus === 'permanently_closed') problems.push('closed_for_good');
+  const said = permission?.decision ?? null;
+  if (said === 'declined') problems.push('owner_declined');
+  else if (said === 'withdrawn') problems.push('owner_withdrew');
+  let use = null;
+  if (said === 'granted') use = PUBLICATION_BASIS.OWNER_CONSENT;
+  else if (!said) {
+    if (basis && basis !== PUBLICATION_BASIS.OWNER_CONSENT && bases.includes(basis)) use = basis;
+    else problems.push('owner_permission_missing');
+  }
+  return { eligible: !problems.length, basis: use, problems };
+}
+
+/** One word for a gym on the overview map. A closed sign matters most; then whether it trades; then where the listing is. */
+export function mapKind(g) {
+  if (g.operatingStatus === 'temporarily_closed') return 'temporarily_closed';
+  if (g.commercialStatus === 'active') return 'active_partner';
+  if (g.commercialStatus === 'suspended') return 'suspended_partner';
+  if (g.commercialStatus === 'onboarding') return 'onboarding';
+  if (g.ownershipStatus === 'claimed') return 'claimed_inactive';
+  return g.listingVisibility === 'draft' ? 'draft' : 'unclaimed';
 }
 
 export const hasPin = g => Number.isFinite(g?.coordinates?.lat) && Number.isFinite(g?.coordinates?.lng);
@@ -130,17 +192,19 @@ export function metresBetween(a, b) {
   const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
   return Math.round(2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h))));
 }
-/** Why two gyms may be the same business, or null. With no map pin on one of them, the same name in the same city counts. */
+/** The same city; or the same region while one of them has no city yet (Quick Add asks for a region only). */
+const samePlace = (a, b) => (a.cityId && b.cityId ? a.cityId === b.cityId : Boolean(a.regionId) && a.regionId === b.regionId);
+/** Why two gyms may be the same business, or null. With no map pin on one of them, the same name in the same place counts. */
 export function duplicateReason(a, b) {
   const reasons = []; let metres = null;
   if (textKey(a.name) && textKey(a.name) === textKey(b.name)) {
     if (hasPin(a) && hasPin(b)) {
       metres = metresBetween(a.coordinates, b.coordinates);
       if (metres <= NEAR_METRES) reasons.push('same_name_nearby');
-    } else if (a.cityId && a.cityId === b.cityId) reasons.push('same_name_same_city');
+    } else if (samePlace(a, b)) reasons.push(a.cityId && b.cityId ? 'same_name_same_city' : 'same_name_same_region');
   }
   if (a.publicPhone && a.publicPhone === b.publicPhone) reasons.push('same_phone');
   const address = textKey(a.location);
-  if (address.length >= 8 && address === textKey(b.location) && a.cityId && a.cityId === b.cityId) reasons.push('same_address');
+  if (address.length >= 8 && address === textKey(b.location) && samePlace(a, b)) reasons.push('same_address');
   return reasons.length ? { reasons, metres } : null;
 }

@@ -4,15 +4,22 @@
 // These tools act on LISTINGS only (commercialStatus 'none'). A partner gym answers 409 not_a_directory_listing, so
 // directory staff can never change, unpublish or merge away a partner.
 //
+// Who: `actor` is the signed-in admin's claims. The role is checked here as well as on the route (directory-access.mjs):
+// a contributor edits drafts; publishing, merging and archiving need `directory_manage`, whichever route asks.
+//
+// Publishing needs the owner's recorded permission (GymPublicationPermission; the policy is directoryPublicationBases).
+// An owner who declines or withdraws takes the listing down at once. None of it shows anything to the public.
+//
 // Every write locks the gym row, checks it again, saves and writes its AuditLog row in one transaction. A save also
 // carries the version (updatedAt) the person started from: if someone saved first → 409 listing_changed, nothing is
 // overwritten. History, photos and favourites follow the same rule.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { COMMERCIAL, LISTING, OPERATING, OWNERSHIP, DIRECTORY_DEFAULTS, invalidCombination, isDirectoryOnly } from '../shared/gym-state.mjs';
+import { COMMERCIAL, LISTING, OPERATING, OWNERSHIP, PUBLICATION_BASIS, DIRECTORY_DEFAULTS, invalidCombination, isDirectoryOnly } from '../shared/gym-state.mjs';
 import {
-  EDITABLE_FIELDS, LISTING_BASES, PHOTO_LIMITS, PHOTO_MAX, PHOTO_PERMISSIONS, dueCheck, duplicateReason, hasPin, readListing, textKey,
+  EDITABLE_FIELDS, PERMISSION_DECISIONS, PERMISSION_METHODS, PHOTO_LIMITS, PHOTO_MAX, PHOTO_PERMISSIONS, duplicateReason, hasPin, mapKind, publicationCheck, readListing, textKey, verification,
 } from '../shared/gym-directory-rules.mjs';
+import { DIRECTORY, DIRECTORY_MANAGE, mayContributeListings, mayManageListings, needsScope } from '../shared/directory-access.mjs';
 import { cleanReason } from '../shared/admin-reason.mjs';
 import { looksLikeSvg, prepareHeroUpload, sniffImageType } from '../infra/hero-image-file.mjs';
 
@@ -21,12 +28,13 @@ const iso = v => (v ? new Date(v).toISOString() : null);
 const pick = (row, keys) => Object.fromEntries(keys.map(k => [k, row?.[k] ?? null]));
 const pair = (a, b) => (a < b ? { firstId: a, secondId: b } : { firstId: b, secondId: a });
 const LIGHT = ['id', 'name', 'location', 'neighbourhood', 'regionId', 'cityId', 'districtId', 'coordinates', 'publicPhone', 'status', 'commercialStatus',
-  'ownershipStatus', 'listingVisibility', 'operatingStatus', 'infoVerifiedAt', 'mergedIntoGymId', 'createdAt', 'updatedAt'];
-const DETAIL = [...EDITABLE_FIELDS, 'slug', 'publicationBasis', 'publicationBasisNote', 'publicationBasisRecordedAt', 'listingOrigin'];
+  'ownershipStatus', 'listingVisibility', 'operatingStatus', 'infoVerifiedAt', 'infoVerifiedBy', 'mergedIntoGymId', 'archivedAt', 'createdBy', 'createdAt', 'updatedAt'];
+const DETAIL = [...EDITABLE_FIELDS, 'slug', 'publicationBasis', 'publicationBasisNote', 'publicationBasisRecordedAt', 'listingOrigin', 'archiveReason'];
 const PHOTO_SIZES = { large: { edge: 1600, quality: 80 }, small: { edge: 480, quality: 72 } };
 const PHOTO_TYPES = new Set(['jpeg', 'png', 'webp', 'heif']);
 
-export function createGymDirectoryService({ db, gyms, gymService, enabled = () => false, now = () => new Date(), imageGate }) {
+export function createGymDirectoryService({ db, gyms, gymService, enabled = () => false, now = () => new Date(), imageGate,
+  bases = () => [PUBLICATION_BASIS.OWNER_CONSENT], months = () => 6 }) {
   const off = () => fail('feature_disabled', 404);
   const audit = (q, { actorId, action, target, before = null, after = null, reason = null }) => q('AuditLog').insert({
     id: randomUUID(), at: new Date(), actor: actorId ?? 'system', action, target, before: before && JSON.stringify(before), after: after && JSON.stringify(after), reason,
@@ -40,11 +48,24 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     region: areas.get(g.regionId)?.name ?? null, city: areas.get(g.cityId)?.name ?? null, district: areas.get(g.districtId)?.name ?? null, neighbourhood: g.neighbourhood ?? null,
   });
   const version = g => iso(g.updatedAt);
+  const checkOf = g => verification(g.infoVerifiedAt, { months: months(), now: now() });
+  const isDue = g => ['never', 'overdue'].includes(checkOf(g).status);
+  async function namesOf(q, ids) {
+    const list = [...new Set(ids.filter(Boolean))];
+    return new Map(list.length ? (await q('User').whereIn('id', list).select('id', 'displayName')).map(u => [u.id, u.displayName]) : []);
+  }
+  /** The owner's newest answer for each gym: Map gymId → row. */
+  async function answers(q, gymId = null) {
+    const rows = await q('GymPublicationPermission').modify(b => { if (gymId) b.where({ gymId }); }).orderBy('seq', 'desc');
+    const out = new Map();
+    for (const r of rows) if (!out.has(r.gymId)) out.set(r.gymId, r);
+    return out;
+  }
 
   function summary(g, areas, extra = {}) {
     return {
       id: g.id, name: g.name, area: areaOf(g, areas), location: g.location || null, ownershipStatus: g.ownershipStatus, listingVisibility: g.listingVisibility,
-      operatingStatus: g.operatingStatus, infoVerifiedAt: iso(g.infoVerifiedAt), dueCheck: dueCheck(g.infoVerifiedAt, now()), hasPin: hasPin(g),
+      operatingStatus: g.operatingStatus, infoVerifiedAt: iso(g.infoVerifiedAt), verification: checkOf(g), hasPin: hasPin(g), archivedAt: iso(g.archivedAt),
       mergedIntoGymId: g.mergedIntoGymId ?? null, createdAt: iso(g.createdAt), version: version(g), ...extra,
     };
   }
@@ -58,7 +79,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   }
   const matchView = ({ gym: g, why }, areas) => ({
     id: g.id, name: g.name, kind: isDirectoryOnly(g) ? 'listing' : 'partner', area: areaOf(g, areas), location: g.location || null,
-    publicPhone: g.publicPhone ?? null, listingVisibility: g.listingVisibility, infoVerifiedAt: iso(g.infoVerifiedAt), createdAt: iso(g.createdAt), ...why,
+    publicPhone: g.publicPhone ?? null, listingVisibility: g.listingVisibility, archived: Boolean(g.archivedAt), infoVerifiedAt: iso(g.infoVerifiedAt), createdAt: iso(g.createdAt), ...why,
   });
 
   /** Likely pairs with at least one listing. Gyms are grouped first, so a large directory is not compared all against all. */
@@ -67,7 +88,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const groups = new Map();
     const put = (key, g) => { if (!groups.has(key)) groups.set(key, []); groups.get(key).push(g); };
     for (const g of rows) {
-      if (g.mergedIntoGymId) continue;
+      if (g.mergedIntoGymId || g.archivedAt) continue;
       if (textKey(g.name)) put(`n:${textKey(g.name)}`, g);
       if (g.publicPhone) put(`p:${g.publicPhone}`, g);
       if (g.cityId && textKey(g.location).length >= 8) put(`a:${g.cityId}:${textKey(g.location)}`, g);
@@ -87,45 +108,109 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   }
 
   // ── Reading ───────────────────────────────────────────────────────────────
+  /** Everything the list, the overview and the map are counted from: one light read, no photos. */
+  async function everything() {
+    const [stored, areas, distinct, said] = await Promise.all([db('Gym').select(LIGHT), areaMap(), db('GymDirectoryDistinct').select('*'), answers(db)]);
+    // An older gym may have only its city: its region is that city's, so it is counted and found there too.
+    const rows = stored.map((g) => {
+      const cityId = g.cityId ?? areas.get(g.districtId)?.parentId ?? null;
+      return { ...g, cityId, regionId: g.regionId ?? areas.get(cityId)?.parentId ?? null };
+    });
+    const live = rows.filter(g => !g.mergedIntoGymId && !g.archivedAt);
+    const pairs = likelyPairs(rows, distinct);
+    return { rows, live, areas, said, pairs, listings: live.filter(isDirectoryOnly), twins: new Set(pairs.flatMap(p => p.gyms.map(g => g.id))) };
+  }
+  const areaList = areas => [...areas.values()].filter(a => a.level !== 'country').map(({ id, level, name, nameSw, parentId }) => ({ id, level, name, nameSw: nameSw ?? null, parentId }));
+  const REVIEW = ['never', 'overdue', 'due_soon'];
+
   async function list({ query = {} } = {}) {
     if (!enabled()) return off();
-    const [rows, areas, distinct] = await Promise.all([db('Gym').select(LIGHT), areaMap(), db('GymDirectoryDistinct').select('*')]);
-    const listings = rows.filter(g => isDirectoryOnly(g) && !g.mergedIntoGymId);
-    const pairs = likelyPairs(rows, distinct);
-    const twins = new Set(pairs.flatMap(p => p.gyms.map(g => g.id)));
+    const { rows, areas, said, pairs, listings, twins } = await everything();
+    const answered = (g, d) => said.get(g.id)?.decision === d;
     const tests = {
-      all: () => true, draft: g => g.listingVisibility === LISTING.DRAFT, published: g => g.listingVisibility === LISTING.PUBLISHED,
-      unpublished: g => g.listingVisibility === LISTING.UNLISTED, due: g => dueCheck(g.infoVerifiedAt, now()), no_pin: g => !hasPin(g), duplicate: g => twins.has(g.id),
+      all: () => true, unclaimed: g => g.ownershipStatus === OWNERSHIP.UNCLAIMED, claimed: g => g.ownershipStatus === OWNERSHIP.CLAIMED, draft: g => g.listingVisibility === LISTING.DRAFT, published: g => g.listingVisibility === LISTING.PUBLISHED,
+      unpublished: g => g.listingVisibility === LISTING.UNLISTED, mine: g => Boolean(query.actorId) && g.createdBy === query.actorId && g.listingVisibility === LISTING.DRAFT,
+      due: isDue, never: g => checkOf(g).status === 'never', overdue: g => checkOf(g).status === 'overdue', due_soon: g => checkOf(g).status === 'due_soon',
+      no_pin: g => !hasPin(g), duplicate: g => twins.has(g.id),
+      permission_missing: g => !said.has(g.id), permission_granted: g => answered(g, 'granted'), permission_refused: g => answered(g, 'declined') || answered(g, 'withdrawn'),
     };
+    const shelved = { merged: rows.filter(g => isDirectoryOnly(g) && g.mergedIntoGymId), archived: rows.filter(g => isDirectoryOnly(g) && g.archivedAt) };
     const view = query.view ? String(query.view) : 'all';
-    if (view !== 'merged' && !tests[view]) return fail('invalid_filter', 400, { field: 'view', allowed: [...Object.keys(tests), 'merged'] });
+    if (!shelved[view] && !tests[view]) return fail('invalid_filter', 400, { field: 'view', allowed: [...Object.keys(tests), ...Object.keys(shelved)] });
     if (query.operating && !Object.values(OPERATING).includes(query.operating)) return fail('invalid_filter', 400, { field: 'operating' });
-    const merged = rows.filter(g => isDirectoryOnly(g) && g.mergedIntoGymId);
-    let shown = view === 'merged' ? merged : listings.filter(tests[view]);
+    if (query.sort && !['name', 'due'].includes(query.sort)) return fail('invalid_filter', 400, { field: 'sort' });
+    let shown = shelved[view] ?? listings.filter(tests[view]);
     if (query.area) shown = shown.filter(g => [g.regionId, g.cityId, g.districtId].includes(String(query.area)));
     if (query.operating) shown = shown.filter(g => g.operatingStatus === query.operating);
-    const words = textKey(query.q); const digits = String(query.q ?? '').replace(/\D/g, '').replace(/^0+/, '');
+    const words = textKey(query.q); const digits = String(query.q ?? '').replace(/\D/g, '').replace(/^0+/, ''); const asId = String(query.q ?? '').trim().toLowerCase();
     if (words) {
       shown = shown.filter((g) => {
         const a = areaOf(g, areas);
         return textKey([g.name, g.location, a.neighbourhood, a.district, a.city, a.region].filter(Boolean).join(' ')).includes(words)
-          || (digits.length >= 4 && (g.publicPhone ?? '').includes(digits));
+          || (digits.length >= 4 && (g.publicPhone ?? '').includes(digits)) || (asId.length >= 6 && g.id.toLowerCase().startsWith(asId.startsWith('gym_') ? asId : `gym_${asId}`));
       });
     }
-    shown.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || (a.id < b.id ? -1 : 1));
+    const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || (a.id < b.id ? -1 : 1);
+    // The queue: never checked first, then the longest overdue.
+    shown.sort(query.sort === 'due' ? (a, b) => (+new Date(a.infoVerifiedAt ?? 0)) - (+new Date(b.infoVerifiedAt ?? 0)) || byName(a, b) : byName);
     const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 25, 1), 100);
     const page = Math.max(Number.parseInt(query.page, 10) || 1, 1);
+    const items = shown.slice((page - 1) * limit, page * limit);
+    const names = await namesOf(db, items.map(g => g.infoVerifiedBy));
     return {
-      items: shown.slice((page - 1) * limit, page * limit).map(g => summary(g, areas, { possibleDuplicate: twins.has(g.id) })),
-      total: shown.length, page, limit,
-      counts: { ...Object.fromEntries(Object.entries(tests).map(([k, t]) => [k, listings.filter(t).length])), merged: merged.length, duplicatePairs: pairs.length },
-      // A gym still onboarding has never traded, so it is counted apart from the partners (doc 19).
-      gyms: {
-        partners: rows.filter(g => [COMMERCIAL.ACTIVE, COMMERCIAL.SUSPENDED].includes(g.commercialStatus)).length,
-        onboarding: rows.filter(g => g.commercialStatus === COMMERCIAL.ONBOARDING).length, listings: listings.length,
-      },
-      areas: [...areas.values()].filter(a => a.level !== 'country').map(({ id, level, name, nameSw, parentId }) => ({ id, level, name, nameSw: nameSw ?? null, parentId })),
+      items: items.map(g => summary(g, areas, { possibleDuplicate: twins.has(g.id), permission: said.get(g.id)?.decision ?? 'none', checkedBy: names.get(g.infoVerifiedBy) ?? null })),
+      total: shown.length, page, limit, reverifyMonths: months(),
+      counts: { ...Object.fromEntries(Object.entries(tests).map(([k, t]) => [k, listings.filter(t).length])), merged: shelved.merged.length, archived: shelved.archived.length, duplicatePairs: pairs.length },
+      areas: areaList(areas),
     };
+  }
+
+  /**
+   * The dashboard. Listings and partner gyms are counted apart and never added together, except in `uniqueGyms`, which says
+   * how many separate businesses FitFlex holds a record of (merged and archived records are not counted).
+   */
+  async function overview() {
+    if (!enabled()) return off();
+    const { rows, live, areas, said, pairs, listings } = await everything();
+    const of = (list, test) => list.filter(test).length;
+    const checks = listings.map(g => checkOf(g).status);
+    const cover = level => [...areas.values()].filter(a => a.level === level).map((a) => {
+      const here = live.filter(g => g[`${level}Id`] === a.id);
+      const mine = here.filter(isDirectoryOnly);
+      return { id: a.id, name: a.name, parentId: a.parentId, listings: mine.length, published: of(mine, g => g.listingVisibility === LISTING.PUBLISHED), activePartners: of(here, g => g.commercialStatus === COMMERCIAL.ACTIVE) };
+    });
+    return {
+      uniqueGyms: live.length,
+      partners: {
+        active: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE), suspended: of(live, g => g.commercialStatus === COMMERCIAL.SUSPENDED),
+        onboarding: of(live, g => g.commercialStatus === COMMERCIAL.ONBOARDING), missingPin: of(live, g => !isDirectoryOnly(g) && !hasPin(g)),
+      },
+      listings: {
+        total: listings.length, unclaimed: of(listings, g => g.ownershipStatus === OWNERSHIP.UNCLAIMED), claimedInactive: of(listings, g => g.ownershipStatus === OWNERSHIP.CLAIMED),
+        claimPending: of(listings, g => [OWNERSHIP.CLAIM_PENDING, OWNERSHIP.DISPUTED].includes(g.ownershipStatus)),
+        draft: of(listings, g => g.listingVisibility === LISTING.DRAFT), published: of(listings, g => g.listingVisibility === LISTING.PUBLISHED), unpublished: of(listings, g => g.listingVisibility === LISTING.UNLISTED),
+        missingPin: of(listings, g => !hasPin(g)), duplicatePairs: pairs.length, merged: of(rows, g => isDirectoryOnly(g) && g.mergedIntoGymId), archived: of(rows, g => isDirectoryOnly(g) && g.archivedAt),
+        temporarilyClosed: of(listings, g => g.operatingStatus === OPERATING.TEMPORARILY_CLOSED), permanentlyClosed: of(listings, g => g.operatingStatus === OPERATING.PERMANENTLY_CLOSED),
+      },
+      verification: { months: months(), ...Object.fromEntries([...REVIEW, 'ok'].map(k => [k, checks.filter(c => c === k).length])) },
+      permission: {
+        none: of(listings, g => !said.has(g.id)), ...Object.fromEntries(PERMISSION_DECISIONS.map(d => [d, of(listings, g => said.get(g.id)?.decision === d)])),
+      },
+      coverage: { regions: cover('region'), districts: cover('district'), listingsWithoutRegion: of(listings, g => !g.regionId), listingsWithoutDistrict: of(listings, g => !g.districtId),
+        activePartnersWithoutRegion: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.regionId), activePartnersWithoutDistrict: of(live, g => g.commercialStatus === COMMERCIAL.ACTIVE && !g.districtId) },
+    };
+  }
+
+  /** Every gym with a map pin, as light as it can be (no photos, contacts or notes), and the ones that have none. */
+  async function map() {
+    if (!enabled()) return off();
+    const { live, areas } = await everything();
+    const light = g => ({
+      id: g.id, name: g.name, type: isDirectoryOnly(g) ? 'listing' : 'partner', kind: mapKind(g), commercialStatus: g.commercialStatus, operatingStatus: g.operatingStatus, listingVisibility: g.listingVisibility,
+      regionId: g.regionId ?? null, cityId: g.cityId ?? null, districtId: g.districtId ?? null, neighbourhood: g.neighbourhood ?? null,
+    });
+    const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+    return { gyms: live.filter(hasPin).map(g => ({ ...light(g), lat: g.coordinates.lat, lng: g.coordinates.lng })).sort(byName), missing: live.filter(g => !hasPin(g)).map(light).sort(byName), areas: areaList(areas) };
   }
 
   const photoView = p => ({
@@ -133,25 +218,40 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   });
   const photosOf = (q, gymId) => q('GymListingPhoto').where({ gymId }).orderBy('position').orderBy('createdAt');
 
-  async function detail(q, g) {
+  const permissionView = (r, names) => ({ decision: r.decision, saidBy: r.saidBy, method: r.method, decidedOn: r.decidedOn, note: r.note ?? null, recordedBy: names.get(r.recordedBy) ?? null, recordedAt: iso(r.recordedAt) });
+  /** What is still to fill in. Nothing here stops a draft from being kept. */
+  const missingOf = (g, photos, said) => [
+    ['city', !g.cityId], ['pin', !hasPin(g)], ['contact', !g.publicPhone && !g.publicEmail && !g.publicWebsite], ['hours', !g.operatingHours], ['description', !g.description], ['photos', !photos.length],
+    ['checked', !g.infoVerifiedAt], ['permission', !said],
+  ].filter(([, m]) => m).map(([k]) => k);
+
+  async function detail(q, g, actor) {
     const areas = await areaMap(q);
+    const manage = mayManageListings(actor); const shelved = Boolean(g.mergedIntoGymId || g.archivedAt);
     const [photos, dups, into] = await Promise.all([
-      photosOf(q, g.id), g.mergedIntoGymId ? [] : duplicatesOf(q, g), g.mergedIntoGymId ? q('Gym').where({ id: g.mergedIntoGymId }).first('id', 'name', 'commercialStatus') : null,
+      photosOf(q, g.id), shelved ? [] : duplicatesOf(q, g), g.mergedIntoGymId ? q('Gym').where({ id: g.mergedIntoGymId }).first('id', 'name', 'commercialStatus') : null,
     ]);
+    const said = await q('GymPublicationPermission').where({ gymId: g.id }).orderBy('seq', 'desc');
+    const names = await namesOf(q, [g.infoVerifiedBy, g.createdBy, ...said.map(r => r.recordedBy)]);
+    const allowed = bases();
     return {
       listing: {
         ...summary(g, areas), ...pick(g, DETAIL), publicationBasisRecordedAt: iso(g.publicationBasisRecordedAt), amenities: g.amenities ?? [],
         mergedInto: into ? { id: into.id, name: into.name, kind: into.commercialStatus === COMMERCIAL.NONE ? 'listing' : 'partner' } : null,
         photos: photos.map(photoView), photoLimit: PHOTO_MAX, duplicates: dups.map(m => matchView(m, areas)),
+        checkedBy: names.get(g.infoVerifiedBy) ?? null, addedBy: names.get(g.createdBy) ?? null, reverifyMonths: months(), missing: missingOf(g, photos, said[0]),
+        permission: { status: said[0]?.decision ?? 'none', history: said.map(r => permissionView(r, names)) },
+        publication: { ...publicationCheck({ gym: g, permission: said[0] ?? null, bases: allowed }), acceptedBases: allowed },
+        can: { manage, edit: !shelved && (manage || g.listingVisibility === LISTING.DRAFT), check: !shelved },
       },
     };
   }
-  async function get({ id }) {
+  async function get({ id, actor }) {
     if (!enabled()) return off();
     const g = await db('Gym').where({ id: String(id) }).first();
     if (!g) return fail('listing_not_found', 404);
     if (!isDirectoryOnly(g)) return fail('not_a_directory_listing', 409);
-    return detail(db, g);
+    return detail(db, g, actor);
   }
 
   async function duplicates() {
@@ -164,19 +264,25 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   /**
    * Lock the listing, check it may be changed, run `fn(q, gym)` and answer with the saved listing.
    * `versioned`: the version the person started from is required and must still be the stored one.
+   * `need`: 'manage' (a supervisor), 'edit' (a supervisor, or anyone in the directory while it is a draft) or 'check'.
+   * `shelved`: also allowed on a merged or archived record.
    */
-  async function change(id, { body = {}, versioned = false, merged = false }, fn) {
+  async function change(id, { body = {}, versioned = false, shelved = false, need = 'manage', actor }, fn) {
     if (!enabled()) return off();
+    if (!mayContributeListings(actor)) return needsScope(DIRECTORY);
+    if (need === 'manage' && !mayManageListings(actor)) return needsScope(DIRECTORY_MANAGE);
     if (versioned && !body.version) return fail('version_required', 400);
     const result = await db.transaction(async (q) => {
       const g = await q('Gym').where({ id: String(id) }).forUpdate().first();
       if (!g) return fail('listing_not_found', 404);
       if (!isDirectoryOnly(g)) return fail('not_a_directory_listing', 409);
-      if (g.mergedIntoGymId && !merged) return fail('listing_merged', 409, { mergedIntoGymId: g.mergedIntoGymId });
+      if (g.mergedIntoGymId && !shelved) return fail('listing_merged', 409, { mergedIntoGymId: g.mergedIntoGymId });
+      if (g.archivedAt && !shelved) return fail('listing_archived', 409);
+      if (need === 'edit' && !mayManageListings(actor) && g.listingVisibility !== LISTING.DRAFT) return needsScope(DIRECTORY_MANAGE);
       if (body.version && body.version !== version(g)) return fail('listing_changed', 409, { version: version(g) });
       const out = await fn(q, g);
       if (out?.error) return out;
-      return { ...await detail(q, await q('Gym').where({ id: g.id }).first()), ...(out ?? {}) };
+      return { ...await detail(q, await q('Gym').where({ id: g.id }).first(), actor), ...(out ?? {}) };
     }).catch((err) => {
       if (['P0001', '23514'].includes(err?.code)) return fail('gym_state_conflict', 409);
       throw err;
@@ -188,6 +294,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     ...patch,
     ...('coordinates' in patch ? { coordinates: patch.coordinates && JSON.stringify(patch.coordinates) } : {}),
     ...('operatingHours' in patch ? { operatingHours: patch.operatingHours && JSON.stringify(patch.operatingHours) } : {}),
+    ...('socialLinks' in patch ? { socialLinks: patch.socialLinks && JSON.stringify(patch.socialLinks) } : {}),
     // Always later than the version before it, so two saves in one millisecond still differ.
     updatedAt: new Date(Math.max(now().getTime(), +new Date(g.updatedAt) + 1)),
   });
@@ -203,33 +310,69 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const done = await q('GymDirectoryDistinct').insert({ ...pair(a, b), decidedBy: actorId ?? null }).onConflict(['firstId', 'secondId']).ignore().returning('firstId');
     if (done.length) await audit(q, { actorId, action: 'gym_directory_not_duplicate', target: a, after: { otherGymId: b } });
   }
-  const split = ({ version: _v, notDuplicateOf: _n, checkedToday: _c, ...fields }) => fields;
+  const split = ({ version: _v, notDuplicateOf: _n, checkedToday: _c, requestId: _r, quick: _q, permission: _p, ...fields }) => fields;
 
-  async function create({ body = {}, actorId }) {
+  /** What an owner said, cleaned: { decision, saidBy, method, decidedOn, note }. */
+  function readPermission(p) {
+    if (!p || typeof p !== 'object') return fail('invalid_field', 400, { field: 'permission', reason: 'required' });
+    const bad = (field, reason = 'required') => fail('invalid_field', 400, { field, reason });
+    if (!PERMISSION_DECISIONS.includes(p.decision)) return bad('decision');
+    const saidBy = typeof p.saidBy === 'string' ? p.saidBy.trim() : ''; const note = cleanReason(p.note);
+    if (!saidBy) return bad('saidBy');
+    if (saidBy.length > 160) return bad('saidBy', 'too_long');
+    if (!PERMISSION_METHODS.includes(p.method)) return bad('method');
+    const today = new Date(now().getTime() + 3 * 3_600_000).toISOString().slice(0, 10); // Dar es Salaam
+    const decidedOn = p.decidedOn ?? today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(decidedOn) || Number.isNaN(Date.parse(decidedOn)) || new Date(decidedOn).toISOString().slice(0, 10) !== decidedOn || decidedOn > today) return bad('decidedOn', 'invalid');
+    return { row: { decision: p.decision, saidBy, method: p.method, decidedOn, note } };
+  }
+  async function addPermission(q, gymId, row, actorId) {
+    await q('GymPublicationPermission').insert({ id: `gpp_${randomUUID().replace(/-/g, '').slice(0, 20)}`, gymId, ...row, recordedBy: actorId ?? 'system' });
+    await audit(q, { actorId, action: 'gym_directory_permission_recorded', target: gymId, after: row });
+  }
+
+  /**
+   * Add a listing: always a draft, unclaimed and with nothing to sell. `quick` (Quick Add, on a phone) also insists on the
+   * region and the area. `requestId` makes a repeated send harmless: the same person sending the same one again gets the
+   * listing the first one made, so a double tap or a retry after a lost connection never adds two.
+   */
+  async function create({ body = {}, actor }) {
     if (!enabled()) return off();
+    if (!mayContributeListings(actor)) return needsScope(DIRECTORY);
+    const actorId = actor?.sub;
+    if (body.requestId !== undefined && !/^[A-Za-z0-9_-]{8,100}$/.test(String(body.requestId))) return fail('invalid_field', 400, { field: 'requestId' });
+    const chosen = body.requestId ? `gym_${createHash('sha256').update(`${actorId}:${body.requestId}`).digest('hex').slice(0, 32)}` : null;
+    const before = async () => ({ ...await get({ id: chosen, actor }), already: true });
+    if (chosen && await db('Gym').where({ id: chosen }).first('id')) return before();
     const read = readListing(split(body), { areas: await areaMap() });
     if (read.error) return read;
+    if (body.quick === true) for (const k of ['regionId', 'neighbourhood']) if (!read.fields[k]) return fail('invalid_field', 400, { field: k, reason: 'required' });
+    const said = body.permission ? readPermission(body.permission) : null;
+    if (said?.error) return said;
     const dup = await checkDuplicates(db, read.fields, body, actorId);
     if (dup.error) return dup;
     const at = now().toISOString();
     const saved = await gymService.insertNewGym({
-      ...read.fields, ...DIRECTORY_DEFAULTS, status: 'listed', location: read.fields.location ?? '',
+      ...(chosen ? { id: chosen } : {}), ...read.fields, ...DIRECTORY_DEFAULTS, status: 'listed', location: read.fields.location ?? '',
       // No tier, prices, commission or payment details: nothing a pass tier or settlement could pick up by default.
       tier: null, commissionRate: null, perVisitRate: null, ratePerDay: null, ratePerWeek: null, ratePerMonth: null,
       venueType: 'physical', accessMode: 'paid_visit', homepageVisible: false, homepagePriority: 0, verified: false,
       images: [], thumbnails: [], amenities: read.fields.amenities ?? [], equipment: [], classes: [],
-      infoVerifiedAt: body.checkedToday === true ? at : null, createdBy: actorId ?? null, createdAt: at, updatedAt: at,
-    });
+      infoVerifiedAt: body.checkedToday === true ? at : null, infoVerifiedBy: body.checkedToday === true ? actorId ?? null : null, createdBy: actorId ?? null, createdAt: at, updatedAt: at,
+    }, { idChosen: Boolean(chosen) });
+    if (saved.error === 'gym_id_taken' && chosen) return before(); // the same request, sent twice at once
     if (saved.error) return saved;
     const { id } = saved.gym;
     await db.transaction(async (q) => {
-      await audit(q, { actorId, action: 'gym_directory_record_created', target: id, after: { ...read.fields, listingVisibility: LISTING.DRAFT } });
+      await audit(q, { actorId, action: 'gym_directory_record_created', target: id, after: { ...read.fields, listingVisibility: LISTING.DRAFT, ...(body.quick === true ? { addedWith: 'quick_add' } : {}) } });
+      if (body.checkedToday === true) await audit(q, { actorId, action: 'gym_directory_checked', target: id, after: { infoVerifiedAt: at } });
       await dup.record(id);
+      if (said) await addPermission(q, id, said.row, actorId);
     });
-    return get({ id });
+    return get({ id, actor });
   }
 
-  const edit = ({ id, body = {}, actorId }) => change(id, { body, versioned: true }, async (q, g) => {
+  const edit = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { body, versioned: true, need: 'edit', actor }, async (q, g) => {
     const read = readListing(split(body), { areas: await areaMap(q), prior: g });
     if (read.error) return read;
     const changed = Object.keys(read.fields).filter(k => JSON.stringify(read.fields[k] ?? null) !== JSON.stringify(g[k] ?? null));
@@ -244,7 +387,8 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     await audit(q, { actorId, action: 'gym_directory_record_updated', target: g.id, before: pick(g, changed), after: patch });
   });
 
-  const setVisibility = ({ id, body = {}, actorId }) => change(id, { body }, async (q, g) => {
+  const permissionNote = p => `${p.saidBy}, ${p.method}, ${p.decidedOn}`;
+  const setVisibility = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { body, actor }, async (q, g) => {
     const reason = cleanReason(body.reason);
     if (!reason) return fail('reason_required', 400);
     const to = body.listingVisibility;
@@ -252,10 +396,13 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     if (to === g.listingVisibility) return fail('nothing_to_change', 400);
     const patch = { listingVisibility: to };
     if (to === LISTING.PUBLISHED) {
-      const note = cleanReason(body.publicationBasisNote);
-      if (!LISTING_BASES.includes(body.publicationBasis)) return fail('publication_basis_required', 409, { allowed: LISTING_BASES });
+      const permission = (await answers(q, g.id)).get(g.id) ?? null;
+      const check = publicationCheck({ gym: g, permission, bases: bases(), basis: body.publicationBasis ?? null });
+      if (!check.eligible) return fail('not_eligible_to_publish', 409, { problems: check.problems });
+      // With the owner's permission the record itself is the basis. Any other basis the policy accepts needs its own words.
+      const note = check.basis === PUBLICATION_BASIS.OWNER_CONSENT ? permissionNote(permission) : cleanReason(body.publicationBasisNote);
       if (!note) return fail('publication_basis_note_required', 400);
-      Object.assign(patch, { publicationBasis: body.publicationBasis, publicationBasisNote: note, publicationBasisRecordedAt: now(), publicationBasisRecordedBy: actorId ?? null });
+      Object.assign(patch, { publicationBasis: check.basis, publicationBasisNote: note, publicationBasisRecordedAt: now(), publicationBasisRecordedBy: actorId ?? null });
     }
     const invalid = invalidCombination({ ...g, ...patch });
     if (invalid) return fail('gym_state_invalid', 409, { reason: invalid });
@@ -264,7 +411,50 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     await audit(q, { actorId, action: to === LISTING.PUBLISHED ? 'gym_directory_published' : 'gym_directory_unpublished', target: g.id, before: pick(g, keys), after: pick({ ...g, ...patch }, keys), reason });
   });
 
-  const setOperating = ({ id, body = {}, actorId }) => change(id, { body }, async (q, g) => {
+  /**
+   * Record what the owner said. It publishes nothing. 'declined' or 'withdrawn' takes a published listing down in the same
+   * transaction; it is accepted on any record and from anyone in the directory, so a refusal never waits for a supervisor.
+   */
+  const recordPermission = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { shelved: true, need: 'check', actor }, async (q, g) => {
+    const read = readPermission(body);
+    if (read.error) return read;
+    const latest = (await answers(q, g.id)).get(g.id) ?? null;
+    if (read.row.decision === 'withdrawn' && latest?.decision !== 'granted') return fail('nothing_to_withdraw', 409);
+    if (read.row.decision === 'granted' && (g.mergedIntoGymId || g.archivedAt)) return fail(g.archivedAt ? 'listing_archived' : 'listing_merged', 409);
+    await addPermission(q, g.id, read.row, actorId);
+    if (read.row.decision === 'granted') { await save(q, g, {}); return undefined; }
+    const keys = ['listingVisibility', 'publicationBasis', 'publicationBasisNote'];
+    const patch = { publicationBasis: PUBLICATION_BASIS.NONE, publicationBasisNote: null, ...(g.listingVisibility === LISTING.PUBLISHED ? { listingVisibility: LISTING.UNLISTED } : {}) };
+    await save(q, g, patch);
+    if (patch.listingVisibility) await audit(q, { actorId, action: 'gym_directory_unpublished', target: g.id, before: pick(g, keys), after: pick({ ...g, ...patch }, keys), reason: read.row.decision === 'declined' ? 'owner_declined' : 'owner_withdrew' });
+    return undefined;
+  });
+
+  /** For the older admin state route: may a gym that is not trading be published now? → { eligible, basis, note, problems[] } */
+  async function publicationCheckOf(gym, basis = null) {
+    const permission = (await answers(db, gym.id)).get(gym.id) ?? null;
+    const check = publicationCheck({ gym, permission, bases: bases(), basis });
+    return { ...check, note: check.basis === PUBLICATION_BASIS.OWNER_CONSENT ? permissionNote(permission) : null };
+  }
+
+  /** Put a listing away: out of every count, list and map, and unpublished. Nothing is deleted. */
+  const archive = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { body, actor }, async (q, g) => {
+    const reason = cleanReason(body.reason);
+    if (!reason) return fail('reason_required', 400);
+    const patch = { archivedAt: now(), archivedBy: actorId ?? null, archiveReason: reason, ...(g.listingVisibility === LISTING.PUBLISHED ? { listingVisibility: LISTING.UNLISTED } : {}) };
+    await save(q, g, patch);
+    await audit(q, { actorId, action: 'gym_directory_archived', target: g.id, before: pick(g, ['listingVisibility']), after: { listingVisibility: patch.listingVisibility ?? g.listingVisibility }, reason });
+  });
+  /** Bring it back as it was, never published. */
+  const restore = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { body, shelved: true, actor }, async (q, g) => {
+    const reason = cleanReason(body.reason);
+    if (!reason) return fail('reason_required', 400);
+    if (!g.archivedAt) return fail('listing_not_archived', 409);
+    await save(q, g, { archivedAt: null, archivedBy: null, archiveReason: null });
+    await audit(q, { actorId, action: 'gym_directory_restored', target: g.id, before: { archived: true }, after: { archived: false }, reason });
+  });
+
+  const setOperating = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { body, need: 'edit', actor }, async (q, g) => {
     const reason = cleanReason(body.reason);
     if (!reason) return fail('reason_required', 400);
     const to = body.operatingStatus;
@@ -278,13 +468,13 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     await audit(q, { actorId, action: 'gym_directory_operating_changed', target: g.id, before: pick(g, keys), after: pick({ ...g, ...patch }, keys), reason });
   });
 
-  const markChecked = ({ id, body = {}, actorId }) => change(id, { body }, async (q, g) => {
+  const markChecked = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { body, need: 'check', actor }, async (q, g) => {
     const at = now();
-    await save(q, g, { infoVerifiedAt: at });
-    await audit(q, { actorId, action: 'gym_directory_checked', target: g.id, before: { infoVerifiedAt: iso(g.infoVerifiedAt) }, after: { infoVerifiedAt: iso(at) } });
+    await save(q, g, { infoVerifiedAt: at, infoVerifiedBy: actorId ?? null });
+    await audit(q, { actorId, action: 'gym_directory_checked', target: g.id, before: { infoVerifiedAt: iso(g.infoVerifiedAt) }, after: { infoVerifiedAt: iso(at) }, reason: cleanReason(body.note) });
   });
 
-  const notDuplicate = ({ id, body = {}, actorId }) => change(id, {}, async (q, g) => {
+  const notDuplicate = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { need: 'check', actor }, async (q, g) => {
     const other = body.gymId && body.gymId !== g.id ? await q('Gym').where({ id: String(body.gymId) }).first('id') : null;
     if (!other) return fail('gym_not_found', 404);
     await setDistinct(q, g.id, other.id, actorId);
@@ -294,8 +484,10 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
    * Merge this listing into another gym (a listing or a partner). The kept gym's details do not change. This record is
    * unpublished and points to it; saved favourites move across. Only a listing nobody has claimed can be merged away.
    */
-  async function merge({ id, body = {}, actorId }) {
+  async function merge({ id, body = {}, actor }) {
     if (!enabled()) return off();
+    if (!mayManageListings(actor)) return needsScope(DIRECTORY_MANAGE);
+    const actorId = actor?.sub;
     const reason = cleanReason(body.reason);
     if (!reason) return fail('reason_required', 400);
     const intoId = String(body.intoGymId ?? '');
@@ -309,6 +501,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       if (!isDirectoryOnly(g)) return fail('not_a_directory_listing', 409);
       if (g.mergedIntoGymId) return fail('listing_merged', 409, { mergedIntoGymId: g.mergedIntoGymId });
       if (into.mergedIntoGymId) return fail('target_merged', 409, { mergedIntoGymId: into.mergedIntoGymId });
+      if (g.archivedAt || into.archivedAt) return fail('listing_archived', 409);
       if (g.ownershipStatus !== OWNERSHIP.UNCLAIMED) return fail('listing_has_owner', 409);
       if (body.version && body.version !== version(g)) return fail('listing_changed', 409, { version: version(g) });
       const patch = { mergedIntoGymId: into.id, listingVisibility: LISTING.UNLISTED };
@@ -323,14 +516,14 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       const keys = ['mergedIntoGymId', 'listingVisibility'];
       await audit(q, { actorId, action: 'gym_directory_merged', target: g.id, before: pick(g, keys), after: { ...patch, favouritesMoved: fans.length }, reason });
       await audit(q, { actorId, action: 'gym_directory_merge_received', target: into.id, after: { mergedGymId: g.id }, reason });
-      return detail(q, await q('Gym').where({ id: g.id }).first());
+      return detail(q, await q('Gym').where({ id: g.id }).first(), actor);
     });
     if (!result.error) await gyms.refreshByIdAsync?.(String(id));
     return result;
   }
 
   /** Undo a mistaken merge: the record comes back unpublished, and the two are remembered as different gyms. */
-  const separate = ({ id, body = {}, actorId }) => change(id, { body, merged: true }, async (q, g) => {
+  const separate = ({ id, body = {}, actor, actorId = actor?.sub }) => change(id, { body, shelved: true, actor }, async (q, g) => {
     const reason = cleanReason(body.reason);
     if (!reason) return fail('reason_required', 400);
     if (!g.mergedIntoGymId) return fail('listing_not_merged', 409);
@@ -347,6 +540,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100);
     const page = Math.max(Number.parseInt(query.page, 10) || 1, 1);
     const rows = await db('AuditLog as a').leftJoin('User as u', 'u.id', 'a.actor').where({ 'a.target': g.id }).whereRaw(`a.action LIKE 'gym\\_%'`)
+      .modify(b => { if (query.only === 'checked') b.where('a.action', 'gym_directory_checked'); })
       .orderBy([{ column: 'a.at', order: 'desc' }, { column: 'a.id', order: 'desc' }]).offset((page - 1) * limit).limit(limit + 1)
       .select('a.id', 'a.at', 'a.action', 'a.before', 'a.after', 'a.reason', 'u.displayName as by');
     return {
@@ -382,6 +576,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     if (!file?.buffer?.length) return fail('no_file_provided', 400);
     if (file.truncated || file.buffer.length > PHOTO_LIMITS.maxBytes) return fail('file_too_large', 413, { maxBytes: PHOTO_LIMITS.maxBytes });
     if (looksLikeSvg(file.buffer) || !PHOTO_TYPES.has(sniffImageType(file.buffer))) return fail('unsupported_file_type', 400);
+    const heif = sniffImageType(file.buffer) === 'heif';
     const job = await imageGate.run(async () => {
       // Turned upright, EXIF and GPS removed, sRGB: the checks partner photos use.
       const master = await prepareHeroUpload(file.buffer, { ...PHOTO_LIMITS, formats: [...PHOTO_TYPES] });
@@ -393,17 +588,21 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       }
       return { sizes };
     });
-    return job.busy ? fail('image_service_busy', 503, { retryAfterSeconds: 5 }) : job.value;
+    if (job.busy) return fail('image_service_busy', 503, { retryAfterSeconds: 5 });
+    // An iPhone's own format (HEIC). The server's image library reads AVIF in the same container, but not HEIC: say so plainly.
+    return heif && job.value.error === 'unsupported_file_type' ? fail('heic_not_supported', 400) : job.value;
   }
 
-  async function addPhoto({ id, file, body = {}, actorId }) {
+  async function addPhoto({ id, file, body = {}, actor }) {
     if (!enabled()) return off();
+    if (!mayContributeListings(actor)) return needsScope(DIRECTORY);
+    const actorId = actor?.sub;
     const words = photoWords(body);
     if (words.error) return words;
     if (body.peopleConfirmed !== true && body.peopleConfirmed !== 'true') return fail('people_confirmation_required', 400);
     const cleaned = await cleanPhoto(file);
     if (cleaned.error) return cleaned;
-    return change(id, {}, async (q, g) => {
+    return change(id, { need: 'edit', actor }, async (q, g) => {
       // The gym row is locked, so two uploads at once cannot both take the last place.
       const held = await photosOf(q, g.id);
       if (held.length >= PHOTO_MAX) return fail('too_many_photos', 409, { max: PHOTO_MAX });
@@ -415,7 +614,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
       return { photoId };
     });
   }
-  const editPhoto = ({ id, photoId, body = {}, actorId }) => change(id, {}, async (q, g) => {
+  const editPhoto = ({ id, photoId, body = {}, actor, actorId = actor?.sub }) => change(id, { need: 'edit', actor }, async (q, g) => {
     const held = await photosOf(q, g.id);
     const photo = held.find(p => p.id === photoId);
     if (!photo) return fail('photo_not_found', 404);
@@ -431,8 +630,8 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     if (Object.keys(patch).length) await q('GymListingPhoto').where({ id: photo.id }).update({ ...patch, updatedAt: now() });
     await audit(q, { actorId, action: 'gym_directory_photo_changed', target: g.id, before: { photoId, place: from + 1, ...pick(photo, Object.keys(patch)) }, after: { photoId, place: to + 1, ...patch } });
   });
-  // A photo may be taken down from a merged record too: a gym that objects is never told to wait.
-  const removePhoto = ({ id, photoId, body = {}, actorId }) => change(id, { merged: true }, async (q, g) => {
+  // Anyone in the directory may take a photo down, from any record: a gym that objects is never told to wait.
+  const removePhoto = ({ id, photoId, body = {}, actor, actorId = actor?.sub }) => change(id, { shelved: true, need: 'check', actor }, async (q, g) => {
     const reason = cleanReason(body.reason);
     if (!reason) return fail('reason_required', 400);
     const held = await photosOf(q, g.id);
@@ -450,5 +649,5 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     return f ? { file: { buffer: f.data, mimeType: f.contentType } } : fail('photo_not_found', 404);
   }
 
-  return { list, get, duplicates, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, photoFile };
+  return { list, overview, map, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, photoFile };
 }

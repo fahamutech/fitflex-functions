@@ -739,7 +739,8 @@ const ALLOWED_FIELDS = {
     // Gym directory Phase 1B (M1–M3): state dimensions and directory details.
     'ownershipStatus','commercialStatus','listingVisibility','operatingStatus','listingOrigin','ownerReviewRequired','commercialStatusReason','stateChangedAt',
     'publicPhone','publicEmail','publicWebsite','districtId','neighbourhood','description','slug','infoSource','infoVerifiedAt','createdBy','mergedIntoGymId',
-    'publicationBasis','publicationBasisNote','publicationBasisRecordedAt','publicationBasisRecordedBy']),
+    'publicationBasis','publicationBasisNote','publicationBasisRecordedAt','publicationBasisRecordedBy',
+    'socialLinks','internalNotes','infoVerifiedBy','archivedAt','archivedBy','archiveReason']),
   subscriptions:    new Set(['id','memberId','type','tier','plan','status','startedAt','cycleStartedAt','renewsAt','expiresAt','homeGymId','paymentRef','createdAt','passPurchaseId','passBeneficiaryId']),
   checkins:         new Set(['id','memberId','gymId','timestamp','method','subscriptionType','passTier','visitNumberInCycle','gymTier','creditsDeductedTzs','visitConsumed',
                               'status','statusReason','statusChangedBy','statusChangedAt','voidedAt','voidedBy','voidReason','subscriptionId','businessDate','source','authSessionId','clientMeta','intentId','passPurchaseId','beneficiaryId']),

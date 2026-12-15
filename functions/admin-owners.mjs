@@ -15,11 +15,11 @@ export const adminListGymOwners = {
 
 export const adminUpsertGymOwner = {
   created, method: 'post', path: '/admin/gym-owners',
-  description: 'Admin: create or update gym owner profile and gym assignment.',
+  description: 'Admin: create or update gym owner profile and gym assignment. Giving someone a gym that is only a directory listing makes it claimed, so it also needs `directory_manage` (403 acl_forbidden); a merged or archived listing is refused (409).',
   onGuard: chain(requireAuth('admin'), requireAcl('owners')),
   onRequest: async (req, res) => {
-    const result = await adminOwnerService.upsert({ body: req.body || {}, actorId: req.user?.sub });
-    if (result.error) return res.status(result.status).json({ error: result.error, ...(result.existingRole ? { existingRole: result.existingRole } : {}) });
+    const result = await adminOwnerService.upsert({ body: req.body || {}, actor: req.user });
+    if (result.error) return res.status(result.status).json({ error: result.error, ...(result.requiredScope ? { requiredScope: result.requiredScope } : {}), ...(result.existingRole ? { existingRole: result.existingRole } : {}) });
     res.status(result.created ? 201 : 200).json(result.owner);
   }
 };

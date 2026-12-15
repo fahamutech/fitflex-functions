@@ -98,7 +98,7 @@ import { createSecurityEventService } from '../services/security-event-service.m
 import { createSecurityIncidentService } from '../services/security-incident-service.mjs';
 import { webCheckinAlertsOn, securityIncidentReportsOn, securityReportMaxPerDay } from '../shared/feature-flags.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn } from '../shared/feature-flags.mjs';
-import { gymDirectoryOn } from '../shared/feature-flags.mjs';
+import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -358,10 +358,10 @@ export const gymGate = createGymCommerceGate({
 // Gym directory Phase 1B: admin control of gym state and directory records (GYM_DIRECTORY, off by default).
 export const gymStateService = createGymStateService({
   gyms, auditLog, gymService, enabled: gymDirectoryOn,
-  ownerKycApproved: gymOwnerKycApproved,
+  ownerKycApproved: gymOwnerKycApproved, publicationCheckOf: (...a) => gymDirectoryService.publicationCheckOf(...a),
 });
-// Gym directory Phase 2: the admin's tools for listings (permission `directory`).
-export const gymDirectoryService = createGymDirectoryService({ db, gyms, gymService, enabled: gymDirectoryOn, imageGate: createJobGate() });
+// Gym directory Phase 2: the admin's tools for listings (permissions `directory` and `directory_manage`).
+export const gymDirectoryService = createGymDirectoryService({ db, gyms, gymService, enabled: gymDirectoryOn, imageGate: createJobGate(), bases: directoryPublicationBases, months: directoryReverifyMonths });
 // R-04: who may open a gym by id when it is not on the public list.
 export const gymVisibility = createGymVisibility({ users, db, isPubliclyListed: g => gymService.isPubliclyListed(g) });
 // Who is paid for a gym shared by several owners (GYM_PAYOUT_OWNER, dormant by default).

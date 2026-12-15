@@ -50,7 +50,7 @@ async function listing(ownership = 'unclaimed') {
   assert.deepEqual([row.commercialStatus, row.ownershipStatus, row.status], ['none', ownership, 'listed']);
   return id;
 }
-const setState = (gymId, changes) => gymStateService.transition({ gymId, changes, reason: 'synthetic test', actorId: ADMIN.userId });
+const setState = (gymId, changes) => gymStateService.transition({ gymId, changes, reason: 'synthetic test', actor: { sub: ADMIN.userId, userType: 'admin' } });
 async function inState(state) {
   if (state === 'directory_only') return listing();
   if (state === 'claim_pending') return listing('claim_pending');

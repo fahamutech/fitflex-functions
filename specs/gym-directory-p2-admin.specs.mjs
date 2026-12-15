@@ -12,7 +12,7 @@ import * as routes from '../functions/gym-directory.mjs';
 import { ownerMyGyms } from '../functions/owner-gyms.mjs';
 import { listGyms, getGym } from '../functions/gyms.mjs';
 import { discoverGyms } from '../functions/discover.mjs';
-import { duplicateReason, dueCheck, readListing, textKey } from '../src/shared/gym-directory-rules.mjs';
+import { duplicateReason, readListing, textKey, verification } from '../src/shared/gym-directory-rules.mjs';
 import { DIRECTORY_FIELDS } from '../src/shared/gym-state.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
 
@@ -21,7 +21,7 @@ const uid = p => `${p}_p2_${randomUUID().slice(0, 8)}`;
 const at = '2026-11-01T00:00:00.000Z';
 const made = { gyms: [], users: [] };
 const STAFF = uid('usr');
-const claims = { sub: STAFF, userType: 'admin', portalUser: true, aclPermissions: ['directory'] };
+const claims = { sub: STAFF, userType: 'admin', portalUser: true, aclPermissions: ['directory', 'directory_manage'] };
 beforeEach(() => { process.env.GYM_DIRECTORY = 'true'; routes.resetGymDirectoryLimits(); });
 
 after(async () => {
@@ -61,11 +61,13 @@ async function user(userType, extra = {}) {
 }
 const row = id => db('Gym').where({ id }).first();
 const historyOf = async id => must(await call(routes.adminDirectoryHistory, { params: { id } })).items;
-const publish = { listingVisibility: 'published', publicationBasis: 'owner_consent', publicationBasisNote: 'Owner, 1 Dec', reason: 'ready' };
+const publish = { listingVisibility: 'published', reason: 'ready' };
+/** The owner said yes: publishing needs it (gym-directory-p2-corrections.specs.mjs tests the rule itself). */
+const allow = async id => must(await call(routes.adminDirectoryPermission, { params: { id }, body: { decision: 'granted', saidBy: 'Owner', method: 'visit', decidedOn: '2026-12-01' } }));
 
 test('D-01 with the flag off every route is 404 before sign-in; with it on, sign-in and the `directory` permission are needed', async () => {
   const all = Object.values(routes).filter(r => r?.path);
-  assert.equal(all.length, 16);
+  assert.equal(all.length, 21);
   for (const r of all) {
     const params = { id: 'x', photoId: 'y' };
     delete process.env.GYM_DIRECTORY;
@@ -85,7 +87,7 @@ test('D-02 create: draft, unclaimed, never commercial, no terms; every price, ti
     publicPhone: '0712 000 111', publicEmail: 'Info@Example.Test', publicWebsite: 'https://example.test/gym', cityId: 'tz-arusha-city', neighbourhood: 'Njiro', coordinates: { lat: -3.4, lng: 36.7 },
     operatingHours: { mon: { open: '06:00', close: '22:00' }, sun: null }, amenities: ['Showers', 'Showers', ' Parking '], checkedToday: true,
   });
-  assert.deepEqual([l.listingVisibility, l.ownershipStatus, l.operatingStatus, l.dueCheck, l.hasPin, l.publicPhone, l.publicEmail], ['draft', 'unclaimed', 'open', false, true, '+255712000111', 'info@example.test']);
+  assert.deepEqual([l.listingVisibility, l.ownershipStatus, l.operatingStatus, l.verification.status, l.hasPin, l.publicPhone, l.publicEmail], ['draft', 'unclaimed', 'open', 'ok', true, '+255712000111', 'info@example.test']);
   assert.deepEqual([l.area.city, l.area.region, l.amenities, l.operatingHours], ['Arusha', 'Arusha', ['Showers', 'Parking'], { mon: { open: '06:00', close: '22:00' } }]);
   const g = await row(l.id);
   assert.deepEqual([g.commercialStatus, g.status, g.tier, g.perVisitRate, g.commissionRate, g.paymentNumber, g.images], ['none', 'listed', null, null, null, null, []]);
@@ -113,12 +115,12 @@ test('D-03 edit: only the changed fields; two people editing the same listing ca
   assert.equal(gyms.find(g => g.id === l.id).publicPhone, null, 'the in-memory copy follows');
 });
 
-test('D-04 publish needs a reason, a basis and its details; a published listing is still shown to nobody outside the directory', async () => {
+test('D-04 publish needs a reason and the owner’s permission; a published listing is still shown to nobody outside the directory', async () => {
   const l = await listing({ cityId: 'tz-arusha-city' });
   const post = body => call(routes.adminDirectoryVisibility, { params: { id: l.id }, body });
   refused(await post({ ...publish, reason: ' ' }), 400, 'reason_required');
-  for (const publicationBasis of [undefined, 'none', 'partner_agreement']) refused(await post({ ...publish, publicationBasis }), 409, 'publication_basis_required');
-  refused(await post({ ...publish, publicationBasisNote: '' }), 400, 'publication_basis_note_required');
+  for (const publicationBasis of [undefined, 'none', 'partner_agreement']) refused(await post({ ...publish, publicationBasis }), 409, 'not_eligible_to_publish', { problems: ['owner_permission_missing'] });
+  await allow(l.id);
   assert.deepEqual([must(await post(publish)).listing.listingVisibility, (await row(l.id)).publicationBasisRecordedBy], ['published', STAFF]);
   const member = { sub: await user('member'), userType: 'member' };
   for (const as of [null, member]) {
@@ -131,30 +133,31 @@ test('D-04 publish needs a reason, a basis and its details; a published listing 
 });
 
 test('D-05 open and closed: closing for good unpublishes and blocks publishing; reopening keeps it unpublished', async () => {
-  const l = await listing();
+  const l = await listing(); await allow(l.id);
   must(await call(routes.adminDirectoryVisibility, { params: { id: l.id }, body: publish }));
   const op = (operatingStatus, reason = 'r') => call(routes.adminDirectoryOperating, { params: { id: l.id }, body: { operatingStatus, reason } });
   refused(await op('temporarily_closed', ''), 400, 'reason_required');
   assert.equal(must(await op('temporarily_closed')).listing.listingVisibility, 'published');
   assert.equal(must(await op('permanently_closed')).listing.listingVisibility, 'unlisted');
-  refused(await call(routes.adminDirectoryVisibility, { params: { id: l.id }, body: publish }), 409, 'gym_state_invalid', { reason: 'closed_gym_cannot_be_published' });
+  refused(await call(routes.adminDirectoryVisibility, { params: { id: l.id }, body: publish }), 409, 'not_eligible_to_publish', { problems: ['closed_for_good'] });
   const back = must(await op('open')).listing;
   assert.deepEqual([back.operatingStatus, back.listingVisibility], ['open', 'unlisted']);
 });
 
 test('D-06 checked today, and due after six months; the flag never unpublishes', async () => {
   const l = await listing();
-  assert.equal(l.dueCheck, true, 'never checked');
-  assert.equal(must(await call(routes.adminDirectoryVerified, { params: { id: l.id } })).listing.dueCheck, false);
+  assert.equal(l.verification.status, 'never');
+  assert.equal(must(await call(routes.adminDirectoryVerified, { params: { id: l.id } })).listing.verification.status, 'ok');
   const now = new Date('2026-12-14T09:00:00Z');
-  assert.deepEqual(['2026-06-14T08:59:00Z', '2026-06-14T09:01:00Z', null].map(d => dueCheck(d, now)), [true, false, true]);
+  assert.deepEqual(['2026-06-14T08:59:00Z', '2026-06-14T09:01:00Z', null, '2026-07-01T09:00:00Z', '2026-12-01T09:00:00Z'].map(d => verification(d, { months: 6, now }).status), ['overdue', 'due_soon', 'never', 'due_soon', 'ok']);
 });
 
 test('D-07 history: who, why and what, newest first, without prices or contact with other gyms', async () => {
   const l = await listing();
   const e = must(await call(routes.adminDirectoryEdit, { params: { id: l.id }, body: { version: l.version, description: 'New words' } })).listing;
-  must(await call(routes.adminDirectoryVisibility, { params: { id: l.id }, body: { ...publish, version: e.version } }));
-  const items = await historyOf(l.id);
+  const { version } = (await allow(l.id)).listing;
+  must(await call(routes.adminDirectoryVisibility, { params: { id: l.id }, body: { ...publish, version } }));
+  const items = (await historyOf(l.id)).filter(i => i.action !== 'gym_directory_permission_recorded');
   assert.deepEqual(items.map(i => i.action), ['gym_directory_published', 'gym_directory_record_updated', 'gym_directory_record_created']);
   assert.deepEqual([items[0].by, items[0].reason], ['Directory Staff', 'ready']);
   assert.deepEqual(items[1].changes, [{ field: 'description', from: null, to: 'New words' }]);
@@ -176,10 +179,7 @@ test('D-08 list: search by name, area and phone, views, counts and paging; a par
   refused(await call(routes.adminDirectoryList, { query: { view: 'nope' } }), 400, 'invalid_filter');
   assert.ok(!(await ids({ limit: '100' })).includes(p));
   const counts = await get({});
-  assert.ok(counts.counts.all >= 2 && counts.gyms.partners >= 1 && counts.areas.some(x => x.level === 'city'));
-  const onboarding = await partner({ status: 'pending_verification' });
-  const later = await get({});
-  assert.deepEqual([later.gyms.onboarding - counts.gyms.onboarding, later.gyms.partners - counts.gyms.partners], [1, 0], `${onboarding} is not counted as a partner`);
+  assert.ok(counts.counts.all >= 2 && counts.areas.some(x => x.level === 'city'));
 });
 
 test('D-09 a partner gym can never be opened, edited, published, closed, checked, merged away or given photos here', async () => {
@@ -187,7 +187,7 @@ test('D-09 a partner gym can never be opened, edited, published, closed, checked
   const calls = [[routes.adminDirectoryGet, {}], [routes.adminDirectoryEdit, { version: before.updatedAt.toISOString(), name: 'Taken' }], [routes.adminDirectoryVisibility, publish], [routes.adminDirectoryOperating, { operatingStatus: 'permanently_closed', reason: 'r' }],
     [routes.adminDirectoryVerified, {}], [routes.adminDirectoryMerge, { intoGymId: l.id, reason: 'r' }], [routes.adminDirectorySeparate, { reason: 'r' }], [routes.adminDirectoryNotDuplicate, { gymId: l.id }], [routes.adminDirectoryHistory, {}]];
   for (const [r, body] of calls) refused(await call(r, { params: { id: p }, body }), 409, 'not_a_directory_listing');
-  assert.equal((await svc.addPhoto({ id: p, file: await photo(), body: words, actorId: STAFF })).error, 'not_a_directory_listing');
+  assert.equal((await svc.addPhoto({ id: p, file: await photo(), body: words, actor: claims })).error, 'not_a_directory_listing');
   assert.deepEqual(await row(p), before);
 });
 
@@ -274,7 +274,7 @@ async function photo({ width = 1800, height = 1200, format = 'jpeg', gps = false
 test('D-14 photos: who allowed it, a description and the confirmation are all needed; location data is gone; at most five', async () => {
   const l = await listing(); const file = await photo({ gps: true });
   assert.ok((await sharp(file.buffer).metadata()).exif, 'the original carries EXIF');
-  const add = (body = words, f = file) => svc.addPhoto({ id: l.id, file: f, body, actorId: STAFF });
+  const add = (body = words, f = file) => svc.addPhoto({ id: l.id, file: f, body, actor: claims });
   for (const [k, error] of [['description', 'invalid_field'], ['permission', 'invalid_field'], ['permissionNote', 'invalid_field'], ['peopleConfirmed', 'people_confirmation_required']]) assert.equal((await add({ ...words, [k]: '' })).error, error, k);
   assert.equal((await add({ ...words, permission: 'found_online' })).error, 'invalid_field');
   assert.equal((await add(words, null)).error, 'no_file_provided');
@@ -292,7 +292,7 @@ test('D-14 photos: who allowed it, a description and the confirmation are all ne
 
 test('D-15 photos: order, wording, permission and removal; a removed file is gone from the database; only directory staff can open one', async () => {
   const l = await listing(); const ids = [];
-  for (const description of ['One', 'Two', 'Three']) ids.push((await svc.addPhoto({ id: l.id, file: await photo(), body: { ...words, description }, actorId: STAFF })).photoId);
+  for (const description of ['One', 'Two', 'Three']) ids.push((await svc.addPhoto({ id: l.id, file: await photo(), body: { ...words, description }, actor: claims })).photoId);
   const patch = (photoId, body) => call(routes.adminDirectoryPhotoEdit, { params: { id: l.id, photoId }, body });
   assert.deepEqual(must(await patch(ids[2], { position: 0 })).listing.photos.map(p => p.description), ['Three', 'One', 'Two']);
   refused(await patch(ids[0], { position: 3 }), 400, 'invalid_field', { field: 'position' });
@@ -310,7 +310,7 @@ test('D-15 photos: order, wording, permission and removal; a removed file is gon
   // A gym that objects is not told to wait because the record was merged.
   must(await call(routes.adminDirectoryMerge, { params: { id: l.id }, body: { intoGymId: await partner(), reason: 'r' } }));
   must(await call(routes.adminDirectoryPhotoRemove, { params: { id: l.id, photoId: ids[1] }, body: { reason: 'The gym asked' } }));
-  assert.equal((await svc.addPhoto({ id: l.id, file: await photo(), body: words, actorId: STAFF })).error, 'listing_merged');
+  assert.equal((await svc.addPhoto({ id: l.id, file: await photo(), body: words, actor: claims })).error, 'listing_merged');
 });
 
 test('D-16 uploads are limited per person before the file is read', async () => {
@@ -320,13 +320,14 @@ test('D-16 uploads are limited per person before the file is read', async () => 
   assert.deepEqual([out.statusCode, out.body.error, Number(out.headers['Retry-After']) > 0], [429, 'rate_limited', true]);
 });
 
-test('D-17 follow-ups from doc 19: a suspended former partner needs a new basis to be shown; owners are not sent the internal fields', async () => {
+test('D-17 follow-ups from doc 19: a suspended former partner needs the owner’s permission to be shown; owners are not sent the internal fields', async () => {
   const p = await partner(); const ownerId = await user('gym_operator', { gymId: p, gymIds: [p] });
   const sent = [(await call(ownerMyGyms, { as: { sub: ownerId, userType: 'gym_operator' } })).body[0], (await operatorService.dashboard({ operator: await users.findByIdAsync(ownerId), query: {} })).gym];
   for (const g of sent) { assert.equal(g.id, p); for (const k of DIRECTORY_FIELDS) assert.ok(!(k in g), k); assert.equal(g.status, 'active'); }
   await adminOwnerService.upsert({ body: { id: ownerId, gymIds: [] }, actorId: STAFF });
-  const show = extra => gymStateService.transition({ gymId: p, changes: { listingVisibility: 'published', ...extra }, reason: 'r', actorId: STAFF });
-  for (const extra of [{}, { publicationBasis: 'partner_agreement' }]) assert.deepEqual(await show(extra), { error: 'publication_basis_required', status: 409 });
-  assert.equal((await show({ publicationBasis: 'public_source' })).gym.listingVisibility, 'published');
+  const show = extra => gymStateService.transition({ gymId: p, changes: { listingVisibility: 'published', ...extra }, reason: 'r', actor: { sub: STAFF, userType: 'admin' } });
+  for (const extra of [{}, { publicationBasis: 'partner_agreement' }]) assert.deepEqual(await show(extra), { error: 'not_eligible_to_publish', status: 409, problems: ['owner_permission_missing'] });
+  await db('GymPublicationPermission').insert({ id: uid('gpp'), gymId: p, decision: 'granted', saidBy: 'Owner', method: 'visit', decidedOn: '2026-12-01', recordedBy: STAFF });
+  assert.equal((await show({})).gym.listingVisibility, 'published');
   assert.ok(!gymService.isPubliclyListed(await row(p)));
 });

@@ -23,8 +23,10 @@ export const PORTAL_ACL_SCOPES = [
   'moderation', 'moderation_decide', 'promotions', 'promotions_approve', 'campaigns', 'promotion_analytics',
   // Admin-managed app photos: upload, edit and publish (one admin publishes alone, owner decision D-4).
   'brand_media',
-  // Gym directory (GYM_DIRECTORY): listings FitFlex shows for information only. Never opens a partner gym; `gyms` does not include it.
-  'directory',
+  // Gym directory (GYM_DIRECTORY; src/shared/directory-access.mjs): listings FitFlex shows for information only. `directory`
+  // adds and edits drafts; `directory_manage` also publishes, merges and archives. Neither opens a partner gym, and `gyms`
+  // includes neither.
+  'directory', 'directory_manage',
   // Read-only audit log viewer (GET /admin/audit-log).
   'audit',
   // Refunds: deciding and paying are separate grants once REFUND_SPLIT_SCOPES is on (listing/raising stay `payments`).

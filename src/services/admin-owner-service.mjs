@@ -5,6 +5,8 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeEmail, sameEmail } from '../shared/identifiers.mjs';
 import { userAuditSnapshot } from '../shared/audit-redact.mjs';
+import { isDirectoryOnly } from '../shared/gym-state.mjs';
+import { DIRECTORY_MANAGE, mayManageListings, needsScope } from '../shared/directory-access.mjs';
 import { checkReason } from '../shared/admin-reason.mjs';
 
 const gymIdsOf = row => (row?.gymIds || (row?.gymId ? [row.gymId] : []));
@@ -55,7 +57,7 @@ export function createAdminOwnerService({ users, gyms, checkins, auditLog, gymSe
       .sort((a, b) => String(a.displayName || a.email || '').localeCompare(String(b.displayName || b.email || '')));
   }
 
-  async function upsert({ body, actorId }) {
+  async function upsert({ body, actor, actorId = actor?.sub }) {
     if (!body.id && !body.email) return { error: 'email_required', status: 400 };
     if (body.gymId && !gyms.find(g => g.id === body.gymId)) return { error: 'gym_not_found', status: 400 };
     const id = body.id || `usr_${randomUUID().slice(0, 8)}`;
@@ -67,6 +69,14 @@ export function createAdminOwnerService({ users, gyms, checkins, auditLog, gymSe
     if (duplicateEmail) return { error: 'email_already_used', status: 409, existingRole: duplicateEmail.userType };
 
     const gymIds = Array.isArray(body.gymIds) ? body.gymIds : (prior?.gymIds || (body.gymId ? [body.gymId] : (prior?.gymId ? [prior.gymId] : [])));
+    // Linking an owner is what makes a directory listing "claimed": the directory supervisor's decision, not `owners` alone.
+    const held = gymIdsOf(prior);
+    for (const gymId of [...new Set([...gymIds, body.gymId].filter(Boolean))].filter(g => !held.includes(g))) {
+      const gym = gyms.find(g => g.id === gymId);
+      if (!isDirectoryOnly(gym)) continue;
+      if (!mayManageListings(actor)) return needsScope(DIRECTORY_MANAGE);
+      if (gym.mergedIntoGymId || gym.archivedAt) return { error: gym.archivedAt ? 'listing_archived' : 'listing_merged', status: 409 };
+    }
     const row = {
       id,
       userType: 'gym_operator',

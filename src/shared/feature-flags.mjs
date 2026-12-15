@@ -908,3 +908,20 @@ export function gymCommerceGateMode() {
  * feature_disabled. There are no public directory endpoints or screens in Phase 1 whatever this says.
  */
 export const gymDirectoryOn = () => on('GYM_DIRECTORY');
+
+/**
+ * Gym directory Phase 2 · on what basis a gym that is not a partner may be published (GYM_DIRECTORY_PUBLICATION_BASES, a
+ * comma-separated list). Owner decision 2026-12-14: only the owner's recorded permission, until a separate policy decision
+ * is made. Unset, empty or with any word it does not know: owner permission only. Whatever this says, an owner who
+ * declined or withdrew is never published, and publishing shows nothing to the public by itself.
+ */
+export function directoryPublicationBases() {
+  const known = ['owner_consent', 'public_source', 'admin_decision'];
+  const asked = String(process.env.GYM_DIRECTORY_PUBLICATION_BASES ?? '').split(',').map(s => s.trim()).filter(Boolean);
+  return asked.length && asked.every(b => known.includes(b)) ? [...new Set(['owner_consent', ...asked])] : ['owner_consent'];
+}
+/** Months after which a listing's details are due another check (GYM_DIRECTORY_REVERIFY_MONTHS, 1 to 36; default 6). */
+export function directoryReverifyMonths() {
+  const n = Number(process.env.GYM_DIRECTORY_REVERIFY_MONTHS);
+  return Number.isInteger(n) && n >= 1 && n <= 36 ? n : 6;
+}

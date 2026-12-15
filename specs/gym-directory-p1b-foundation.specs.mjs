@@ -18,6 +18,10 @@ import { listGyms, getGym } from '../functions/gyms.mjs';
 import { discoverGyms } from '../functions/discover.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
 
+// These specs test the states, not the publication policy: the policy that accepts a public source is set on purpose here.
+// The default (owner permission only) is tested in gym-directory-p2-corrections.specs.mjs.
+process.env.GYM_DIRECTORY_PUBLICATION_BASES = 'public_source,admin_decision';
+
 const uid = (p) => `${p}_${randomUUID().slice(0, 8)}`;
 const nowIso = () => new Date().toISOString();
 const made = { users: [], gyms: [] };
@@ -94,7 +98,7 @@ async function decisions(gymId, mode = 'off') {
   for (const p of ALL_GYM_PURPOSES) out[p] = await g.check(gymId, p);
   return out;
 }
-const setState = (gymId, changes, reason = 'synthetic test') => gymStateService.transition({ gymId, changes, reason, actorId: ADMIN });
+const setState = (gymId, changes, reason = 'synthetic test') => gymStateService.transition({ gymId, changes, reason, actor: { sub: ADMIN, userType: 'admin' } });
 
 // ── Migrations and existing gyms ────────────────────────────────────────────
 
@@ -253,10 +257,10 @@ test('S-15 invalid combinations are refused by the database and by the service',
   assert.deepEqual(await setState(gymId, { commercialStatus: 'none' }), { error: 'partner_cannot_become_listing', status: 409 });
   // The partner form never edits a listing (it would give it placeholder prices and an active status).
   assert.deepEqual(await gymService.upsert({ body: { id: listing, name: 'x', tier: 'standard' }, actorId: ADMIN }), { error: 'directory_listing_not_editable_here', status: 409 });
-  assert.deepEqual(await setState(listing, { listingVisibility: 'published' }), { error: 'publication_basis_required', status: 409 });
+  assert.deepEqual(await setState(listing, { listingVisibility: 'published' }), { error: 'not_eligible_to_publish', status: 409, problems: ['owner_permission_missing'] });
   assert.equal((await setState(listing, { listingVisibility: 'published', publicationBasis: 'public_source', publicationBasisNote: 'synthetic' })).gym.listingVisibility, 'published');
   assert.deepEqual(await setState(listing, {}), { error: 'nothing_to_change', status: 400 });
-  assert.deepEqual(await gymStateService.transition({ gymId: listing, changes: { listingVisibility: 'draft' }, reason: ' ', actorId: ADMIN }), { error: 'reason_required', status: 400 });
+  assert.deepEqual(await gymStateService.transition({ gymId: listing, changes: { listingVisibility: 'draft' }, reason: ' ', actor: { sub: ADMIN, userType: 'admin' } }), { error: 'reason_required', status: 400 });
 });
 
 test('S-16 flag off: the admin directory tools answer 404 feature_disabled', async () => {

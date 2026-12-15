@@ -44,7 +44,7 @@ async function partner() {
   await makeUser('gym_operator', { gymId: id, gymIds: [id] });
   return id;
 }
-const setState = (gymId, changes) => gymStateService.transition({ gymId, changes, reason: 'synthetic test', actorId: ADMIN });
+const setState = (gymId, changes) => gymStateService.transition({ gymId, changes, reason: 'synthetic test', actor: { sub: ADMIN, userType: 'admin' } });
 /** A gym in the named state. Every state but 'active' must refuse new sales and visits. */
 async function inState(state) {
   if (['directory_only', 'claim_pending'].includes(state)) {
