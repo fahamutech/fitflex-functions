@@ -585,6 +585,18 @@ test('commercial terms decide overage at rating time: a fee exemption waives it,
   const pv = ok(await uget(`/preview?billingAccountId=${exempt.account.id}&meterKey=${m.key}&quantity=3`));
   assert.deepEqual([pv.charge.outcome, pv.charge.netTzs], ['waived', 0]);
   assert.equal((await db('PartnerUsageRating').where({ billingAccountId: exempt.account.id }).count({ c: '*' }).first()).c, before.c);
+  // P5b.1 BL-53: the cap check sums in the database. Odd amounts at 30 % hit half-unit rounding (105 × 30 % = 31.5);
+  // the database sum and the row-by-row sum must agree to the shilling, for every discount the check is asked about.
+  for (const qty of [1, 3, 5, 7]) await record(discounted, m, `cr-${tag()}`, { quantity: qty });
+  const rows = createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, overageSum: 'rows' });
+  const sql = createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, overageSum: 'sql' });
+  for (const p of [exempt, discounted]) {
+    const account = await db('PartnerBillingAccount').where({ id: p.account.id }).first();
+    for (const discountPercent of [0, 30, 33, 100]) {
+      const [x, y] = await Promise.all([rows.internals.overageFor(db, account, m.id, new Date(), { discountPercent }), sql.internals.overageFor(db, account, m.id, new Date(), { discountPercent })]);
+      assert.deepEqual(y, x, `overage for ${p.account.id} at ${discountPercent} %`);
+    }
+  }
 });
 
 test('budget warnings under concurrency: 16 uses, 8 at a time, cross 50, 80 and 100 per cent and each warning is written once; nothing is blocked', async () => {
