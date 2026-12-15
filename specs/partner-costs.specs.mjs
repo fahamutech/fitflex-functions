@@ -159,6 +159,9 @@ after(async () => {
   await db('PartnerCostRateVersion').whereIn('serviceId', db('PartnerCostService').whereIn('providerId', made.providers).select('id')).del();
   await db('PartnerCostService').whereIn('providerId', made.providers).del();
   await db('PartnerCostProvider').whereIn('id', made.providers).del();
+  await db('PartnerUsageDraftCorrection').whereIn('invoiceId', invoicesOf).del();
+  await db('PartnerUsageDraftHold').whereIn('billingAccountId', accounts).del();
+  await db('PartnerUsageAlert').whereIn('billingAccountId', accounts).del();
   await db('PartnerUsageCorrectionCredit').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerCreditNote').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerUsageLateReview').whereIn('billingAccountId', accounts).del();

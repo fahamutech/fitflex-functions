@@ -327,21 +327,66 @@ export function createPartnerBillingService({
       });
       await trx('PartnerCharge').where({ id: c.id }).update({ status: 'invoiced', invoiceId: target.id, updatedAt: at });
     }
-    // Totals are worked out again from every line, by the invoice's own tax rule.
+    const { invoice, totals } = await recalcDraft(trx, target, { tax, subscriptionId, at });
+    await event(trx, { kind: 'invoice_consolidated', billingAccountId: account.id, refType: 'invoice', refId: target.id, actor, data: { added: charges.map(c => c.id), totalTzs: totals.totalTzs, lines: totals.lines.length } });
+    return { invoice, joined: true, separateReason: null };
+  }
+  /** Totals of a DRAFT worked out again from every line, by the invoice's own tax rule (also after a line leaves it). */
+  async function recalcDraft(trx, target, { tax = null, subscriptionId = null, at = now() } = {}) {
+    const policy = tax || await trx('PartnerTaxPolicyVersion').where({ id: target.taxPolicyVersionId }).first();
     const all = await trx('PartnerInvoiceLine').where({ invoiceId: target.id }).orderBy('position');
-    const lineCharges = await trx('PartnerCharge').whereIn('id', all.map(l => l.chargeId));
+    const lineCharges = all.length ? await trx('PartnerCharge').whereIn('id', all.map(l => l.chargeId)) : [];
     const byId = new Map(lineCharges.map(c => [c.id, c]));
-    const totals = invoiceTotals(all.map(l => { const c = byId.get(l.chargeId); return { quantity: c.quantity, unitPriceTzs: n(c.unitPriceTzs), discountTzs: n(c.discountTzs), netTzs: n(c.netTzs), taxTzs: n(c.taxTzs), grossTzs: n(c.grossTzs) }; }), tax);
+    const totals = invoiceTotals(all.map(l => { const c = byId.get(l.chargeId); return { quantity: c.quantity, unitPriceTzs: n(c.unitPriceTzs), discountTzs: n(c.discountTzs), netTzs: n(c.netTzs), taxTzs: n(c.taxTzs), grossTzs: n(c.grossTzs) }; }), policy);
     for (const [i, l] of all.entries()) await trx('PartnerInvoiceLine').where({ id: l.id }).update({ netTzs: totals.lines[i].netTzs, taxTzs: totals.lines[i].taxTzs, grossTzs: totals.lines[i].grossTzs });
     const starts = lineCharges.map(c => c.periodStart).filter(Boolean).sort((a, b) => a - b);
     const ends = lineCharges.map(c => c.periodEnd).filter(Boolean).sort((a, b) => b - a);
     const subs = [...new Set(lineCharges.map(c => c.subscriptionId).filter(Boolean))];
     const [invoice] = await trx('PartnerInvoice').where({ id: target.id, status: 'draft' }).update({
-      subtotalTzs: totals.subtotalTzs, discountTzs: totals.discountTzs, netTzs: totals.netTzs, taxTzs: totals.taxTzs, totalTzs: totals.totalTzs,
+      subtotalTzs: totals.subtotalTzs ?? 0, discountTzs: totals.discountTzs ?? 0, netTzs: totals.netTzs ?? 0, taxTzs: totals.taxTzs ?? 0, totalTzs: totals.totalTzs ?? 0,
       periodStart: starts[0] ?? null, periodEnd: ends[0] ?? null, subscriptionId: subscriptionId || target.subscriptionId || (subs.length === 1 ? subs[0] : null), updatedAt: at,
     }).returning('*');
-    await event(trx, { kind: 'invoice_consolidated', billingAccountId: account.id, refType: 'invoice', refId: target.id, actor, data: { added: charges.map(c => c.id), totalTzs: totals.totalTzs, lines: all.length } });
-    return { invoice, joined: true, separateReason: null };
+    if (!invoice) refuse('invoice_not_draft', 409);
+    return { invoice, totals };
+  }
+  /**
+   * P5B-D1: correct a charge that sits on a DRAFT invoice without rewriting it. The charge is cancelled
+   * (statusReason = reason) and its line leaves the draft; when anything remains, a replacement charge for
+   * `quantity` at the SAME unit price, discount percent and tax configuration joins the same draft at the same
+   * position; the draft's totals are worked out again. → { replacement, before, after } (all amounts in TZS).
+   */
+  async function replaceChargeOnDraft(trx, { chargeId, quantity, reason, actor, key }) {
+    const c = await trx('PartnerCharge').where({ id: chargeId }).forUpdate().first();
+    if (!c || c.status !== 'invoiced' || !c.invoiceId) refuse('charge_not_on_draft', 409);
+    const invoice = await trx('PartnerInvoice').where({ id: c.invoiceId }).forUpdate().first();
+    if (!invoice || invoice.status !== 'draft') refuse('invoice_not_draft', 409, { invoiceStatus: invoice?.status ?? null });
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity >= c.quantity) refuse('invalid_field', 400, { field: 'quantity', max: c.quantity - 1 });
+    const line = await trx('PartnerInvoiceLine').where({ invoiceId: invoice.id, chargeId: c.id }).first();
+    if (!line) refuse('charge_not_on_draft', 409);
+    const before = { quantity: c.quantity, chargeGrossTzs: n(c.grossTzs), invoiceTotalTzs: n(invoice.totalTzs) };
+    const at = now();
+    await trx('PartnerInvoiceLine').where({ id: line.id }).delete();
+    await trx('PartnerCharge').where({ id: c.id }).update({ status: 'cancelled', statusReason: reason, invoiceId: null, updatedAt: at });
+    let replacement = null;
+    if (quantity > 0) {
+      const tax = await trx('PartnerTaxPolicyVersion').where({ id: c.taxPolicyVersionId }).first();
+      const discountPercent = n(c.commercialSource?.discountPercent);
+      const priced = priceCharge({ quantity, unitPriceTzs: n(c.unitPriceTzs), discountPercent, policy: tax });
+      const { id: _i, sourceKey: _s, status: _st, statusReason: _sr, invoiceId: _inv, createdAt: _c, updatedAt: _u, ...keep } = c;
+      [replacement] = await trx('PartnerCharge').insert({
+        ...keep, id: uid('pch'), sourceKey: `${c.sourceKey}:replaced:${key}`, quantity, discountTzs: priced.discountTzs, netTzs: priced.netTzs, taxTzs: priced.taxTzs, grossTzs: priced.grossTzs,
+        status: 'invoiced', statusReason: null, invoiceId: invoice.id, commercialSource: json({ ...(c.commercialSource || {}), replaces: c.id, replaceReason: reason }), createdBy: actor, createdAt: at, updatedAt: at,
+      }).returning('*');
+      await trx('PartnerInvoiceLine').insert({
+        id: uid('pil'), invoiceId: invoice.id, chargeId: replacement.id, position: line.position, description: replacement.description, periodStart: replacement.periodStart, periodEnd: replacement.periodEnd,
+        quantity, unitPriceTzs: n(replacement.unitPriceTzs), discountTzs: priced.discountTzs, netTzs: priced.netTzs, taxTzs: priced.taxTzs, grossTzs: priced.grossTzs, taxRateBps: replacement.taxRateBps, taxTreatment: replacement.taxTreatment,
+      });
+    }
+    const { invoice: updated } = await recalcDraft(trx, invoice, { at });
+    const after = { quantity, chargeGrossTzs: replacement ? n(replacement.grossTzs) : 0, invoiceTotalTzs: n(updated.totalTzs) };
+    await event(trx, { kind: 'charge_replaced_on_draft', billingAccountId: c.billingAccountId, refType: 'charge', refId: c.id, actor, data: { invoiceId: invoice.id, replacement: replacement?.id ?? null, reason, before, after } });
+    await audit(trx, { actor, action: 'partner_charge_replaced_on_draft', target: c.id, before, after: { ...after, replacement: replacement?.id ?? null, invoiceId: invoice.id, reason } });
+    return { invoice: updated, replacement, before, after };
   }
   async function draftInvoice({ billingAccountId, chargeIds = null, actor }) {
     if (!flags.billing()) return off();
@@ -377,6 +422,9 @@ export function createPartnerBillingService({
   }
   async function issueIn(trx, invoice, actor) {
     if (invoice.status !== 'draft') return invoice;
+    // P5b: a draft carrying usage under dispute is not issued (the database refuses it too). Correct it first, on the draft.
+    const disputed = await trx('PartnerInvoiceLine as l').join('PartnerUsageDraftHold as h', 'h.chargeId', 'l.chargeId').where({ 'l.invoiceId': invoice.id, 'h.status': 'open' }).pluck('h.disputeId');
+    if (disputed.length) refuse('invoice_has_disputed_usage', 409, { disputeIds: disputed });
     const policy = await trx('PartnerBillingPolicyVersion').where({ id: invoice.policyVersionId }).first();
     const at = now();
     const number = await nextNumber(trx, invoiceSeries(at));
@@ -1250,7 +1298,7 @@ export function createPartnerBillingService({
   return {
     // wiring for the payment path and the lifecycle
     beforePaymentDecision, writePaymentDecision, registerRequestKinds,
-    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, accountViews, names, creditBalance, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
+    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
     shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
     configuration, switches,
     draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation, unappliedCases, unappliedCase,

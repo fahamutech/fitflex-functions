@@ -747,9 +747,11 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
         if (!['open', 'under_review'].includes(d.status)) refuse('dispute_closed', 409);
         if (p.outcome === 'reject') {
           await trx('PartnerUsageDispute').where({ id: d.id }).update({ status: 'rejected', reviewNote: p.note, reviewedBy: approver, requestId: r.id, resolvedAt: now() });
+          await resolveHold(trx, d.id, 'rejected');
           return { refType: 'usage_dispute', refId: d.id };
         }
         const correction = await correct(trx, d, p.correctedQty, approver, r);
+        await resolveHold(trx, d.id, 'corrected');
         await trx('PartnerUsageDispute').where({ id: d.id }).update({ status: 'accepted', reviewNote: p.note, reviewedBy: approver, requestId: r.id, correctionEventId: correction.eventId, resolvedAt: now() });
         return { refType: 'usage_dispute', refId: d.id, ...correction };
       },
@@ -784,6 +786,36 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
         }
         await trx('PartnerUsageLateReview').where({ id: lr.id }).update({ status: p.outcome === 'approve' ? 'approved' : 'rejected', requestId: r.id, decidedBy: approver, decidedAt: now(), note: p.note, outcome: JSON.stringify(outcome) });
         return { refType: 'usage_late_review', refId: lr.id };
+      },
+    },
+    // P5b: resuming capture after a kill needs two people; the boundary is recorded in the switch log.
+    usage_capture_resume: {
+      async prepare(q, p) {
+        const sw = await q('PartnerUsageCaptureSwitch').where({ id: 'capture' }).first();
+        if (!sw?.killed) refuse('capture_not_killed', 409);
+        return { billingAccountId: null, payload: { note: str(p.note, 300) }, summary: { title: 'Resume usage capture (TEST)', killedBy: sw.killedBy, killReason: sw.killReason, serverSwitchesOn: !!(usageOn() && adaptersOn()) } };
+      },
+      async apply(trx, r, p, approver) {
+        await trx.raw(`SELECT set_config('fitflex.actor', ?, true)`, [String(approver)]);
+        const done = await trx('PartnerUsageCaptureSwitch').where({ id: 'capture', killed: true }).update({ killed: false, killedBy: null, killReason: null, updatedAt: now() });
+        if (!done) refuse('capture_not_killed', 409);
+        return { refType: 'usage_capture', refId: 'capture' };
+      },
+    },
+    // P5b: given-up outbox rows (dead letters) are tried again only when two people agree; the ledger key keeps it harmless.
+    usage_outbox_replay: {
+      async prepare(q, p) {
+        const ids = Array.isArray(p.outboxIds) ? [...new Set(p.outboxIds.map(Number))].filter(Number.isSafeInteger) : [];
+        if (!ids.length || ids.length > 500) refuse('invalid_field', 400, { field: 'outboxIds', max: 500 });
+        const rows = await q('PartnerUsageOutbox').whereIn('id', ids).select('id', 'outcome', 'source');
+        if (rows.length !== ids.length || rows.some(r => r.outcome !== 'gave_up')) refuse('not_dead_letters', 409, { hint: 'Only rows that gave up can be replayed.' });
+        return { billingAccountId: null, payload: { outboxIds: ids.sort((a, b) => a - b) }, summary: { title: `Replay ${ids.length} given-up capture row(s) (TEST)`, sources: [...new Set(rows.map(r => r.source))] } };
+      },
+      async apply(trx, r, p, approver) {
+        const done = await trx('PartnerUsageOutbox').whereIn('id', p.outboxIds).where({ outcome: 'gave_up' }).update({ doneAt: null, outcome: null, attempts: 0, nextAttemptAt: now(), claimedAt: null, claimedBy: null, lastError: null });
+        if (done !== p.outboxIds.length) refuse('not_dead_letters', 409);
+        await trx('PartnerUsageOutboxReplay').insert({ id: uid('puor'), outboxIds: p.outboxIds, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver });
+        return { refType: 'usage_outbox_replay', refId: r.id };
       },
     },
     // P5a I2 §7: a rating held as unreconciled is only released by two people, AFTER its exceptions are resolved and the
@@ -891,7 +923,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
         const rating = await trx('PartnerUsageRating').where({ allocationId: a.id }).whereNot('status', 'void').forUpdate().first();
         if (!rating) continue;
         if (rating.status === 'invoiced') {
-          credits.push(await creditInvoicedUsage(trx, { d, rating, qty: q, approver, request }));
+          credits.push((await correctOnDraft(trx, { d, rating, qty: q, approver, request })) || await creditInvoicedUsage(trx, { d, rating, qty: q, approver, request }));
         } else {
           // Not invoiced yet: void the rating and rate what is left again, at the same price. Both rows stay.
           const keep = fromMilli(toMilli(rating.billableQty) - back);
@@ -908,18 +940,48 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     const creditTzs = credits.reduce((sum, x) => sum + x.totalTzs, 0);
     return { eventId: c.id, creditTzs, credits };
   }
+  /** The charge that now carries a charge's usage: an earlier correction on a draft may have replaced it (P5B-D1). */
+  async function liveCharge(trx, chargeId) {
+    let id = chargeId;
+    for (let i = 0; i < 50 && id; i += 1) {
+      const c = await trx('PartnerUsageDraftCorrection').where({ originalChargeId: id }).first('replacementChargeId');
+      if (!c) return trx('PartnerCharge').where({ id }).first();
+      id = c.replacementChargeId;
+    }
+    return null; // fully corrected away
+  }
+  /** P5B-D1: an accepted correction on a charge that is not on an issued invoice: replace it, never issue it wrong first. */
+  async function correctOnDraft(trx, { d, rating, qty, approver, request }) {
+    const live = await liveCharge(trx, rating.chargeId);
+    if (!live) refuse('already_fully_corrected', 409);
+    if (!Number.isInteger(qty)) refuse('fractional_usage_charge', 409, { correctedQty: qty });
+    if (!live.invoiceId) refuse('charge_not_on_invoice', 409, { chargeStatus: live.status, hint: 'Put the charge on a draft, or cancel it by request.' });
+    const invoice = await trx('PartnerInvoice').where({ id: live.invoiceId }).forUpdate().first();
+    if (invoice.status !== 'draft') return null;  // issued: the P5A-D2 path applies
+    if (qty > live.quantity) refuse('correction_exceeds_charge', 409, { chargeQuantity: live.quantity });
+    const out = await billing.internals.replaceChargeOnDraft(trx, { chargeId: live.id, quantity: live.quantity - qty, reason: 'usage_corrected', actor: approver, key: d.id });
+    await trx('PartnerUsageDraftCorrection').insert({
+      id: uid('pudc'), disputeId: d.id, invoiceId: invoice.id, originalChargeId: live.id, replacementChargeId: out.replacement?.id ?? null, correctedQty: qty,
+      quantityBefore: out.before.quantity, quantityAfter: out.after.quantity, chargeGrossBefore: out.before.chargeGrossTzs, chargeGrossAfter: out.after.chargeGrossTzs,
+      invoiceTotalBefore: out.before.invoiceTotalTzs, invoiceTotalAfter: out.after.invoiceTotalTzs, requestId: request?.id ?? null, approvedBy: approver, isTest: true,
+    });
+    return { draft: true, invoiceId: invoice.id, originalChargeId: live.id, replacementChargeId: out.replacement?.id ?? null, before: out.before, after: out.after, totalTzs: out.before.chargeGrossTzs - out.after.chargeGrossTzs };
+  }
+  /** Close the dispute's hold, if it has one. */
+  const resolveHold = (trx, disputeId, resolution) => trx('PartnerUsageDraftHold').where({ disputeId, status: 'open' }).update({ status: 'resolved', resolution, resolvedAt: now() });
   /** P5A-D2: give back invoiced usage by the invoice's state. Capped per charge across every correction. */
   async function creditInvoicedUsage(trx, { d, rating, qty, approver, request }) {
-    const line = await trx('PartnerInvoiceLine').where({ chargeId: rating.chargeId }).first();
+    const live = await liveCharge(trx, rating.chargeId);
+    if (!live) refuse('already_fully_corrected', 409);
+    const line = await trx('PartnerInvoiceLine').where({ chargeId: live.id }).first();
     const invoice = line ? await trx('PartnerInvoice').where({ id: line.invoiceId }).forUpdate().first() : null;
     if (!invoice) refuse('invoice_not_found', 404);
-    if (invoice.status === 'draft') refuse('invoice_not_issued', 409, { invoiceId: invoice.id, hint: 'Issue the invoice or cancel the charge first.' });
     if (!['issued', 'partially_paid', 'paid'].includes(invoice.status)) refuse('invoice_not_creditable', 409, { invoiceStatus: invoice.status });
     const listTzs = rateAmount(qty, n(rating.unitPriceTzs));
     const netTzs = listTzs - percentOf(listTzs, rating.discountPercent);
     // Tax in the proportion the invoice line carries it (the line's own net and gross).
     const totalTzs = n(line.netTzs) > 0 ? Math.round((netTzs * n(line.grossTzs)) / n(line.netTzs)) : netTzs;
-    const before = n((await trx('PartnerUsageCorrectionCredit').where({ chargeId: rating.chargeId }).sum({ t: 'totalTzs' }).first())?.t);
+    const before = n((await trx('PartnerUsageCorrectionCredit').where({ chargeId: live.id }).sum({ t: 'totalTzs' }).first())?.t);
     if (before + totalTzs > n(line.grossTzs)) refuse('correction_exceeds_charge', 409, { chargeGrossTzs: n(line.grossTzs), alreadyCreditedTzs: before });
     const balance = Number(invoice.totalTzs) - Number(invoice.paidTzs) - Number(invoice.creditedTzs);
     const reduce = Math.min(totalTzs, Math.max(0, balance));
@@ -927,7 +989,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     const out = { totalTzs, netTzs, notes: [] };
     for (const [disposition, amountTzs] of parts) {
       const note = await billing.internals.issueCreditNote(trx, { invoiceId: invoice.id, amountTzs, disposition, reason: `Usage correction (dispute ${d.id})`, requestId: request?.id ?? null, requestedBy: request?.requestedBy ?? approver, approver });
-      await trx('PartnerUsageCorrectionCredit').insert({ id: uid('pucc'), disputeId: d.id, ratingId: rating.id, chargeId: rating.chargeId, invoiceId: invoice.id, disposition, totalTzs: amountTzs, creditNoteId: note.refId, isTest: true });
+      await trx('PartnerUsageCorrectionCredit').insert({ id: uid('pucc'), disputeId: d.id, ratingId: rating.id, chargeId: live.id, invoiceId: invoice.id, disposition, totalTzs: amountTzs, creditNoteId: note.refId, isTest: true });
       out.notes.push({ disposition, amountTzs, creditNoteId: note.refId, number: note.number });
     }
     return out;
@@ -954,7 +1016,19 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       if (!ins.length) refuse('dispute_already_open', 409);
       // Rated, uninvoiced usage on that event is held until the dispute is decided: disputed usage is never invoiced automatically.
       await trx('PartnerUsageRating').where({ eventId: e.id, status: 'rated' }).update({ status: 'held', holdReason: 'disputed' });
-      await audit(trx, { actor, action: 'partner_usage_dispute_raised', target: id, after: { eventId: e.id, qty, reason, role } });
+      // P5b I2 §1: usage already charged but not on an ISSUED invoice: that charge is held, and its draft cannot be issued.
+      const holds = [];
+      for (const chargeId of new Set(await trx('PartnerUsageRating').where({ eventId: e.id, status: 'invoiced' }).whereNotNull('chargeId').pluck('chargeId'))) {
+        const live = await liveCharge(trx, chargeId);
+        if (!live || live.status === 'cancelled') continue;
+        // Same row lock as issuing: a dispute and an issue of the same draft never interleave.
+        const inv = live.invoiceId ? await trx('PartnerInvoice').where({ id: live.invoiceId }).forUpdate().first('status') : null;
+        if (inv && inv.status !== 'draft') continue;
+        await trx('PartnerUsageDraftHold').insert({ id: uid('pudh'), disputeId: id, chargeId: live.id, billingAccountId: e.billingAccountId, status: 'open', isTest: true });
+        holds.push(live.id);
+        break; // one hold per dispute: an event's overage is on one charge
+      }
+      await audit(trx, { actor, action: 'partner_usage_dispute_raised', target: id, after: { eventId: e.id, qty, reason, role, heldCharges: holds } });
       return { status: 201, dispute: disputeShape(ins[0]) };
     });
   }
@@ -1139,8 +1213,26 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   /** Keep the capture switch equal to the server switches: off means the triggers write nothing. */
   async function syncCaptureSwitch() {
     const enabled = !!(usageOn() && adaptersOn());
+    // Only the server switches move `enabled`; a kill (below) is separate, and the sync never undoes it.
     await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).whereNot({ enabled }).update({ enabled, updatedAt: now() });
-    return enabled;
+    const sw = await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).first('killed');
+    return enabled && !sw?.killed;
+  }
+  /**
+   * P5b I2 §3 kill switch: stops database capture at once, whatever the server switches say. Recorded in the switch log
+   * with its transaction time: the capture boundary. One person may stop capture; resuming needs two (usage_capture_resume).
+   */
+  async function killCapture({ reason, actor }) {
+    if (!usageOn()) return off();
+    const why = str(reason, 300);
+    if (!why || why.length < 5) return fail('invalid_field', 400, { field: 'reason' });
+    return run(async (trx) => {
+      await trx.raw(`SELECT set_config('fitflex.actor', ?, true)`, [String(actor)]);
+      const [sw] = await trx('PartnerUsageCaptureSwitch').where({ id: 'capture' }).update({ killed: true, killedBy: actor, killReason: why, updatedAt: now() }).returning('*');
+      await audit(trx, { actor, action: 'partner_usage_capture_killed', target: 'capture', reason: why });
+      const log = await trx('PartnerUsageCaptureSwitchLog').orderBy('id', 'desc').first();
+      return { status: 200, capture: { enabled: sw.enabled, killed: true, boundaryAt: iso(log?.changedAt) } };
+    });
   }
   /** Put a source row in the outbox for a retry (a sweep failure is never lost). */
   const toRetry = (name, sourceId, code) => db('PartnerUsageOutbox').insert({ source: name, sourceId, state: 'retry', attempts: 1, nextAttemptAt: new Date(now().getTime() + OUTBOX_BACKOFF_MIN[0] * 60_000), lastError: validCode(code) ? code : 'error' })
@@ -1149,13 +1241,15 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
    * The outbox consumer. Claims due rows with FOR UPDATE SKIP LOCKED (any number of server instances; each row goes to
    * one), with a lease: a row claimed by a process that died is claimable again after OUTBOX_LEASE_MS.
    */
-  async function drainOutbox({ limit = 500, worker = `w_${process.pid}` } = {}) {
+  async function drainOutbox({ limit = 500, worker = `w_${process.pid}`, onClaimed = null, afterRecord = null } = {}) {
     if (!usageOn() || !adaptersOn()) return { skipped: 'adapters_off' };
+    if ((await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).first('killed'))?.killed) return { skipped: 'capture_killed' };
     const at = now();
     const claimed = (await db.raw(`UPDATE "PartnerUsageOutbox" SET "claimedAt" = ?, "claimedBy" = ? WHERE id IN (
         SELECT id FROM "PartnerUsageOutbox" WHERE "doneAt" IS NULL AND "nextAttemptAt" <= GREATEST(?::timestamptz, clock_timestamp()) AND ("claimedAt" IS NULL OR "claimedAt" < ?)
         ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED) RETURNING id, source, "sourceId", attempts`, [at, worker, at, new Date(at.getTime() - OUTBOX_LEASE_MS), limit])).rows;
-    const counts = { claimed: claimed.length, recorded: 0, repeat: 0, no_account: 0, skipped: 0, source_missing: 0, retried: 0, gave_up: 0 };
+    if (onClaimed) await onClaimed(claimed); // test hook: lets a spec stop a worker between claim and acknowledgement
+    const counts = { claimed: claimed.length, recorded: 0, repeat: 0, no_account: 0, skipped: 0, source_missing: 0, retried: 0, gave_up: 0, lease_lost: 0 };
     const ownerOf = gymOwnerCache();
     const bySource = new Map();
     for (const c of claimed) { if (!bySource.has(c.source)) bySource.set(c.source, []); bySource.get(c.source).push(c); }
@@ -1170,20 +1264,24 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
           outcome = 'source_missing';
           await run(trx => openException(trx, { kind: 'missing_source', sourceRef: `${name}:${c.sourceId}`, dedupeKey: `outbox_missing:${name}:${c.sourceId}`, detail: { adapter: name } }));
         } else outcome = await recordMapped(name, src, ownerOf);
+        if (afterRecord) await afterRecord(c, outcome); // test hook: a crash here leaves a recorded but unacknowledged row
         if (outcome.startsWith('failed:')) {
           const attempts = c.attempts + 1;
           if (attempts >= OUTBOX_MAX_ATTEMPTS) {
-            await db('PartnerUsageOutbox').where({ id: c.id }).update({ attempts, doneAt: now(), outcome: 'gave_up', lastError: outcome.slice(7) || 'error', claimedAt: null });
+            await db('PartnerUsageOutbox').where({ id: c.id, claimedBy: worker, claimedAt: at }).update({ attempts, doneAt: now(), outcome: 'gave_up', lastError: outcome.slice(7) || 'error', claimedAt: null });
             await run(trx => openException(trx, { kind: 'capture_failed', sourceRef: `${name}:${c.sourceId}`, dedupeKey: `outbox_gave_up:${name}:${c.sourceId}`, detail: { adapter: name, attempts } }));
             counts.gave_up += 1;
           } else {
-            await db('PartnerUsageOutbox').where({ id: c.id }).update({ attempts, nextAttemptAt: new Date(now().getTime() + OUTBOX_BACKOFF_MIN[attempts - 1] * 60_000), lastError: outcome.slice(7) || 'error', claimedAt: null });
+            await db('PartnerUsageOutbox').where({ id: c.id, claimedBy: worker, claimedAt: at }).update({ attempts, nextAttemptAt: new Date(now().getTime() + OUTBOX_BACKOFF_MIN[attempts - 1] * 60_000), lastError: outcome.slice(7) || 'error', claimedAt: null });
             counts.retried += 1;
           }
           continue;
         }
         const kind = outcome.startsWith('skipped:') ? 'skipped' : outcome;
-        await db('PartnerUsageOutbox').where({ id: c.id }).update({ attempts: c.attempts + 1, doneAt: now(), outcome: kind, lastError: null, claimedAt: null });
+        // Fenced: only the worker that still holds the claim acknowledges. If its lease ran out and another worker took
+        // the row, the ledger key already made the second record a repeat; this one counts the lost lease and moves on.
+        const acked = await db('PartnerUsageOutbox').where({ id: c.id, claimedBy: worker, claimedAt: at }).whereNull('doneAt').update({ attempts: c.attempts + 1, doneAt: now(), outcome: kind, lastError: null, claimedAt: null });
+        if (!acked) { counts.lease_lost = (counts.lease_lost || 0) + 1; continue; }
         counts[kind] = (counts[kind] || 0) + 1;
       }
     }
@@ -1195,8 +1293,15 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
    */
   async function runAdapters({ at = now(), limit = 2000 } = {}) {
     if (!usageOn() || !adaptersOn()) return { skipped: 'adapters_off' };
+    if ((await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).first('killed'))?.killed) return { skipped: 'capture_killed' };
     const out = {};
-    const cursorOf = async name => (await db('PartnerUsageSourceCursor').where({ adapter: name }).first())?.readUntil ?? new Date(0);
+    // P5b kill boundary: the sweep never reads back into a killed window. Usage from before the kill is in the outbox
+    // (the triggers were on); usage during it is not captured at all; after the resume both paths run again.
+    const resumed = (await db.raw(`SELECT max("changedAt") AS at FROM (SELECT "changedAt", killed, lag(killed) OVER (ORDER BY id) AS prev FROM "PartnerUsageCaptureSwitchLog") x WHERE NOT killed AND prev`)).rows[0]?.at;
+    const cursorOf = async (name) => {
+      const c = (await db('PartnerUsageSourceCursor').where({ adapter: name }).first())?.readUntil ?? new Date(0);
+      return resumed && new Date(resumed) > new Date(c) ? new Date(new Date(resumed).getTime() + 10 * 60_000) : c; // + overlap, removed below
+    };
     const advance = (name, until, batch) => db('PartnerUsageSourceCursor').insert({ adapter: name, readUntil: until, lastBatch: batch, updatedAt: now() }).onConflict('adapter').merge();
     const overlap = d => new Date(new Date(d).getTime() - 10 * 60_000);
     const ownerOf = gymOwnerCache();
@@ -1236,7 +1341,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     // Runs even when switched off, so that turning the switches off also stops the database capture.
     const capture = await syncCaptureSwitch();
     if (!usageOn()) return { skipped: 'usage_off', capture };
-    const out = { capture, outbox: await drainOutbox({}), adapters: await runAdapters({ at }), reservationsExpired: 0, packsExpired: 0, periodsInReview: 0 };
+    const out = { capture, outbox: await drainOutbox({}), adapters: await runAdapters({ at }), reservationsExpired: 0, packsExpired: 0, periodsInReview: 0, lateReviewAlerts: await checkLateReviews({ at }) };
     for (const r of await db('PartnerUsageReservation').where({ status: 'held' }).where('expiresAt', '<=', at).select('reservationKey')) {
       await run(trx => settleReservation(trx, r.reservationKey, 'expired', SYSTEM)); out.reservationsExpired += 1;
     }
@@ -1587,18 +1692,70 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     return { status: 200, isTestData: true, rows: rows.map(r => ({ id: r.id, eventId: r.eventId, billingAccountId: r.billingAccountId, partner: accounts.get(r.billingAccountId) || null, meterId: r.meterId, entitlementPeriodId: r.entitlementPeriodId, belongsToMonth: r.belongsToPeriodStart, quantity: num(r.quantity), occurredAt: iso(r.occurredAt), confirmedAt: iso(r.confirmedAt), status: r.status, requestId: r.requestId ?? null, decidedBy: r.decidedBy ?? null, decidedAt: iso(r.decidedAt), outcome: r.outcome ?? null, createdAt: iso(r.createdAt) })) };
   }
   /** Durable capture health: switch, backlog, retries, oldest waiting row, outcomes (counts only). */
+  /** BL-51: late reviews older than each configured threshold raise one alert record each (deduplicated). Nothing is sent. */
+  async function checkLateReviews({ at = now() } = {}) {
+    if (!usageOn()) return { skipped: 'usage_off' };
+    const setting = await db('PartnerUsageMonitorSetting').where({ key: 'late_review_age' }).first();
+    // Decided reviews close their open alerts.
+    const closed = await db('PartnerUsageAlert').where({ kind: 'late_review_age' }).whereNull('closedAt')
+      .whereIn('refId', db('PartnerUsageLateReview').whereNot({ status: 'pending' }).select('id')).update({ closedAt: at, closedReason: 'review_decided' });
+    if (!setting) return { thresholds: [], raised: 0, closed };
+    let raised = 0;
+    for (const lr of await db('PartnerUsageLateReview').where({ status: 'pending' }).select('id', 'billingAccountId', 'createdAt')) {
+      const age = Math.floor((at - new Date(lr.createdAt)) / 86_400_000);
+      for (const t of setting.thresholdDays.filter(d => age >= d)) {
+        const ins = await db('PartnerUsageAlert').insert({ id: uid('pual'), kind: 'late_review_age', refType: 'usage_late_review', refId: lr.id, billingAccountId: lr.billingAccountId, thresholdDays: t, ageDays: age, dedupeKey: `late_review_age:${lr.id}:${t}`, isTest: true })
+          .onConflict('dedupeKey').ignore().returning('id');
+        raised += ins.length;
+      }
+    }
+    return { thresholds: setting.thresholdDays, raised, closed };
+  }
+  async function setMonitor({ key, thresholdDays, actor }) {
+    if (!usageOn()) return off();
+    if (key !== 'late_review_age') return fail('invalid_field', 400, { field: 'key', allowed: ['late_review_age'] });
+    const t = Array.isArray(thresholdDays) ? [...new Set(thresholdDays.map(Number))].sort((a, b) => a - b) : [];
+    if (!t.length || t.length > 5 || t.some(d => !Number.isInteger(d) || d < 1 || d > 365)) return fail('invalid_field', 400, { field: 'thresholdDays' });
+    return run(async (trx) => {
+      const before = await trx('PartnerUsageMonitorSetting').where({ key }).first();
+      await trx('PartnerUsageMonitorSetting').insert({ key, thresholdDays: t, updatedBy: actor, updatedAt: now() }).onConflict('key').merge();
+      await audit(trx, { actor, action: 'partner_usage_monitor_set', target: key, before: before ? { thresholdDays: before.thresholdDays } : null, after: { thresholdDays: t } });
+      return { status: 200, setting: { key, thresholdDays: t } };
+    });
+  }
+  async function alerts(f = {}) {
+    if (!usageOn()) return off();
+    let q = db('PartnerUsageAlert');
+    if (f.status !== 'all') q = q.whereNull('closedAt');
+    if (f.kind) q = q.where({ kind: String(f.kind) });
+    const rows = await q.orderBy('raisedAt', 'desc').limit(pageSize(f.limit));
+    const accounts = await accountViews(rows.map(r => r.billingAccountId));
+    const setting = await db('PartnerUsageMonitorSetting').where({ key: 'late_review_age' }).first();
+    return { status: 200, isTestData: true, sent: false, thresholds: { late_review_age: setting?.thresholdDays ?? [] }, rows: rows.map(r => ({ id: r.id, kind: r.kind, refType: r.refType, refId: r.refId, partner: accounts.get(r.billingAccountId) || null, thresholdDays: r.thresholdDays, ageDays: r.ageDays, raisedAt: iso(r.raisedAt), acknowledgedAt: iso(r.acknowledgedAt), acknowledgedBy: r.acknowledgedBy ?? null, closedAt: iso(r.closedAt), closedReason: r.closedReason ?? null })) };
+  }
+  async function acknowledgeAlert({ id, actor }) {
+    if (!usageOn()) return off();
+    const done = await db('PartnerUsageAlert').where({ id: String(id || '') }).whereNull('acknowledgedAt').update({ acknowledgedAt: now(), acknowledgedBy: actor });
+    if (!done) return fail('not_found_or_acknowledged', 404);
+    return { status: 200, acknowledged: true };
+  }
   async function captureStatus() {
     if (!usageOn()) return off();
     const sw = await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).first();
     const backlog = await db('PartnerUsageOutbox').whereNull('doneAt').select('source').count({ c: '*' }).min({ oldest: 'capturedAt' }).max({ attempts: 'attempts' }).groupBy('source');
     const outcomes = await db('PartnerUsageOutbox').whereNotNull('doneAt').select('source', 'outcome').count({ c: '*' }).groupBy('source', 'outcome');
     const cursors = await db('PartnerUsageSourceCursor').select('adapter', 'readUntil', 'lastBatch', 'updatedAt');
-    return { status: 200, isTestData: true, captureEnabled: sw?.enabled === true, backlog: backlog.map(b => ({ source: b.source, waiting: n(b.c), oldestCapturedAt: iso(b.oldest), maxAttempts: n(b.attempts) })), outcomes: outcomes.map(o => ({ source: o.source, outcome: o.outcome, count: n(o.c) })), cursors: cursors.map(c => ({ adapter: c.adapter, readUntil: iso(c.readUntil), lastBatch: c.lastBatch, updatedAt: iso(c.updatedAt) })) };
+    const log = await db('PartnerUsageCaptureSwitchLog').orderBy('id', 'desc').limit(20);
+    const dead = await db('PartnerUsageOutbox').where({ outcome: 'gave_up' }).orderBy('id').limit(200).select('id', 'source', 'sourceId', 'attempts', 'lastError', 'doneAt');
+    return { status: 200, isTestData: true, captureEnabled: sw?.enabled === true && !sw?.killed, serverSwitchesOn: !!(usageOn() && adaptersOn()), killed: sw?.killed === true, killedBy: sw?.killedBy ?? null, killReason: sw?.killReason ?? null,
+      switchLog: log.map(l => ({ enabled: l.enabled, killed: l.killed, changedBy: l.changedBy ?? 'sync', changedAt: iso(l.changedAt) })),
+      deadLetters: dead.map(d => ({ id: Number(d.id), source: d.source, sourceId: d.sourceId, attempts: d.attempts, lastError: d.lastError, gaveUpAt: iso(d.doneAt) })),
+      backlog: backlog.map(b => ({ source: b.source, waiting: n(b.c), oldestCapturedAt: iso(b.oldest), maxAttempts: n(b.attempts) })), outcomes: outcomes.map(o => ({ source: o.source, outcome: o.outcome, count: n(o.c) })), cursors: cursors.map(c => ({ adapter: c.adapter, readUntil: iso(c.readUntil), lastBatch: c.lastBatch, updatedAt: iso(c.updatedAt) })) };
   }
 
   return {
     registry, createMeter, saveMeterDraft, recordEvent, recordInTransaction, recordSynthetic, confirmByKey, onPackActivated, reserve, confirmReservation, releaseReservation,
-    raiseDispute, reviewDispute, disputes, closePeriod, reviewPeriod, periods, runAdapters, drainOutbox, syncCaptureSwitch, lateReviews, captureStatus, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
+    raiseDispute, reviewDispute, disputes, closePeriod, reviewPeriod, periods, runAdapters, drainOutbox, syncCaptureSwitch, killCapture, checkLateReviews, setMonitor, alerts, acknowledgeAlert, lateReviews, captureStatus, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
     balances, preview, report, mine, ownAccount, accountById, requestOwnOverage, overview,
     internals: { allocate, periodFor, allowancesFor, usablePacks, overageFor, versionAt, rateAt, meterByKey, HANDLERS, MAPPERS, lockAccount },
   };

@@ -82,6 +82,12 @@ export const partnerUsageReconcile = act('/reconciliation/run', 'Body { billingA
 export const partnerUsageResolveException = act('/exceptions/:id/resolve', 'Body { resolution (≥ 5 characters) }: record how an exception was dealt with. Changes no financial record.', operate, (req, actor) => usage.resolveException({ id: req.params.id, resolution: body(req).resolution, actor }));
 export const partnerUsageRaiseDispute = act('/disputes', 'Body { eventId, disputedQty?, reason, note?, supportingRef? }: raise a dispute for a partner. Holds the event\'s uninvoiced ratings. Deciding it is request kind usage_correction.', operate, (req, actor) => usage.raiseDispute({ ...body(req), actor, role: 'admin' }));
 export const partnerUsageReviewDispute = act('/disputes/:id/review', 'Body { note? }: mark a dispute under review.', operate, (req, actor) => usage.reviewDispute({ id: req.params.id, note: body(req).note, actor }));
+// P5b I2 §3–§4: capture kill switch (one person stops, two resume: request kind usage_capture_resume), dead-letter replay
+// (request kind usage_outbox_replay), late-review age alerts (BL-51; records only, never sent).
+export const partnerUsageKillCapture = act('/capture/kill', 'P5b. Body { reason (≥ 5 characters) }: stop database capture at once, whatever the server switches say. The switch log records the boundary time. Resuming needs two people (request kind usage_capture_resume).', operate, (req, actor) => usage.killCapture({ reason: body(req).reason, actor }));
+export const partnerUsageAlerts = get('/alerts', 'P5b (BL-51). Monitoring alert records (late-review age). Filters: status (open, default | all), kind, limit. Alerts are never sent to anyone.', read, req => usage.alerts(q(req)));
+export const partnerUsageAcknowledgeAlert = act('/alerts/:id/acknowledge', 'P5b (BL-51). Mark an alert seen. 404 not_found_or_acknowledged.', operate, (req, actor) => usage.acknowledgeAlert({ id: req.params.id, actor }));
+export const partnerUsageSetMonitor = act('/monitor', 'P5b (BL-51). Body { key: late_review_age, thresholdDays: [1..365] (at most 5) }: alert thresholds. None are set by default.', operate, (req, actor) => usage.setMonitor({ key: body(req).key, thresholdDays: body(req).thresholdDays, actor }));
 export const partnerUsageSweep = act('/jobs/run', 'Run the usage job now (adapters, expired reservations and packs, periods to review, reconciliation). Idempotent.', operate, () => usage.sweep());
 
 // ── The partner's own usage (contracts only; screens come in P6) ────────────
