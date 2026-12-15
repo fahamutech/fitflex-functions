@@ -496,6 +496,26 @@ time alone and rows sharing a timestamp across a batch boundary were skipped (fo
 
 **Key expiry.** A run past its window is completed by `system:window_ended` and its key destroyed (review R-07).
 
+### BL-53 running overage total
+
+The cap check used to sum every live overage rating of the account on every event: about 46 ms at 68k ratings,
+growing linearly. A full scan is the right plan there (every row matches), so indexes and SQL aggregation could not
+fix it. `PartnerUsageOverageUse` (migration `20270307120200`) keeps, per authorisation, the same figure. For a meter
+authorisation that is the ratings funded under it; for an account-wide one, the account's overage ratings whose
+event falls in its window. The figure is net after discount, rounded half-up per rating.
+
+- AFTER triggers on `PartnerUsageRating` insert, update and delete keep it, and an AFTER INSERT trigger on the
+  authorisation counts existing ratings.
+- `overageFor` reads it (mode `running`, the default). A missing row falls back to the exact SQL sum.
+- Modes `sql` and `rows` remain for parity checks.
+- `partner_usage_overage_use_count(authorisation)` recounts one authorisation exactly. Specs require every
+  authorisation to match it after all usage flows.
+- Test-only (`isTest` check) and observation-guarded.
+
+Measured 2026-12-16 on an isolated database, one account, the same data measured three ways at each checkpoint (median per
+event, sequential): 1k: 15.2 / 15.8 / 9.9 ms; 10k: 27.0 / 23.4 / 8.4 ms; 100k: 69.8 / 43.0 / 4.6 ms (rows / sql / running).
+Cap check identical in all three modes and zero drift at every checkpoint. Script: `scripts/perf/partner-usage-bl53-compare.mjs`.
+
 ### Controlled removal
 
 | Route / kind | What |
@@ -527,7 +547,7 @@ log are kept.
   `partner_billing_approve`, `partner_finance_approve`); `checker_scope_super_admin_only`.
 - R-02: a payment reversal also reverses account credit created from that payment's unapplied money; remaining
   credit-note credit is shown to the approver (`summary.warnings`) and on the review event.
-- R-03: the person who drafted a plan version cannot approve its publication (`cannot_approve_own_draft`).
+- R-03: the person who drafted a plan version, add-on, meter or cost cannot approve it (`cannot_approve_own_draft`).
 - R-04: partner search and the simulator show a masked billing email and no phone number.
 - R-08: billing-account lookups audit the accounts returned and a hash of the search term.
 - R-09: a partner who reuses a payment reference gets `reference_already_used` with no detail about another account.
