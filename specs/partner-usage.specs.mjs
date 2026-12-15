@@ -590,13 +590,20 @@ test('commercial terms decide overage at rating time: a fee exemption waives it,
   for (const qty of [1, 3, 5, 7]) await record(discounted, m, `cr-${tag()}`, { quantity: qty });
   const rows = createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, overageSum: 'rows' });
   const sql = createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, overageSum: 'sql' });
+  const running = createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, overageSum: 'running' });
+  // A later account-wide authorisation counts what already exists (insert trigger), alongside the meter's own.
+  await authorise(discounted, 50_000, { startsAt: since });
   for (const p of [exempt, discounted]) {
     const account = await db('PartnerBillingAccount').where({ id: p.account.id }).first();
     for (const discountPercent of [0, 30, 33, 100]) {
-      const [x, y] = await Promise.all([rows.internals.overageFor(db, account, m.id, new Date(), { discountPercent }), sql.internals.overageFor(db, account, m.id, new Date(), { discountPercent })]);
-      assert.deepEqual(y, x, `overage for ${p.account.id} at ${discountPercent} %`);
+      const [x, y, z] = await Promise.all([rows, sql, running].map(s => s.internals.overageFor(db, account, m.id, new Date(), { discountPercent })));
+      assert.deepEqual(y, x, `sql overage for ${p.account.id} at ${discountPercent} %`);
+      assert.deepEqual(z, x, `running overage for ${p.account.id} at ${discountPercent} %`);
     }
   }
+  const acct = await db('PartnerUsageOverageAuthorization').where({ billingAccountId: discounted.account.id }).whereNull('meterId').first();
+  const use = await db('PartnerUsageOverageUse').where({ authorizationId: acct.id }).first();
+  assert.equal(Number(use.ratings), 5, 'the account-wide total counts the five earlier ratings');
 });
 
 test('budget warnings under concurrency: 16 uses, 8 at a time, cross 50, 80 and 100 per cent and each warning is written once; nothing is blocked', async () => {
@@ -685,3 +692,16 @@ async function payInvoice(invoiceId) {
   ok(await bill(`/payment-notices/${notice.id}/verify`, {}, A.verifier2));
   return ok(await bill(`/payment-notices/${notice.id}/decide`, { decision: 'approve' }, A.approver));
 }
+
+// P5b.1 BL-53: after every flow in this file (allocation, re-rating, disputes, corrections, period close, voids), the
+// running overage total kept by the database equals an exact recount, for every authorisation, meter and account-wide.
+test('P5b.1 BL-53 the running overage total of every authorisation equals an exact recount after all flows', async () => {
+  const drift = await db.raw(`SELECT o.id, o."meterId", u."usedNetTzs", u.ratings, c.used, c.n
+    FROM "PartnerUsageOverageAuthorization" o LEFT JOIN "PartnerUsageOverageUse" u ON u."authorizationId" = o.id,
+    LATERAL partner_usage_overage_use_count(o) c
+    WHERE u."authorizationId" IS NULL OR u."usedNetTzs" <> c.used OR u.ratings <> c.n`);
+  assert.deepEqual(drift.rows, []);
+  const seen = await db.raw(`SELECT count(*) FILTER (WHERE o."meterId" IS NULL) AS account_wide, count(*) FILTER (WHERE o."meterId" IS NOT NULL) AS per_meter,
+    count(*) FILTER (WHERE u.ratings > 0) AS used FROM "PartnerUsageOverageAuthorization" o JOIN "PartnerUsageOverageUse" u ON u."authorizationId" = o.id`);
+  assert.ok(Number(seen.rows[0].per_meter) > 0 && Number(seen.rows[0].used) > 0, JSON.stringify(seen.rows[0]));
+});

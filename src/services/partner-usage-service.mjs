@@ -32,7 +32,7 @@ const UNVERIFIED_QUANTITY_METERS = Object.freeze(['comms.sms', 'comms.whatsapp']
 /** P5a: a campaign meter and the message meters it drives; never both billable (no double charge for one campaign). */
 const CAMPAIGN_OR_MESSAGE = Object.freeze(['comms.campaign', 'comms.sms', 'comms.whatsapp', 'comms.push_promotional']);
 
-export function createPartnerUsageService({ db, plans, billing, usageOn = partnerUsageOn, adaptersOn = partnerUsageAdaptersOn, syntheticOn = partnerUsageSyntheticOn, selfServiceOn = partnerAddOnsSelfServiceOn, logger = console, now: clock = null, registerKinds = true, overageSum = 'sql' }) {
+export function createPartnerUsageService({ db, plans, billing, usageOn = partnerUsageOn, adaptersOn = partnerUsageAdaptersOn, syntheticOn = partnerUsageSyntheticOn, selfServiceOn = partnerAddOnsSelfServiceOn, logger = console, now: clock = null, registerKinds = true, overageSum = 'running' }) {
   const { event: billingEvent, audit, run, refuse, fail, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, accountFrom, ensureAccount, createCharge, draftOrJoin, accountViews, flags, SYSTEM } = billing.internals;
   // A clock can be given (specs close a month without waiting for it); the request handlers are registered by the main instance only.
   const now = clock || billing.internals.now;
@@ -333,9 +333,10 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     const taxAddedOnTop = !!(tax && tax.treatment === 'standard' && !tax.pricesIncludeTax);
     const taxRateBps = taxAddedOnTop ? tax.rateBps : 0;
     // Usage already counted, before tax (tax is added once per invoice line, so it is applied to the total, not per rating).
-    // P5b.1 BL-53: summed in the database. Per rating: amount − round_half_up(amount × discount / 100), exactly what
-    // spendInBasis does (amount and discount are integers, so the numeric division is exact); the legacy mode reads the
-    // rows and sums them here, kept only to prove both give the same answer (specs, BL-53 measurement).
+    // P5b.1 BL-53: modes 'running' (default: the trigger-kept total), 'sql' (summed in the database) and 'rows' (the P5b
+    // behaviour: rows summed here). Per rating: amount − round_half_up(amount × discount / 100), exactly what spendInBasis
+    // does (amount and discount are integers, so the numeric division is exact). 'sql' and 'rows' stay to prove all three
+    // give the same answer (specs, BL-53 measurement) and as the fallback.
     const live = q('PartnerUsageRating as r').join('PartnerUsageAllocation as a', 'a.id', 'r.allocationId').where({ 'a.funding': 'overage', 'r.billingAccountId': account.id }).whereNot('r.status', 'void');
     const NET_SQL = `coalesce(sum(r."amountTzs" - floor((r."amountTzs" * r."discountPercent")::numeric / 100 + 0.5)), 0)::text AS net`;
     const netOf = async (query) => {
@@ -344,10 +345,20 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       if (!Number.isSafeInteger(net)) throw new Error('overage total outside the safe integer range');
       return net;
     };
+    // P5b.1 BL-53 running total: PartnerUsageOverageUse holds the same figure, kept by database triggers on every rating
+    // write (migration 20270307120200). A missing row (never expected) falls back to the exact sum.
+    const running = async (auth) => {
+      if (overageSum !== 'running') return null;
+      const row = await q('PartnerUsageOverageUse').where({ authorizationId: auth.id }).first('usedNetTzs');
+      if (!row) return null;
+      const net = Number(row.usedNetTzs);
+      if (!Number.isSafeInteger(net)) throw new Error('overage total outside the safe integer range');
+      return net;
+    };
     const limits = [];
-    if (meterAuth) limits.push({ auth: meterAuth, usedNet: await netOf(live.clone().where({ 'a.fundingId': meterAuth.id })) });
+    if (meterAuth) limits.push({ auth: meterAuth, usedNet: (await running(meterAuth)) ?? await netOf(live.clone().where({ 'a.fundingId': meterAuth.id })) });
     if (accountAuth) {
-      limits.push({ auth: accountAuth, usedNet: await netOf(live.clone().join('PartnerUsageEvent as e', 'e.id', 'r.eventId')
+      limits.push({ auth: accountAuth, usedNet: (await running(accountAuth)) ?? await netOf(live.clone().join('PartnerUsageEvent as e', 'e.id', 'r.eventId')
         .where('e.occurredAt', '>=', accountAuth.startsAt).where('e.occurredAt', '<', accountAuth.expiresAt)) });
     }
     let best = null;

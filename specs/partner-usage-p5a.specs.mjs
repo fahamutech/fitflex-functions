@@ -545,3 +545,16 @@ test('BL-41: as many concurrent usage transactions as the pool has connections c
   assert.equal((await db('PartnerUsageEvent').where({ sourceEventId: key })).length, 1);
   assert.equal(Number((await db('PartnerUsagePack').where({ id: before.id }).first()).consumedQty), Number(before.consumedQty) + 1);
 });
+
+// P5b.1 BL-53: after every flow in this file (allocation, re-rating, disputes, corrections, period close, voids), the
+// running overage total kept by the database equals an exact recount, for every authorisation, meter and account-wide.
+test('P5b.1 BL-53 the running overage total of every authorisation equals an exact recount after all flows', async () => {
+  const drift = await db.raw(`SELECT o.id, o."meterId", u."usedNetTzs", u.ratings, c.used, c.n
+    FROM "PartnerUsageOverageAuthorization" o LEFT JOIN "PartnerUsageOverageUse" u ON u."authorizationId" = o.id,
+    LATERAL partner_usage_overage_use_count(o) c
+    WHERE u."authorizationId" IS NULL OR u."usedNetTzs" <> c.used OR u.ratings <> c.n`);
+  assert.deepEqual(drift.rows, []);
+  const seen = await db.raw(`SELECT count(*) FILTER (WHERE o."meterId" IS NULL) AS account_wide, count(*) FILTER (WHERE o."meterId" IS NOT NULL) AS per_meter,
+    count(*) FILTER (WHERE u.ratings > 0) AS used FROM "PartnerUsageOverageAuthorization" o JOIN "PartnerUsageOverageUse" u ON u."authorizationId" = o.id`);
+  assert.ok(Number(seen.rows[0].per_meter) > 0 && Number(seen.rows[0].used) > 0, JSON.stringify(seen.rows[0]));
+});

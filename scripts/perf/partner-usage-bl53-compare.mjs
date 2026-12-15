@@ -5,9 +5,11 @@
 //   DATABASE_URL_CI=postgres://.../fitflex_ci_perf_x FITFLEX_USE_CI_DB=1 node scripts/perf/partner-usage-bl53-compare.mjs \
 //     --checkpoints 1000,10000,100000 --sample 300 --workers 4 --perWorker 50
 //
-// The account's history is grown once (with the optimised path). At each checkpoint the SAME data is measured twice:
-//   before  overage summed row by row in the application, without the BL-53 indexes (the P5b behaviour)
-//   after   overage summed in the database, with the BL-53 indexes
+// The account's history is grown once (with the running total). At each checkpoint the SAME data is measured three ways:
+//   before   overage summed row by row in the application, without the BL-53 indexes (the P5b behaviour)
+//   after    overage summed in the database, with the BL-53 indexes
+//   running  the trigger-kept running total (migration 20270307120200), with the indexes
+// The running-total triggers are database triggers, so their write cost is paid in all three phases alike.
 // Each phase: `sample` sequential events (latency median / p95 / max, throughput), then `workers` concurrent writers on
 // the same account (throughput, lock waits sampled from pg_stat_activity), process memory, and the database's
 // connections. Before each phase the cap check of both modes is compared for exact equality.
@@ -51,7 +53,7 @@ const subject = await user('trainer');
 const account = await db.transaction(trx => billing.internals.ensureAccount(trx, 'trainer', subject, 'perf'));
 await approved('usage_overage_authorize', { billingAccountId: account.id, capTzs: 1_000_000_000, expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(), partnerReference: 'Perf letter', includesTax: false }, true);
 
-const svc = { before: createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, overageSum: 'rows' }), after: createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, overageSum: 'sql' }) };
+const svc = { before: createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, overageSum: 'rows' }), after: createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, overageSum: 'sql' }), running: createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, overageSum: 'running' }) };
 const INDEXES = {
   partner_usage_alloc_overage_ix: `CREATE INDEX IF NOT EXISTS partner_usage_alloc_overage_ix ON "PartnerUsageAllocation" ("fundingId", id) WHERE funding = 'overage'`,
   partner_usage_rating_live_acct_ix: `CREATE INDEX IF NOT EXISTS partner_usage_rating_live_acct_ix ON "PartnerUsageRating" ("billingAccountId", "allocationId") INCLUDE ("amountTzs", "discountPercent", "eventId") WHERE status <> 'void'`,
@@ -82,7 +84,7 @@ async function sampled(work) {
 }
 
 async function phase(name) {
-  await indexes(name === 'after');
+  await indexes(name !== 'before');
   const s = svc[name];
   const lat = [];
   const seqRun = await sampled(async () => { for (let i = 0; i < SAMPLE; i += 1) { const t = performance.now(); await one(s); lat.push(performance.now() - t); } });
@@ -99,20 +101,23 @@ const results = [];
 await indexes(true);
 for (const target of CHECKPOINTS) {
   const t = performance.now();
-  while ((await live()) < target) { const chunk = Math.min(500, target - (await live())); for (let i = 0; i < chunk; i += 1) await one(svc.after); }
+  while ((await live()) < target) { const chunk = Math.min(500, target - (await live())); for (let i = 0; i < chunk; i += 1) await one(svc.running); }
   const fillMs = performance.now() - t;
   const fresh = await db('PartnerBillingAccount').where({ id: account.id }).first();
   const at = new Date();
   const same = [];
   for (const discountPercent of [0, 30, 100]) {
-    const [x, y] = await Promise.all([svc.before.internals.overageFor(db, fresh, m.id, at, { discountPercent }), svc.after.internals.overageFor(db, fresh, m.id, at, { discountPercent })]);
-    same.push(JSON.stringify(x) === JSON.stringify(y));
+    const [x, y, z] = await Promise.all([svc.before, svc.after, svc.running].map(s => s.internals.overageFor(db, fresh, m.id, at, { discountPercent })));
+    same.push(JSON.stringify(x) === JSON.stringify(y) && JSON.stringify(x) === JSON.stringify(z));
   }
   const historyAtStart = await live();
   const before = await phase('before');
   const after = await phase('after');
-  results.push({ checkpoint: target, historyAtStart, fillSeconds: Math.round(fillMs / 100) / 10, capCheckIdentical: same.every(Boolean), before, after });
-  console.error(`[bl53] checkpoint ${target}: before median ${before.sequential.medianMs} ms, after ${after.sequential.medianMs} ms`);
+  const running = await phase('running');
+  const drift = (await db.raw(`SELECT count(*)::int AS c FROM "PartnerUsageOverageAuthorization" o JOIN "PartnerUsageOverageUse" u ON u."authorizationId" = o.id,
+    LATERAL partner_usage_overage_use_count(o) c WHERE o."billingAccountId" = ? AND (u."usedNetTzs" <> c.used OR u.ratings <> c.n)`, [account.id])).rows[0].c;
+  results.push({ checkpoint: target, historyAtStart, fillSeconds: Math.round(fillMs / 100) / 10, capCheckIdentical: same.every(Boolean), runningTotalDrift: drift, before, after, running });
+  console.error(`[bl53] checkpoint ${target}: before ${before.sequential.medianMs} ms, after ${after.sequential.medianMs} ms, running ${running.sequential.medianMs} ms (identical ${same.every(Boolean)}, drift ${drift})`);
 }
 const funding = (await db('PartnerUsageAllocation').where({ billingAccountId: account.id }).select('funding').count({ c: '*' }).groupBy('funding')).map(r => `${r.funding}:${r.c}`);
 console.log(JSON.stringify({ database: dbName, node: process.version, postgres: (await db.raw('SHOW server_version')).rows[0].server_version, funding, sample: SAMPLE, workers: WORKERS, perWorker: PER_WORKER, results }, null, 1));
