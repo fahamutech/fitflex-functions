@@ -439,6 +439,28 @@ test('two workers never run one task twice (SKIP LOCKED) and the queue coalesces
   assert.equal((await rewards.retryTask({ admin: await adm(), id: 'eat_spec_fail' })).error, 'not_found');
 });
 
+test('a batch never takes more tasks than its size, even with two workers at once', async () => {
+  const { f } = await setup({ n: 4 });
+  await drain();
+  const { createEventsAwardService } = await import('../src/services/events-award-service.mjs');
+  // Every task's evaluation fails on purpose (no medal service), so each claimed task goes back to wait: only the claim is under test.
+  const small = createEventsAwardService({ db, results: { internals: { audit: async () => {} } }, medals: {}, rewards: {}, batch: () => 3 });
+  const reasons = ['claim', 'result_changed', 'registration_cancelled', 'template_added', 'definition_changed'];
+  const ids = f.regs.flatMap(r => reasons.map(reason => ({ id: `eat_batch_${r.id}_${reason}`, eventId: f.event.id, registrationId: r.id, reason, state: 'pending', attempts: 0, runAfter: new Date(Date.now() - 1000) })));
+  await db('EventAwardTask').insert(ids);
+  const mine = () => db('EventAwardTask').whereIn('id', ids.map(t => t.id));
+  let claimed = 0;
+  for (let run = 0; run < 20 && (await mine().clone().where({ state: 'pending' }).where('runAfter', '<=', new Date()).first()); run += 1) {
+    const [x, y] = await Promise.all([small.runBatch(), small.runBatch()]);
+    assert.ok(x.claimed <= 3 && y.claimed <= 3, `batch sizes ${x.claimed}, ${y.claimed} for a size of 3`);
+    claimed += x.claimed + y.claimed;
+  }
+  assert.ok(claimed >= ids.length, `claimed ${claimed} of ${ids.length}`);
+  assert.equal(await mine().clone().where({ state: 'running' }).count().then(r => Number(r[0].count)), 0, 'nothing left running');
+  assert.equal(await mine().clone().where('attempts', '>', 1).count().then(r => Number(r[0].count)), 0, 'no task run twice');
+  await mine().del();
+});
+
 test('routes: flag matrix (off, results only, rewards on), roles, and the admin desk needs the events scope', async () => {
   const { f, o, a } = await setup({ n: 1 });
   const org = (r, actor) => h.call(r, actor, { params: { id: f.event.id, templateId: 'x' } });
