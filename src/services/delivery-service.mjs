@@ -44,21 +44,29 @@ export function createDeliveryService({
 }) {
   const inboxIdFor = (messageId) => `ntf_${messageId}`;
 
-  /** Claims up to `limit` due rows and marks them `sending`. */
+  /**
+   * Claims up to `limit` due rows and marks them `sending`.
+   * The rows are picked once, in a materialized CTE, then updated. Written as `WHERE id IN (SELECT … LIMIT …
+   * FOR UPDATE SKIP LOCKED)`, Postgres may run the inner select again during the update, skip the rows it has
+   * just changed and take the next ones, so one claim could return more than `limit` (seen in CI: 431 and 477
+   * for a limit of 250).
+   */
   async function claim(limit) {
     const at = now();
     const stuck = new Date(+at - STUCK_AFTER_MS);
     const { rows } = await db.raw(`
+      WITH picked AS MATERIALIZED (
+        SELECT id FROM "CommunicationMessage"
+         WHERE (status = 'queued' AND ("nextAttemptAt" IS NULL OR "nextAttemptAt" <= ?))
+            OR (status = 'sending' AND "updatedAt" < ?)
+         ORDER BY "nextAttemptAt" NULLS FIRST
+         LIMIT ?
+         FOR UPDATE SKIP LOCKED)
       UPDATE "CommunicationMessage" m
          SET status = 'sending', attempts = m.attempts + 1, "updatedAt" = ?
-       WHERE m.id IN (
-         SELECT id FROM "CommunicationMessage"
-          WHERE (status = 'queued' AND ("nextAttemptAt" IS NULL OR "nextAttemptAt" <= ?))
-             OR (status = 'sending' AND "updatedAt" < ?)
-          ORDER BY "nextAttemptAt" NULLS FIRST
-          LIMIT ?
-          FOR UPDATE SKIP LOCKED)
-      RETURNING m.*`, [at, at, stuck, limit]);
+        FROM picked
+       WHERE m.id = picked.id
+      RETURNING m.*`, [at, stuck, limit, at]);
     return rows;
   }
 
