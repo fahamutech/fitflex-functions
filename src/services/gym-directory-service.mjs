@@ -485,7 +485,9 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     const said = body.permission ? readPermission(body.permission) : null;
     if (said?.error) return said;
     const dup = await checkDuplicates(db, read.fields, body, actorId);
-    if (dup.error) return dup;
+    // The same request, sent twice at once: the other send may have saved its listing after the check above, and the
+    // duplicate found is then that listing itself.
+    if (dup.error) return chosen && await db('Gym').where({ id: chosen }).first('id') ? before() : dup;
     const at = now().toISOString();
     const saved = await gymService.insertNewGym({
       ...(chosen ? { id: chosen } : {}), ...read.fields, ...DIRECTORY_DEFAULTS, status: 'listed', location: read.fields.location ?? '',
