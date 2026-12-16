@@ -634,8 +634,11 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   async function reversals({ state = 'open' } = {}) {
     const rows = await db('PartnerPaymentNotice').where({ status: 'reversed' }).orderBy('reversedAt', 'desc').limit(200);
     const done = new Set((await db('PartnerBillingEvent').where({ kind: 'reversal_resolved' }).whereIn('refId', rows.map(r => r.id).concat('-')).pluck('refId')));
+    // Re-review N5: a case with money still owed stays in the open list, whatever decision was recorded.
+    const owing = new Set((await db.schema.hasTable('PartnerReversalReconciliation'))
+      ? await db('PartnerReversalReconciliation').where({ status: 'open' }).whereIn('noticeId', rows.map(r => r.id).concat('-')).pluck('noticeId') : []);
     const accounts = await accountViews(rows.map(r => r.billingAccountId));
-    const all = rows.map(r => ({ noticeId: r.id, invoiceId: r.invoiceId, amountTzs: n(r.amountTzs), reference: r.reference, reversedAt: iso(r.reversedAt), state: done.has(r.id) ? 'resolved' : 'open', partner: accounts.get(r.billingAccountId) || null }));
+    const all = rows.map(r => ({ noticeId: r.id, invoiceId: r.invoiceId, amountTzs: n(r.amountTzs), reference: r.reference, reversedAt: iso(r.reversedAt), state: done.has(r.id) && !owing.has(r.id) ? 'resolved' : 'open', obligationOpen: owing.has(r.id), partner: accounts.get(r.billingAccountId) || null }));
     return { status: 200, isTestData: true, rows: state === 'all' ? all : all.filter(r => r.state === state) };
   }
   /** Record what was decided for a reversed payment. Changes no financial record and no subscription. */
@@ -647,6 +650,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const found = await reversalCase(noticeId);
     if (found.error) return found;
     if (found.state === 'resolved') return fail('already_resolved', 409);
+    // Re-review N5: "no action needed" cannot be recorded while the reversal left money owed or held.
+    if (decision === 'no_action_needed' && found.creditObligation?.status === 'open') return fail('credit_obligation_open', 409, { requiredAction: 'resolve_credit_obligation' });
     // P5c gate (review R-02): recording the administrator's decision does not touch money. A credit obligation the
     // reversal left stays open (held credit stays held, owed stays owed) in PartnerReversalReconciliation until two people
     // close it (reversal_reconcile); the reconciliation view keeps listing it. (A block here broke the owner-reviewed P4

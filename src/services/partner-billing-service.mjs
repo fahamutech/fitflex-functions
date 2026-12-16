@@ -641,6 +641,49 @@ export function createPartnerBillingService({
     await event(trx, { kind: 'unapplied_case_opened', billingAccountId: invoice.billingAccountId, refType: 'unapplied_case', refId: id, actor: SYSTEM, dedupeKey: `unapplied_opened:${noticeId}`, data: { noticeId, invoiceId: invoice.id, paidTzs: paid, reason } });
     return id;
   }
+  /** Re-review N3: the obligation (if any) that a debit-adjustment charge, or a charge on this invoice, closed. */
+  async function recoveryCharge(q, { chargeId = null, invoiceId = null }) {
+    if (!(await hasReversalReconciliation(q))) return null;
+    const qb = q('PartnerReversalReconciliation as r').join('PartnerFinancialAdjustment as f', 'f.id', 'r.resolutionRef').join('PartnerCharge as ch', 'ch.id', 'f.chargeId')
+      .where({ 'r.status': 'resolved', 'r.resolution': 'debit_adjustment' });
+    return (chargeId ? qb.where('ch.id', chargeId) : qb.where('ch.invoiceId', invoiceId)).first('r.noticeId');
+  }
+  async function recoveryGrossOn(q, invoiceId) {
+    if (!(await hasReversalReconciliation(q))) return 0;
+    return n((await q('PartnerReversalReconciliation as r').join('PartnerFinancialAdjustment as f', 'f.id', 'r.resolutionRef').join('PartnerCharge as ch', 'ch.id', 'f.chargeId')
+      .where({ 'r.status': 'resolved', 'r.resolution': 'debit_adjustment', 'ch.invoiceId': invoiceId }).sum({ t: 'ch.grossTzs' }).first())?.t);
+  }
+  /** Re-review N4: an unapplied case is only resolvable while its payment still stands. */
+  async function paymentStillApproved(q, noticeId, { lock = false } = {}) {
+    let qb = q('PartnerPaymentNotice').where({ id: noticeId });
+    if (lock) qb = qb.forUpdate();
+    const nt = await qb.first('status');
+    if (nt?.status !== 'approved') refuse('payment_not_approved', 409, { noticeStatus: nt?.status ?? null });
+  }
+  /** Re-review N1: reopen obligations that this (now reversed) payment closed as 'repaid'. Account row already locked. */
+  async function reopenRepaid(trx, notice, actor) {
+    if (!(await hasReversalReconciliation(trx))) return [];
+    const rows = await trx('PartnerReversalReconciliation').where({ resolutionRef: notice.id, status: 'resolved', resolution: 'repaid' }).forUpdate();
+    for (const o of rows) {
+      await trx('PartnerReversalReconciliation').where({ id: o.id }).update({ status: 'open', resolution: null, resolutionRef: null, resolutionRequestId: null, resolvedBy: null, resolvedAt: null });
+    }
+    return rows;
+  }
+  /**
+   * Re-review R6: after the reversing payment's own unused credit was reversed, a reopened obligation keeps its hold only
+   * as far as credit remains (`remaining`); the rest is owed. Returns what is left of `remaining`.
+   */
+  async function settleReopenedHolds(trx, rows, remaining, notice, actor) {
+    for (const o of rows) {
+      const hold = Math.min(n(o.creditNoteHoldTzs), remaining);
+      remaining -= hold;
+      const moved = n(o.creditNoteHoldTzs) - hold;
+      if (moved > 0) await trx('PartnerReversalReconciliation').where({ id: o.id }).update({ creditNoteHoldTzs: hold, creditNoteConsumedTzs: n(o.creditNoteConsumedTzs) + moved });
+      await event(trx, { kind: 'reversal_obligation_reopened', billingAccountId: o.billingAccountId, refType: 'payment_notice', refId: o.noticeId, actor,
+        data: { reversedRepaymentNoticeId: notice.id, heldCreditTzs: hold, movedFromHoldToOwedTzs: moved } });
+    }
+    return remaining;
+  }
   async function closeUnappliedCase(trx, noticeId, { resolution, resolutionRef = null, requestId = null, actor }) {
     const c = await trx('PartnerUnappliedCase').where({ noticeId, status: 'open' }).forUpdate().first();
     if (!c) return null;
@@ -925,6 +968,16 @@ export function createPartnerBillingService({
       const credited = n((await trx('PartnerCreditNote').where({ invoiceId: i.id, disposition: 'account_credit' }).sum({ t: 'totalTzs' }).first())?.t);
       if (credited + amountTzs > n(i.paidTzs)) refuse('exceeds_amount_paid', 409, { paidTzs: n(i.paidTzs), alreadyCreditedTzs: credited });
     }
+    // Re-review N3/R3/R4: a charge that recovers a reversed payment (it closed the obligation) stays backed: by what is
+    // still owed on this invoice or by money paid on it and not credited back. Checked here, under the invoice lock, so
+    // every path (financial requests and usage corrections) is covered and simultaneous approvals cannot both pass. Only
+    // the recovery share is protected: other corrections on the same invoice stay possible.
+    const recoveryGross = await recoveryGrossOn(trx, i.id);
+    if (recoveryGross > 0) {
+      const creditedBack = n((await trx('PartnerCreditNote').where({ invoiceId: i.id, disposition: 'account_credit' }).sum({ t: 'totalTzs' }).first())?.t);
+      const backing = invoiceBalance(i) + Math.max(0, n(i.paidTzs) - creditedBack);
+      if (backing - amountTzs < recoveryGross) refuse('charge_recovers_reversal', 409, { recoveryTzs: recoveryGross, maxCreditTzs: Math.max(0, backing - recoveryGross) });
+    }
     const at = now();
     const taxTzs = n(i.totalTzs) ? Number(divRound(BigInt(amountTzs) * BigInt(n(i.taxTzs)), BigInt(n(i.totalTzs)), i.taxSnapshot?.rounding || 'half_up')) : 0;
     const id = uid('pcn');
@@ -1070,6 +1123,9 @@ export function createPartnerBillingService({
       async apply(trx, r, p) {
         const [c] = await trx('PartnerCharge').where({ id: p.chargeId }).whereIn('status', ['pending', 'held']).update({ status: 'cancelled', statusReason: 'cancelled_by_request', updatedAt: now() }).returning('*');
         if (!c) refuse('charge_not_cancellable', 409);
+        // Re-review N3: checked after the row lock, so a reconciliation approved at the same moment is seen.
+        const closed = await recoveryCharge(trx, { chargeId: c.id });
+        if (closed) refuse('charge_recovers_reversal', 409, { noticeId: closed.noticeId });
         if (c.subscriptionId) await trx('PartnerSubscription').where({ id: c.subscriptionId, status: 'payment_pending' }).update({ status: 'cancelled', cancelledAt: now(), endReason: 'charge_cancelled', updatedAt: now() });
         if (c.addOnInstanceId && addOns()) await addOns().onChargeCancelled(trx, c, 'charge_cancelled', r.requestedBy);
         return { refType: 'charge', refId: c.id };
@@ -1090,6 +1146,8 @@ export function createPartnerBillingService({
         const at = now();
         await trx('PartnerInvoice').where({ id: i.id }).update({ status: 'void', voidedAt: at, voidReason: r.reason, updatedAt: at });
         const charges = await trx('PartnerCharge').where({ invoiceId: i.id }).forUpdate();
+        const closed = await recoveryCharge(trx, { invoiceId: i.id });
+        if (closed) refuse('charge_recovers_reversal', 409, { noticeId: closed.noticeId });
         for (const c of charges) {
           await trx('PartnerCharge').where({ id: c.id }).update({ status: 'cancelled', statusReason: 'invoice_void', updatedAt: at });
           if (c.subscriptionId) await trx('PartnerSubscription').where({ id: c.subscriptionId, status: 'payment_pending' }).update({ status: 'cancelled', cancelledAt: at, endReason: 'invoice_void', updatedAt: at });
@@ -1181,6 +1239,9 @@ export function createPartnerBillingService({
         if (c.status !== 'open') refuse('already_resolved', 409, { resolution: c.resolution });
         if (!REVERSAL_RESOLUTIONS.includes(p.resolution)) refuse('invalid_field', 400, { field: 'resolution', allowed: REVERSAL_RESOLUTIONS });
         const owedTzs = n(c.consumedCreditTzs) + n(c.creditNoteConsumedTzs);
+        // Re-review N2: what a record must cover is everything the reversal left unbacked: credit already used AND
+        // credit-note credit still held (closing releases the hold, so the hold must be paid for too).
+        const requiredTzs = owedTzs + n(c.creditNoteHoldTzs);
         const payload = { noticeId: c.noticeId, resolution: p.resolution };
         if (p.resolution !== 'written_off') {
           const ref = str(p.resolutionRef, 80);
@@ -1189,25 +1250,53 @@ export function createPartnerBillingService({
           // names the reversed notice: payload reversalNoticeId). 'repaid' counts only a payment approved after the reversal
           // on the reversed invoice itself, or on the invoice that carries such a debit adjustment; only what it paid to that
           // invoice counts. A payment of an unrelated invoice never closes the obligation.
-          let covered = null;
+          let covered = null; let needTzs = requiredTzs;
           if (p.resolution === 'debit_adjustment') {
-            const adj = await q('PartnerFinancialAdjustment').where({ id: ref, billingAccountId: c.billingAccountId, kind: 'debit_adjustment', status: 'applied', noticeId: c.noticeId }).first('amountTzs');
-            covered = adj ? { amountTzs: adj.amountTzs } : null;
+            // Re-review N3: the adjustment counts by the charge it actually created, which must still be receivable (not
+            // waived, discounted below what is owed, or cancelled). The charge row is locked; charge_cancel and
+            // invoice_void re-check under the same lock and refuse a charge that closed an obligation.
+            const pre = await q('PartnerFinancialAdjustment as f').join('PartnerCharge as ch', 'ch.id', 'f.chargeId').where({ 'f.id': ref }).first('ch.invoiceId');
+            const preInv = pre?.invoiceId ? await q('PartnerInvoice').where({ id: pre.invoiceId }).forUpdate().first() : null; // re-review R3
+            const adj = await q('PartnerFinancialAdjustment as f').join('PartnerCharge as ch', 'ch.id', 'f.chargeId')
+              .where({ 'f.id': ref, 'f.billingAccountId': c.billingAccountId, 'f.kind': 'debit_adjustment', 'f.status': 'applied', 'f.noticeId': c.noticeId })
+              .forUpdate().first('ch.status as chargeStatus', 'ch.grossTzs as grossTzs');
+            if (adj && !['pending', 'invoiced'].includes(adj.chargeStatus)) refuse('resolution_charge_not_receivable', 409, { chargeStatus: adj.chargeStatus });
+            // Re-review T1: a credit note issued on the charge's invoice BEFORE this approval may already have taken away what
+            // backs the charge. Same test as issueCreditNote, under the same invoice lock: what is still owed on the invoice,
+            // plus money paid on it and not credited back, minus recovery charges already protected there, must cover it.
+            if (adj && preInv) {
+              const creditedBack = n((await q('PartnerCreditNote').where({ invoiceId: preInv.id, disposition: 'account_credit' }).sum({ t: 'totalTzs' }).first())?.t);
+              const backing = invoiceBalance(preInv) + Math.max(0, n(preInv.paidTzs) - creditedBack);
+              const protectedTzs = await recoveryGrossOn(q, preInv.id);
+              if (backing - protectedTzs < n(adj.grossTzs)) refuse('resolution_charge_not_receivable', 409, { chargeStatus: adj.chargeStatus, backedTzs: Math.max(0, backing - protectedTzs), chargeTzs: n(adj.grossTzs) });
+            }
+            covered = adj ? { amountTzs: adj.grossTzs } : null;
           } else {
             const tied = await q('PartnerFinancialAdjustment as f').join('PartnerCharge as ch', 'ch.id', 'f.chargeId')
               .where({ 'f.billingAccountId': c.billingAccountId, 'f.kind': 'debit_adjustment', 'f.status': 'applied', 'f.noticeId': c.noticeId }).whereNotNull('ch.invoiceId').pluck('ch.invoiceId');
+            // Re-review R1: the repayment is locked (shared) so a reversal of it waits for this approval or wins before it;
+            // either way the reversal sees the closed obligation and reopens it (reopenRepaid). Notice first: one lock order.
             const paid = await q('PartnerPaymentNotice').where({ id: ref, billingAccountId: c.billingAccountId, status: 'approved' })
-              .whereIn('invoiceId', [c.invoiceId, ...tied]).where('decidedAt', '>=', c.createdAt).first('id');
-            if (paid) covered = { amountTzs: n((await q('PartnerPaymentAllocation').where({ noticeId: ref, target: 'invoice' }).sum({ t: 'amountTzs' }).first())?.t) };
+              .whereIn('invoiceId', [c.invoiceId, ...tied]).where('decidedAt', '>=', c.createdAt).forShare().first('id', 'invoiceId');
+            if (paid) {
+              covered = { amountTzs: n((await q('PartnerPaymentAllocation').where({ noticeId: ref, target: 'invoice', invoiceId: paid.invoiceId }).sum({ t: 'amountTzs' }).first())?.t) };
+              // Re-review N2: paying the reversed invoice again only re-backs credit-note credit on that invoice. Credit the
+              // payment created and the partner already spent was money on top of the invoice: only a payment of the debit
+              // adjustment raised for it covers that.
+              if (paid.invoiceId === c.invoiceId) {
+                if (n(c.consumedCreditTzs) > 0) refuse('used_credit_needs_debit_adjustment', 409, { consumedCreditTzs: n(c.consumedCreditTzs) });
+                needTzs = n(c.creditNoteHoldTzs) + n(c.creditNoteConsumedTzs);
+              }
+            }
           }
           if (!covered) refuse('resolution_ref_not_found', 404, { field: 'resolutionRef' });
-          if (n(covered.amountTzs) < owedTzs) refuse('resolution_ref_too_small', 409, { owedTzs, coveredTzs: n(covered.amountTzs) });
+          if (n(covered.amountTzs) < needTzs) refuse('resolution_ref_too_small', 409, { owedTzs, requiredTzs: needTzs, coveredTzs: n(covered.amountTzs) });
           // Review F3: checked under a lock on the reference, so two approvals at the same moment cannot both use it.
           await q.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`reversal-ref:${ref}`]);
           if (await q('PartnerReversalReconciliation').where({ resolutionRef: ref }).first('id')) refuse('resolution_ref_already_used', 409);
           payload.resolutionRef = ref;
         }
-        return { billingAccountId: c.billingAccountId, payload, summary: { title: 'Close what a reversed payment left owed (TEST)', resolution: p.resolution, owedTzs, heldCreditTzs: n(c.creditNoteHoldTzs), noticeId: c.noticeId } };
+        return { billingAccountId: c.billingAccountId, payload, summary: { title: 'Close what a reversed payment left owed (TEST)', resolution: p.resolution, owedTzs, requiredTzs, heldCreditTzs: n(c.creditNoteHoldTzs), noticeId: c.noticeId } };
       },
       async apply(trx, r, p, approver) {
         const c = await trx('PartnerReversalReconciliation').where({ noticeId: p.noticeId }).forUpdate().first();
@@ -1223,6 +1312,7 @@ export function createPartnerBillingService({
         const c = await q('PartnerUnappliedCase').where({ noticeId: String(p.noticeId || '') }).first();
         if (!c) refuse('not_found', 404);
         if (c.status !== 'open') refuse('already_resolved', 409, { resolution: c.resolution });
+        await paymentStillApproved(q, c.noticeId);
         if (!UNAPPLIED_RESOLUTIONS.includes(p.resolution)) refuse('invalid_field', 400, { field: 'resolution', allowed: UNAPPLIED_RESOLUTIONS });
         const payload = { noticeId: c.noticeId, resolution: p.resolution };
         const summary = { title: 'Resolve a payment whose benefits were not applied (TEST)', resolution: p.resolution, paidTzs: n(c.paidTzs), reason: c.reason, invoiceId: c.invoiceId };
@@ -1246,6 +1336,8 @@ export function createPartnerBillingService({
         return { billingAccountId: c.billingAccountId, payload, summary };
       },
       async apply(trx, r, p, approver) {
+        // Re-review N4: the payment is locked first (the reversal locks it first too: one lock order) and must still stand.
+        await paymentStillApproved(trx, p.noticeId, { lock: true });
         const c = await trx('PartnerUnappliedCase').where({ noticeId: p.noticeId }).forUpdate().first();
         if (!c || c.status !== 'open') refuse('already_resolved', 409);
         let ref = p.reference ?? null;
@@ -1298,6 +1390,10 @@ export function createPartnerBillingService({
         const notice = await trx('PartnerPaymentNotice').where({ id: p.noticeId }).forUpdate().first();
         if (notice.status !== 'approved') refuse('notice_not_approved', 409);
         await trx('PartnerInvoice').where({ id: notice.invoiceId }).forUpdate().first('id');
+        await trx('PartnerBillingAccount').where({ id: notice.billingAccountId }).forUpdate().first('id');
+        // Re-review N1: if this payment closed an obligation as 'repaid', that obligation is open again (the repayment is
+        // gone). Its held credit stays held only as far as credit is still there; the rest is owed (never a negative balance).
+        const reopened = await reopenRepaid(trx, notice, approver);
         const derived = await derivedCredit(trx, notice);
         const at = now();
         const rows = await trx('PartnerPaymentAllocation').where({ noticeId: notice.id });
@@ -1320,9 +1416,12 @@ export function createPartnerBillingService({
         // that no longer has paid money behind it is held, not removed. A person resolves the obligation (two people).
         await trx('PartnerBillingAccount').where({ id: notice.billingAccountId }).forUpdate().first('id');
         const paymentCredit = toCredit + derived.unappliedTzs;
-        let available = Math.max(0, (await creditBalance(notice.billingAccountId, trx)) - (await heldCredit(notice.billingAccountId, trx)));
+        // Re-review R6: reopened holds are not yet counted against what this payment's own unused credit can reverse.
+        const reopenedHold = reopened.reduce((t, o) => t + n(o.creditNoteHoldTzs), 0);
+        let available = Math.max(0, (await creditBalance(notice.billingAccountId, trx)) - (await heldCredit(notice.billingAccountId, trx)) + reopenedHold);
         const reversedCredit = Math.min(paymentCredit, available);
         available -= reversedCredit;
+        available = await settleReopenedHolds(trx, reopened, available, notice, approver);
         const creditNoteHold = Math.min(derived.creditNotesTzs, available);
         const owed = { consumedCreditTzs: paymentCredit - reversedCredit, creditNoteHoldTzs: creditNoteHold, creditNoteConsumedTzs: derived.creditNotesTzs - creditNoteHold };
         if (reversedCredit > 0) {
@@ -1333,13 +1432,16 @@ export function createPartnerBillingService({
           id: uid('prr'), noticeId: notice.id, billingAccountId: notice.billingAccountId, invoiceId: invoice.id, reversalRequestId: r.id,
           paymentCreditTzs: paymentCredit, reversedCreditTzs: reversedCredit, ...owed,
           status: open ? 'open' : 'resolved', resolution: open ? null : 'nothing_owed', resolvedAt: open ? null : at, resolvedBy: open ? null : SYSTEM, isTest: true,
+          createdAt: at, // re-review N6: the same clock as the payments' decidedAt it is compared with
         });
+        // Re-review N4: the payment no longer exists, so its unapplied case cannot become credit or activation any more.
+        await closeUnappliedCase(trx, notice.id, { resolution: 'payment_reversed', resolutionRef: r.id, requestId: r.id, actor: approver });
         await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ status: 'reversed', reversedAt: at, updatedAt: at });
         await trx('PaymentRequest').where({ id: notice.paymentRequestId }).update({ status: 'cancelled', note: `Reversed: ${r.reason}`.slice(0, 500) });
         const id = uid('pfa');
         await trx('PartnerFinancialAdjustment').insert({ id, billingAccountId: notice.billingAccountId, kind: 'payment_reversal', amountTzs: n(notice.amountTzs), reason: r.reason, status: 'applied', invoiceId: invoice.id, noticeId: notice.id, requestId: r.id, requestedBy: r.requestedBy, approvedBy: approver, isTest: true });
         // A subscription the payment activated is NOT switched off by the system: a person decides what follows.
-        await event(trx, { kind: 'payment_needs_review', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor: SYSTEM, data: { reason: 'payment_reversed', amountTzs: n(notice.amountTzs), invoiceId: invoice.id, reversedUnappliedCreditTzs: derived.unappliedTzs, remainingCreditNoteCreditTzs: derived.creditNotesTzs, reversedCreditTzs: reversedCredit, ...owed, subscriptionId: invoice.subscriptionId ?? null } });
+        await event(trx, { kind: 'payment_needs_review', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor: SYSTEM, data: { reason: 'payment_reversed', amountTzs: n(notice.amountTzs), invoiceId: invoice.id, reopenedObligations: reopened.map(o => o.noticeId), reversedUnappliedCreditTzs: derived.unappliedTzs, remainingCreditNoteCreditTzs: derived.creditNotesTzs, reversedCreditTzs: reversedCredit, ...owed, subscriptionId: invoice.subscriptionId ?? null } });
         return { refType: 'adjustment', refId: id };
       },
     },
@@ -1515,7 +1617,12 @@ export function createPartnerBillingService({
     const paidAfterTzs = n(invoice?.paidTzs) - toInvoice;
     // Review F1: credit-note credit already accounted for by an earlier reversal on the same invoice is not counted again.
     const recorded = (recTable ??= await q.schema.hasTable('PartnerReversalReconciliation'))
-      ? n((await q('PartnerReversalReconciliation').where({ invoiceId: notice.invoiceId }).whereNot({ noticeId: notice.id }).sum({ t: q.raw('"creditNoteHoldTzs" + "creditNoteConsumedTzs"') }).first())?.t) : 0;
+      ? n((await q('PartnerReversalReconciliation').where({ invoiceId: notice.invoiceId }).whereNot({ noticeId: notice.id })
+        // Re-review N1: an obligation closed as 'repaid' is backed again by that repayment (if that payment is reversed, the
+        // obligation is reopened first, see payment_reversal), so it no longer accounts for credit-note credit here.
+        // Re-review R2: only when the repayment was on this same invoice (it re-backs this invoice's credit-note credit).
+        .where(b => b.where({ status: 'open' }).orWhereNot({ resolution: 'repaid' })
+          .orWhereNotExists(sq => sq.select(1).from('PartnerPaymentNotice as pn').whereRaw('pn.id = "PartnerReversalReconciliation"."resolutionRef"').whereRaw('pn."invoiceId" = "PartnerReversalReconciliation"."invoiceId"'))).sum({ t: q.raw('"creditNoteHoldTzs" + "creditNoteConsumedTzs"') }).first())?.t) : 0;
     return { unappliedTzs, creditNotesTzs: Math.max(0, credited - Math.max(0, paidAfterTzs) - recorded), paidAfterTzs };
   }
 
