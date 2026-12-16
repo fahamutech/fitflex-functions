@@ -18,6 +18,16 @@
 // otherwise drops the kind, the guard and the table.
 const NEW_KINDS = ['reversal_reconcile'];
 
+const UNAPPLIED_BEFORE = ['retry_activation', 'alternative_fulfilment', 'account_credit'];
+const UNAPPLIED_WITH_REVERSED = [...UNAPPLIED_BEFORE, 'payment_reversed'];
+async function unappliedCheck(knex, resolutions) {
+  await knex.raw('ALTER TABLE "PartnerUnappliedCase" DROP CONSTRAINT partner_unapplied_case_ck');
+  await knex.raw(`ALTER TABLE "PartnerUnappliedCase" ADD CONSTRAINT partner_unapplied_case_ck CHECK (
+    "isTest" = true AND status IN ('open','resolved') AND "paidTzs" >= 0 AND failures >= 1 AND reason ~ '^[A-Za-z0-9_]{1,60}$'
+    AND (status = 'open' AND resolution IS NULL AND "resolvedAt" IS NULL
+      OR status = 'resolved' AND resolution IN (${resolutions.map(r => `'${r}'`).join(',')}) AND "resolvedAt" IS NOT NULL AND "resolvedBy" IS NOT NULL))`);
+}
+
 exports.up = async function up(knex) {
   await knex.schema.createTable('PartnerReversalReconciliation', (t) => {
     t.text('id').primary();
@@ -60,6 +70,8 @@ exports.up = async function up(knex) {
   await knex.raw(`ALTER TABLE "PartnerFinancialRequest" ADD CONSTRAINT partner_fin_request_kind_ck CHECK (kind IN (${[...kinds, ...NEW_KINDS.filter(k => !kinds.includes(k))].map(k => `'${k}'`).join(', ')}))`);
   // Review F3: one record settles one reversal, whatever the timing of two approvals.
   await knex.raw('CREATE UNIQUE INDEX partner_reversal_ref_uq ON "PartnerReversalReconciliation" ("resolutionRef") WHERE "resolutionRef" IS NOT NULL');
+  // Re-review N4: a reversed payment's open unapplied case is closed as 'payment_reversed' (it can no longer become credit).
+  await unappliedCheck(knex, UNAPPLIED_WITH_REVERSED);
 };
 
 exports.down = async function down(knex) {
@@ -70,5 +82,8 @@ exports.down = async function down(knex) {
   const kinds = [...def.matchAll(/'([a-z_0-9]+)'::text/g)].map(m => m[1]).filter(k => !NEW_KINDS.includes(k));
   await knex.raw('ALTER TABLE "PartnerFinancialRequest" DROP CONSTRAINT partner_fin_request_kind_ck');
   await knex.raw(`ALTER TABLE "PartnerFinancialRequest" ADD CONSTRAINT partner_fin_request_kind_ck CHECK (kind IN (${kinds.map(k => `'${k}'`).join(', ')}))`);
+  const reversedCases = Number((await knex('PartnerUnappliedCase').where({ resolution: 'payment_reversed' }).count({ c: '*' }).first())?.c);
+  if (reversedCases > 0) throw new Error(`Rollback refused: ${reversedCases} unapplied case(s) were closed because their payment was reversed.`);
+  await unappliedCheck(knex, UNAPPLIED_BEFORE);
   await knex.schema.dropTableIfExists('PartnerReversalReconciliation');
 };
