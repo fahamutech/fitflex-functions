@@ -56,6 +56,9 @@ export const PORTAL_ACL_SCOPES = [
   'partner_billing', 'partner_billing_verify', 'partner_billing_approve', 'partner_finance_adjust', 'partner_finance_approve', 'partner_finance_view',
   // P5b (BL-50, P5A-Q3, P5B-D4): finance-only billing-account lookup (business fields and the billing email); grants nothing else.
   'partner_billing_lookup',
+  // FitFlex Rewards (LOYALTY): which gyms may run loyalty programmes and with which member categories (M1); later the
+  // campaign approval queue and review cases. Not `rewards`, which is the challenge-reward fulfilment queue.
+  'loyalty',
 ];
 
 /** Shortest password accepted when an admin replaces the start password (Firebase's own floor is 6). */
