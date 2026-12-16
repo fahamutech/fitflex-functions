@@ -1,47 +1,55 @@
 #!/usr/bin/env node
-// UAT only. Creates the made-up gym directory test staff on a UAT database and prints one sign-in link per person
-// (owner approval 2026-12-16; docs/gym-directory/40-uat-environment-plan.md). Test tooling, not app behaviour:
-// nothing in the app imports this file.
+// UAT only. The made-up gym directory test staff and their one-time sign-in links (owner approvals 2026-12-16;
+// docs/gym-directory/40-uat-environment-plan.md). Test tooling: nothing in the app imports this file.
 //
-//   node scripts/uat-staff.mjs --expect-db=fitflex_uat_gymdir --portal=http://192.168.1.20:4311            # all three
-//   node scripts/uat-staff.mjs --expect-db=fitflex_uat_gymdir --portal=http://192.168.1.20:4311 --only=rep --hours=4
+//   node scripts/uat-staff.mjs accounts --expect-db=fitflex_uat_gymdir [--testers=t1,t2]
+//   node scripts/uat-staff.mjs links    --expect-db=fitflex_uat_gymdir --portal=https://<mac>:4311 [--testers=t1] [--only=rep]
+//   node scripts/uat-staff.mjs revoke   --expect-db=fitflex_uat_gymdir [--testers=t1] [--only=gyms]
+//   node scripts/uat-staff.mjs list     --expect-db=fitflex_uat_gymdir
 //
-// Why links and not PINs: directory staff are portal accounts (portalUser), and PIN sign-in never opens a portal
-// account (auth-service sessionForPerson). Portal staff sign in through Firebase, which a UAT environment must not reach.
-// So this signs a normal session for each test person with the UAT backend's own JWT_SECRET, and the portal's
-// /uat-sign-in page (UAT, test and development builds only) stores it.
+//   accounts  create (or repair) the accounts; prints no link
+//   links     one link per person: works ONCE, within 15 minutes, and revokes that person's unused older links;
+//             the session it opens lasts at most 8 hours
+//   revoke    revoke unused links and end every session of those people (the backend notices within 30 seconds)
+//   list      the UAT staff accounts, with their unused links and last session cut-off
 //
-// Safety:
-//   - Refuses NODE_ENV=production, FITFLEX_USE_CI_DB=1, a database whose name does not start with fitflex_uat_,
-//     and an --expect-db that is not the database the URL points at.
-//   - Needs JWT_SECRET set explicitly (the backend's own); the development default is refused.
-//   - Touches only the three fixed test ids below. A row with one of those ids that is not a UAT account
-//     (email not @example.test) stops the script before anything is written.
-//   - Every run ends that person's earlier sessions (sessionsValidAfter), so only the newest link works.
-//   - Prints the links; writes no file. Treat a link like a password until it expires.
+// Roles: rep (directory), supervisor (directory_manage), gyms (gyms only). Without --testers, one account per role
+// (uat_gd_rep …); with --testers=t1,t2, one per role and tester (uat_gd_rep_t1 …) so several people can test at once.
+//
+// Safety: needs FITFLEX_ENV=uat; refuses NODE_ENV=production, FITFLEX_USE_CI_DB=1, any database not named
+// fitflex_uat_*, a wrong --expect-db and a Firebase Hosting portal address. Touches only uat_gd_* accounts; one of
+// those ids holding an account that is not @example.test stops it before anything is written. Prints the links and
+// writes no file: treat a link like a password until it is used or expires.
 import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
-import jwt from 'jsonwebtoken';
 import knexFactory from 'knex';
+import { createUatSignInService, ROLE_PERMISSIONS, LINK_MINUTES, SESSION_HOURS, UAT_ACCOUNT } from '../src/services/uat-sign-in-service.mjs';
 
-/** The made-up test staff. Names say they are test accounts; emails use the reserved .test domain. */
-export const UAT_STAFF = Object.freeze([
-  { key: 'rep', id: 'uat_gd_rep', displayName: 'UAT Field Representative', email: 'uat-rep@example.test', aclPermissions: ['directory'] },
-  { key: 'supervisor', id: 'uat_gd_supervisor', displayName: 'UAT Directory Supervisor', email: 'uat-supervisor@example.test', aclPermissions: ['directory_manage'] },
-  { key: 'gyms', id: 'uat_gd_gyms', displayName: 'UAT Gyms Only', email: 'uat-gyms@example.test', aclPermissions: ['gyms'] },
-]);
-const DEV_SECRET = 'fitflex-dev-secret-change-me';
-const MAX_HOURS = 24;
+export const COMMANDS = ['accounts', 'links', 'revoke', 'list'];
+const ROLE_NAMES = { rep: 'UAT Field Representative', supervisor: 'UAT Directory Supervisor', gyms: 'UAT Gyms Only' };
+const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** The accounts for these testers and roles (made-up names, reserved .test addresses). */
+export function plannedStaff({ testers = [], roles = Object.keys(ROLE_PERMISSIONS) } = {}) {
+  const tags = testers.length ? testers : [null];
+  return tags.flatMap(tag => roles.map(role => ({
+    role,
+    id: `uat_gd_${role}${tag ? `_${tag}` : ''}`,
+    displayName: `${ROLE_NAMES[role]}${tag ? ` (${tag.toUpperCase()})` : ''}`,
+    email: `uat-${role}${tag ? `-${tag}` : ''}@example.test`,
+    aclPermissions: ROLE_PERMISSIONS[role],
+  })));
+}
 
 const dbNameOf = (url) => { try { return decodeURIComponent(new URL(url).pathname.replace(/^\//, '')); } catch { return ''; } };
 
-/**
- * Everything checked before the database is opened. Returns { ok, ... } or { ok: false, reason }.
- * @param {{ env: Record<string,string|undefined>, args: string[] }} input
- */
+/** Everything checked before the database is opened. Returns { ok, ... } or { ok: false, reason }. */
 export function checkSettings({ env, args }) {
+  const command = args[0];
   const opt = k => args.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3);
   const no = reason => ({ ok: false, reason });
+  if (!COMMANDS.includes(command)) return no(`First say what to do: ${COMMANDS.join(', ')}.`);
+  if (env.FITFLEX_ENV !== 'uat') return no('FITFLEX_ENV must be "uat".');
   if (env.NODE_ENV === 'production') return no('NODE_ENV is production: refused.');
   if (env.FITFLEX_USE_CI_DB === '1') return no('FITFLEX_USE_CI_DB=1: this script uses DATABASE_URL only.');
   const url = env.DATABASE_URL;
@@ -49,59 +57,73 @@ export function checkSettings({ env, args }) {
   const dbName = dbNameOf(url);
   if (!/^fitflex_uat_[a-z0-9_]+$/.test(dbName)) return no(`"${dbName}" is not a UAT database (fitflex_uat_*): refused.`);
   if (opt('expect-db') !== dbName) return no(`--expect-db must be "${dbName}", the database this would use.`);
-  if (!env.JWT_SECRET || env.JWT_SECRET === DEV_SECRET) return no('JWT_SECRET must be set to the UAT backend\'s own value.');
-  let portal;
-  try { portal = new URL(opt('portal') || ''); } catch { return no('--portal=<the UAT portal address> is required.'); }
-  if (!['http:', 'https:'].includes(portal.protocol)) return no('--portal must be an http(s) address.');
-  if (/\.(web\.app|firebaseapp\.com)$/i.test(portal.hostname)) return no('--portal is a Firebase Hosting address: links are for the UAT portal only.');
-  const hours = Number(opt('hours') ?? 12);
-  if (!Number.isFinite(hours) || hours <= 0 || hours > MAX_HOURS) return no(`--hours must be more than 0 and at most ${MAX_HOURS}.`);
-  const only = opt('only')?.split(',').map(s => s.trim()).filter(Boolean);
-  const unknown = only?.filter(k => !UAT_STAFF.some(s => s.key === k)) ?? [];
-  if (unknown.length) return no(`--only: unknown ${unknown.join(', ')} (use ${UAT_STAFF.map(s => s.key).join(', ')}).`);
-  return { ok: true, url, dbName, portal: portal.origin, hours, staff: only ? UAT_STAFF.filter(s => only.includes(s.key)) : UAT_STAFF };
+  const testers = opt('testers')?.split(',').map(s => s.trim().toLowerCase()).filter(Boolean) ?? [];
+  const badTester = testers.find(t => !/^[a-z0-9]{1,12}$/.test(t));
+  if (badTester) return no(`--testers: "${badTester}" must be 1–12 letters or digits.`);
+  const roles = opt('only')?.split(',').map(s => s.trim()).filter(Boolean) ?? Object.keys(ROLE_PERMISSIONS);
+  const unknown = roles.filter(r => !ROLE_PERMISSIONS[r]);
+  if (unknown.length) return no(`--only: unknown ${unknown.join(', ')} (use ${Object.keys(ROLE_PERMISSIONS).join(', ')}).`);
+  let portal = null;
+  if (command === 'links') {
+    try { portal = new URL(opt('portal') || ''); } catch { return no('--portal=<the UAT portal address> is required.'); }
+    if (/\.(web\.app|firebaseapp\.com)$/i.test(portal.hostname)) return no('--portal is a Firebase Hosting address: links are for the UAT portal only.');
+    if (portal.protocol !== 'https:' && !(portal.protocol === 'http:' && LOCAL.has(portal.hostname))) return no('--portal must be https (http only for localhost).');
+  }
+  return { ok: true, command, url, dbName, portal: portal?.origin ?? null, staff: plannedStaff({ testers, roles }) };
 }
 
-/** The session claims the backend gives a portal staff profile (auth-service sessionClaims), signed with the UAT secret. */
-export function signLink({ person, personId, secret, portal, hours, issuedAtSeconds }) {
-  const claims = {
-    sub: person.id, userType: 'admin', email: person.email, portalUser: true, aclPermissions: person.aclPermissions,
-    vendorPermissions: [], ...(personId ? { pid: personId, ver: 2 } : {}), iat: issuedAtSeconds,
-  };
-  const token = jwt.sign(claims, secret, { expiresIn: Math.round(hours * 3600), issuer: 'fitflex' });
-  return `${portal}/uat-sign-in/#t=${token}`;
-}
+/** The link a tester opens. The code is after "#": browsers never send that part to any server. */
+export const linkFor = (portal, code) => `${portal}/uat-sign-in/#c=${code}`;
 
 async function main() {
   const s = checkSettings({ env: process.env, args: process.argv.slice(2) });
   if (!s.ok) { console.error(s.reason); process.exit(3); }
   const db = knexFactory({ client: 'pg', connection: s.url });
+  const service = createUatSignInService({ db, signSession: () => { throw new Error('the script never signs sessions'); } });
   try {
     const [{ current }] = (await db.raw('select current_database() as current')).rows;
     if (current !== s.dbName) throw new Error(`connected to "${current}", expected "${s.dbName}": refused.`);
-    const existing = await db('User').whereIn('id', s.staff.map(p => p.id)).select('id', 'email');
+    const ids = s.staff.map(p => p.id);
+    const existing = await db('User').whereIn('id', ids).select('id', 'email');
     const foreign = existing.filter(r => !String(r.email || '').endsWith('@example.test'));
     if (foreign.length) throw new Error(`${foreign.map(r => r.id).join(', ')} exists and is not a UAT account: nothing written.`);
 
-    // Whole seconds: a session counts only when issued at or after sessionsValidAfter (jwt.mjs compares iat * 1000).
-    const issuedAtSeconds = Math.floor(Date.now() / 1000);
-    const validAfter = new Date(issuedAtSeconds * 1000);
-    const until = new Date((issuedAtSeconds + Math.round(s.hours * 3600)) * 1000);
-    const lines = [];
-    await db.transaction(async trx => {
-      for (const p of s.staff) {
-        const row = {
-          userType: 'admin', displayName: p.displayName, email: p.email, portalUser: true, aclPermissions: p.aclPermissions,
-          accountStatus: 'active', approvalStatus: 'approved', passwordChangeRequired: false, sessionsValidAfter: validAfter, updatedAt: new Date(),
-        };
-        if (existing.some(r => r.id === p.id)) await trx('User').where({ id: p.id }).update(row);
-        else await trx('User').insert({ id: p.id, ...row });
-        const { personId } = await trx('User').where({ id: p.id }).first('personId');
-        lines.push({ p, link: signLink({ person: p, personId, secret: process.env.JWT_SECRET, portal: s.portal, hours: s.hours, issuedAtSeconds }) });
+    if (s.command === 'list') {
+      const rows = await db('User').where('id', 'like', 'uat\\_gd\\_%').orderBy('id').select('id', 'displayName', 'aclPermissions', 'accountStatus', 'sessionsValidAfter');
+      const open = await db('VerificationCode').where({ purpose: 'uat_sign_in', outcome: 'sent' }).whereNull('consumedAt').where('expiresAt', '>', new Date())
+        .groupBy('requestedBy').select('requestedBy').count({ n: '*' });
+      for (const r of rows.filter(r => UAT_ACCOUNT.test(r.id))) {
+        const n = open.find(o => o.requestedBy === r.id)?.n ?? 0;
+        console.log(`${r.id.padEnd(24)} ${String(r.displayName).padEnd(32)} ${r.aclPermissions.join(',').padEnd(17)} ${r.accountStatus.padEnd(9)} unused links: ${n}  sessions valid after: ${r.sessionsValidAfter?.toISOString() ?? '-'}`);
       }
-    });
-    console.log(`UAT staff on ${s.dbName}. Links work until ${until.toISOString()} and replace any earlier link for the same person.\n`);
-    for (const { p, link } of lines) console.log(`${p.displayName} (${p.aclPermissions.join(', ')})\n  ${link}\n`);
+      return;
+    }
+    if (s.command === 'accounts' || s.command === 'links') {
+      await db.transaction(async trx => {
+        for (const p of s.staff) {
+          const row = {
+            userType: 'admin', displayName: p.displayName, email: p.email, portalUser: true, aclPermissions: p.aclPermissions,
+            accountStatus: 'active', approvalStatus: 'approved', passwordChangeRequired: false, updatedAt: new Date(),
+          };
+          if (existing.some(r => r.id === p.id)) await trx('User').where({ id: p.id }).update(row);
+          else await trx('User').insert({ id: p.id, ...row });
+        }
+      });
+      if (s.command === 'accounts') { console.log(`Accounts ready on ${s.dbName}: ${ids.join(', ')}. No links were made.`); return; }
+      console.log(`One-time links on ${s.dbName}. Each works ONCE, within ${LINK_MINUTES} minutes; the session lasts at most ${SESSION_HOURS} hours.\nA newer link for the same person stops an unused older one. Send each link only to its tester.\n`);
+      for (const p of s.staff) {
+        const { code, expiresAt } = await service.issueLink(p.id);
+        console.log(`${p.displayName} (${p.aclPermissions.join(', ')}), until ${expiresAt.toISOString()}\n  ${linkFor(s.portal, code)}\n`);
+      }
+      return;
+    }
+    // revoke
+    for (const p of s.staff) {
+      if (!existing.some(r => r.id === p.id)) continue;
+      const links = await service.revokeLinks(p.id);
+      await service.endSessions(p.id);
+      console.log(`${p.id}: ${links} unused link(s) revoked, sessions ended (the backend notices within 30 seconds).`);
+    }
   } catch (err) {
     console.error(err.message); process.exitCode = 1;
   } finally {

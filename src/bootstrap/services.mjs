@@ -4,7 +4,8 @@ import { createMobileMoneyService } from '../services/mobile-money-service.mjs';
 import { createAzamPayClient, azampaySettings, azampayConfigProblem } from '../integrations/payments/azampay.mjs';
 import { pageReturnTargets, pageReturnUrls } from '../shared/azampay-return.mjs';
 import { promoteStartedSubscriptions } from '../shared/subscription-status.mjs';
-import { sign as signJwt, verify as verifyJwt, registerAccountStatusLookup, signPurpose, verifyPurpose, invalidateAccountStatus } from '../auth/jwt.mjs';
+import { sign as signJwt, verify as verifyJwt, registerAccountStatusLookup, signPurpose, verifyPurpose, invalidateAccountStatus, signSession } from '../auth/jwt.mjs';
+import { createUatSignInService } from '../services/uat-sign-in-service.mjs';
 import { verifyFirebasePassword } from '../auth/firebase-password.mjs';
 import { createPinAuthService } from '../services/pin-auth-service.mjs';
 import { createRegistrationService } from '../services/registration-service.mjs';
@@ -2031,3 +2032,6 @@ opsService.register({
 // FitFlex Rewards (Loyalty) · M1: which gyms may run a loyalty programme (admin, LOYALTY off by default). Reads the gym
 // gate; writes only Loyalty tables and AuditLog.
 export const loyaltyEnablementService = createLoyaltyEnablementService({ db, gymGate, flags: loyaltyFlags });
+
+// UAT test sign-in for the made-up UAT staff only (src/services/uat-sign-in-service.mjs). Off unless FITFLEX_ENV=uat.
+export const uatSignInService = createUatSignInService({ db, signSession, invalidateAccountStatus });
