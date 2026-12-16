@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 import { partnerObservationOn, partnerObservationRemovalOn } from '../shared/feature-flags.mjs';
 import { smsSegmentsFromUnits } from '../shared/partner-usage.mjs';
 import { inspectIdentity, identityProblems } from '../infra/partner-observation-roles.mjs';
+import { kekFromEnv, wrapRunKey, unwrapRunKey } from '../infra/observation-key-wrap.mjs';
 
 export const OBSERVATION_SOURCES = Object.freeze(['comms.sms', 'comms.whatsapp', 'comms.push_promotional', 'comms.campaign', 'vendor.bulk_import_rows']);
 const PARTNER_TYPES = ['gym', 'trainer', 'vendor'];
@@ -226,7 +227,10 @@ export function createPartnerObservationService({ db, billing, plans, observatio
     if (at < new Date(r.startsAt) || at > new Date(r.endsAt)) return fail('outside_window', 409, { startsAt: iso(r.startsAt), endsAt: iso(r.endsAt) });
     const keyRow = await db('PartnerObservationRunKey').where({ runId: r.id }).first();
     if (!keyRow) return fail('key_destroyed', 409);
-    const key = keyRow.key;
+    // R-07: the run key is stored wrapped; it is unwrapped in memory only, with the key-encryption key from the secret store.
+    const opened = unwrapRunKey(keyRow.key, kekFromEnv());
+    if (opened.error) return fail(opened.error, 409);
+    const key = opened.key;
     const ids = await checkedIdentities();
     if (ids.error) return ids.error;
     const cursor = { ...(r.cursor || {}) };
@@ -384,7 +388,10 @@ export function createPartnerObservationService({ db, billing, plans, observatio
         if (r.createdBy === approver) refuse('maker_cannot_approve', 409);
         const at = now();
         await trx('PartnerObservationRun').where({ id: r.id }).update({ status: 'approved', requestId: req.id, approvedBy: approver, approvedAt: at, updatedAt: at });
-        await trx('PartnerObservationRunKey').insert({ runId: r.id, key: randomBytes(32) });
+        // R-07: a new random key per run, stored only wrapped by the key-encryption key (refused without one).
+        const kek = kekFromEnv();
+        if (!kek) refuse('key_store_unavailable', 409);
+        await trx('PartnerObservationRunKey').insert({ runId: r.id, key: wrapRunKey(randomBytes(32), kek) });
         await audit(trx, { actor: approver, action: 'partner_observation_run_approved', target: r.id });
         return { refType: 'observation_run', refId: r.id };
       },

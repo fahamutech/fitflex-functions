@@ -125,6 +125,7 @@ before(async () => {
   A.approver2 = await admin(['partner_billing_approve']);
   A.both = await admin(['partner_billing_verify', 'partner_billing_approve']);
   A.adjMaker = await admin(['partner_finance_adjust']);
+  A.adjMaker2 = await admin(['partner_finance_adjust']);
   A.adjApprover = await admin(['partner_finance_approve']);
   A.cfgMaker = await admin(['partner_commercial']);
   A.cfgChecker = await admin(['partner_commercial_approve']);
@@ -283,7 +284,7 @@ test('who may do what: finance is separate from configuration, makers from check
   assert.equal((await post(`/requests/${made1.id}/decide`, { decision: 'approve' }, A.cfgChecker)).status, 403);
   assert.equal((await post(`/requests/${made1.id}/decide`, { decision: 'approve' }, A.adjMaker)).status, 403);
   // A super-admin holds every scope and still cannot decide their own request; the database refuses it too.
-  const own = ok(await post('/requests', credit, A.super), 201).request;
+  const own = ok(await post('/requests', { ...credit, payload: { ...credit.payload, amountTzs: 1001 } }, A.super), 201).request; // not a duplicate of made1 (R-14)
   assert.deepEqual((await post(`/requests/${own.id}/decide`, { decision: 'approve' }, A.super)).body, { error: 'cannot_decide_own_request' });
   await assert.rejects(db('PartnerFinancialRequest').where({ id: own.id }).update({ status: 'approved', decidedBy: A.super.sub, decidedAt: new Date() }), /partner_fin_request_other_person_ck/);
   ok(await post(`/requests/${own.id}/decide`, { decision: 'approve' }, A.super2));
@@ -1704,6 +1705,46 @@ test('review F2/F3: an unrelated payment never closes an obligation; one repayme
   assert.deepEqual(decided.map(d => d.status).sort(), [200, 409], JSON.stringify(decided.map(d => d.body)));
   assert.equal(decided.find(d => d.status === 409).body.error, 'resolution_ref_already_used');
   assert.equal((await db('PartnerReversalReconciliation').where({ resolutionRef: again.notice.id })).length, 1);
+});
+
+// ── R-14 (owner 2026-12-16 §5): request idempotency and business-duplicate detection ─────────────────────────────────
+test('R-14 same key and same request returns the original; a different request with that key is refused; per person; concurrent sends make one', async () => {
+  const p = await partner('trainer');
+  const body = key => ({ kind: 'account_credit', payload: { subjectType: p.subjectType, subjectId: p.subjectId, amountTzs: 1000 }, reason: 'Spec goodwill credit', idempotencyKey: key });
+  const key = `spec-${tag()}-r14a`;
+  const first = ok(await post('/requests', body(key), A.adjMaker), 201);
+  const again = ok(await post('/requests', body(key), A.adjMaker));
+  assert.deepEqual([again.replayed, again.request.id], [true, first.request.id]);
+  const changed = await post('/requests', { ...body(key), payload: { ...body(key).payload, amountTzs: 2000 } }, A.adjMaker);
+  assert.deepEqual([changed.status, changed.body.error, changed.body.requestId], [409, 'idempotency_key_conflict', first.request.id]);
+  assert.equal((await post('/requests', body('short'), A.adjMaker)).body.field, 'idempotencyKey');
+  // Another person may use the same key text: keys belong to the person who sent them.
+  ok(await post('/requests', body(key), A.adjMaker2), 201);
+  // Three simultaneous sends with one key: one request.
+  const k2 = `spec-${tag()}-r14b`;
+  const burst = await Promise.all([1, 2, 3].map(() => post('/requests', body(k2), A.adjMaker)));
+  assert.deepEqual(burst.map(r => r.status).sort(), [200, 200, 201]);
+  assert.equal(new Set(burst.map(r => r.body.request.id)).size, 1);
+  assert.equal((await db('PartnerFinancialRequest').where({ idempotencyKey: k2 })).length, 1);
+});
+
+test('R-14 the same business transaction under different keys is flagged, never refused outright; the approver must acknowledge it', async () => {
+  const p = await partner('trainer');
+  const req = key => post('/requests', { kind: 'account_credit', payload: { subjectType: p.subjectType, subjectId: p.subjectId, amountTzs: 1500 }, reason: 'Spec goodwill credit', idempotencyKey: key }, A.adjMaker);
+  const a = ok(await req(`spec-${tag()}-dupA`), 201).request;
+  const b = ok(await req(`spec-${tag()}-dupB`), 201).request;
+  assert.equal(a.summary.warnings?.some(w => w.code === 'possible_duplicate') ?? false, false);
+  assert.deepEqual(b.summary.warnings.find(w => w.code === 'possible_duplicate').requestIds, [a.id]);
+  ok(await post(`/requests/${a.id}/decide`, { decision: 'approve' }, A.adjApprover)).request;
+  const blocked = await post(`/requests/${b.id}/decide`, { decision: 'approve' }, A.adjApprover);
+  assert.deepEqual([blocked.status, blocked.body.error, blocked.body.requestIds], [409, 'possible_duplicate', [a.id]]);
+  assert.equal((await db('PartnerFinancialRequest').where({ id: b.id }).first()).status, 'pending', 'still pending, not refused for good');
+  ok(await post(`/requests/${b.id}/decide`, { decision: 'approve', acknowledgeDuplicate: true }, A.adjApprover));
+  const trail = await db('AuditLog').where({ target: b.id, action: 'partner_financial_request_approved' }).first();
+  assert.deepEqual(JSON.parse(typeof trail.after === 'string' ? trail.after : JSON.stringify(trail.after)).acknowledgedDuplicates, [a.id]);
+  // A different amount is a different transaction: no flag.
+  const c = ok(await post('/requests', { kind: 'account_credit', payload: { subjectType: p.subjectType, subjectId: p.subjectId, amountTzs: 1600 }, reason: 'Spec goodwill credit' }, A.adjMaker), 201).request;
+  assert.equal(c.summary.warnings?.some(w => w.code === 'possible_duplicate') ?? false, false);
 });
 
 // ── P5c gate · independent re-review follow-up (N1–N5) ─────────────────────────────────────────────────────────────

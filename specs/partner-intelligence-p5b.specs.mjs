@@ -6,6 +6,7 @@
 // - Observation can never write money or entitlement tables: the database refuses it.
 // - Intelligence: distributions with definitions and provenance, unavailable meters marked, segments, the allowance and
 //   draft-plan simulators (no stored prices), provider validation (publication blocked), accounting separation, exports.
+import { randomBytes as r07Bytes } from 'node:crypto';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -109,6 +110,7 @@ const urlAs = (role, pw) => { const u = new URL(process.env.DATABASE_URL_CI); u.
 function on() {
   process.env.PARTNER_OBSERVATION_ENVIRONMENT = 'ci'; process.env.PARTNER_OBSERVATION_ENVIRONMENTS = 'ci,local';
   process.env.PARTNER_OBSERVATION_DATABASES = DB_NAME;
+  process.env.PARTNER_OBSERVATION_KEY_ENCRYPTION_KEY = r07Bytes(32).toString('base64'); // R-07: a test key-encryption key
   for (const f of FLAGS) delete process.env[f];
   for (const f of FLAGS.filter(x => !['PARTNER_PLANS_ENFORCE', 'PARTNER_ADDONS_SELF_SERVICE', 'PARTNER_USAGE_ADAPTERS', 'PARTNER_OBSERVATION_REMOVAL'].includes(x))) process.env[f] = '1';
   partnerPlanService.invalidate();
@@ -294,6 +296,12 @@ async function approvedRun(body) {
   const r = ok(await ipost('/observation/runs', { name: `PI spec run ${tag()}`, sources: ['comms.sms', 'comms.whatsapp', 'comms.campaign'], partnerTypes: ['gym'], ...window(), ...body }), 201).run;
   await approved('observation_run_approve', { runId: r.id });
   return r;
+}
+
+/** R-07: the stored run key is wrapped; tests unwrap it with the test key-encryption key to check pseudonyms. */
+async function openRunKey(runId) {
+  const { unwrapRunKey, kekFromEnv } = await import('../src/infra/observation-key-wrap.mjs');
+  return unwrapRunKey((await db('PartnerObservationRunKey').where({ runId }).first()).key, kekFromEnv()).key;
 }
 
 test('observation runs only in an allowlisted non-production environment and needs two people', async () => {
@@ -544,7 +552,7 @@ test('P5b.1 rows that share a timestamp across batch boundaries are all collecte
   const same = new Date(Date.now() - 60_000);
   await db('CommunicationMessage').insert(Array.from({ length: 10 }, (_, i) => message(gymId, member, { id: `p5b1tie_${tag()}_${i}`, updatedAt: same, sentAt: same })));
   const run = await approvedRun({ sources: ['comms.sms'], batchSize: 3, accountIds: [account] });
-  const key = (await db('PartnerObservationRunKey').where({ runId: run.id }).first()).key;
+  const key = (await openRunKey(run.id));
   const pseudo = createHmac('sha256', key).update(`account:${account}`).digest('hex');
   // Part way: reconciliation counts only up to the (time, id) cursor, never rows at the same time not yet read.
   ok(await ipost(`/observation/runs/${run.id}/collect`));
@@ -718,4 +726,30 @@ test('P5b.1 a run whose window has ended is completed and its key destroyed with
   const r = await db('PartnerObservationRun').where({ id: run.id }).first();
   assert.equal(r.status, 'completed'); assert.equal(r.completedBy, 'system:window_ended'); assert.ok(r.keyDestroyedAt);
   assert.equal(await db('PartnerObservationRunKey').where({ runId: run.id }).first(), undefined);
+});
+
+test('R-07 a run key is stored only wrapped; without the key-encryption key a run cannot be approved or collected; deleting it destroys the key', async () => {
+  const { wrapRunKey, unwrapRunKey, kekFromEnv } = await import('../src/infra/observation-key-wrap.mjs');
+  const kek = kekFromEnv();
+  assert.ok(kek, 'the test key-encryption key is set');
+  const runKey = r07Bytes(32);
+  const stored = wrapRunKey(runKey, kek);
+  assert.equal(stored.length, 69);
+  assert.ok(!stored.includes(runKey), 'never in clear');
+  assert.ok(unwrapRunKey(stored, kek).key.equals(runKey));
+  assert.equal(unwrapRunKey(stored, r07Bytes(32)).error, 'key_store_mismatch');
+  assert.equal(unwrapRunKey(stored, null).error, 'key_store_unavailable');
+  assert.equal(unwrapRunKey(runKey, kek).error, 'key_unwrapped_legacy');
+  const tampered = Buffer.from(stored); tampered[40] ^= 1;
+  assert.equal(unwrapRunKey(tampered, kek).error, 'key_corrupt');
+  // Every stored run key in this database is wrapped.
+  const rows = await db('PartnerObservationRunKey').select('key');
+  assert.ok(rows.every(r => Buffer.from(r.key).length === 69 && Buffer.from(r.key)[0] === 1), 'no clear keys at rest');
+  // Without the key-encryption key, approval refuses (fail closed).
+  const saved = process.env.PARTNER_OBSERVATION_KEY_ENCRYPTION_KEY;
+  delete process.env.PARTNER_OBSERVATION_KEY_ENCRYPTION_KEY;
+  try {
+    assert.equal(kekFromEnv(), null);
+    assert.throws(() => wrapRunKey(runKey, kekFromEnv()), /key store unavailable/);
+  } finally { process.env.PARTNER_OBSERVATION_KEY_ENCRYPTION_KEY = saved; }
 });

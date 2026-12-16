@@ -573,3 +573,58 @@ test('R-12 a meter draft under a pending publish request cannot be edited; once 
   ok(await bill(`/requests/${pub.id}/decide`, { decision: 'reject', note: 'not yet' }, A.cfgChecker));
   assert.ok([200, 201].includes((await upost(`/meters/${m.id}/versions`, { ...body, versionId: v.id, quantityPrecision: 2 }, A.cfgMaker)).status));
 });
+
+// ── R-16 option B (owner 2026-12-16 §6), tested in isolation: a capture fault never blocks the partner and is never lost ──
+test('R-16 capture isolation: fail-closed by default; in isolate mode the operation succeeds, the failure is recorded without content and recovered from the source', async () => {
+  process.env.PARTNER_USAGE_ADAPTERS = '1';
+  const fault = `CREATE OR REPLACE FUNCTION spec_r16_fault() RETURNS trigger AS $$ BEGIN
+      IF NEW."sourceId" LIKE 'r16f_%' AND NEW.state <> 'retry' THEN RAISE EXCEPTION 'spec outbox fault'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql;
+    DROP TRIGGER IF EXISTS spec_r16_fault_trg ON "PartnerUsageOutbox";
+    CREATE TRIGGER spec_r16_fault_trg BEFORE INSERT ON "PartnerUsageOutbox" FOR EACH ROW EXECUTE FUNCTION spec_r16_fault();`;
+  const ids = [];
+  try {
+    assert.equal(await usage.syncCaptureSwitch(), true);
+    await db.raw(fault);
+    const { gymId } = await gymWithOwner();
+    const member = await user('member');
+    const msg = () => { const m = message(gymId, member, { id: `r16f_${uid('m')}` }); ids.push(m.id); return m; };
+    // Default: fail-closed, exactly as before.
+    assert.equal((await usage.captureStatus()).failureMode, 'fail_closed');
+    const blocked = msg();
+    await assert.rejects(db('CommunicationMessage').insert(blocked), /spec outbox fault/);
+    assert.equal(await db('CommunicationMessage').where({ id: blocked.id }).first(), undefined);
+    // Isolate: the gym's message is saved; a content-free failure row is written instead of the outbox row.
+    await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).update({ failureMode: 'isolate' });
+    const kept = msg(); const vanished = msg();
+    await db('CommunicationMessage').insert([kept, vanished]);
+    assert.ok(await db('CommunicationMessage').where({ id: kept.id }).first(), 'the partner operation succeeded');
+    const failures = await db('PartnerUsageCaptureFailure').whereIn('sourceId', [kept.id, vanished.id]).orderBy('id');
+    assert.deepEqual(failures.map(f => [f.source, f.sqlstate, f.recoveredAt]), [['communication_messages', 'P0001', null], ['communication_messages', 'P0001', null]]);
+    assert.ok(!JSON.stringify(failures).includes('Habari') && !JSON.stringify(failures).includes(member), 'no content, no person');
+    assert.equal((await db('PartnerUsageOutbox').whereIn('sourceId', [kept.id, vanished.id])).length, 0);
+    assert.equal((await usage.captureStatus()).captureFailures.waiting >= 2, true);
+    // Recovery: the source is re-read. One source vanished meanwhile: recorded as missing, never billed.
+    await db('CommunicationMessage').where({ id: vanished.id }).del();
+    const [r1, r2] = await Promise.all([usage.recoverCaptureFailures({}), usage.recoverCaptureFailures({})]);
+    assert.ok(r1.recovered + r2.recovered >= 2, 'two workers, each failure queued once');
+    assert.equal((await db('PartnerUsageOutbox').whereIn('sourceId', [kept.id, vanished.id])).length, 2);
+    await usage.drainOutbox({});
+    const ledger = await db('PartnerUsageEvent').whereIn('sourceEventId', [kept.id, vanished.id]);
+    assert.deepEqual(ledger.map(l => l.sourceEventId), [kept.id], 'only the authoritative, existing source is recorded');
+    assert.equal((await db('PartnerUsageOutbox').where({ sourceId: vanished.id }).first()).outcome, 'source_missing');
+    assert.ok((await db('PartnerUsageCaptureFailure').whereIn('sourceId', [kept.id, vanished.id])).every(f => f.outcome === 'queued_for_retry'));
+    // If even the failure row cannot be written, the operation fails (never a silent loss).
+    await db.raw(`CREATE OR REPLACE FUNCTION spec_r16_fault2() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'spec failure-row fault'; END $$ LANGUAGE plpgsql;
+      CREATE TRIGGER spec_r16_fault2_trg BEFORE INSERT ON "PartnerUsageCaptureFailure" FOR EACH ROW EXECUTE FUNCTION spec_r16_fault2();`);
+    try {
+      const lost = msg();
+      await assert.rejects(db('CommunicationMessage').insert(lost), /spec failure-row fault/);
+    } finally { await db.raw('DROP TRIGGER IF EXISTS spec_r16_fault2_trg ON "PartnerUsageCaptureFailure"; DROP FUNCTION IF EXISTS spec_r16_fault2()'); }
+  } finally {
+    await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).update({ failureMode: 'fail_closed' });
+    await db.raw('DROP TRIGGER IF EXISTS spec_r16_fault_trg ON "PartnerUsageOutbox"; DROP FUNCTION IF EXISTS spec_r16_fault()');
+    made.messages.push(...ids);
+    delete process.env.PARTNER_USAGE_ADAPTERS;
+    assert.equal(await usage.syncCaptureSwitch(), false);
+  }
+});

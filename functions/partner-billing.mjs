@@ -190,22 +190,23 @@ export const partnerBillingDecideNotice = act('/payment-notices/:id/decide', 'Bo
 // ── Financial requests ───────────────────────────────────────────────────────
 export const partnerBillingCreateRequest = {
   created, method: 'post', path: `${BASE}/requests`,
-  description: `PARTNER_BILLING. Body { kind, payload, reason (≥ 5 characters), documentRef? }. Kinds: ${FINANCIAL_REQUEST_KINDS.join(', ')}. Configuration kinds (${CONFIG_REQUEST_KINDS.join(', ')}) need partner_commercial; the rest need partner_finance_adjust. Nothing changes until a different person approves.`,
+  description: `PARTNER_BILLING. Body { kind, payload, reason (≥ 5 characters), documentRef?, idempotencyKey? } (or header Idempotency-Key: the same key and request returns the original, 200 replayed; a different request is 409 idempotency_key_conflict). Kinds: ${FINANCIAL_REQUEST_KINDS.join(', ')}. Configuration kinds (${CONFIG_REQUEST_KINDS.join(', ')}) need partner_commercial; the rest need partner_finance_adjust. Nothing changes until a different person approves.`,
   onGuard: makers('post'),
   onRequest: (req, res) => {
     const b = body(req);
     if (typeof b.kind === 'string' && FINANCIAL_REQUEST_KINDS.includes(b.kind) && !holds(req, scopeFor(b.kind, false))) return res.status(403).json({ error: 'acl_forbidden', requiredScope: scopeFor(b.kind, false) });
-    return answer(res, () => billing.createRequest({ kind: b.kind, payload: b.payload, reason: b.reason, documentRef: b.documentRef, actor: req.user.sub }));
+    const idempotencyKey = req.get?.('idempotency-key') ?? req.headers?.['idempotency-key'] ?? b.idempotencyKey ?? null;
+    return answer(res, () => billing.createRequest({ kind: b.kind, payload: b.payload, reason: b.reason, documentRef: b.documentRef, actor: req.user.sub, idempotencyKey }));
   },
 };
 export const partnerBillingDecideRequest = {
   created, method: 'post', path: `${BASE}/requests/:id/decide`,
-  description: 'PARTNER_BILLING. Body { decision: approve | reject, note? (needed to reject) }. Configuration kinds need partner_commercial_approve; the rest need partner_finance_approve. Nobody decides their own request, super-admins included (403 cannot_decide_own_request).',
+  description: 'PARTNER_BILLING. Body { decision: approve | reject, note? (needed to reject), acknowledgeDuplicate? (needed to approve a request flagged possible_duplicate) }. Configuration kinds need partner_commercial_approve; the rest need partner_finance_approve. Nobody decides their own request, super-admins included (403 cannot_decide_own_request).',
   onGuard: approvers('post'),
   onRequest: async (req, res) => {
     const kind = await billing.kindOfRequest(req.params.id);
     if (kind && !holds(req, scopeFor(kind, true))) return res.status(403).json({ error: 'acl_forbidden', requiredScope: scopeFor(kind, true) });
-    return answer(res, () => billing.decideRequest({ id: req.params.id, decision: body(req).decision, note: body(req).note, actor: req.user.sub }));
+    return answer(res, () => billing.decideRequest({ id: req.params.id, decision: body(req).decision, note: body(req).note, actor: req.user.sub, acknowledgeDuplicate: body(req).acknowledgeDuplicate === true }));
   },
 };
 export const partnerBillingWithdrawRequest = {

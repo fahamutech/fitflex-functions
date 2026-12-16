@@ -1413,11 +1413,32 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
 
 
   // ── Scheduled work ────────────────────────────────────────────────────────
+  /**
+   * R-16 option B (dormant until the mode is 'isolate'): every capture the database could not write is put on the outbox
+   * retry path, which re-reads the authoritative source row by id (a vanished source becomes source_missing, never billed).
+   * Rows are claimed with SKIP LOCKED, so several workers never queue one twice. No content is read here.
+   */
+  let failureTable;
+  async function recoverCaptureFailures({ limit = 500 } = {}) {
+    if (!(failureTable ??= await db.schema.hasTable('PartnerUsageCaptureFailure'))) return { recovered: 0 };
+    let recovered = 0;
+    await db.transaction(async (trx) => {
+      const rows = await trx('PartnerUsageCaptureFailure').whereNull('recoveredAt').orderBy('id').limit(limit).forUpdate().skipLocked();
+      for (const f of rows) {
+        await trx('PartnerUsageOutbox').insert({ source: f.source, sourceId: f.sourceId, state: 'retry', attempts: 0, nextAttemptAt: now() })
+          .onConflict(['source', 'sourceId', 'state']).merge({ nextAttemptAt: now(), doneAt: null, outcome: null, claimedAt: null });
+        await trx('PartnerUsageCaptureFailure').where({ id: f.id }).update({ recoveredAt: now(), outcome: 'queued_for_retry' });
+        recovered += 1;
+      }
+    });
+    return { recovered };
+  }
   async function sweep({ at = now() } = {}) {
     // Runs even when switched off, so that turning the switches off also stops the database capture.
     const capture = await syncCaptureSwitch();
     if (!usageOn()) return { skipped: 'usage_off', capture };
-    const out = { capture, outbox: await drainOutbox({}), adapters: await runAdapters({ at }), reservationsExpired: 0, packsExpired: 0, periodsInReview: 0, lateReviewAlerts: await checkLateReviews({ at }) };
+    const failures = await recoverCaptureFailures({});
+    const out = { capture, captureFailures: failures, outbox: await drainOutbox({}), adapters: await runAdapters({ at }), reservationsExpired: 0, packsExpired: 0, periodsInReview: 0, lateReviewAlerts: await checkLateReviews({ at }) };
     for (const r of await db('PartnerUsageReservation').where({ status: 'held' }).where('expiresAt', '<=', at).select('reservationKey')) {
       await run(trx => settleReservation(trx, r.reservationKey, 'expired', SYSTEM)); out.reservationsExpired += 1;
     }
@@ -1834,6 +1855,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   async function reconcileOverage({ actor = 'system', billingAccountId = null } = {}) {
     if (!usageOn()) return off();
     if (!(await hasOverageAlerts(db))) return fail('reconciliation_unavailable', 503);
+    const startedAt = now();
     return db.transaction(async (trx) => {
       await trx.raw('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       const rows = (await trx.raw(`${RECOUNT_SQL} WHERE (?::text IS NULL OR o."billingAccountId" = ?)`, [billingAccountId, billingAccountId])).rows;
@@ -1857,8 +1879,21 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
         await onceEvent(trx, { kind: 'usage_overage_total_mismatch', billingAccountId: r.billingAccountId, refType: 'usage_overage_authorization', refId: r.id, actor: String(actor), dedupeKey: `usage_overage_total_mismatch:${id}`,
           data: { alertId: id, runningNetTzs: r.usedNetTzs == null ? null : Number(r.usedNetTzs), runningRatings: r.ratings == null ? null : Number(r.ratings), exactNetTzs: Number(r.used), exactRatings: Number(r.n) } });
       });
+      // BL-53 (owner 2026-12-16 §9): every completed run is recorded, so a run that stops happening can be seen (stale).
+      await billingEvent(db, { kind: 'usage_overage_reconciled', billingAccountId, refType: 'usage_overage_reconciliation', refId: uid('puor'), actor: String(actor),
+        data: { scope: billingAccountId ? 'account' : 'all', checked: rows.length, mismatched: confirmed, opened, startedAt: iso(startedAt), finishedAt: iso(now()) } });
       return { status: 200, isTestData: true, checked: rows.length, mismatched: confirmed, opened, changedTotals: 0 };
     });
+  }
+  /**
+   * BL-53: when the last full (all-accounts) reconciliation finished, and whether that is too long ago. The threshold is a
+   * setting (PARTNER_USAGE_RECONCILE_STALE_HOURS, default 26 for an hourly-to-daily job; a TEST value, owner to confirm).
+   */
+  async function overageReconciliationHealth() {
+    const hours = (v => (Number.isFinite(v) && v > 0 ? v : 26))(Number(process.env.PARTNER_USAGE_RECONCILE_STALE_HOURS));
+    const last = await db('PartnerBillingEvent').where({ kind: 'usage_overage_reconciled' }).whereNull('billingAccountId').orderBy('at', 'desc').first('at', 'data');
+    const ageHours = last ? (+now() - +new Date(last.at)) / 3600_000 : null;
+    return { lastFullRunAt: iso(last?.at ?? null), staleAfterHours: hours, stale: !last || ageHours > hours, neverRun: !last };
   }
   async function overageAlerts(f = {}) {
     if (!usageOn()) return off();
@@ -1867,7 +1902,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     if (f.status !== 'all') q = q.where({ status: 'open' });
     if (f.billingAccountId) q = q.where({ billingAccountId: String(f.billingAccountId) });
     const rows = await q.orderBy('detectedAt', 'desc').limit(pageSize(f.limit));
-    return { status: 200, isTestData: true, sent: false, rows: rows.map(r => ({ id: r.id, authorizationId: r.authorizationId, billingAccountId: r.billingAccountId, status: r.status,
+    return { status: 200, isTestData: true, sent: false, reconciliation: await overageReconciliationHealth(), rows: rows.map(r => ({ id: r.id, authorizationId: r.authorizationId, billingAccountId: r.billingAccountId, status: r.status,
       runningNetTzs: r.runningNetTzs == null ? null : n(r.runningNetTzs), runningRatings: r.runningRatings, exactNetTzs: n(r.exactNetTzs), exactRatings: r.exactRatings,
       detectedAt: iso(r.detectedAt), detectedBy: r.detectedBy, closedAt: iso(r.closedAt), closedBy: r.closedBy ?? null, repairRequestId: r.repairRequestId ?? null })) };
   }
@@ -1879,8 +1914,11 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     const outcomes = await db('PartnerUsageOutbox').whereNotNull('doneAt').select('source', 'outcome').count({ c: '*' }).groupBy('source', 'outcome');
     const cursors = await db('PartnerUsageSourceCursor').select('adapter', 'readUntil', 'lastBatch', 'updatedAt');
     const log = await db('PartnerUsageCaptureSwitchLog').orderBy('id', 'desc').limit(20);
+    const failing = (failureTable ??= await db.schema.hasTable('PartnerUsageCaptureFailure'))
+      ? await db('PartnerUsageCaptureFailure').whereNull('recoveredAt').count({ c: '*' }).min({ oldest: 'failedAt' }).first() : null;
     const dead = await db('PartnerUsageOutbox').where({ outcome: 'gave_up' }).orderBy('id').limit(200).select('id', 'source', 'sourceId', 'attempts', 'lastError', 'doneAt');
-    return { status: 200, isTestData: true, captureEnabled: sw?.enabled === true && !sw?.killed, serverSwitchesOn: !!(usageOn() && adaptersOn()), killed: sw?.killed === true, killedBy: sw?.killedBy ?? null, killReason: sw?.killReason ?? null,
+    return { status: 200, isTestData: true, failureMode: sw?.failureMode ?? 'fail_closed',
+      captureFailures: failing ? { waiting: n(failing.c), oldestFailedAt: iso(failing.oldest) } : null, captureEnabled: sw?.enabled === true && !sw?.killed, serverSwitchesOn: !!(usageOn() && adaptersOn()), killed: sw?.killed === true, killedBy: sw?.killedBy ?? null, killReason: sw?.killReason ?? null,
       switchLog: log.map(l => ({ enabled: l.enabled, killed: l.killed, changedBy: l.changedBy ?? 'sync', changedAt: iso(l.changedAt) })),
       deadLetters: dead.map(d => ({ id: Number(d.id), source: d.source, sourceId: d.sourceId, attempts: d.attempts, lastError: d.lastError, gaveUpAt: iso(d.doneAt) })),
       backlog: backlog.map(b => ({ source: b.source, waiting: n(b.c), oldestCapturedAt: iso(b.oldest), maxAttempts: n(b.attempts) })), outcomes: outcomes.map(o => ({ source: o.source, outcome: o.outcome, count: n(o.c) })), cursors: cursors.map(c => ({ adapter: c.adapter, readUntil: iso(c.readUntil), lastBatch: c.lastBatch, updatedAt: iso(c.updatedAt) })) };
@@ -1889,7 +1927,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   return {
     registry, createMeter, saveMeterDraft, recordEvent, recordInTransaction, recordSynthetic, confirmByKey, onPackActivated, reserve, confirmReservation, releaseReservation,
     raiseDispute, reviewDispute, disputes, closePeriod, reviewPeriod, periods, runAdapters, drainOutbox, syncCaptureSwitch, killCapture, checkLateReviews, setMonitor, alerts, acknowledgeAlert, lateReviews, captureStatus,
-    reconcileOverage, overageAlerts, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
+    reconcileOverage, overageAlerts, overageReconciliationHealth, recoverCaptureFailures, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
     balances, preview, report, mine, ownAccount, accountById, requestOwnOverage, overview,
     internals: { allocate, periodFor, allowancesFor, usablePacks, overageFor, versionAt, rateAt, meterByKey, HANDLERS, MAPPERS, lockAccount },
   };
