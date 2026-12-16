@@ -1808,3 +1808,83 @@ test('re-review N5: a case with money owed stays in the open list and cannot be 
   const row = ok(await get('/reconciliation/reversals')).rows.find(r => r.noticeId === paid.notice.id);
   assert.deepEqual([row?.state, row?.obligationOpen], ['open', true]);
 });
+
+// ── P5c gate · second re-review pass (R1–R4, R6) ───────────────────────────────────────────────────────────────────
+/** Issue the pending charges of the account (e.g. a debit adjustment) as an invoice. */
+async function invoicePending(p) {
+  return ok(await post(`/invoices/${ok(await post('/invoices', { billingAccountId: await accountId(p) }), 201).invoice.id}/issue`)).invoice;
+}
+/** Approve two requests at the same moment (two different checkers' decisions racing). */
+async function together(a, b) {
+  const [ra, rb] = await Promise.all([a, b].map(([kind, payload]) => ask(kind, payload, 'Spec race')));
+  return Promise.all([ra, rb].map(r => post(`/requests/${ok(r, 201).request.id}/decide`, { decision: 'approve' }, A.adjApprover)));
+}
+
+test('re-review R1: closing an obligation with a repayment and reversing that repayment at the same moment never leaves it closed on a reversed payment', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const n1 = await pay(invoice.id, invoice.totalTzs);
+  await approved('credit_note', { invoiceId: invoice.id, amountTzs: invoice.totalTzs, disposition: 'account_credit' });
+  await reverse(n1.notice.id);
+  const n2 = await pay(invoice.id, invoice.totalTzs);
+  const out = await together(['reversal_reconcile', { noticeId: n1.notice.id, resolution: 'repaid', resolutionRef: n2.notice.id }], ['payment_reversal', { noticeId: n2.notice.id }]);
+  assert.equal(out[1].status, 200, JSON.stringify(out[1].body));
+  const o = await obligationOf(n1.notice.id);
+  assert.equal(o.status, 'open', `closed against a reversed payment: ${JSON.stringify(out.map(x => x.body?.error ?? x.status))}`);
+  assert.equal(Number(o.creditNoteHoldTzs) + Number(o.creditNoteConsumedTzs), invoice.totalTzs);
+});
+
+test('re-review R2: an obligation repaid through its debit-adjustment invoice still counts when a later payment on the first invoice is reversed', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const a = Math.floor(invoice.totalTzs / 2); const b = invoice.totalTzs - a;
+  const na = await pay(invoice.id, a); const nb = await pay(invoice.id, b);
+  await approved('credit_note', { invoiceId: invoice.id, amountTzs: invoice.totalTzs, disposition: 'account_credit' });
+  await reverse(na.notice.id);
+  await approved('debit_adjustment', { ...p, description: 'TEST recover Na', amountTzs: a, reversalNoticeId: na.notice.id });
+  const t = await invoicePending(p);
+  const nt = await pay(t.id, t.totalTzs);
+  await reconcile(na.notice.id, 'repaid', nt.notice.id);
+  await reverse(nb.notice.id);
+  const ob = await obligationOf(nb.notice.id);
+  assert.equal(Number(ob.creditNoteHoldTzs) + Number(ob.creditNoteConsumedTzs), b, `not ${invoice.totalTzs}: Na's part was already paid for`);
+});
+
+test('re-review R4: on the invoice that recovers a reversal, other corrections stay possible but the recovery share cannot be credited away', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const paid = await pay(invoice.id, invoice.totalTzs + 11800);
+  const inv2 = await secondInvoice(p);
+  ok(await post(`/invoices/${inv2.id}/apply-credit`, { amountTzs: 11800 }));
+  await reverse(paid.notice.id);
+  const debit = await approved('debit_adjustment', { ...p, description: 'TEST recover', amountTzs: 11800, reversalNoticeId: paid.notice.id });
+  await approved('one_time_charge', { ...p, description: 'TEST unrelated line', unitPriceTzs: 10000 });
+  const t = await invoicePending(p);
+  await reconcile(paid.notice.id, 'debit_adjustment', debit.result.refId);
+  const recovery = Number((await db('PartnerCharge').where({ id: (await db('PartnerFinancialAdjustment').where({ id: debit.result.refId }).first()).chargeId }).first()).grossTzs);
+  const other = t.totalTzs - recovery;
+  assert.ok(other > 0);
+  await approved('credit_note', { invoiceId: t.id, amountTzs: other, disposition: 'reduce_balance' }); // the unrelated line: allowed
+  const r = await decide(await ask('credit_note', { invoiceId: t.id, amountTzs: 1, disposition: 'reduce_balance' }));
+  assert.deepEqual([r.status, r.body.error, r.body.recoveryTzs], [409, 'charge_recovers_reversal', recovery]);
+});
+
+test('re-review R6: reversing a repayment that overpaid reverses its own unused credit first, then reopens the obligation', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const T = invoice.totalTzs;
+  const n1 = await pay(invoice.id, T);
+  await approved('credit_note', { invoiceId: invoice.id, amountTzs: T, disposition: 'account_credit' });
+  await reverse(n1.notice.id);
+  const n2 = await pay(invoice.id, T + 5000);
+  await reconcile(n1.notice.id, 'repaid', n2.notice.id);
+  const inv2 = await secondInvoice(p);
+  const use = Math.min(T, inv2.totalTzs);
+  ok(await post(`/invoices/${inv2.id}/apply-credit`, { amountTzs: use }));
+  await reverse(n2.notice.id);
+  const own = await obligationOf(n2.notice.id);
+  assert.deepEqual([Number(own.reversedCreditTzs), Number(own.consumedCreditTzs)], [5000, 0], 'its own unused 5,000 is reversed, not owed');
+  const o = await obligationOf(n1.notice.id);
+  assert.deepEqual([o.status, Number(o.creditNoteHoldTzs), Number(o.creditNoteConsumedTzs)], ['open', T - use, use]);
+  assert.ok((await spendable(p)) >= 0);
+});
