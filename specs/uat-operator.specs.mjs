@@ -102,9 +102,12 @@ after(async () => { await gw?.close(); stub?.close(); });
 
 test('the test CA is limited to private addresses and local names; the server certificate is short-lived', () => {
   assert.match(caConfig({ label: 'x' }), /nameConstraints = critical/);
+  assert.match(caConfig({ label: 'x', nameConstraints: false }), /nameConstraints = critical/, 'cannot be switched off');
   const ca = certificateFacts(P.caCert);
   const srv = certificateFacts(P.serverCert);
   assert.ok(+srv.notAfter - Date.now() <= 31 * 86400_000);
+  assert.equal(ca.nameConstrained, true);
+  assert.equal(srv.nameConstrained, false);
   assert.ok(+ca.notAfter - Date.now() <= 181 * 86400_000);
   assert.deepEqual(srv.ips, ['127.0.0.1']);
   assert.equal((fs.statSync(P.caKey).mode & 0o077), 0, 'CA key readable by its owner only');

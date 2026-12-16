@@ -70,7 +70,8 @@ export const serverNames = ({ addresses, bonjour }) => ({
 });
 
 /** openssl configuration of the test CA. Name constraints: it can vouch only for private addresses, localhost and *.local. */
-export function caConfig({ label, nameConstraints = true }) {
+export function caConfig({ label }) {
+  const nameConstraints = true; // never optional: the test CA must not be able to vouch for public sites
   return [
     '[req]', 'distinguished_name = dn', 'x509_extensions = v3_ca', 'prompt = no', '',
     '[dn]', `CN = FitFlex UAT test CA - ${label}`, 'O = FitFlex UAT (test only, not for production)', '',
@@ -95,10 +96,10 @@ const openssl = (args, opts = {}) => execFileSync('openssl', args, { stdio: ['ig
 const writePrivate = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, text, { mode: 0o600 }); };
 
 /** Create the test CA (once). Its key never leaves the Mac; phones get only ca.crt. */
-export function createCa(paths, { label, nameConstraints = true }) {
+export function createCa(paths, { label }) {
   fs.mkdirSync(path.dirname(paths.caKey), { recursive: true, mode: 0o700 });
   const cnf = path.join(path.dirname(paths.caKey), 'ca.cnf');
-  writePrivate(cnf, caConfig({ label, nameConstraints }));
+  writePrivate(cnf, caConfig({ label }));
   openssl(['req', '-x509', '-newkey', 'rsa:3072', '-sha256', '-nodes', '-days', String(CA_DAYS), '-keyout', paths.caKey, '-out', paths.caCert, '-config', cnf]);
   fs.chmodSync(paths.caKey, 0o600);
   openssl(['x509', '-in', paths.caCert, '-outform', 'DER', '-out', paths.caDer]);
@@ -127,7 +128,8 @@ export function certificateFacts(file) {
   const fingerprint = /Fingerprint=([0-9A-F:]+)/i.exec(text)?.[1] ?? null;
   const ips = [...text.matchAll(/IP Address:([0-9.]+)/g)].map(m => m[1]);
   const dns = [...text.matchAll(/DNS:([^,\s]+)/g)].map(m => m[1]);
-  return { notAfter: end ? new Date(end) : null, fingerprint, ips, dns };
+  const nameConstrained = /X509v3 Name Constraints: critical/.test(text) && !/Permitted:[\s\S]*IP:0\.0\.0\.0\/0\.0\.0\.0/.test(text);
+  return { notAfter: end ? new Date(end) : null, fingerprint, ips, dns, nameConstrained };
 }
 
 /** Read a KEY=value file (no shell, no expansion). */

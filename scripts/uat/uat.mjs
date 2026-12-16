@@ -6,7 +6,8 @@
 //   node scripts/uat/uat.mjs start            start (or restart) backend + HTTPS gateway, then run every health check
 //   node scripts/uat/uat.mjs health           the checks only (database, isolation, backend, portal, certificate, address)
 //   node scripts/uat/uat.mjs links --session-starting [--testers=t1,t2] [--only=rep]   one-time links (15 min, single use)
-//   node scripts/uat/uat.mjs revoke [--testers=..] [--only=..]   revoke unused links and end sessions on the server
+//   node scripts/uat/uat.mjs revoke [--testers=..] [--only=..] | --all   revoke unused links and end sessions on the server
+//                                        (--all: every UAT test account; use when testing ends)
 //   node scripts/uat/uat.mjs list             the test staff, unused links, last cut-off
 //   node scripts/uat/uat.mjs reset --yes      wipe and rebuild the made-up UAT data (stops the backend first)
 //   node scripts/uat/uat.mjs build-portal     rebuild the UAT portal (only after the portal code changes)
@@ -169,6 +170,7 @@ async function health() {
 
   check('Private files outside every repository', !insideRepository(P.home) && (fs.statSync(P.env).mode & 0o077) === 0 && (fs.statSync(P.caKey).mode & 0o077) === 0, P.home);
   const ca = certificateFacts(P.caCert);
+  check('Test CA is name-constrained (private addresses, localhost, *.local only)', ca.nameConstrained === true);
   check('Test CA valid for 7+ days', !!ca.notAfter && +ca.notAfter - Date.now() > 7 * 86400_000, `until ${ca.notAfter?.toISOString().slice(0, 10)}, fingerprint ${ca.fingerprint}`);
   const sc = fs.existsSync(P.serverCert) ? certificateFacts(P.serverCert) : { ips: [], dns: [] };
   const covered = names.ips.every(ip => sc.ips.includes(ip));
@@ -267,7 +269,7 @@ function staff(sub) {
   if (sub === 'links' && !flag('session-starting')) fail('Links are made only when a testing session is starting (each works once, for 15 minutes). Add --session-starting.', 2);
   requireGuardInBackend();
   const s = loadSettings();
-  const pass = args.slice(1).filter(a => /^--(testers|only)=/.test(a));
+  const pass = args.slice(1).filter(a => /^--(testers|only)=/.test(a) || (sub === 'revoke' && a === '--all'));
   if (sub === 'links') {
     const ip = primaryIp();
     const st = readState();
@@ -313,7 +315,8 @@ async function setup() {
   }
   if (!fs.existsSync(P.caCert) || flag('new-ca')) {
     const label = `${bonjourName() || 'mac'} ${new Date().toISOString().slice(0, 10)}`;
-    createCa(P, { label, nameConstraints: !flag('no-name-constraints') });
+    // Always name-constrained (owner, 16 Dec 2026): never an unrestricted CA. If a phone refuses it, stop and review options.
+    createCa(P, { label });
     say(`• Test CA created (${P.caCert}); key stays in ${path.dirname(P.caKey)}.`);
   }
   ensureCertificates();
