@@ -365,6 +365,11 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     const issues = validateEntitlements(v.fields.entitlements, await registry(), plan.partnerType);
     if (issues.errors.length) return fail('invalid_entitlements', 400, { issues });
     return db.transaction(async (trx) => {
+      // P5c gate (review R-12): checked again under the version's row lock, which a publish request also takes, so a
+      // draft cannot change between "no review is pending" and the write.
+      const locked = await trx('PartnerPlanVersion').where({ id: versionId }).forUpdate().first();
+      if (!locked || locked.status !== 'draft') return fail('plan_version_immutable', 409);
+      if (await trx('PartnerCommercialRequest').where({ kind: 'plan_version_publish', targetId: versionId, status: 'pending' }).first('id')) return fail('plan_version_under_review', 409);
       const n = await trx('PartnerPlanVersion').where({ id: versionId, status: 'draft' }).update({ ...v.fields, entitlements: json(normaliseEntitlements(v.fields.entitlements)) });
       if (!n) return fail('plan_version_immutable', 409);
       const saved = await trx('PartnerPlanVersion').where({ id: versionId }).first();
@@ -1056,9 +1061,19 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     if (!reason || reason.length < 3) return fail('reason_required', 400);
     const effectiveFrom = when(body.effectiveFrom);
     if (effectiveFrom === undefined) return fail('invalid_request', 400, { field: 'effectiveFrom' });
-    const prepared = await handlers[body.kind].prepare(isObject(body.payload) ? body.payload : {}, { q: db, effectiveFrom });
-    if (prepared.error) return prepared;
+    const payloadIn = isObject(body.payload) ? body.payload : {};
+    const first = await handlers[body.kind].prepare(payloadIn, { q: db, effectiveFrom });
+    if (first.error) return first;
     return db.transaction(async (trx) => {
+      // P5c gate (review R-12): requests for the same change are serialised, so two people asking at once cannot both
+      // pass the "already pending" check; a plan version is locked (as a draft edit locks it) and checked again.
+      await trx.raw('select pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner-commercial-request:${body.kind}:${first.subjectType ?? ''}:${first.subjectId ?? ''}:${first.targetId ?? ''}`]);
+      let prepared = first;
+      if (first.targetType === 'plan_version') {
+        await trx('PartnerPlanVersion').where({ id: first.targetId }).forUpdate().first('id');
+        prepared = await handlers[body.kind].prepare(payloadIn, { q: trx, effectiveFrom });
+        if (prepared.error) return prepared;
+      }
       // The same change is not asked for twice at once.
       const pending = await trx('PartnerCommercialRequest').where({ kind: body.kind, status: 'pending' });
       const same = pending.find((r) => {

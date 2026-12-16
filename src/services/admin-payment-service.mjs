@@ -269,7 +269,8 @@ export function createAdminPaymentService({
   async function referenceUsedElsewhere(request, reference) {
     if (!secondApprover() || !reference || String(reference).startsWith('ADMIN_')) return false;
     const same = await paymentRequests.filterByColumnAsync('reference', reference);
-    return same.some(p => p.id !== request.id && p.status === 'approved');
+    // P5c gate (R-13): partner billing rows are checked by the database guard, not here.
+    return same.some(p => p.id !== request.id && p.status === 'approved' && !isPartnerBillingPayment(p));
   }
 
   /** Flag on: a provider's payment keeps the provider's transaction as its reference. */

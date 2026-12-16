@@ -44,7 +44,7 @@ import { randomUUID } from 'node:crypto';
 import {
   toMsisdn, maybeSent, bankFor, toBankAccount, toOtp, AZAMPAY_BANKS, AZAMPAY_BANK_MAX_TZS, AZAMPAY_PAGE_LANGUAGES,
 } from '../integrations/payments/azampay.mjs';
-import { productTypeOfPayment, PRODUCT_TYPES } from '../shared/payment-product.mjs';
+import { productTypeOfPayment, PRODUCT_TYPES, isPartnerBillingPayment } from '../shared/payment-product.mjs';
 import { updateIf } from '../shared/conditional-update.mjs';
 import { upgradeApprovable } from '../shared/pass-upgrade.mjs';
 import {
@@ -299,7 +299,10 @@ export function createMobileMoneyService({
     const same = typeof paymentRequests.filterByColumnAsync === 'function'
       ? await paymentRequests.filterByColumnAsync('reference', txn)
       : await paymentRequests.filterAsync((p) => p.reference === txn);
-    return same.some((p) => p.id !== request.id && p.status === 'approved');
+    // P5c gate (R-13): a partner billing notice's reference is not a provider transaction claim here. A partner notice
+    // paid by mobile money that names this transaction is refused at approval by the database
+    // (payment_reference_cross_product_guard), which this path reports as reference_already_used (held), as before.
+    return same.some((p) => p.id !== request.id && p.status === 'approved' && !isPartnerBillingPayment(p));
   }
 
   /** The member's own request, or an error. */

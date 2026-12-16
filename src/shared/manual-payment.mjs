@@ -4,6 +4,7 @@
 // and type an ID (owner decision 2026-11-17: AzamPay is the only payment
 // method); requests made that way before keep their `memberReference`.
 // Pure helpers: no I/O.
+import { isPartnerBillingPayment } from './payment-product.mjs';
 
 /**
  * The duplicate-detection key of any reference: upper case, letters and digits
@@ -60,7 +61,8 @@ export function memoryReferenceStore({ paymentRequests, auditLog = null }) {
   return {
     /** Other pending/approved requests whose member key or reference key equals `key`. */
     async holders(key, { excludeId = null } = {}) {
-      const rows = await paymentRequests.filterAsync(r => r.id !== excludeId
+      // P5c gate (R-13): partner billing rows are a separate reference namespace (same rule as the database store).
+      const rows = await paymentRequests.filterAsync(r => r.id !== excludeId && !isPartnerBillingPayment(r)
         && REFERENCE_HOLDING_STATUSES.includes(r.status)
         && ((r.memberReferenceKey ?? referenceKey(r.memberReference)) === key || (r.reference != null && referenceKey(r.reference) === key)));
       return rows.map(r => ({ id: r.id, status: r.status, memberId: r.memberId }));

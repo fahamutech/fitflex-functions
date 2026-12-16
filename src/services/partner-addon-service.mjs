@@ -246,6 +246,8 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
         const existing = await trx('PartnerAddOnVersion').where({ id, addOnId: addOn.id }).forUpdate().first();
         if (!existing) refuse('addon_version_not_found', 404);
         if (existing.status !== 'draft') refuse('addon_version_not_draft', 409);
+        // P5c gate (review R-12): what an approver is looking at must not move under them (the publish request locks this row too).
+        if (await trx('PartnerFinancialRequest').where({ kind: 'addon_version_publish', status: 'pending' }).whereRaw(`payload->>'versionId' = ?`, [id]).first('id')) refuse('addon_version_under_review', 409);
         await trx('PartnerAddOnVersion').where({ id }).update({ ...norm.version, grants: JSON.stringify(norm.version.grants), updatedAt: at });
         await trx('PartnerAddOnEligibility').where({ addOnVersionId: id }).delete();
         await trx('PartnerAddOnDependency').where({ addOnVersionId: id }).delete();
@@ -292,6 +294,8 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
   const HANDLERS = {
     addon_version_publish: {
       async prepare(q, p) {
+        // P5c gate (review R-12): the draft is locked while the request is filed or approved, as a draft edit locks it.
+        await q('PartnerAddOnVersion').where({ id: String(p.versionId || '') }).forUpdate().first('id');
         const full = await versionFull(p.versionId, q);
         if (!full) refuse('addon_version_not_found', 404);
         const { version: v, addOn } = full;

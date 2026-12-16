@@ -29,6 +29,9 @@ const LIVE_ADDON = ['active', 'grace'];
 const DONE_MESSAGE = ['sent', 'delivered', 'opened', 'clicked'];
 /** P5a: meters whose provider-billed quantity cannot be verified today (no segment or cost figure from the provider). */
 const UNVERIFIED_QUANTITY_METERS = Object.freeze(['comms.sms', 'comms.whatsapp']);
+// P5c entry gate (CIC traceability): metrics that are never billable, whatever a later version says. services.completed
+// records add-on services already paid as the service itself; billing it would charge the same delivery twice.
+export const NEVER_BILLABLE_METERS = Object.freeze(['services.completed']);
 /** P5a: a campaign meter and the message meters it drives; never both billable (no double charge for one campaign). */
 const CAMPAIGN_OR_MESSAGE = Object.freeze(['comms.campaign', 'comms.sms', 'comms.whatsapp', 'comms.push_promotional']);
 
@@ -116,12 +119,15 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       if (!meter) refuse('not_found', 404);
       const norm = normaliseMeterVersion(body, { registry: await trx('PartnerFeature').select('*'), meter });
       if (norm.error) refuse(norm.error, norm.error === 'meter_not_reliable' ? 409 : 400, { field: norm.field, ...(norm.implementationStatus ? { implementationStatus: norm.implementationStatus } : {}) });
+      if (norm.version.billable && NEVER_BILLABLE_METERS.includes(meter.key)) refuse('meter_never_billable', 409, { meterKey: meter.key });
       if (norm.version.operationalCapKey && !OPERATION_CAPS.some(c => c.key === norm.version.operationalCapKey) && capabilityCap(norm.version.operationalCapKey) === undefined) refuse('invalid_meter_version', 400, { field: 'operationalCapKey' });
       let id = versionId;
       if (id) {
         const existing = await trx('PartnerUsageMeterVersion').where({ id, meterId: meter.id }).forUpdate().first();
         if (!existing) refuse('not_found', 404);
         if (existing.status !== 'draft') refuse('meter_version_not_draft', 409);
+        // P5c gate (review R-12): what an approver is looking at must not move under them (the publish request locks this row too).
+        if (await trx('PartnerFinancialRequest').where({ kind: 'usage_meter_version_publish', status: 'pending' }).whereRaw(`payload->>'versionId' = ?`, [id]).first('id')) refuse('meter_version_under_review', 409);
         await trx('PartnerUsageMeterVersion').where({ id }).update(norm.version);
       } else {
         id = uid('pumv');
@@ -355,11 +361,19 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       if (!Number.isSafeInteger(net)) throw new Error('overage total outside the safe integer range');
       return net;
     };
+    // P5c gate (BL-53 follow-up): while a reconciliation alert is open for an authorisation the running total is not
+    // trusted: the check uses the larger of it and the exact sum, so a drifted total can never let more overage through.
+    const usedFor = async (auth, exact) => {
+      const r = await running(auth);
+      if (r == null) return exact();
+      if (await overageAlertOpen(q, auth.id)) return Math.max(r, await exact());
+      return r;
+    };
     const limits = [];
-    if (meterAuth) limits.push({ auth: meterAuth, usedNet: (await running(meterAuth)) ?? await netOf(live.clone().where({ 'a.fundingId': meterAuth.id })) });
+    if (meterAuth) limits.push({ auth: meterAuth, usedNet: await usedFor(meterAuth, () => netOf(live.clone().where({ 'a.fundingId': meterAuth.id }))) });
     if (accountAuth) {
-      limits.push({ auth: accountAuth, usedNet: (await running(accountAuth)) ?? await netOf(live.clone().join('PartnerUsageEvent as e', 'e.id', 'r.eventId')
-        .where('e.occurredAt', '>=', accountAuth.startsAt).where('e.occurredAt', '<', accountAuth.expiresAt)) });
+      limits.push({ auth: accountAuth, usedNet: await usedFor(accountAuth, () => netOf(live.clone().join('PartnerUsageEvent as e', 'e.id', 'r.eventId')
+        .where('e.occurredAt', '>=', accountAuth.startsAt).where('e.occurredAt', '<', accountAuth.expiresAt))) });
     }
     let best = null;
     for (const l of limits) {
@@ -465,9 +479,17 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     if (!usageOn()) return off();
     if (!validCode(String(reservationKey || '').replace(/[:.-]/g, '_'))) return fail('invalid_field', 400, { field: 'reservationKey' });
     return run(async (trx) => {
-      const existing = await trx('PartnerUsageReservation').where({ reservationKey }).first();
-      if (existing) return { status: 200, reservation: reservationShape(existing), repeated: true };
       const meter = await meterByKey(meterKey, trx);
+      // P5c gate (review R-14): a repeated key returns the original reservation only for the same canonical request
+      // (account, meter, quantity). A materially different request under the same key is refused with a stable code.
+      const repeat = (r) => {
+        if (r.billingAccountId !== billingAccountId) refuse('idempotency_key_conflict', 409);
+        const fields = [...(!meter || r.meterId !== meter.id ? ['meterKey'] : []), ...(num(r.quantity) !== Number(quantity) ? ['quantity'] : [])];
+        if (fields.length) refuse('idempotency_key_conflict', 409, { fields });
+        return { status: 200, reservation: reservationShape(r), repeated: true };
+      };
+      const existing = await trx('PartnerUsageReservation').where({ reservationKey }).first();
+      if (existing) return repeat(existing);
       if (!meter) refuse('meter_not_found', 404);
       const at = now();
       const version = await versionAt(meter.id, at, trx);
@@ -477,13 +499,15 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       await lockAccount(trx, billingAccountId);
       // The same key asked twice at once: the second waits for the lock, then finds the first.
       const raced = await trx('PartnerUsageReservation').where({ reservationKey }).first();
-      if (raced) return { status: 200, reservation: reservationShape(raced), repeated: true };
+      if (raced) return repeat(raced);
       const packs = (await usablePacks(trx, billingAccountId, meter.id, at, { lock: true })).sort((a, b) => ((a.expiresAt ? +new Date(a.expiresAt) : Infinity) - (b.expiresAt ? +new Date(b.expiresAt) : Infinity)) || (+new Date(a.activatesAt) - +new Date(b.activatesAt)) || a.id.localeCompare(b.id));
       const pack = packs.find(p => p.remaining >= q);
       if (!pack) refuse('insufficient_pack_balance', 409, { available: packs.reduce((s, p) => s + p.remaining, 0) });
       const id = uid('pur_');
+      // The key may have been taken meanwhile under another account's lock: nothing is set aside then (R-14).
+      const [took] = await trx('PartnerUsageReservation').insert({ id, reservationKey, billingAccountId, meterId: meter.id, packId: pack.id, quantity: q, status: 'held', expiresAt: new Date(at.getTime() + version.reservationMinutes * 60_000), isTest: true }).onConflict('reservationKey').ignore().returning('id');
+      if (!took) return repeat(await trx('PartnerUsageReservation').where({ reservationKey }).first());
       await trx('PartnerUsagePack').where({ id: pack.id }).update({ reservedQty: trx.raw('"reservedQty" + ?', [q]), updatedAt: at });
-      await trx('PartnerUsageReservation').insert({ id, reservationKey, billingAccountId, meterId: meter.id, packId: pack.id, quantity: q, status: 'held', expiresAt: new Date(at.getTime() + version.reservationMinutes * 60_000), isTest: true });
       await packEvent(trx, { packId: pack.id, kind: 'reserved', quantity: q, reservationId: id, dedupeKey: `pack:${pack.id}:reserved:${id}`, actor });
       return { status: 201, reservation: reservationShape(await trx('PartnerUsageReservation').where({ id }).first()) };
     });
@@ -592,7 +616,8 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   const HANDLERS = {
     usage_meter_version_publish: {
       async prepare(q, p) {
-        const v = await q('PartnerUsageMeterVersion').where({ id: String(p.versionId || '') }).first();
+        // P5c gate (review R-12): locked while the request is filed or approved, as a draft edit locks it.
+        const v = await q('PartnerUsageMeterVersion').where({ id: String(p.versionId || '') }).forUpdate().first();
         if (!v) refuse('not_found', 404);
         if (v.status !== 'draft') refuse('meter_version_not_draft', 409);
         if (v.billable && v.implementationStatus !== 'implemented') refuse('meter_not_reliable', 409);
@@ -600,6 +625,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
         const from = dateOr(p.effectiveFrom, now());
         if (from === undefined) refuse('invalid_field', 400, { field: 'effectiveFrom' });
         // P5a I2 §5: message meters stay non-billable while the provider does not confirm billable quantities (segments).
+        if (v.billable && NEVER_BILLABLE_METERS.includes(meter.key)) refuse('meter_never_billable', 409, { meterKey: meter.key });
         if (v.billable && UNVERIFIED_QUANTITY_METERS.includes(meter.key)) refuse('provider_quantities_unverified', 409, { hint: 'The provider reports neither segments nor cost per message; a provider statement source is needed first.' });
         // P5a I1 §3: a campaign and the messages it sends are not charged separately unless contracted as distinct services.
         if (v.billable && CAMPAIGN_OR_MESSAGE.includes(meter.key)) {
@@ -840,6 +866,36 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     },
     // P5a I2 §7: a rating held as unreconciled is only released by two people, AFTER its exceptions are resolved and the
     // rating still matches its allocation and its rate version. It moves to the period open now (void + new row).
+    // P5c gate (BL-53 follow-up): two people set a drifted running total back to the exact recount and close its alert.
+    usage_overage_use_repair: {
+      async prepare(q, p) {
+        const alert = await q('PartnerUsageOverageUseAlert').where({ id: String(p.alertId || '') }).first();
+        if (!alert) refuse('not_found', 404);
+        if (alert.status !== 'open') refuse('alert_not_open', 409);
+        const now_ = (await q.raw(`${RECOUNT_SQL} WHERE o.id = ?`, [alert.authorizationId])).rows[0];
+        return { billingAccountId: alert.billingAccountId, payload: { alertId: alert.id },
+          summary: { title: 'Repair a running overage total (TEST)', authorizationId: alert.authorizationId, runningNetTzs: now_.usedNetTzs == null ? null : n(now_.usedNetTzs), exactNetTzs: n(now_.used), exactRatings: Number(now_.n),
+            warnings: [{ code: 'changes_no_rating_or_charge' }] } };
+      },
+      async apply(trx, r, p, approver) {
+        const peek = await trx('PartnerUsageOverageUseAlert').where({ id: p.alertId }).first('billingAccountId');
+        // The account lock first (every rating writer holds it), then the total's own row, then the recount: a rating
+        // committed while we waited is in the recount, and no trigger can change the row between recount and write.
+        await lockAccount(trx, peek.billingAccountId);
+        const alert = await trx('PartnerUsageOverageUseAlert').where({ id: p.alertId }).forUpdate().first();
+        if (alert.status !== 'open') refuse('alert_not_open', 409);
+        await trx('PartnerUsageOverageUse').where({ authorizationId: alert.authorizationId }).forUpdate().first('authorizationId');
+        const c = (await trx.raw('SELECT c.used, c.n FROM "PartnerUsageOverageAuthorization" o, LATERAL partner_usage_overage_use_count(o) c WHERE o.id = ?', [alert.authorizationId])).rows[0];
+        const before = await trx('PartnerUsageOverageUse').where({ authorizationId: alert.authorizationId }).first();
+        await trx.raw(`INSERT INTO "PartnerUsageOverageUse" ("authorizationId", "usedNetTzs", ratings, "updatedAt") VALUES (?, ?, ?, now())
+          ON CONFLICT ("authorizationId") DO UPDATE SET "usedNetTzs" = EXCLUDED."usedNetTzs", ratings = EXCLUDED.ratings, "updatedAt" = now()`, [alert.authorizationId, c.used, c.n]);
+        await trx('PartnerUsageOverageUseAlert').where({ id: alert.id }).update({ status: 'repaired', closedAt: now(), closedBy: approver, repairRequestId: r.id });
+        await onceEvent(trx, { kind: 'usage_overage_total_repaired', billingAccountId: alert.billingAccountId, refType: 'usage_overage_authorization', refId: alert.authorizationId, actor: approver, dedupeKey: `usage_overage_total_repaired:${alert.id}`,
+          data: { alertId: alert.id, before: before ? { usedNetTzs: n(before.usedNetTzs), ratings: before.ratings } : null, after: { usedNetTzs: n(c.used), ratings: Number(c.n) }, requestedBy: r.requestedBy } });
+        await audit(trx, { actor: approver, action: 'partner_usage_overage_total_repaired', target: alert.authorizationId, before: before ? { usedNetTzs: n(before.usedNetTzs), ratings: before.ratings } : null, after: { usedNetTzs: n(c.used), ratings: Number(c.n) }, reason: r.reason });
+        return { refType: 'usage_overage_alert', refId: alert.id };
+      },
+    },
     usage_held_release: {
       async prepare(q, p) {
         const rt = await q('PartnerUsageRating').where({ id: String(p.ratingId || '') }).first();
@@ -1759,6 +1815,63 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     if (!done) return fail('not_found_or_acknowledged', 404);
     return { status: 200, acknowledged: true };
   }
+  // ── P5c gate · BL-53 follow-up: reconciliation of the running overage total ────────────────────────────────────
+  let alertTable = null;
+  const hasOverageAlerts = async q => (alertTable ??= await q.schema.hasTable('PartnerUsageOverageUseAlert'));
+  async function overageAlertOpen(q, authorizationId) {
+    if (!(await hasOverageAlerts(q))) return false;
+    return !!(await q('PartnerUsageOverageUseAlert').where({ authorizationId, status: 'open' }).first('id'));
+  }
+  const RECOUNT_SQL = `SELECT o.id, o."billingAccountId", u."usedNetTzs", u.ratings, c.used, c.n
+    FROM "PartnerUsageOverageAuthorization" o LEFT JOIN "PartnerUsageOverageUse" u ON u."authorizationId" = o.id,
+    LATERAL partner_usage_overage_use_count(o) c`;
+  /**
+   * Read-only check of every running overage total against an exact recount, in one snapshot (REPEATABLE READ: a total
+   * and the ratings it counts are written in the same transaction, so a busy account never shows a false difference).
+   * Changes no total. Each difference opens one alert (at most one open per authorisation); the cap check then stops
+   * trusting that total until two people repair it (request kind usage_overage_use_repair).
+   */
+  async function reconcileOverage({ actor = 'system', billingAccountId = null } = {}) {
+    if (!usageOn()) return off();
+    if (!(await hasOverageAlerts(db))) return fail('reconciliation_unavailable', 503);
+    return db.transaction(async (trx) => {
+      await trx.raw('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      const rows = (await trx.raw(`${RECOUNT_SQL} WHERE (?::text IS NULL OR o."billingAccountId" = ?)`, [billingAccountId, billingAccountId])).rows;
+      const differ = rows.filter(r => r.usedNetTzs == null || String(r.usedNetTzs) !== String(r.used) || Number(r.ratings) !== Number(r.n));
+      return { rows, differ };
+    }).then(async ({ rows, differ }) => {
+      // Review F8: each difference is confirmed again under the account lock (every rating writer and the repair hold it)
+      // before an alert opens, so a repair committed after the snapshot cannot cause a false alert.
+      let opened = 0; let confirmed = 0;
+      for (const cand of differ) await db.transaction(async (trx) => {
+        await lockAccount(trx, cand.billingAccountId);
+        const r = (await trx.raw(`${RECOUNT_SQL} WHERE o.id = ?`, [cand.id])).rows[0];
+        if (!r || !(r.usedNetTzs == null || String(r.usedNetTzs) !== String(r.used) || Number(r.ratings) !== Number(r.n))) return;
+        confirmed += 1;
+        const id = uid('puoa');
+        const ins = (await trx.raw(`INSERT INTO "PartnerUsageOverageUseAlert" (id, "authorizationId", "billingAccountId", "runningNetTzs", "runningRatings", "exactNetTzs", "exactRatings", status, "detectedBy")
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?) ON CONFLICT ("authorizationId") WHERE status = 'open' DO NOTHING RETURNING id`,
+        [id, r.id, r.billingAccountId, r.usedNetTzs, r.ratings, r.used, r.n, String(actor)])).rows;
+        if (!ins.length) return;
+        opened += 1;
+        await onceEvent(trx, { kind: 'usage_overage_total_mismatch', billingAccountId: r.billingAccountId, refType: 'usage_overage_authorization', refId: r.id, actor: String(actor), dedupeKey: `usage_overage_total_mismatch:${id}`,
+          data: { alertId: id, runningNetTzs: r.usedNetTzs == null ? null : Number(r.usedNetTzs), runningRatings: r.ratings == null ? null : Number(r.ratings), exactNetTzs: Number(r.used), exactRatings: Number(r.n) } });
+      });
+      return { status: 200, isTestData: true, checked: rows.length, mismatched: confirmed, opened, changedTotals: 0 };
+    });
+  }
+  async function overageAlerts(f = {}) {
+    if (!usageOn()) return off();
+    if (!(await hasOverageAlerts(db))) return fail('reconciliation_unavailable', 503);
+    let q = db('PartnerUsageOverageUseAlert');
+    if (f.status !== 'all') q = q.where({ status: 'open' });
+    if (f.billingAccountId) q = q.where({ billingAccountId: String(f.billingAccountId) });
+    const rows = await q.orderBy('detectedAt', 'desc').limit(pageSize(f.limit));
+    return { status: 200, isTestData: true, sent: false, rows: rows.map(r => ({ id: r.id, authorizationId: r.authorizationId, billingAccountId: r.billingAccountId, status: r.status,
+      runningNetTzs: r.runningNetTzs == null ? null : n(r.runningNetTzs), runningRatings: r.runningRatings, exactNetTzs: n(r.exactNetTzs), exactRatings: r.exactRatings,
+      detectedAt: iso(r.detectedAt), detectedBy: r.detectedBy, closedAt: iso(r.closedAt), closedBy: r.closedBy ?? null, repairRequestId: r.repairRequestId ?? null })) };
+  }
+
   async function captureStatus() {
     if (!usageOn()) return off();
     const sw = await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).first();
@@ -1775,7 +1888,8 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
 
   return {
     registry, createMeter, saveMeterDraft, recordEvent, recordInTransaction, recordSynthetic, confirmByKey, onPackActivated, reserve, confirmReservation, releaseReservation,
-    raiseDispute, reviewDispute, disputes, closePeriod, reviewPeriod, periods, runAdapters, drainOutbox, syncCaptureSwitch, killCapture, checkLateReviews, setMonitor, alerts, acknowledgeAlert, lateReviews, captureStatus, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
+    raiseDispute, reviewDispute, disputes, closePeriod, reviewPeriod, periods, runAdapters, drainOutbox, syncCaptureSwitch, killCapture, checkLateReviews, setMonitor, alerts, acknowledgeAlert, lateReviews, captureStatus,
+    reconcileOverage, overageAlerts, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
     balances, preview, report, mine, ownAccount, accountById, requestOwnOverage, overview,
     internals: { allocate, periodFor, allowancesFor, usablePacks, overageFor, versionAt, rateAt, meterByKey, HANDLERS, MAPPERS, lockAccount },
   };

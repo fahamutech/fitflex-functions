@@ -159,6 +159,7 @@ after(async () => {
   await db('PartnerCohortMember').whereIn('billingAccountId', accounts).del();
   await db('PartnerSubscription').whereIn('billingAccountId', accounts).del();
   await db('PartnerCohort').whereIn('id', made.cohorts).del();
+  if (await db.schema.hasTable('PartnerTaxJurisdictionAssignment')) await db('PartnerTaxJurisdictionAssignment').whereIn('billingAccountId', accounts).del();
   await db('PartnerBillingAccount').whereIn('id', accounts).del();
   await db('PartnerPlanVersion').whereIn('planId', made.plans).del();
   await db('PartnerPlan').whereIn('id', made.plans).del();

@@ -186,6 +186,7 @@ after(async () => {
   await db('PartnerCreditEntry').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentAllocation').whereIn('billingAccountId', accounts).del();
   await db('PartnerUnappliedCase').whereIn('billingAccountId', accounts).del();
+  if (await db.schema.hasTable('PartnerReversalReconciliation')) await db('PartnerReversalReconciliation').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentNotice').whereIn('billingAccountId', accounts).del();
   await db('PartnerInvoiceLine').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerCharge').whereIn('billingAccountId', accounts).update({ invoiceId: null });
@@ -207,6 +208,7 @@ after(async () => {
   await db('PartnerFinancialRequest').whereIn('id', finReq).del();
   await db('PartnerEntitlementOverride').whereIn('billingAccountId', accounts).del();
   await db('PartnerCommercialRequest').whereIn('id', comReq).del();
+  if (await db.schema.hasTable('PartnerTaxJurisdictionAssignment')) await db('PartnerTaxJurisdictionAssignment').whereIn('billingAccountId', accounts).del();
   await db('PartnerBillingAccount').whereIn('id', accounts).del();
   await db('PartnerPlanVersion').whereIn('planId', made.plans).del();
   await db('PartnerPlan').whereIn('id', made.plans).del();
@@ -1558,4 +1560,15 @@ test('P4c BL-37: the older charge, invoice and subscription lists filter by plan
   assert.notEqual((await list('invoices', `planVersionId=${basic.versionId}`))[0].id, o.invoice.id);
   assert.equal((await list('subscriptions', 'billingPeriod=monthly')).length, 1);
   assert.equal((await list('subscriptions', 'billingPeriod=quarterly')).length, 0);
+});
+
+test('R-12 an add-on draft under a pending publish request cannot be edited; once decided, editing is the normal path again', async () => {
+  const a = await addOn(CAPACITY, { prices: { monthly: 4000 } });
+  const draft = ok(await post(`/catalogue/${a.addOnId}/versions`, { ...CAPACITY, maxQuantity: 3 }), 201).version;
+  const pub = ok(await bill('/requests', { kind: 'addon_version_publish', payload: { versionId: draft.id }, reason: 'Spec reason here' }, A.cfgMaker), 201).request;
+  const edit = await post(`/catalogue/${a.addOnId}/versions/${draft.id}`, { ...CAPACITY, maxQuantity: 9 });
+  assert.deepEqual([edit.status, edit.body.error], [409, 'addon_version_under_review']);
+  assert.equal(Number((await db('PartnerAddOnVersion').where({ id: draft.id }).first()).maxQuantity), 3);
+  ok(await bill(`/requests/${pub.id}/decide`, { decision: 'reject', note: 'not yet' }, A.cfgChecker));
+  ok(await post(`/catalogue/${a.addOnId}/versions/${draft.id}`, { ...CAPACITY, maxQuantity: 9 }));
 });

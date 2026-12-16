@@ -206,6 +206,7 @@ after(async () => {
   await db('PartnerFinancialRequest').whereIn('id', finReq).del();
   await db('PartnerEntitlementOverride').whereIn('billingAccountId', accounts).del();
   await db('PartnerCommercialRequest').whereIn('id', comReq).del();
+  if (await db.schema.hasTable('PartnerTaxJurisdictionAssignment')) await db('PartnerTaxJurisdictionAssignment').whereIn('billingAccountId', accounts).del();
   await db('PartnerBillingAccount').whereIn('id', accounts).del();
   await db('PartnerPlanVersion').whereIn('planId', made.plans).del();
   await db('PartnerPlan').whereIn('id', made.plans).del();
@@ -704,4 +705,112 @@ test('P5b.1 BL-53 the running overage total of every authorisation equals an exa
   const seen = await db.raw(`SELECT count(*) FILTER (WHERE o."meterId" IS NULL) AS account_wide, count(*) FILTER (WHERE o."meterId" IS NOT NULL) AS per_meter,
     count(*) FILTER (WHERE u.ratings > 0) AS used FROM "PartnerUsageOverageAuthorization" o JOIN "PartnerUsageOverageUse" u ON u."authorizationId" = o.id`);
   assert.ok(Number(seen.rows[0].per_meter) > 0 && Number(seen.rows[0].used) > 0, JSON.stringify(seen.rows[0]));
+});
+
+test('R-14 a reservation key: same request → the original; a different quantity, meter or account → idempotency_key_conflict; nothing extra set aside', async () => {
+  const [m, m2] = [await meter(), await meter()];
+  const [p, p2] = [await trainer({ planVersionId: PLAN.basic.versionId }), await trainer({ planVersionId: PLAN.basic.versionId })];
+  const pk = await addOnPack({ [m.key]: 20, [m2.key]: 20 });
+  for (const who of [p, p2]) await approved('addon_grant', { subjectType: 'trainer', subjectId: who.subjectId, addOnVersionId: pk.versionId, source: 'complimentary', quantity: 1, endsAt: new Date(Date.now() + 10 * DAY).toISOString(), agreementRef: 'PU spec' });
+  const key = `res-${tag()}`;
+  const first = ok(await upost('/reservations', { billingAccountId: p.account.id, meterKey: m.key, quantity: 5, reservationKey: key }), 201).reservation;
+  const again = ok(await upost('/reservations', { billingAccountId: p.account.id, meterKey: m.key, quantity: 5, reservationKey: key }));
+  assert.equal(again.reservation.id, first.id); assert.equal(again.repeated, true);
+  const q = await upost('/reservations', { billingAccountId: p.account.id, meterKey: m.key, quantity: 6, reservationKey: key });
+  assert.deepEqual([q.status, q.body], [409, { error: 'idempotency_key_conflict', fields: ['quantity'] }]);
+  const mk = await upost('/reservations', { billingAccountId: p.account.id, meterKey: m2.key, quantity: 5, reservationKey: key });
+  assert.deepEqual([mk.status, mk.body], [409, { error: 'idempotency_key_conflict', fields: ['meterKey'] }]);
+  // Another account's request under this key learns nothing about the first account.
+  const acc = await upost('/reservations', { billingAccountId: p2.account.id, meterKey: m.key, quantity: 5, reservationKey: key });
+  assert.deepEqual([acc.status, acc.body], [409, { error: 'idempotency_key_conflict' }]);
+  const reserved = async who => Number((await db('PartnerUsagePack').where({ billingAccountId: who.account.id }).sum({ s: 'reservedQty' }).first()).s);
+  assert.equal(await reserved(p), 5); assert.equal(await reserved(p2), 0);
+  // At once, from two accounts, one key: one reservation, the other refused; exactly one account has units set aside.
+  const k2 = `res-${tag()}`;
+  const both = await Promise.all([p, p2].map(who => upost('/reservations', { billingAccountId: who.account.id, meterKey: m.key, quantity: 3, reservationKey: k2 })));
+  assert.deepEqual(both.map(r => r.status).sort(), [201, 409], JSON.stringify(both.map(r => r.body)));
+  assert.equal((await reserved(p)) + (await reserved(p2)), 5 + 3);
+});
+
+// ── P5c gate · BL-53 follow-up: reconciliation, mismatch alerts, fail-safe and controlled repair ──────────────────────
+test('BL-53 a drifted running total is detected, the cap check stops trusting it, and only two people repair it', async () => {
+  const m = await meter();
+  await approved('usage_rate_set', { meterId: m.id, unitPriceTzs: 10 });
+  const p = await trainer({ planVersionId: PLAN.basic.versionId });
+  await authorise(p, 1000, { meterId: m.id });
+  for (let i = 0; i < 5; i += 1) await record(p, m, `bl-${i}-${tag()}`, { quantity: 1 });
+  const auth = await db('PartnerUsageOverageAuthorization').where({ billingAccountId: p.account.id, meterId: m.id }).first();
+  const account = await db('PartnerBillingAccount').where({ id: p.account.id }).first();
+  const capLeft = async () => (await usage.internals.overageFor(db, account, m.id, new Date())).capRemainingTzs;
+  const honest = await capLeft(); // 50 used, before tax
+  assert.ok(honest < 1000 && honest >= 940, String(honest));
+  assert.deepEqual(ok(await upost('/overage/reconcile', { billingAccountId: p.account.id })), { isTestData: true, checked: 1, mismatched: 0, opened: 0, changedTotals: 0 });
+  // Drift (only possible by a direct write): the running total says nothing was used.
+  await db('PartnerUsageOverageUse').where({ authorizationId: auth.id }).update({ usedNetTzs: 0, ratings: 0 });
+  assert.equal(await capLeft(), 1000, 'before reconciliation the drift is invisible');
+  const found = ok(await upost('/overage/reconcile', { billingAccountId: p.account.id }));
+  assert.deepEqual([found.mismatched, found.opened, found.changedTotals], [1, 1, 0]);
+  assert.equal(ok(await upost('/overage/reconcile', { billingAccountId: p.account.id })).opened, 0, 'one open alert per authorisation');
+  assert.equal(Number((await db('PartnerUsageOverageUse').where({ authorizationId: auth.id }).first()).usedNetTzs), 0, 'reconciliation changes no total');
+  assert.equal(await capLeft(), honest, 'fail-safe: with an alert open the exact use counts');
+  const alerts = ok(await uget(`/overage/alerts?billingAccountId=${p.account.id}`)).rows;
+  assert.deepEqual(alerts.map(a => [a.status, a.runningNetTzs, a.exactNetTzs, a.exactRatings]), [['open', 0, 50, 5]]);
+  assert.ok(await db('PartnerBillingEvent').where({ kind: 'usage_overage_total_mismatch', refId: auth.id }).first());
+  // Repair: finance scope, a second person; nobody approves their own.
+  const req = ok(await bill('/requests', { kind: 'usage_overage_use_repair', payload: { alertId: alerts[0].id }, reason: 'Spec: drift found by reconciliation' }, A.adjMaker), 201).request;
+  assert.deepEqual([req.summary.runningNetTzs, req.summary.exactNetTzs], [0, 50]);
+  assert.equal((await bill(`/requests/${req.id}/decide`, { decision: 'approve' }, A.adjMaker)).status, 403);
+  ok(await bill(`/requests/${req.id}/decide`, { decision: 'approve' }, A.adjApprover));
+  const use = await db('PartnerUsageOverageUse').where({ authorizationId: auth.id }).first();
+  assert.deepEqual([Number(use.usedNetTzs), use.ratings], [50, 5]);
+  assert.equal((await db('PartnerUsageOverageUseAlert').where({ id: alerts[0].id }).first()).status, 'repaired');
+  assert.equal(ok(await upost('/overage/reconcile', { billingAccountId: p.account.id })).mismatched, 0);
+  assert.equal((await bill('/requests', { kind: 'usage_overage_use_repair', payload: { alertId: alerts[0].id }, reason: 'Spec: twice' }, A.adjMaker)).body.error, 'alert_not_open');
+  assert.equal(await capLeft(), honest);
+  // A total that drifted UP is not lowered by the fail-safe: the larger figure is used.
+  await db('PartnerUsageOverageUse').where({ authorizationId: auth.id }).update({ usedNetTzs: 400 });
+  ok(await upost('/overage/reconcile', { billingAccountId: p.account.id }));
+  assert.ok(await capLeft() < honest - 300, 'the higher (drifted) figure is used');
+  await approved('usage_overage_use_repair', { alertId: ok(await uget(`/overage/alerts?billingAccountId=${p.account.id}`)).rows[0].id }, { finance: true });
+  assert.equal(await capLeft(), honest);
+});
+
+test('BL-53 reconciliation run alongside concurrent usage, reservations and an accepted correction never raises a false alarm', async () => {
+  const m = await meter();
+  await approved('usage_rate_set', { meterId: m.id, unitPriceTzs: 7 });
+  const p = await trainer({ planVersionId: PLAN.basic.versionId });
+  await authorise(p, 100_000, { meterId: m.id });
+  await authorise(p, 100_000, { startsAt: new Date(Date.now() - DAY).toISOString() });
+  const recons = [];
+  const out = await waves(24, i => (i % 4 === 3 ? usage.reconcileOverage({ actor: 'spec', billingAccountId: p.account.id }).then(r => { recons.push(r); return r; }) : record(p, m, `blc-${i}-${tag()}`, { quantity: 1 + (i % 3) })), 6);
+  assert.ok(out.filter(r => r.event?.status === 'verified').length >= 18);
+  assert.ok(recons.length >= 6 && recons.every(r => r.opened === 0 && r.mismatched === 0), JSON.stringify(recons));
+  // A reservation and its release, an accepted correction, and reconciliation at the same time.
+  const e = await record(p, m, `blc-d-${tag()}`, { quantity: 6 });
+  const d = ok(await api('POST', '/partner/usage/disputes', p.claims, { eventId: e.event.id, disputedQty: 2, reason: 'duplicate', note: 'Spec concurrent correction' }), 201).dispute;
+  const [, , r1] = await Promise.all([
+    approved('usage_correction', { disputeId: d.id, outcome: 'accept', correctedQty: 2 }, { finance: true }),
+    record(p, m, `blc-x-${tag()}`, { quantity: 3 }),
+    usage.reconcileOverage({ actor: 'spec', billingAccountId: p.account.id }),
+  ]);
+  assert.equal(r1.opened, 0);
+  const after = await usage.reconcileOverage({ actor: 'spec', billingAccountId: p.account.id });
+  assert.deepEqual([after.checked, after.mismatched, after.opened], [2, 0, 0]);
+  assert.equal(await db('PartnerUsageOverageUseAlert').where({ billingAccountId: p.account.id }).first(), undefined);
+});
+
+test('CIC services.completed is a non-billable metric: no draft or publication can make it billable', async () => {
+  const sc = await db('PartnerUsageMeter').where({ key: 'services.completed' }).first();
+  assert.ok(sc, 'seeded by the P4c migration');
+  const body = { implementationStatus: 'implemented', billable: true, quantityPrecision: 0, completionRule: 'completed', reconciliationPolicy: 'internal_record' };
+  assert.deepEqual((await upost(`/meters/${sc.id}/versions`, body, A.cfgMaker)).body, { error: 'meter_never_billable', meterKey: 'services.completed' });
+  // A version already in the table (written around the service) still cannot be published as billable.
+  const id = `pumv_spec_${tag()}`;
+  const last = await db('PartnerUsageMeterVersion').where({ meterId: sc.id }).max({ v: 'version' }).first();
+  const base = await db('PartnerUsageMeterVersion').where({ meterId: sc.id }).orderBy('version', 'desc').first();
+  await db('PartnerUsageMeterVersion').insert({ ...base, id, version: Number(last.v) + 1, status: 'draft', billable: true, createdBy: A.cfgMaker.sub, effectiveFrom: null, effectiveTo: null, approvedBy: null, approvedAt: null });
+  try {
+    assert.equal((await bill('/requests', { kind: 'usage_meter_version_publish', payload: { versionId: id }, reason: 'Spec: never billable' }, A.cfgMaker)).body.error, 'meter_never_billable');
+  } finally { await db('PartnerUsageMeterVersion').where({ id }).del(); }
+  assert.deepEqual(await db('PartnerUsageMeterVersion').where({ meterId: sc.id, billable: true }).select('id'), [], 'no billable version exists');
 });

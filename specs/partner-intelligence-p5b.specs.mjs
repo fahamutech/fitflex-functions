@@ -233,6 +233,7 @@ after(async () => {
   await db('PartnerFinancialRequest').whereIn('id', finReq).del();
   await db('PartnerEntitlementOverride').whereIn('billingAccountId', accounts).del();
   await db('PartnerCommercialRequest').whereIn('id', comReq).del();
+  if (await db.schema.hasTable('PartnerTaxJurisdictionAssignment')) await db('PartnerTaxJurisdictionAssignment').whereIn('billingAccountId', accounts).del();
   await db('PartnerBillingAccount').whereIn('id', accounts).del();
   await db('PartnerPlanVersion').whereIn('planId', made.plans).del();
   await db('PartnerPlan').whereIn('id', made.plans).del();
