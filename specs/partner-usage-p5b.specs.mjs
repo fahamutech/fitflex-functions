@@ -507,6 +507,36 @@ test('BL-52: financial categories keep everything; a period, legal holds and an 
   await db('PartnerUsageOutbox').whereIn('id', ids).del();
 });
 
+test('R-08: finance lookup limits per administrator (minute and hour), 429 with an audit row, other admin work untouched', async () => {
+  const p = await trainer();
+  const name = (await db('User').where({ id: p.subjectId }).first()).displayName;
+  const L = '/admin/partner-billing-lookup';
+  const admin = async () => { const acl = ['partner_billing_lookup']; const id = await user('admin', { portalUser: true, aclPermissions: acl }); return { sub: id, userType: 'admin', portalUser: true, aclPermissions: acl }; };
+  const who = await admin();
+  const other = await admin();
+  process.env.PARTNER_LOOKUP_PER_MINUTE = '3'; process.env.PARTNER_LOOKUP_PER_HOUR = '5';
+  try {
+    for (let i = 0; i < 3; i += 1) ok(await api('GET', `${L}?q=${encodeURIComponent(name)}`, who));
+    const blocked = await api('GET', `${L}/${p.account.id}`, who);
+    assert.equal(blocked.status, 429);
+    assert.deepEqual([blocked.body.error, blocked.body.window, blocked.body.limit], ['rate_limited', 'minute', 3]);
+    assert.equal((await db('AuditLog').where({ actor: who.sub, action: 'partner_billing_lookup_rate_limited' })).length, 1);
+    ok(await api('GET', `${L}?q=${encodeURIComponent(name)}`, other)); // per person
+    assert.equal((await api('GET', `${L}?q=ab`, who)).status, 400, 'minimum 3 characters, checked first');
+    // Hour limit: move this person's lookups back past the minute window.
+    await db('AuditLog').where({ actor: who.sub }).whereIn('action', ['partner_billing_lookup_search', 'partner_billing_lookup_view']).update({ at: new Date(Date.now() - 5 * 60_000) });
+    ok(await api('GET', `${L}/${p.account.id}`, who)); ok(await api('GET', `${L}/${p.account.id}`, who));
+    const hour = await api('GET', `${L}/${p.account.id}`, who);
+    assert.deepEqual([hour.status, hour.body.window, hour.body.limit], [429, 'hour', 5]);
+    // Concurrent requests cannot pass together.
+    const fresh = await admin();
+    const burst = await Promise.all(Array.from({ length: 6 }, () => api('GET', `${L}/${p.account.id}`, fresh)));
+    assert.deepEqual(burst.map(r => r.status).sort(), [200, 200, 200, 429, 429, 429]);
+  } finally {
+    delete process.env.PARTNER_LOOKUP_PER_MINUTE; delete process.env.PARTNER_LOOKUP_PER_HOUR;
+  }
+});
+
 // ── BL-50 finance-only lookup ───────────────────────────────────────────────
 test('BL-50: only partner_billing_lookup finds billing accounts, sees allowlisted fields with the billing email, and the email is never audited', async () => {
   const p = await trainer();
