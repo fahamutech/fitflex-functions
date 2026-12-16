@@ -15,7 +15,10 @@ import { normalizeEmail, sameEmail } from '../shared/identifiers.mjs';
 import { staffPinChangeRequiredOn } from '../shared/feature-flags.mjs';
 import { mustChangeStartCredential } from '../shared/credential-change.mjs';
 
-export const GYM_STAFF_ACL_SCOPES = ['members', 'checkins', 'payments', 'trainers', 'gyms', 'shop', 'communications'];
+// FitFlex Rewards (Loyalty, M1): `loyalty_redeem` lets ordinary staff redeem rewards with only what fulfilment needs;
+// `loyalty_manage` makes a staff member a programme manager (campaigns, inventory, reports). Neither is given to anyone
+// by default, so every existing staff member keeps exactly the access they had (D-R11). Nothing reads them until M2/M6.
+export const GYM_STAFF_ACL_SCOPES = ['members', 'checkins', 'payments', 'trainers', 'gyms', 'shop', 'communications', 'loyalty_redeem', 'loyalty_manage'];
 
 /** The Firebase password the app and portal derive from a PIN (mobile pin_credentials.dart, portal passwordForPin). */
 export const firebasePasswordForPin = pin => `fitflex-pin:${pin}`;

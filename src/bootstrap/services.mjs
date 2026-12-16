@@ -97,6 +97,8 @@ import { createPartnerNotifier } from '../services/partner-notifier.mjs';
 import { createSecurityEventService } from '../services/security-event-service.mjs';
 import { createSecurityIncidentService } from '../services/security-incident-service.mjs';
 import { webCheckinAlertsOn, securityIncidentReportsOn, securityReportMaxPerDay } from '../shared/feature-flags.mjs';
+import { loyaltyFlags } from '../shared/feature-flags.mjs';
+import { createLoyaltyEnablementService } from '../services/loyalty-enablement-service.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
 import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
@@ -2025,3 +2027,7 @@ opsService.register({
     return { processed: 1, succeeded: 1, failed: 0, reservationsExpired: r.reservationsExpired, packsExpired: r.packsExpired, periodsInReview: r.periodsInReview, costsEstimated: costs?.created ?? null };
   },
 });
+
+// FitFlex Rewards (Loyalty) · M1: which gyms may run a loyalty programme (admin, LOYALTY off by default). Reads the gym
+// gate; writes only Loyalty tables and AuditLog.
+export const loyaltyEnablementService = createLoyaltyEnablementService({ db, gymGate, flags: loyaltyFlags });
