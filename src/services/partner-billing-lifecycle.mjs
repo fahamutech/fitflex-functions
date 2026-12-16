@@ -205,6 +205,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       return { status: 201, agreement: { id, subscriptionId, agreementVersion: version, termsRef: terms, refundPolicyRef: str(refundPolicyRef, 300), acceptedAt: iso(at), acceptedBy: by, planVersionId: sub.planVersionId, taxPolicyVersionId: tax?.id ?? null } };
     });
   }
+  const FINANCIAL_ACTIVITY_TABLES = ['PartnerPaymentNotice', 'PartnerCreditEntry', 'PartnerCreditNote', 'PartnerFinancialAdjustment',
+    'PartnerCharge', 'PartnerAddOnOrder', 'PartnerUsageRating', 'PartnerUsageReservation', 'PartnerUsagePack'];
   async function setTaxJurisdiction({ billingAccountId, subjectType, subjectId, jurisdiction, actor }) {
     if (!flags.billing()) return off();
     const j = jurisdiction == null ? null : str(jurisdiction, 40);
@@ -215,7 +217,14 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       // change after that needs a second person (request kind tax_jurisdiction_change), with a reason and an effective date.
       await trx('PartnerBillingAccount').where({ id: account.id }).forUpdate().first('id');
       if ((account.taxJurisdiction ?? null) === j) return { status: 200, billingAccountId: account.id, taxJurisdiction: j, unchanged: true };
-      const issued = await trx('PartnerInvoice').where({ billingAccountId: account.id }).whereNot({ status: 'draft' }).first('id');
+      // Owner 2026-12-16 (§8): one person may set the first jurisdiction only before ANY financial activity exists on the
+      // account: an issued invoice, a payment notice, credit, a credit note, an adjustment, a charge, an add-on order or
+      // usage that was rated, reserved or bought. Draft invoices and subscriptions alone are not financial activity.
+      let issued = await trx('PartnerInvoice').where({ billingAccountId: account.id }).whereNot({ status: 'draft' }).first('id');
+      for (const t of FINANCIAL_ACTIVITY_TABLES) {
+        if (issued) break;
+        if (await trx.schema.hasTable(t)) issued = await trx(t).where({ billingAccountId: account.id }).first('billingAccountId');
+      }
       const hasHistory = await trx.schema.hasTable('PartnerTaxJurisdictionAssignment');
       const history = hasHistory ? await trx('PartnerTaxJurisdictionAssignment').where({ billingAccountId: account.id }).first('id') : null;
       if (account.taxJurisdiction || issued || history || !j) refuse('tax_jurisdiction_needs_approval', 409, { requestKind: 'tax_jurisdiction_change' });
@@ -638,8 +647,10 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const found = await reversalCase(noticeId);
     if (found.error) return found;
     if (found.state === 'resolved') return fail('already_resolved', 409);
-    // P5c gate (review R-02): a recorded decision cannot close a case whose money is still unaccounted for.
-    if (found.creditObligation?.status === 'open') return fail('credit_obligation_open', 409, { requiredAction: 'resolve_credit_obligation' });
+    // P5c gate (review R-02): recording the administrator's decision does not touch money. A credit obligation the
+    // reversal left stays open (held credit stays held, owed stays owed) in PartnerReversalReconciliation until two people
+    // close it (reversal_reconcile); the reconciliation view keeps listing it. (A block here broke the owner-reviewed P4
+    // reversal flow, portal e2e partner-billing.spec.ts.)
     return run(async (trx) => {
       const rows = await trx('PartnerBillingEvent').insert({ id: uid('pbe'), at: now(), billingAccountId: found.partner?.billingAccountId ?? null, kind: 'reversal_resolved', refType: 'payment_notice', refId: noticeId, actorId: actor, dedupeKey: `reversal_resolved:${noticeId}`, data: JSON.stringify({ decision, note: why, outstandingTzs: found.outstandingTzs }) }).onConflict('dedupeKey').ignore().returning('id');
       if (!rows.length) refuse('already_resolved', 409);

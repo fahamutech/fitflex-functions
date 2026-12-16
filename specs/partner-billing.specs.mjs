@@ -1463,7 +1463,9 @@ test('R-02 partly used credit: the rest is reversed, the used part is owed (neve
   assert.deepEqual(c.creditObligation.consumedCreditTzs, 11800);
   assert.ok(ok(await get('/reconciliation')).reversalObligations.some(o => o.noticeId === paid.notice.id && o.owedTzs === 11800));
   // A recorded decision cannot close it while money is unaccounted for.
-  assert.deepEqual((await post(`/reconciliation/reversals/${paid.notice.id}/resolve`, { decision: 'await_new_payment', note: 'Partner will pay again' })).body, { error: 'credit_obligation_open', requiredAction: 'resolve_credit_obligation' });
+  // Recording the administrator's decision changes no money: the obligation stays open until two people close it.
+  ok(await post(`/reconciliation/reversals/${paid.notice.id}/resolve`, { decision: 'await_new_payment', note: 'Partner will pay again' }));
+  assert.equal((await obligationOf(paid.notice.id)).status, 'open', 'a recorded decision does not close what is owed');
   // Two people close it against a debit adjustment that covers the amount (smaller or unknown references are refused).
   const untied = await approved('debit_adjustment', { ...p, description: 'TEST not raised for this reversal', amountTzs: 11800 });
   assert.equal((await post('/requests', { kind: 'reversal_reconcile', payload: { noticeId: paid.notice.id, resolution: 'debit_adjustment', resolutionRef: untied.result.refId }, reason: 'Spec untied' }, A.adjMaker)).body.error, 'resolution_ref_not_found', 'review F2: a debit raised for something else does not count');
@@ -1480,7 +1482,6 @@ test('R-02 partly used credit: the rest is reversed, the used part is owed (neve
   ok(await post(`/invoices/${(await secondInvoice(q)).id}/apply-credit`, { amountTzs: 11800 }));
   await reverse(gp.notice.id);
   assert.equal((await post('/requests', { kind: 'reversal_reconcile', payload: { noticeId: gp.notice.id, resolution: 'debit_adjustment', resolutionRef: debit.result.refId }, reason: 'Spec reuse' }, A.adjMaker)).body.error, 'resolution_ref_not_found', 'another account\'s debit is not found');
-  ok(await post(`/reconciliation/reversals/${paid.notice.id}/resolve`, { decision: 'await_new_payment', note: 'Partner will pay again' }));
 });
 
 test('R-02 fully used credit: nothing to reverse, all of it owed; written off by two people', async () => {
@@ -1655,6 +1656,20 @@ test('R-10 one person sets only the first jurisdiction; any change needs a secon
   assert.equal((await db('PartnerBillingAccount').where({ id: acc }).first()).taxJurisdiction, 'TZ-TEST');
   // Review F4: a request with no date carries none; it takes effect when approved.
   assert.equal((await db('PartnerFinancialRequest').where({ id: req.id }).first()).payload.effectiveFrom, null);
+});
+
+test('§8 once an account has financial activity, even its first jurisdiction needs a second person', async () => {
+  const p = await partner('trainer', null);
+  // An account with no jurisdiction yet, holding credit (financial activity), as an older account could.
+  const acc = `pba_spec8_${Date.now()}`;
+  await db('PartnerBillingAccount').insert({ id: acc, subjectType: p.subjectType, subjectId: p.subjectId });
+  await db('PartnerCreditEntry').insert({ id: `pce_spec8_${Date.now()}`, billingAccountId: acc, amountTzs: 1000, sourceType: 'adjustment', sourceId: 'spec', createdBy: 'spec', createdAt: new Date() });
+  assert.equal((await db('PartnerBillingAccount').where({ id: acc }).first()).taxJurisdiction ?? null, null);
+  assert.deepEqual((await post('/accounts/tax-jurisdiction', { subjectType: p.subjectType, subjectId: p.subjectId, jurisdiction: 'TZ-TEST' })).body, { error: 'tax_jurisdiction_needs_approval', requestKind: 'tax_jurisdiction_change' });
+  await approved('tax_jurisdiction_change', { billingAccountId: acc, jurisdiction: 'TZ-TEST' }, { config: true });
+  assert.equal((await db('PartnerBillingAccount').where({ id: acc }).first()).taxJurisdiction, 'TZ-TEST');
+  const row = await db('PartnerTaxJurisdictionAssignment').where({ billingAccountId: acc }).first();
+  assert.deepEqual([row.source, row.previousJurisdiction, row.requestedBy !== row.approvedBy], ['approved', null, true]);
 });
 
 // ── P5c gate · independent review follow-up (F1–F3) ─────────────────────────────────────────────────────────────────
