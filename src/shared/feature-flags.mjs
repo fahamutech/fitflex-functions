@@ -613,6 +613,15 @@ export function eventsRegistrationOn() {
 }
 
 /**
+ * Place handover (owner decisions D86–D89, 16 Dec 2026): the purchaser of a paid place nobody has claimed changes who runs
+ * it (POST /me/event-registrations/:id/participant), and the runner sees the place's ticket QR from the claim link without
+ * signing in (GET /event-claims/ticket/:token). Needs EVENTS_REGISTRATION too. Off by default.
+ */
+export function eventsPlaceHandoverOn() {
+  return eventsRegistrationOn() && on('EVENTS_PLACE_HANDOVER');
+}
+
+/**
  * S4: an ORGANISATION's payment notice for its event order (bank transfer or mobile money, checked by FitFlex finance; D1).
  * Needs EVENTS_MODULE and EVENTS_REGISTRATION. Members do not pay by hand any more (owner decision 2026-11-17): a
  * member's event order is paid through AzamPay (EVENTS_PAYMENTS_AZAMPAY) or not at all.
@@ -669,6 +678,12 @@ export function requireEventsModule(req, res, next) {
 /** S3: the guard of every registration route (quote, orders, registrations, claims, teams, corporate, organizer / admin order reads): 404 feature_disabled unless EVENTS_MODULE and EVENTS_REGISTRATION are both on. */
 export function requireEventsRegistration(req, res, next) {
   if (!eventsRegistrationOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/** Place handover routes: 404 feature_disabled unless EVENTS_PLACE_HANDOVER (with EVENTS_REGISTRATION) is on. */
+export function requireEventsPlaceHandover(req, res, next) {
+  if (!eventsPlaceHandoverOn()) return res.status(404).json({ error: 'feature_disabled' });
   next();
 }
 

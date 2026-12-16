@@ -241,7 +241,7 @@ import {
   eventsApiTokenTtlSeconds, eventsApiMaxClients, eventsApiDefaultRate, eventsApiAllowlist, eventsWebhookMaxEndpoints, eventsWebhookTimeoutMs, eventsWebhookMaxAttempts,
   eventsWebhookBatch, eventsFeedLagSeconds, eventsExportMaxRows,
 } from '../shared/events-config.mjs';
-import { eventsFavouritesOn, eventsRegistrationOn, eventsClosingSoonHours, eventAutoCompleteGraceHours } from '../shared/feature-flags.mjs';
+import { eventsFavouritesOn, eventsRegistrationOn, eventsPlaceHandoverOn, eventsClosingSoonHours, eventAutoCompleteGraceHours } from '../shared/feature-flags.mjs';
 import { mustChangeStartCredential } from '../shared/credential-change.mjs';
 import { createHeroImageService } from '../services/hero-image-service.mjs';
 import { createPgHeroImageStore } from '../infra/hero-image-store-pg.mjs';
@@ -1657,6 +1657,8 @@ export const eventsDiscoveryService = createEventsDiscoveryService({
     holdTtlMinutes: eventStore.holdTtlMinutes(), maxParticipantsPerOrder: eventsMaxParticipantsPerOrder(), teams: true, corporate: true,
     claim: { smsCodes: smsSender().configured === true, emailCodes: emailSender().configured === true },
     consentTextVersion: eventsConsentTextVersion(),
+    // Place handover (D86–D89): change who runs a paid unclaimed place; the ticket from the claim link.
+    handover: eventsPlaceHandoverOn(),
     // S4 (§3.1): payment 'none' | 'manual' | 'provider' (fail closed without EVENT_TICKET_SECRET), the quoted targets, hold rules, ticket capabilities.
     ...eventsPaymentsService.optionsBlock(), refundDays: eventsRefundTargetDays(),
   }),
@@ -1683,6 +1685,7 @@ export const eventsRegistrationService = createEventsRegistrationService({
   closingSoonHours: eventsClosingSoonHours,
   claimCodes: () => ({ smsCodes: smsSender().configured === true, emailCodes: emailSender().configured === true }),
   senders: eventSenders,
+  handoverOn: eventsPlaceHandoverOn,
   // S4: payments and refunds (defined below; read at request time).
   getPayments: () => eventsPaymentsService, getRefunds: () => eventsRefundsService,
   // S5: the keyset roster, only while EVENTS_KIT_OPS is on.

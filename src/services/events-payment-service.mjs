@@ -1019,6 +1019,34 @@ export function createEventsPaymentService({
     }
   }
 
+  /**
+   * Place handover (D89): the ticket of a paid place nobody has claimed, for whoever holds its claim link (no sign-in). The caller
+   * (the registration service) has already resolved and checked the link. The runner is named by first name and last initial only.
+   */
+  async function linkTicket(registrationId) {
+    const reg = plain(await db('EventRegistration').where({ id: registrationId }).first());
+    if (!reg || reg.status !== 'confirmed') return fail('ticket_not_available', 409, { reason: reg?.status ?? 'not_found' });
+    if (reg.participantUserId) return fail('place_claimed', 409);
+    const tickets = await ticketRows(reg.id);
+    const active = tickets.find(t => t.status === 'active');
+    if (!active) return fail('ticket_not_available', 409, { reason: tickets.length ? 'revoked' : 'not_issued' });
+    const body = await ticketBody(reg, active, null);
+    if (body.error) return body;
+    const { relation, participant, token, ...rest } = body;
+    void relation; void participant; void token;
+    return { ...rest, participant: { firstName: reg.firstName, lastInitial: reg.lastName ? `${String(reg.lastName).trim().charAt(0).toUpperCase()}.` : null } };
+  }
+
+  /** Place handover (D86): the runner changed, so the place's code changes too; whatever the first runner saved stops working. */
+  async function rotateForHandover(registrationId, actorUserId) {
+    const ring = keyRing();
+    if (!ring) return false;
+    const reg = plain(await db('EventRegistration').where({ id: registrationId }).first());
+    const active = reg ? (await ticketRows(reg.id)).find(t => t.status === 'active') : null;
+    if (!active) return false;
+    return Boolean(await rotateRow(reg, active, ring, 'handover', actorUserId));
+  }
+
   /** The per-registration ticket summary for the registration detail page. */
   async function ticketSummary(registrationId) {
     const t = (await ticketRows(registrationId))[0];
@@ -1135,7 +1163,7 @@ export function createEventsPaymentService({
     mode, optionsBlock, nextFor, decorateOrderDetail, paymentView,
     initiate, initiateCorporate, paymentStatus,
     beforeEventOrderPayment, checkRejectInput, writeEventDecision, projectRequests, paymentLabels, listRequests, onEventOrderPayment, repairOrder, sweep, hooks,
-    listTickets, getTicket, rotateTicket, onClaimed, ticketSummary, mayViewTicket, resendClaim,
+    listTickets, getTicket, rotateTicket, onClaimed, ticketSummary, mayViewTicket, resendClaim, linkTicket, rotateForHandover,
     organizerFinance, adminFinance, adminOrderPanel,
     internals: { afterDecision, notice, latestPayment, lateWindow, timeTexts, route },
   };

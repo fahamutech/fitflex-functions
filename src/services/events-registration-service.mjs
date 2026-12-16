@@ -5,6 +5,8 @@
 //   cancelOrder                POST /me/event-orders/:id/cancel (releaseOrder, reason from MEMBER_CANCEL_REASONS)
 //   listRegistrations / getRegistration / cancelRegistration / claimable
 //   claimPreview / claim       GET /event-claims/preview/:token, POST /me/event-registrations/:id/claim, …/claim { token }
+//   changeParticipant          POST /me/event-registrations/:id/participant (place handover, D86–D89; EVENTS_PLACE_HANDOVER)
+//   claimTicket                GET /event-claims/ticket/:token (the place's QR from the claim link, no sign-in; D89)
 //   createTeam / lookupTeam / getTeam
 //   organizer*                 GET /organizer/events/:id/registrations[/summary], /orders (masked per status, §3.13)
 //   admin*                     GET /admin/events/:id/orders[/:orderId], /registrations; POST …/orders/:id/cancel
@@ -64,6 +66,8 @@ export function createEventsRegistrationService({
   // source(orderIds) → Map(orderId → 'waitlist') for the `source` field of the member's order list, view() → { on, paymentsOk } }.
   // null while EVENTS_WAITLIST is off: every answer is then exactly as in S6.
   getWaitlist = () => null,
+  // Place handover (D86–D89): EVENTS_PLACE_HANDOVER. Off: no change_participant action, no link ticket.
+  handoverOn = () => false,
 }) {
   const cfg = {
     maxParticipantsPerOrder: eventsMaxParticipantsPerOrder, corporateMaxRows: eventsCorporateMaxRows, teamMaxMembers: eventsTeamMaxMembers,
@@ -618,7 +622,7 @@ export function createEventsRegistrationService({
   }
 
   /** Notification 3: members whose VERIFIED phone / email matches a non-self place (once per registration). */
-  async function notifyMatchingMembers(registrations, order, event) {
+  async function notifyMatchingMembers(registrations, order, event, { idSuffix = '' } = {}) {
     const rows = registrations.filter(r => !r.participantUserId && (r.phoneNormalized || r.emailNormalized));
     if (!rows.length) return;
     const { byPhone, byEmail } = await verifiedContacts.findMembers({ phones: rows.map(r => r.phoneNormalized).filter(Boolean), emails: rows.map(r => r.emailNormalized).filter(Boolean) });
@@ -632,7 +636,7 @@ export function createEventsRegistrationService({
       const userId = (r.phoneNormalized && byPhone.get(r.phoneNormalized)) || (r.emailNormalized && byEmail.get(r.emailNormalized)) || null;
       if (!userId || userId === order.purchaserUserId) continue;
       await bilingualNotify(userId, {
-        id: `ntf_evc_${r.id}`.slice(0, 60), type: 'event_claim_available',
+        id: `ntf_evc_${r.id}${idSuffix}`.slice(0, 60), type: 'event_claim_available',
         en: { title: `Is this you? A place for ${event.title}`, body: `${purchaserEn} registered someone with your number for ${event.title}. Claim it if it's you.` },
         sw: { title: `Ni wewe? Tiketi ya ${event.title}`, body: `${purchaserSw} amesajili mtu mwenye namba yako kwa ${event.title}. Chukua tiketi kama ni wewe.` },
         data: { registrationId: r.id, eventId: order.eventId, route: `/member/events/claim/${r.id}` },
@@ -933,11 +937,12 @@ export function createEventsRegistrationService({
       return { ...maskedClaimedView(r), ...row, masked: true, purchaser: null, allowedActions: r.status === 'reserved' && o?.status === 'awaiting_payment' ? ['cancel'] : [], ticket: null };
     }
     const purchaser = isPurchaser ? null : { nameMasked: r.purchaserUserId ? maskName((await users.findByIdAsync(r.purchaserUserId))?.displayName) : (o?.organizationId ? 'Organisation' : null) };
+    const actions = await registrationActions(r, o, isPurchaser);
     return {
       ...row, kitSize: full.kitSize, dateOfBirth: full.dateOfBirth, gender: full.gender, phone: full.phone, email: full.email, emergencyContact: full.emergencyContact,
       consentBasis: r.consentBasis, consentAt: full.consentAt, consentTextVersion: full.consentTextVersion, claimedAt: full.claimedAt, cancelReason: r.cancelReason ?? null,
       refunds: isPurchaser ? await placeRefunds(r) : [],
-      purchaser, allowedActions: await registrationActions(r, o, isPurchaser), ticket: getPayments() && ['confirmed', 'cancelled', 'refunded'].includes(r.status) && getPayments().mayViewTicket(r, userId) ? await getPayments().ticketSummary(r.id) : null,
+      purchaser, allowedActions: actions, handover: actions.includes('change_participant') ? await handoverForm(r) : null, ticket: getPayments() && ['confirmed', 'cancelled', 'refunded'].includes(r.status) && getPayments().mayViewTicket(r, userId) ? await getPayments().ticketSummary(r.id) : null,
     };
   }
 
@@ -953,9 +958,125 @@ export function createEventsRegistrationService({
     if (r.status === 'reserved' && o?.status === 'awaiting_payment') return (await paymentSubmitted(o.id)) ? [] : ['cancel'];
     if (r.status === 'confirmed' && ['confirmed', 'partially_cancelled'].includes(o?.status) && !r.refundId && getRefunds()) {
       const loaded = await eventStore.getOrder(o.id);
-      return (await getRefunds().cancellable({ order: loaded.order, registrations: [loaded.registrations.find(x => x.id === r.id)] })) ? ['cancel_refund'] : [];
+      const actions = (await getRefunds().cancellable({ order: loaded.order, registrations: [loaded.registrations.find(x => x.id === r.id)] })) ? ['cancel_refund'] : [];
+      if (await handoverRefusal(r, o) === null) actions.push('change_participant');
+      return actions;
     }
     return [];
+  }
+
+  // ── Place handover (owner decisions D86–D89, 16 Dec 2026) ──────────────────────
+
+  /** Changes allowed per place (D87). Counted from the audit log, like the claim resend limits. */
+  const HANDOVER_MAX_CHANGES = 2;
+  const handoversOf = async registrationId => Number((await db('AuditLog').where({ action: 'events.participant_changed', target: registrationId }).count({ n: '*' }))[0].n);
+
+  /**
+   * Why this place cannot change runner now, or null when it can (D86, D88): a member's own paid order, a place for someone
+   * else (not "self") that nobody has claimed, no refund on it, its kit not collected, the event still published and
+   * registration still open, fewer than two changes so far.
+   */
+  async function handoverRefusal(r, o) {
+    if (!handoverOn()) return fail('feature_disabled', 404);
+    if (!o || o.organizationId || !['confirmed', 'partially_cancelled'].includes(o.status)) return fail('not_changeable', 409, { reason: 'order_not_confirmed' });
+    if (r.status !== 'confirmed' || r.refundId) return fail('not_changeable', 409, { reason: 'place_not_confirmed' });
+    if (r.consentBasis === 'self') return fail('not_changeable', 409, { reason: 'own_place' });
+    if (r.participantUserId) return fail('not_changeable', 409, { reason: 'claimed' });
+    if (r.kitStatus === 'collected') return fail('not_changeable', 409, { reason: 'kit_collected' });
+    const joined = await joinedOf(r.eventId);
+    if (!joined || joined.event.status !== 'published') return fail('not_changeable', 409, { reason: 'event_not_open' });
+    if (joined.event.registrationClosesAt && now() > new Date(joined.event.registrationClosesAt)) return fail('not_changeable', 409, { reason: 'registration_closed' });
+    if (await handoversOf(r.id) >= HANDOVER_MAX_CHANGES) return fail('not_changeable', 409, { reason: 'change_limit_reached', max: HANDOVER_MAX_CHANGES });
+    return null;
+  }
+
+  /**
+   * POST /me/event-registrations/:id/participant — the purchaser gives a paid, unclaimed place to someone else (D86–D88).
+   * Body: the full participant (firstName, lastName, phone?, email?, dateOfBirth?, gender?, kitSize?, emergencyContact?) checked
+   * exactly as at checkout for this place's category (fields, age rule, contact), plus acceptedTerms and consentTextVersion.
+   * The old claim link stops working at once, the ticket code changes (what the first runner saved is dead), a new link is
+   * sent to the new contact, and a verified member with that contact gets the in-app "Is this you?" notice.
+   */
+  async function changeParticipant({ userId, registrationId, body = {} }) {
+    const r = await db('EventRegistration').where({ id: registrationId }).first();
+    if (!r || r.purchaserUserId !== userId) return fail('registration_not_found', 404);
+    const o = await db('EventOrder').where({ id: r.orderId }).first();
+    const refused = await handoverRefusal(r, o);
+    if (refused) return refused;
+    const big = oversizedField(body);
+    if (big) return fail('field_too_long', 400, { field: big.field, max: big.max });
+    if (body.acceptedTerms !== true) return fail('terms_not_accepted', 400);
+    const version = cfg.consentTextVersion();
+    if (body.consentTextVersion !== version) return fail('consent_version_stale', 409, { current: version });
+    const joined = await joinedOf(r.eventId);
+    const names = namesOf(joined);
+    const at = now();
+    const checked = checkParticipant({ ...body, ticketTypeId: r.ticketTypeId, consentBasis: 'purchaser_authorised' }, {
+      fields: effectiveFields(joined.event, joined.categories), category: names.categories.get(r.categoryId), event: joined.event, mode: 'member', now: at,
+    });
+    if (checked.problems.length) return fail('participant_invalid', 422, { problems: checked.problems, ...(checked.warnings.length ? { warnings: checked.warnings } : {}) });
+    const p = checked.participant;
+    // One live place per person per category (D20), this place excepted.
+    if ((joined.event.duplicatePolicy ?? 'one_per_category') === 'one_per_category' && (p.phoneNormalized || p.emailNormalized)) {
+      const hit = await db('EventRegistration').where({ eventId: r.eventId, categoryId: r.categoryId }).whereIn('status', LIVE_REGISTRATION).whereNot({ id: r.id })
+        .where(b => { if (p.phoneNormalized) b.orWhere({ phoneNormalized: p.phoneNormalized }); if (p.emailNormalized) b.orWhere({ emailNormalized: p.emailNormalized }); }).first('id');
+      if (hit) return fail('duplicate_participant', 409, { field: p.phoneNormalized ? 'phone' : 'email' });
+    }
+    const changed = await db.transaction(async (trx) => {
+      const row = await trx('EventRegistration').where({ id: r.id }).forUpdate().first();
+      // Re-checked under the row lock: a claim, a refund or a kit handover that landed meanwhile wins.
+      if (!row || row.participantUserId || row.status !== 'confirmed' || row.refundId || row.kitStatus === 'collected') return null;
+      await trx('EventRegistration').where({ id: r.id }).update({
+        firstName: p.firstName, lastName: p.lastName, phone: p.phone, phoneNormalized: p.phoneNormalized, email: p.email, emailNormalized: p.emailNormalized,
+        dateOfBirth: p.dateOfBirth, gender: p.gender, kitSize: p.kitSize, emergencyContact: p.emergencyContact ? JSON.stringify(p.emergencyContact) : null,
+        consentBasis: 'purchaser_authorised', consentTextVersion: version, consentAt: at,
+        // The old link dies now; inviteClaims mints and sends the new one.
+        claimTokenHash: null, claimTokenExpiresAt: null, claimInvitedAt: null, updatedAt: at,
+      });
+      return true;
+    });
+    if (!changed) return fail('not_changeable', 409, { reason: 'changed_meanwhile' });
+    // Field names only, never the values (spec §7.3).
+    const fieldsChanged = ['firstName', 'lastName', 'phone', 'email', 'dateOfBirth', 'gender', 'kitSize']
+      .filter(k => String(r[k] ?? '') !== String((k === 'phone' ? p.phone : k === 'email' ? p.email : p[k]) ?? ''));
+    await audit(userId, 'events.participant_changed', r.id, null, { orderId: r.orderId, eventId: r.eventId, fields: fieldsChanged });
+    await analytics('participant_changed', { eventId: r.eventId, orderId: r.orderId, registrationId: r.id });
+    const rotated = await getPayments()?.rotateForHandover?.(r.id, userId).catch(() => false) ?? false;
+    const fresh = await db('EventRegistration').where({ id: r.id }).first();
+    let invitation = { sent: false, channel: null };
+    try {
+      const sent = await inviteClaims({ orderId: r.orderId, registrationIds: [r.id] });
+      const mine = sent.results?.find(x => x.registrationId === r.id);
+      if (mine) invitation = { sent: Boolean(mine.sent), channel: mine.channel ?? null };
+    } catch { /* the purchaser can resend from the order */ }
+    try { await notifyMatchingMembers([fresh], o, joined.event, { idSuffix: `_h${(await handoversOf(r.id))}` }); } catch { /* best effort */ }
+    const views = await viewsOf([fresh], r.eventId);
+    return { registration: views[0], invitation, ticketRotated: Boolean(rotated), changesLeft: Math.max(0, HANDOVER_MAX_CHANGES - await handoversOf(r.id)) };
+  }
+
+  /** What the app needs to draw the "change runner" form (D88): the fields this event collects, the category's age rule, the consent text, changes left. */
+  async function handoverForm(r) {
+    const joined = await joinedOf(r.eventId);
+    if (!joined) return null;
+    const c = namesOf(joined).categories.get(r.categoryId);
+    const version = cfg.consentTextVersion();
+    return {
+      fields: effectiveFields(joined.event, joined.categories), minAge: Number.isInteger(c?.minAge) && c.minAge > 0 ? c.minAge : null,
+      consentText: { version, ...consentTextFor(version) }, changesLeft: Math.max(0, HANDOVER_MAX_CHANGES - await handoversOf(r.id)), maxChanges: HANDOVER_MAX_CHANGES,
+    };
+  }
+
+  /** GET /event-claims/ticket/:token — the place's ticket for whoever holds its claim link (D89; no sign-in). */
+  async function claimTicket({ token: raw }) {
+    if (!handoverOn()) return fail('feature_disabled', 404);
+    const token = repairLinkToken(raw);
+    if (!isClaimTokenShape(token)) return fail('claim_token_invalid', 404);
+    const r = await db('EventRegistration').where({ claimTokenHash: hashToken(token) }).first('id', 'claimTokenExpiresAt');
+    if (!r) return fail('claim_token_invalid', 404);
+    if (r.claimTokenExpiresAt && now() > new Date(r.claimTokenExpiresAt)) return fail('claim_token_expired', 410);
+    const payments = getPayments();
+    if (!payments) return fail('tickets_unavailable', 503);
+    return payments.linkTicket(r.id);
   }
 
   /** One place out of an unpaid order (§3.8): the purchaser only; the last live place → whole-order cancel. */
@@ -1304,7 +1425,7 @@ export function createEventsRegistrationService({
 
   return {
     quote, createOrder, listOrders, getOrder, cancelOrder,
-    listRegistrations, getRegistration, cancelRegistration, claimable, claimPreview, claim, claimByToken,
+    listRegistrations, getRegistration, cancelRegistration, claimable, claimPreview, claim, claimByToken, changeParticipant, claimTicket,
     createTeam, lookupTeam, getTeam,
     organizerListRegistrations, organizerRegistrationsSummary, organizerListOrders, organizerTotals,
     adminListOrders, adminGetOrder, adminListRegistrations, adminCancelOrder,
