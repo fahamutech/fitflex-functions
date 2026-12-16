@@ -52,3 +52,11 @@ test('the accounts are made up, portal staff, one directory role each', () => {
 test('a link carries only a one-time code, after "#", which browsers never send to a server', () => {
   assert.equal(linkFor('https://10.0.0.5:4311', 'abc'), 'https://10.0.0.5:4311/uat-sign-in/#c=abc');
 });
+
+test('revoke --all covers every UAT staff account (used when testing ends); only for revoke, never mixed with a selection', () => {
+  const all = run(['revoke', '--expect-db=fitflex_uat_gymdir', '--all']);
+  assert.equal(all.ok, true);
+  assert.equal(all.all, true);
+  assert.match(run(['links', '--expect-db=fitflex_uat_gymdir', '--portal=https://10.0.0.5:4311', '--all']).reason, /only for revoke/);
+  assert.match(run(['revoke', '--expect-db=fitflex_uat_gymdir', '--all', '--only=rep']).reason, /leave out/);
+});

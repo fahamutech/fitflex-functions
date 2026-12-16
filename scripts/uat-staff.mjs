@@ -4,13 +4,14 @@
 //
 //   node scripts/uat-staff.mjs accounts --expect-db=fitflex_uat_gymdir [--testers=t1,t2]
 //   node scripts/uat-staff.mjs links    --expect-db=fitflex_uat_gymdir --portal=https://<mac>:4311 [--testers=t1] [--only=rep]
-//   node scripts/uat-staff.mjs revoke   --expect-db=fitflex_uat_gymdir [--testers=t1] [--only=gyms]
+//   node scripts/uat-staff.mjs revoke   --expect-db=fitflex_uat_gymdir [--testers=t1] [--only=gyms] | --all
 //   node scripts/uat-staff.mjs list     --expect-db=fitflex_uat_gymdir
 //
 //   accounts  create (or repair) the accounts; prints no link
 //   links     one link per person: works ONCE, within 15 minutes, and revokes that person's unused older links;
 //             the session it opens lasts at most 8 hours
-//   revoke    revoke unused links and end every session of those people (the backend notices within 30 seconds)
+//   revoke    revoke unused links and end every session of those people (the backend notices within 30 seconds);
+//             --all: every uat_gd_* account in the database, testers included (use when testing ends)
 //   list      the UAT staff accounts, with their unused links and last session cut-off
 //
 // Roles: rep (directory), supervisor (directory_manage), gyms (gyms only). Without --testers, one account per role
@@ -69,7 +70,10 @@ export function checkSettings({ env, args }) {
     if (/\.(web\.app|firebaseapp\.com)$/i.test(portal.hostname)) return no('--portal is a Firebase Hosting address: links are for the UAT portal only.');
     if (portal.protocol !== 'https:' && !(portal.protocol === 'http:' && LOCAL.has(portal.hostname))) return no('--portal must be https (http only for localhost).');
   }
-  return { ok: true, command, url, dbName, portal: portal?.origin ?? null, staff: plannedStaff({ testers, roles }) };
+  const all = args.includes('--all');
+  if (all && command !== 'revoke') return no('--all is only for revoke.');
+  if (all && (opt('testers') || opt('only'))) return no('--all revokes every UAT staff account: leave out --testers and --only.');
+  return { ok: true, command, url, dbName, all, portal: portal?.origin ?? null, staff: plannedStaff({ testers, roles }) };
 }
 
 /** The link a tester opens. The code is after "#": browsers never send that part to any server. */
@@ -117,9 +121,12 @@ async function main() {
       }
       return;
     }
-    // revoke
-    for (const p of s.staff) {
-      if (!existing.some(r => r.id === p.id)) continue;
+    // revoke (--all: every uat_gd_* account in the database)
+    const targets = s.all
+      ? (await db('User').where('id', 'like', 'uat\\_gd\\_%').select('id')).map(r => ({ id: r.id })).filter(p => UAT_ACCOUNT.test(p.id))
+      : s.staff.filter(p => existing.some(r => r.id === p.id));
+    if (!targets.length) console.log('No UAT staff accounts to revoke.');
+    for (const p of targets) {
       const links = await service.revokeLinks(p.id);
       await service.endSessions(p.id);
       console.log(`${p.id}: ${links} unused link(s) revoked, sessions ended (the backend notices within 30 seconds).`);
