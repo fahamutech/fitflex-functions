@@ -26,6 +26,17 @@ import {
   partnerBillingOn, partnerBillingInvoicingOn, partnerBillingPaymentsOn, partnerBillingJobsOn, partnerBillingNotificationsOn, partnerBillingProviderOn, partnerPlansEnforceMode,
 } from '../shared/feature-flags.mjs';
 import { safeErrorCode, SAFE_ERROR_CODE } from '../shared/safe-error.mjs';
+import { requestHash, businessHash, validKey, keyLock } from '../shared/request-idempotency.mjs';
+
+/**
+ * R-14 (owner 2026-12-16 §5): kinds that move or owe money and can legitimately repeat, so the same business transaction
+ * sent twice is flagged for the approver (never refused automatically). Kinds that consume a single state (reversal,
+ * void, cancel, reconcile, unapplied resolution) already refuse a second application and are not listed.
+ */
+export const DUPLICATE_WATCH_KINDS = Object.freeze(['one_time_charge', 'credit_note', 'account_credit', 'debit_adjustment', 'unused_prepaid_credit',
+  'duplicate_payment_credit', 'refund_request', 'usage_correction']);
+/** How long an APPROVED request still counts as a possible duplicate (pending ones always do). Test setting, owner to confirm. */
+export const DUPLICATE_WINDOW_HOURS = 24;
 
 export const PAGE_DEFAULT = 50;
 export const PAGE_MAX = 500;
@@ -1394,23 +1405,53 @@ export function createPartnerBillingService({
     return ensureAccount(q, p.subjectType, p.subjectId, SYSTEM);
   }
 
-  async function createRequest({ kind, payload, reason, documentRef, actor }) {
+  let idemColumns;
+  const hasIdem = async q => (idemColumns ??= await q.schema.hasColumn('PartnerFinancialRequest', 'businessHash'));
+  /**
+   * EARLIER requests (pending, or approved within the window) that would do the same thing. Only the later request is the
+   * suspected duplicate: the first one of a pair is approved normally.
+   */
+  async function duplicatesOf(q, hash, self = null) {
+    if (!hash) return [];
+    let qb = q('PartnerFinancialRequest').where({ businessHash: hash });
+    if (self) qb = qb.whereNot({ id: self.id }).where(b => b.where('requestedAt', '<', self.requestedAt).orWhere(c => c.where('requestedAt', self.requestedAt).where('id', '<', self.id)));
+    return qb
+      .where(b => b.where({ status: 'pending' }).orWhere(c => c.where({ status: 'approved' }).where('decidedAt', '>', new Date(+now() - DUPLICATE_WINDOW_HOURS * 3600_000))))
+      .orderBy('requestedAt').limit(10).pluck('id');
+  }
+  async function createRequest({ kind, payload, reason, documentRef, actor, idempotencyKey = null }) {
     if (!flags.billing()) return off();
     // A kind whose module is switched off (add-ons) has no handler here, and is refused like an unknown one.
     if (!FINANCIAL_REQUEST_KINDS.includes(kind) || !HANDLERS[kind]) return fail('invalid_field', 400, { field: 'kind', allowed: Object.keys(HANDLERS) });
     const why = str(reason, 500);
     if (!why || why.length < 5) return fail('reason_required', 400);
     if (!isObject(payload)) return fail('invalid_field', 400, { field: 'payload' });
+    if (idempotencyKey != null && !validKey(idempotencyKey)) return fail('invalid_field', 400, { field: 'idempotencyKey', pattern: '8-100 of A-Z a-z 0-9 _ - : .' });
     return run(async (trx) => {
+      const idem = await hasIdem(trx);
+      const rHash = requestHash(kind, payload);
+      if (idem && idempotencyKey) {
+        // Same person, same key: one request. Locked so two simultaneous sends cannot both create one.
+        await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [keyLock('partner_financial_request', actor, idempotencyKey)]);
+        const prior = await trx('PartnerFinancialRequest').where({ requestedBy: actor, idempotencyKey }).first();
+        if (prior) {
+          if (prior.requestHash !== rHash) refuse('idempotency_key_conflict', 409, { requestId: prior.id });
+          return { status: 200, replayed: true, request: requestShape(prior) };
+        }
+      }
       const prepared = await HANDLERS[kind].prepare(trx, payload);
+      const bHash = idem && DUPLICATE_WATCH_KINDS.includes(kind) ? businessHash(kind, prepared.billingAccountId, prepared.payload) : null;
+      const dups = await duplicatesOf(trx, bHash);
+      if (dups.length) prepared.summary = { ...(prepared.summary || {}), warnings: [...(prepared.summary?.warnings || []), { code: 'possible_duplicate', requestIds: dups }] };
       const id = uid('pfr');
-      await trx('PartnerFinancialRequest').insert({ id, kind, billingAccountId: prepared.billingAccountId ?? null, payload: json(prepared.payload), summary: json(prepared.summary), reason: why, documentRef: str(documentRef), requestedBy: actor, requestedAt: now() });
+      await trx('PartnerFinancialRequest').insert({ id, kind, billingAccountId: prepared.billingAccountId ?? null, payload: json(prepared.payload), summary: json(prepared.summary),
+        ...(idem ? { idempotencyKey: idempotencyKey ?? null, requestHash: rHash, businessHash: bHash } : {}), reason: why, documentRef: str(documentRef), requestedBy: actor, requestedAt: now() });
       await event(trx, { kind: 'financial_request_created', billingAccountId: prepared.billingAccountId ?? null, refType: 'financial_request', refId: id, actor, data: { kind } });
       await audit(trx, { actor, action: 'partner_financial_request_created', target: id, after: { kind, payload: prepared.payload }, reason: why });
       return { status: 201, request: requestShape(await trx('PartnerFinancialRequest').where({ id }).first()) };
     });
   }
-  async function decideRequest({ id, decision, note, actor }) {
+  async function decideRequest({ id, decision, note, actor, acknowledgeDuplicate = false }) {
     if (!flags.billing()) return off();
     if (!['approve', 'reject'].includes(decision)) return fail('invalid_decision', 400);
     if (decision === 'reject' && !str(note)) return fail('reason_required', 400);
@@ -1421,15 +1462,20 @@ export function createPartnerBillingService({
       // Nobody decides their own request: not the maker, not a super-admin.
       if (r.requestedBy === actor) refuse('cannot_decide_own_request', 403);
       const at = now();
-      let result = null;
+      let result = null; let acknowledged = null;
       if (decision === 'approve') {
         const prepared = await HANDLERS[r.kind].prepare(trx, r.payload); // what was asked must still be possible
+        // R-14: the same business transaction pending or recently approved under another request needs the approver to say
+        // it is meant to happen again. Nothing is refused for good: acknowledged, it proceeds and the audit records it.
+        const dups = await duplicatesOf(trx, r.businessHash, r);
+        if (dups.length && acknowledgeDuplicate !== true) refuse('possible_duplicate', 409, { requestIds: dups, requiredField: 'acknowledgeDuplicate' });
+        if (dups.length) acknowledged = dups;
         result = await HANDLERS[r.kind].apply(trx, r, prepared.payload, actor);
       }
       const status = decision === 'approve' ? 'approved' : 'rejected';
       const [updated] = await trx('PartnerFinancialRequest').where({ id, status: 'pending' }).update({ status, decidedBy: actor, decidedAt: at, decisionNote: str(note), result: json(result) }).returning('*');
       await event(trx, { kind: `financial_request_${status}`, billingAccountId: r.billingAccountId ?? null, refType: 'financial_request', refId: id, actor, data: { kind: r.kind, result } });
-      await audit(trx, { actor, action: `partner_financial_request_${status}`, target: id, before: { status: 'pending', requestedBy: r.requestedBy }, after: { status, kind: r.kind, result }, reason: r.reason });
+      await audit(trx, { actor, action: `partner_financial_request_${status}`, target: id, before: { status: 'pending', requestedBy: r.requestedBy }, after: { status, kind: r.kind, result, ...(acknowledged ? { acknowledgedDuplicates: acknowledged } : {}) }, reason: r.reason });
       return { status: 200, request: requestShape(updated) };
     });
     plans.invalidate?.();
