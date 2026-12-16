@@ -1245,11 +1245,20 @@ export function createPartnerBillingService({
             // waived, discounted below what is owed, or cancelled). The charge row is locked; charge_cancel and
             // invoice_void re-check under the same lock and refuse a charge that closed an obligation.
             const pre = await q('PartnerFinancialAdjustment as f').join('PartnerCharge as ch', 'ch.id', 'f.chargeId').where({ 'f.id': ref }).first('ch.invoiceId');
-            if (pre?.invoiceId) await q('PartnerInvoice').where({ id: pre.invoiceId }).forUpdate().first('id'); // re-review R3
+            const preInv = pre?.invoiceId ? await q('PartnerInvoice').where({ id: pre.invoiceId }).forUpdate().first() : null; // re-review R3
             const adj = await q('PartnerFinancialAdjustment as f').join('PartnerCharge as ch', 'ch.id', 'f.chargeId')
               .where({ 'f.id': ref, 'f.billingAccountId': c.billingAccountId, 'f.kind': 'debit_adjustment', 'f.status': 'applied', 'f.noticeId': c.noticeId })
               .forUpdate().first('ch.status as chargeStatus', 'ch.grossTzs as grossTzs');
             if (adj && !['pending', 'invoiced'].includes(adj.chargeStatus)) refuse('resolution_charge_not_receivable', 409, { chargeStatus: adj.chargeStatus });
+            // Re-review T1: a credit note issued on the charge's invoice BEFORE this approval may already have taken away what
+            // backs the charge. Same test as issueCreditNote, under the same invoice lock: what is still owed on the invoice,
+            // plus money paid on it and not credited back, minus recovery charges already protected there, must cover it.
+            if (adj && preInv) {
+              const creditedBack = n((await q('PartnerCreditNote').where({ invoiceId: preInv.id, disposition: 'account_credit' }).sum({ t: 'totalTzs' }).first())?.t);
+              const backing = invoiceBalance(preInv) + Math.max(0, n(preInv.paidTzs) - creditedBack);
+              const protectedTzs = await recoveryGrossOn(q, preInv.id);
+              if (backing - protectedTzs < n(adj.grossTzs)) refuse('resolution_charge_not_receivable', 409, { chargeStatus: adj.chargeStatus, backedTzs: Math.max(0, backing - protectedTzs), chargeTzs: n(adj.grossTzs) });
+            }
             covered = adj ? { amountTzs: adj.grossTzs } : null;
           } else {
             const tied = await q('PartnerFinancialAdjustment as f').join('PartnerCharge as ch', 'ch.id', 'f.chargeId')

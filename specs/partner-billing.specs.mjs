@@ -1869,6 +1869,26 @@ test('re-review R4: on the invoice that recovers a reversal, other corrections s
   assert.deepEqual([r.status, r.body.error, r.body.recoveryTzs], [409, 'charge_recovers_reversal', recovery]);
 });
 
+test('re-review T1: a credit note issued before the obligation closes cannot leave the recovery charge unbacked', async () => {
+  const p = await partner('trainer');
+  const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
+  const paid = await pay(invoice.id, invoice.totalTzs + 11800);
+  const inv2 = await secondInvoice(p);
+  ok(await post(`/invoices/${inv2.id}/apply-credit`, { amountTzs: 11800 }));
+  await reverse(paid.notice.id);
+  const debit = await approved('debit_adjustment', { ...p, description: 'TEST recover', amountTzs: 11800, reversalNoticeId: paid.notice.id });
+  const t = await invoicePending(p);
+  // The reconcile request is asked while the charge is fully backed; then, before it is approved, the invoice carrying the
+  // recovery charge is credited down to below that charge.
+  const pending = await ask('reversal_reconcile', { noticeId: paid.notice.id, resolution: 'debit_adjustment', resolutionRef: debit.result.refId });
+  await approved('credit_note', { invoiceId: t.id, amountTzs: t.totalTzs - 1000, disposition: 'reduce_balance' });
+  const late = await decide(pending);
+  assert.deepEqual([late.status, late.body.error, late.body.backedTzs], [409, 'resolution_charge_not_receivable', 1000], 'refused at approval, under the invoice lock');
+  const r = await ask('reversal_reconcile', { noticeId: paid.notice.id, resolution: 'debit_adjustment', resolutionRef: debit.result.refId });
+  assert.deepEqual([r.status, r.body.error, r.body.backedTzs], [409, 'resolution_charge_not_receivable', 1000], 'and when asked again');
+  assert.equal((await obligationOf(paid.notice.id)).status, 'open', 'the obligation stays open');
+});
+
 test('re-review R6: reversing a repayment that overpaid reverses its own unused credit first, then reopens the obligation', async () => {
   const p = await partner('trainer');
   const { invoice } = await invoiced(p, PLAN.trainerGrowth.versionId);
