@@ -233,14 +233,15 @@ export function createOperatorService({
 
     const now = new Date();
     const today = localDay(now); // the gym's day (Dar es Salaam), the same as on the Members screen
-    const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-    // "This month" on the card starts at midnight on the 1st in Dar es Salaam, like "today" above. The period filter is unchanged.
-    const startOfLocalMonth = new Date(Date.parse(`${today.slice(0, 7)}-01T00:00:00Z`) - MEMBER_UTC_OFFSET_MINUTES * 60_000);
+    // Days on this dashboard are Dar es Salaam days, like "today" above: "this month" starts at midnight on the 1st
+    // there, and a picked period runs from 00:00 on its first day to 23:59:59 on its last, in that time.
+    const localTime = (day, clock) => new Date(Date.parse(`${day}T${clock}Z`) - MEMBER_UTC_OFFSET_MINUTES * 60_000);
+    const startOfLocalMonth = localTime(`${today.slice(0, 7)}-01`, '00:00:00');
     const periodStart = query?.periodStart
-      ? new Date(`${String(query.periodStart).slice(0, 10)}T00:00:00Z`)
-      : startOfMonth;
+      ? localTime(String(query.periodStart).slice(0, 10), '00:00:00')
+      : startOfLocalMonth;
     const periodEnd = query?.periodEnd
-      ? new Date(`${String(query.periodEnd).slice(0, 10)}T23:59:59Z`)
+      ? localTime(String(query.periodEnd).slice(0, 10), '23:59:59')
       : now;
     const memberType = ['all', 'direct', 'fitflex'].includes(String(query?.memberType || ''))
       ? String(query.memberType)
@@ -285,8 +286,8 @@ export function createOperatorService({
         return t >= +bucketStart && t <= +bucketEnd && c.gymId === gym.id;
       };
       const bucketRows = selectedGymPeriodCheckins.filter(inBucket);
-      const bucketDate = bucketStart;
-      const label = `${bucketDate.getUTCMonth() + 1}/${bucketDate.getUTCDate()}`;
+      const bucketDay = localDay(bucketStart);
+      const label = `${Number(bucketDay.slice(5, 7))}/${Number(bucketDay.slice(8, 10))}`;
       return {
         label,
         direct: unique(bucketRows.filter(isDirectVisit)),
@@ -333,8 +334,8 @@ export function createOperatorService({
       gyms: ownedGyms.map(withoutDirectoryFields),
       todayCount,
       monthVisits,
-      periodStart: periodStart.toISOString().slice(0, 10),
-      periodEnd: periodEnd.toISOString().slice(0, 10),
+      periodStart: localDay(periodStart),
+      periodEnd: localDay(periodEnd),
       memberType,
       totalMembers: memberStats.totalMembers,
       activeTodayMembers: memberStats.activeToday,
