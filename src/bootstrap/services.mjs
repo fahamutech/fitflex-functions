@@ -2020,8 +2020,10 @@ opsService.register({
       return { processed: 0, succeeded: 0, failed: 0, skipped: 'flag_off', capture };
     }
     const r = await partnerUsageService.sweep();
+    // BL-53 (owner 2026-12-16 §9): the overage running totals are reconciled on every run (alerts only; never sent).
+    const recon = await partnerUsageService.reconcileOverage({ actor: 'system' });
     // P5a: cost estimates follow the usage ledger when the cost registry is on (PARTNER_USAGE_COSTS).
     const costs = partnerCostsSwitchOn() ? await partnerCostService.estimateCosts({}) : null;
-    return { processed: 1, succeeded: 1, failed: 0, reservationsExpired: r.reservationsExpired, packsExpired: r.packsExpired, periodsInReview: r.periodsInReview, costsEstimated: costs?.created ?? null };
+    return { processed: 1, succeeded: 1, failed: 0, overageChecked: recon?.checked ?? null, overageMismatched: recon?.mismatched ?? null, reservationsExpired: r.reservationsExpired, packsExpired: r.packsExpired, periodsInReview: r.periodsInReview, costsEstimated: costs?.created ?? null };
   },
 });

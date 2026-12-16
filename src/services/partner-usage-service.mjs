@@ -1834,6 +1834,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   async function reconcileOverage({ actor = 'system', billingAccountId = null } = {}) {
     if (!usageOn()) return off();
     if (!(await hasOverageAlerts(db))) return fail('reconciliation_unavailable', 503);
+    const startedAt = now();
     return db.transaction(async (trx) => {
       await trx.raw('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       const rows = (await trx.raw(`${RECOUNT_SQL} WHERE (?::text IS NULL OR o."billingAccountId" = ?)`, [billingAccountId, billingAccountId])).rows;
@@ -1857,8 +1858,21 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
         await onceEvent(trx, { kind: 'usage_overage_total_mismatch', billingAccountId: r.billingAccountId, refType: 'usage_overage_authorization', refId: r.id, actor: String(actor), dedupeKey: `usage_overage_total_mismatch:${id}`,
           data: { alertId: id, runningNetTzs: r.usedNetTzs == null ? null : Number(r.usedNetTzs), runningRatings: r.ratings == null ? null : Number(r.ratings), exactNetTzs: Number(r.used), exactRatings: Number(r.n) } });
       });
+      // BL-53 (owner 2026-12-16 §9): every completed run is recorded, so a run that stops happening can be seen (stale).
+      await billingEvent(db, { kind: 'usage_overage_reconciled', billingAccountId, refType: 'usage_overage_reconciliation', refId: uid('puor'), actor: String(actor),
+        data: { scope: billingAccountId ? 'account' : 'all', checked: rows.length, mismatched: confirmed, opened, startedAt: iso(startedAt), finishedAt: iso(now()) } });
       return { status: 200, isTestData: true, checked: rows.length, mismatched: confirmed, opened, changedTotals: 0 };
     });
+  }
+  /**
+   * BL-53: when the last full (all-accounts) reconciliation finished, and whether that is too long ago. The threshold is a
+   * setting (PARTNER_USAGE_RECONCILE_STALE_HOURS, default 26 for an hourly-to-daily job; a TEST value, owner to confirm).
+   */
+  async function overageReconciliationHealth() {
+    const hours = (v => (Number.isFinite(v) && v > 0 ? v : 26))(Number(process.env.PARTNER_USAGE_RECONCILE_STALE_HOURS));
+    const last = await db('PartnerBillingEvent').where({ kind: 'usage_overage_reconciled' }).whereNull('billingAccountId').orderBy('at', 'desc').first('at', 'data');
+    const ageHours = last ? (+now() - +new Date(last.at)) / 3600_000 : null;
+    return { lastFullRunAt: iso(last?.at ?? null), staleAfterHours: hours, stale: !last || ageHours > hours, neverRun: !last };
   }
   async function overageAlerts(f = {}) {
     if (!usageOn()) return off();
@@ -1867,7 +1881,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     if (f.status !== 'all') q = q.where({ status: 'open' });
     if (f.billingAccountId) q = q.where({ billingAccountId: String(f.billingAccountId) });
     const rows = await q.orderBy('detectedAt', 'desc').limit(pageSize(f.limit));
-    return { status: 200, isTestData: true, sent: false, rows: rows.map(r => ({ id: r.id, authorizationId: r.authorizationId, billingAccountId: r.billingAccountId, status: r.status,
+    return { status: 200, isTestData: true, sent: false, reconciliation: await overageReconciliationHealth(), rows: rows.map(r => ({ id: r.id, authorizationId: r.authorizationId, billingAccountId: r.billingAccountId, status: r.status,
       runningNetTzs: r.runningNetTzs == null ? null : n(r.runningNetTzs), runningRatings: r.runningRatings, exactNetTzs: n(r.exactNetTzs), exactRatings: r.exactRatings,
       detectedAt: iso(r.detectedAt), detectedBy: r.detectedBy, closedAt: iso(r.closedAt), closedBy: r.closedBy ?? null, repairRequestId: r.repairRequestId ?? null })) };
   }
@@ -1889,7 +1903,7 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
   return {
     registry, createMeter, saveMeterDraft, recordEvent, recordInTransaction, recordSynthetic, confirmByKey, onPackActivated, reserve, confirmReservation, releaseReservation,
     raiseDispute, reviewDispute, disputes, closePeriod, reviewPeriod, periods, runAdapters, drainOutbox, syncCaptureSwitch, killCapture, checkLateReviews, setMonitor, alerts, acknowledgeAlert, lateReviews, captureStatus,
-    reconcileOverage, overageAlerts, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
+    reconcileOverage, overageAlerts, overageReconciliationHealth, sweep, reconcile, exceptions, resolveException, ledger, packs, packHistory,
     balances, preview, report, mine, ownAccount, accountById, requestOwnOverage, overview,
     internals: { allocate, periodFor, allowancesFor, usablePacks, overageFor, versionAt, rateAt, meterByKey, HANDLERS, MAPPERS, lockAccount },
   };

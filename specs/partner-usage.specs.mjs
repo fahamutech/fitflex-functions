@@ -814,3 +814,21 @@ test('CIC services.completed is a non-billable metric: no draft or publication c
   } finally { await db('PartnerUsageMeterVersion').where({ id }).del(); }
   assert.deepEqual(await db('PartnerUsageMeterVersion').where({ meterId: sc.id, billable: true }).select('id'), [], 'no billable version exists');
 });
+
+const pick = (o, ks) => Object.fromEntries(ks.map(k => [k, o[k]]));
+test('BL-53 every reconciliation run is recorded; the health view says when the last full run finished and flags it stale', async () => {
+  const before = ok(await uget('/overage/alerts')).reconciliation;
+  assert.equal(typeof before.stale, 'boolean');
+  ok(await upost('/overage/reconcile', {}));
+  const fresh = ok(await uget('/overage/alerts')).reconciliation;
+  assert.deepEqual([fresh.stale, fresh.neverRun, fresh.staleAfterHours], [false, false, 26]);
+  const last = await db('PartnerBillingEvent').where({ kind: 'usage_overage_reconciled' }).whereNull('billingAccountId').orderBy('at', 'desc').first();
+  const data = typeof last.data === 'string' ? JSON.parse(last.data) : last.data;
+  assert.deepEqual([data.scope, typeof data.checked, typeof data.startedAt], ['all', 'number', 'string']);
+  // Older than the threshold: stale.
+  process.env.PARTNER_USAGE_RECONCILE_STALE_HOURS = '0.00001'; // (the event log is append-only: a tiny threshold ages the run)
+  try {
+    await new Promise(r => setTimeout(r, 100));
+    assert.deepEqual(pick(ok(await uget('/overage/alerts')).reconciliation, ['stale', 'staleAfterHours']), { stale: true, staleAfterHours: 0.00001 });
+  } finally { delete process.env.PARTNER_USAGE_RECONCILE_STALE_HOURS; }
+});
