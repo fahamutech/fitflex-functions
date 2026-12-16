@@ -82,3 +82,22 @@ test('the dashboard month visits card counts from the 1st in Dar es Salaam', asy
   await visit('2026-09-30T21:30:00.000Z', '2026-10-01'); // 00:30 on 1 October
   assert.equal(await monthVisits('2026-09-30T22:00:00.000Z'), 1, '01:00 on 1 October: a new month, though the UTC day is still 30 September');
 });
+
+test('the dashboard period filter counts Dar es Salaam days, and names them back', async () => {
+  // Platform Pass visits from the test above: 00:30 on 1 September, 13:00 on 10 September, 00:30 on 1 October.
+  const owner = await users.findByIdAsync(ownerId);
+  const read = async (now, query = {}) => {
+    mock.timers.enable({ apis: ['Date'], now: new Date(now) });
+    try {
+      const d = await operatorService.dashboard({ operator: owner, query: { gymId, ...query } });
+      return { visits: d.periodVisits, from: d.periodStart, to: d.periodEnd, firstLabel: d.chartSeries[0].label };
+    } finally { mock.timers.reset(); }
+  };
+  const day = (d) => read('2026-10-20T12:00:00.000Z', { periodStart: d, periodEnd: d });
+  assert.deepEqual(await day('2026-08-31'), { visits: 0, from: '2026-08-31', to: '2026-08-31', firstLabel: '8/31' }, 'the 00:30 visit on 1 September is not on 31 August');
+  assert.deepEqual(await day('2026-09-01'), { visits: 1, from: '2026-09-01', to: '2026-09-01', firstLabel: '9/1' });
+  assert.deepEqual(await day('2026-09-30'), { visits: 0, from: '2026-09-30', to: '2026-09-30', firstLabel: '9/30' }, 'nor is the 00:30 visit on 1 October on 30 September');
+  assert.deepEqual(await day('2026-10-01'), { visits: 1, from: '2026-10-01', to: '2026-10-01', firstLabel: '10/1' });
+  // No dates picked: this month so far, by the Dar es Salaam calendar. 01:00 on 1 October is still 30 September in UTC.
+  assert.deepEqual(await read('2026-09-30T22:00:00.000Z'), { visits: 1, from: '2026-10-01', to: '2026-10-01', firstLabel: '10/1' });
+});
