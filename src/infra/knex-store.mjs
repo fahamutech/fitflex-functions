@@ -9,6 +9,7 @@ dotenv.config();
 import knexFactory from 'knex';
 import { redactAuditValue } from '../shared/audit-redact.mjs';
 import pg from 'pg';
+import { checkUatSettings, isUatMode, uatAfterCreate, verifyUatAtStartup } from './uat-database-guard.mjs';
 
 // pg returns NUMERIC/DECIMAL as strings to avoid precision loss. Ours are all
 // small measurements (ratings, weightKg, distanceKm — never money), so parse
@@ -19,6 +20,13 @@ const connectionString = process.env.FITFLEX_USE_CI_DB === '1'
   ? process.env.DATABASE_URL_CI
   : process.env.DATABASE_URL;
 if (!connectionString) throw new Error('FATAL: DATABASE_URL must be set. Create a .env file or export it.');
+
+// UAT (FITFLEX_ENV=uat): the backend checks for itself that it is on the expected UAT database, through a UAT-only
+// account, with no production integration set (src/infra/uat-database-guard.mjs). Nothing changes outside UAT.
+const uatSettings = checkUatSettings(process.env, connectionString);
+if (!uatSettings.ok) throw new Error(`FATAL: ${uatSettings.reason}`);
+if (uatSettings.warning) console.warn(uatSettings.warning);
+const UAT = isUatMode();
 
 // An idle pooled connection keeps the process alive until it is reaped
 // (30 s by default). `npm test` shortens this so each spec file's process
@@ -35,9 +43,18 @@ const db = knexFactory({
     ...(process.env.FITFLEX_USE_CI_DB === '1' ? {
       afterCreate: (conn, done) => conn.query("SET fitflex.audit_test_bypass = 'on'", err => done(err, conn)),
     } : {}),
+    // UAT: every new connection is checked before it is used (the CI switch above is refused in UAT).
+    ...(UAT ? { afterCreate: uatAfterCreate(uatSettings.database) } : {}),
   },
 });
 export { db };
+
+// UAT: check the real connection at start-up and stop the process if it is not the expected UAT database.
+if (UAT) {
+  verifyUatAtStartup(connectionString, uatSettings.database)
+    .then(() => console.log(`[uat-guard] UAT database verified: ${uatSettings.database} as ${uatSettings.account}.`))
+    .catch(err => { console.error(`FATAL: ${err.message}`); process.exit(1); });
+}
 
 // Map collection names → PG table names + special handling
 const TABLE_MAP = {
