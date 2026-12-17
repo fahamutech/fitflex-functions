@@ -15,6 +15,7 @@ import { verifiedContacts, gymPassStore, checkInService, operatorService } from 
 import { createGymPassService } from '../src/services/gym-pass-service.mjs';
 import { createAdminPaymentService } from '../src/services/admin-payment-service.mjs';
 import { EXPIRING_SOON_DAYS } from '../src/shared/member-status.mjs';
+import { localDay } from '../src/shared/member-progress.mjs';
 import { verifyContacts } from './fixtures/verified-contacts.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
 
@@ -210,8 +211,9 @@ test('dashboard: passVisits / passMembers per gym and overall; legacy fields unc
   await db('Checkin').insert({ id: uid('chk'), memberId: m.id, gymId: w.g, timestamp: new Date(), subscriptionType: 'platform_pass', passTier: 'pro', visitNumberInCycle: 1,
     gymTier: 'standard', creditsDeductedTzs: 0, visitConsumed: true, status: 'valid', method: 'member_scanned', source: 'gym_qr_by_member', businessDate: new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10) });
   const operator = { id: w.o.id, gymIds: [w.g], gymId: w.g };
-  // A fixed period end (today, whole day): with the default 'now' the chart buckets move between two calls.
-  const periodEnd = new Date().toISOString().slice(0, 10);
+  // A fixed period end (today, whole day): with the default 'now' the chart buckets move between two calls. "Today" is
+  // the gym's day in Dar es Salaam, as the dashboard reads it: the UTC date is yesterday there from 21:00 UTC.
+  const periodEnd = localDay(new Date());
   const dash = () => operatorService.dashboard({ operator, query: { gymId: w.g, periodEnd }, includeSettlement: false });
   const NEW = ['passVisits', 'passMembers'];
   const strip = (d) => {
