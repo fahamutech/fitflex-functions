@@ -303,7 +303,9 @@ registerAccountStatusLookup(async id => {
     // S1: a portal user who was DELETED (remove() audits portal_user_deleted) is reported missing,
     // and requireAuth fails closed on it for portal staff tokens. An id with no row and no such
     // record keeps the old pass-through (existing behaviour; such a token cannot be minted in production).
-    const deleted = await db('AuditLog').where({ action: 'portal_user_deleted', target: id }).first('id');
+    // FBS-1.0b A: gym staff an owner removed (gym_staff_removed) are reported the same way; requireAuth ends their
+    // sessions only while STAFF_SESSION_REVOCATION is on.
+    const deleted = await db('AuditLog').whereIn('action', ['portal_user_deleted', 'gym_staff_removed']).where({ target: id }).first('id');
     return deleted ? { status: null, missing: true } : null;
   }
   if (user.accountStatus === 'suspended') return 'suspended';
@@ -920,6 +922,8 @@ export const ownerGymService = createOwnerGymService({
   gyms, users, trainers, invoices, auditLog, gymService, trainerService, partnerGate, gymPayoutOwner,
   passLabels: ids => gymPassStore.passLabels(ids),
   onGymRemoved: gymId => partnerMediaService.purgeSubject('gym', gymId, { cause: 'gym_deleted' }),
+  // FBS-1.0b B1 (STAFF_SESSION_REVOCATION). ownerStaffService is defined below; read at call time.
+  onOwnerChange: args => ownerStaffService.unassignOnOwnerChange(args),
 });
 export const ownerStaffService = createOwnerStaffService({
   users, auditLog, db,
@@ -1071,6 +1075,7 @@ export const mobileMoneyService = createMobileMoneyService({
 });
 export const adminOwnerService = createAdminOwnerService({
   users, gyms, checkins, auditLog, gymService, gymPayoutOwner,
+  onOwnerChange: args => ownerStaffService.unassignOnOwnerChange(args),
   onOwnerRemoved: async (prior) => {
     // Partner media (functions#277 review M2): gyms no open owner runs any more lose their photo and logo.
     const purged = partnerMediaService.purgeAccount(prior, { cause: 'owner_deleted' }).catch(err => err);

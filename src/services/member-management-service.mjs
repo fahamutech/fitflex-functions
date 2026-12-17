@@ -3,6 +3,7 @@
 // Backs the Gym Owner app "Members Management Flow".
 
 import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
+import { strictGymScopeOn } from '../shared/feature-flags.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { effectiveSubscriptionStatus } from '../shared/subscription-status.mjs';
 import {
@@ -202,6 +203,8 @@ export function createMemberManagementService({
       if (!email?.trim()) return { error: 'email_required_for_credentials', status: 400 };
     }
 
+    // FBS-1.0b C (STRICT_GYM_SCOPE): a gym that is not the caller's is refused instead of replaced by their first gym.
+    if (gymId && !gymIds.includes(gymId) && strictGymScopeOn()) return { error: 'not_your_gym', status: 403 };
     const assignedGymId = gymId && gymIds.includes(gymId) ? gymId : gymIds[0];
     // A suspended, closed or not-yet-partner gym sells no plan at the desk either; checked before anything is written.
     const saleGate = await gymGate.check(await gymFresh(assignedGymId), GYM_PURPOSES.DESK_SALE);
@@ -304,6 +307,8 @@ export function createMemberManagementService({
   function scopedGymIds(owner, requestedGymId) {
     const ownedGymIds = ownerGymIdsOf(owner);
     const gymId = requestedGymId ? String(requestedGymId) : null;
+    // FBS-1.0b C (STRICT_GYM_SCOPE): null = a gym that is not the caller's was asked for (the caller refuses).
+    if (gymId && !ownedGymIds.includes(gymId) && strictGymScopeOn()) return null;
     return gymId && ownedGymIds.includes(gymId) ? [gymId] : ownedGymIds;
   }
 
@@ -347,6 +352,7 @@ export function createMemberManagementService({
 
   async function listMembers({ owner, query = {} }) {
     const gymIds = scopedGymIds(owner, query.gymId);
+    if (!gymIds) return { error: 'not_your_gym', status: 403 };
     const now = new Date();
     const { rows, stats } = await computeRowsAndStats(gymIds, now);
 
@@ -375,6 +381,7 @@ export function createMemberManagementService({
   // of the analytics date-range/period filters.
   async function getMemberStats({ owner, gymId }) {
     const gymIds = scopedGymIds(owner, gymId);
+    if (!gymIds) return { error: 'not_your_gym', status: 403 };
     const { stats } = await computeRowsAndStats(gymIds, new Date());
     return stats;
   }
@@ -525,6 +532,8 @@ export function createMemberManagementService({
     const member = await users.findByIdAsync(memberId);
     if (!member) return { error: 'member_not_found', status: 404 };
 
+    // FBS-1.0b C (STRICT_GYM_SCOPE): never record the visit at a different branch than the one asked for.
+    if (gymId && !gymIds.includes(gymId) && strictGymScopeOn()) return { error: 'not_your_gym', status: 403 };
     const targetGymId = gymId && gymIds.includes(gymId) ? gymId : gymIds[0];
     if (!targetGymId) return { error: 'owner_has_no_gyms', status: 400 };
     const gym = await gymFresh(targetGymId);

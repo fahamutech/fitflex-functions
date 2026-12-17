@@ -996,3 +996,19 @@ export function requireLoyalty(_req, res, next) {
   if (!loyaltyOn()) return res.status(404).json({ error: 'feature_disabled' });
   next();
 }
+
+/**
+ * FBS-1.0b (owner approval 2026-12-17), dormant by default.
+ * STAFF_SESSION_REVOCATION: a gym staff member's existing sessions end when they are removed, lose a permission or
+ * a gym, are suspended, or when an owner leaves a gym they work at (they are then taken off that gym).
+ * STRICT_GYM_SCOPE: a gymId that is not the caller's is refused (403 not_your_gym) instead of being replaced by
+ * their own gyms; the operator dashboard's settlement block follows the account's current scope; removing a trainer
+ * who is not at the caller's gyms is refused; one owner's edits to a staff member shared with another owner are
+ * limited to their own gyms.
+ */
+export function staffSessionRevocationOn() {
+  return on('STAFF_SESSION_REVOCATION');
+}
+export function strictGymScopeOn() {
+  return on('STRICT_GYM_SCOPE');
+}
