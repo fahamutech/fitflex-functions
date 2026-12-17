@@ -7,7 +7,7 @@ import '../src/bootstrap/init.mjs';
 import { noteApiError } from '../src/shared/events-api-error.mjs';
 import { requireAuth } from '../src/auth/jwt.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { requireEventsRegistration, eventsResultsOn } from '../src/shared/feature-flags.mjs';
+import { requireEventsRegistration, requireEventsPlaceHandover, eventsResultsOn } from '../src/shared/feature-flags.mjs';
 import { createVendorLimiter, limitOrNull } from '../src/shared/vendor-rate-limit.mjs';
 import { eventsRegistrationService as svc, eventsResultsService } from '../src/bootstrap/services.mjs';
 
@@ -22,6 +22,9 @@ const limiters = {
   preview: createVendorLimiter({ perMinute: 40, windowMs: HOUR }),
   // S4: cancel / refund requests of PAID targets, 10 per day per user (the unpaid S3 cancel is not limited).
   paidCancel: createVendorLimiter({ perMinute: 10, windowMs: 24 * HOUR }),
+  // Place handover (D86–D89): changes 10 per day per member (each place allows 2 anyway); link tickets 40 per hour per IP.
+  handover: createVendorLimiter({ perMinute: 10, windowMs: 24 * HOUR }),
+  linkTicket: createVendorLimiter({ perMinute: 40, windowMs: HOUR }),
 };
 /** For specs: clear every window. */
 export const resetEventsRegistrationLimits = () => Object.values(limiters).forEach(l => l.reset());
@@ -166,6 +169,30 @@ export const previewEventClaim = {
     if (typeof req.originalUrl === 'string') req.originalUrl = '/event-claims/preview/[redacted]';
     if (limitOrNull(limiters.preview, `preview:${addressOf(req)}`, res)) return undefined;
     return send(res, await svc.claimPreview({ token: req.params?.token }));
+  },
+};
+
+// ── Place handover (owner decisions D86–D89, 16 Dec 2026; EVENTS_PLACE_HANDOVER) ──
+
+export const changeMyEventParticipant = {
+  created, method: 'post', path: '/me/event-registrations/:id/participant',
+  description: 'Member (purchaser only; EVENTS_PLACE_HANDOVER on): give a PAID place nobody has claimed to someone else. Body { firstName, lastName, phone?, email?, dateOfBirth?, gender?, kitSize?, emergencyContact? { name, phone }, acceptedTerms: true, consentTextVersion } checked as at checkout for the place\'s category → { registration, invitation { sent, channel }, ticketRotated, changesLeft }. The old claim link and ticket code stop working. Refusals: 404 registration_not_found | feature_disabled; 409 not_changeable { reason: order_not_confirmed | place_not_confirmed | own_place | claimed | kit_collected | event_not_open | registration_closed | change_limit_reached | changed_meanwhile }; 422 participant_invalid { problems }; 409 duplicate_participant | consent_version_stale; 400 terms_not_accepted | field_too_long; 429 rate_limited (10/day).',
+  onGuard: routeGuard('post', [requireEventsPlaceHandover, requireAuth('member')]),
+  onRequest: async (req, res) => {
+    if (limitOrNull(limiters.handover, `handover:${req.user.sub}`, res)) return undefined;
+    return send(res, await svc.changeParticipant({ userId: req.user.sub, registrationId: req.params.id, body: req.body || {} }));
+  },
+};
+
+export const getEventClaimTicket = {
+  created, method: 'get', path: '/event-claims/ticket/:token',
+  description: 'Public (EVENTS_PLACE_HANDOVER on; 40/h per IP; no-store): the ticket of a PAID place nobody has claimed, for whoever holds its claim link → { ticket { id, displayCode, state, issuedAt, rotatedAt }, qrPayload, event, ticketType, category, participant { firstName, lastInitial }, kit… }. 404 claim_token_invalid | feature_disabled; 410 claim_token_expired; 409 place_claimed | ticket_not_available { reason }; 503 tickets_unavailable.',
+  onGuard: routeGuard('get', [requireEventsPlaceHandover]),
+  onRequest: async (req, res) => {
+    if (typeof req.originalUrl === 'string') req.originalUrl = '/event-claims/ticket/[redacted]';
+    if (limitOrNull(limiters.linkTicket, `lt:${addressOf(req)}`, res)) return undefined;
+    if (typeof res.set === 'function') res.set('Cache-Control', 'no-store');
+    return send(res, await svc.claimTicket({ token: req.params?.token }));
   },
 };
 
