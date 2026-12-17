@@ -1,0 +1,692 @@
+// FitFlex Rewards (Loyalty) · M2 — campaign management (partner), approval and governance (FitFlex admin).
+// docs/loyalty-m2-campaign-management.md. Dormant: reached only through routes behind LOYALTY + LOYALTY_CAMPAIGNS.
+//
+// Every operation: the caller's gym (partner) or the `loyalty` ACL (admin) is checked by the route and again here
+// (actor.gymIds), the status move is checked against loyalty-rules AND the database triggers, the campaign's `version`
+// is the optimistic lock (409 version_conflict), and the business change, one LoyaltyEvent per entity changed and one
+// AuditLog row commit in ONE transaction. Nothing here touches check-ins, subscriptions, payments, payouts, settlement
+// or corporate records (specs/loyalty-m2-*.specs.mjs check the source).
+//
+// Terms versions (D-R13): the campaign's terms are rows of LoyaltyCampaignTerms. One version may be open (draft or
+// pending_approval) and one approved. Members keep the version they joined under; a new approved version applies to
+// future enrolments only. Every revision needs FitFlex approval; `material` lists what changed that matters.
+import { randomUUID } from 'node:crypto';
+import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
+import * as R from '../shared/loyalty-rules.mjs';
+
+const fail = (error, status, extra = {}) => ({ error, status, ...extra });
+const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
+const newId = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+const iso = v => (v == null ? null : new Date(v).toISOString());
+const TERMS_FIELDS = ['name', 'description', 'rewardName', 'rewardDescription', 'terms', 'rewardImageUrl', 'qualifyingSources',
+  'eligibleCategories', 'stampsRequired', 'rewardValidityDays', 'estimatedCostTzs', 'rewardType', 'visibility'];
+const OPEN_TERMS = ['draft', 'pending_approval'];
+const REVISABLE = ['scheduled', 'active', 'paused'];
+const INVENTORY_STATUSES = ['draft', 'pending_approval', 'scheduled', 'active', 'paused'];
+const LIST_MAX = 100;
+
+/** "YYYY-MM-DD" means the EAT day: a start at its first instant, an end at the end of that day. Instants pass through. */
+export function normaliseWindow(body) {
+  const out = { ...body };
+  const day = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (day(body?.startsAt)) out.startsAt = R.eatDayBounds(body.startsAt).start.toISOString();
+  if (day(body?.endsAt)) out.endsAt = R.eatDayBounds(body.endsAt).end.toISOString();
+  return out;
+}
+
+const reasonOf = (b, { required = false } = {}) => {
+  const r = typeof b?.reason === 'string' ? b.reason.trim() : '';
+  if (!r) return required ? { error: 'required' } : { value: null };
+  if (r.length < 3 || r.length > 500) return { error: 'length' };
+  return { value: r };
+};
+
+export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => new Date(), limits = {} }) {
+  // ── reads ────────────────────────────────────────────────────────────────
+  const loadTerms = async (q, campaignId) => (await q('LoyaltyCampaignTerms').where({ campaignId }).orderBy('version', 'asc')).map(plain);
+
+  const termsView = t => (t ? {
+    id: t.id, version: t.version, status: t.status, name: t.name, description: t.description, rewardName: t.rewardName,
+    rewardDescription: t.rewardDescription, terms: t.terms, rewardImageUrl: t.rewardImageUrl, qualifyingActivity: t.qualifyingActivity,
+    qualifyingSources: t.qualifyingSources, eligibleCategories: t.eligibleCategories, stampsRequired: t.stampsRequired,
+    maxStampsPerDay: t.maxStampsPerDay, rewardsPerMember: t.rewardsPerMember, rewardValidityDays: t.rewardValidityDays,
+    estimatedCostTzs: t.estimatedCostTzs, rewardType: t.rewardType, visibility: t.visibility, proposedEndsAt: iso(t.proposedEndsAt),
+    createdBy: t.createdBy, createdAt: iso(t.createdAt), submittedBy: t.submittedBy, submittedAt: iso(t.submittedAt),
+    decidedBy: t.decidedBy, decidedAt: iso(t.decidedAt), decisionReason: t.decisionReason,
+  } : null);
+
+  function displayStatus(c, terms) {
+    if (c.status !== 'draft') return c.status;
+    const decided = terms.filter(t => ['approved', 'rejected', 'superseded'].includes(t.status));
+    const last = decided[decided.length - 1];
+    return last?.status === 'rejected' ? 'rejected' : 'draft';
+  }
+
+  function view(c, terms, extra = {}) {
+    const approved = terms.find(t => t.status === 'approved') || null;
+    const open = terms.find(t => OPEN_TERMS.includes(t.status)) || null;
+    return {
+      id: c.id, gymId: c.gymId, status: c.status, displayStatus: displayStatus(c, terms),
+      holdBy: c.holdBy, holdKind: c.holdKind, holdReason: c.holdReason,
+      redemptionWhileHeld: c.holdKind ? R.HOLD_REDEMPTION[c.holdKind] : null,
+      endReason: c.endReason, startsAt: iso(c.startsAt), endsAt: iso(c.endsAt), attendanceCutoffAt: iso(c.attendanceCutoffAt),
+      finalisedAt: iso(c.finalisedAt), inventoryTotal: c.inventoryTotal, committedCount: c.committedCount, fundedBy: c.fundedBy,
+      createdBy: c.createdBy, createdAt: iso(c.createdAt), updatedAt: iso(c.updatedAt), version: c.version,
+      currentTerms: termsView(approved), openTerms: termsView(open),
+      openChanges: open && approved ? R.materialChanges(approved, { ...open, endsAt: open.proposedEndsAt }) : [],
+      ...extra,
+    };
+  }
+
+  async function inventoryOf(q, c) {
+    const rows = await q('LoyaltyReward').where({ campaignId: c.id }).groupBy('status').select('status').count({ n: '*' });
+    const rewards = rows.flatMap(r => Array.from({ length: Number(r.n) }, () => ({ status: r.status })));
+    const b = R.inventoryBreakdown({ inventoryTotal: c.inventoryTotal, rewards, committedCount: c.committedCount });
+    const [{ n: capacityRejected }] = await q('LoyaltyEnrolmentAttempt').where({ campaignId: c.id, outcome: 'capacity_full' }).count({ n: '*' });
+    const [{ n: attempts }] = await q('LoyaltyEnrolmentAttempt').where({ campaignId: c.id }).count({ n: '*' });
+    const enrolments = (await q('LoyaltyEnrolment').where({ campaignId: c.id }).select('id', 'joinedAt', 'status')).map(plain);
+    const stamps = await q('LoyaltyStampEntry').where({ campaignId: c.id, entryType: 'earn' }).groupBy('enrolmentId')
+      .select('enrolmentId').min({ first: 'occurredAt' }).max({ last: 'occurredAt' });
+    const activity = R.enrolmentActivity({
+      enrolments,
+      firstStampAt: new Map(stamps.map(s => [s.enrolmentId, s.first])),
+      lastStampAt: new Map(stamps.map(s => [s.enrolmentId, s.last])),
+      now: now(),
+    });
+    return {
+      ...b, utilisation: c.inventoryTotal ? Math.round((b.committed / c.inventoryTotal) * 1000) / 10 : 0,
+      completedCards: b.issuedOutstanding + b.underReview + b.redeemed + b.expired + b.voided,
+      enrolmentAttempts: Number(attempts), capacityRejected: Number(capacityRejected), ...activity,
+      // D-R20: no reservation is ever forfeited for inactivity; these figures are for reporting only.
+      inactivityForfeiture: 'none',
+    };
+  }
+
+  // ── guards ───────────────────────────────────────────────────────────────
+  const partnerOk = (actor, gymId) => actor?.role === 'admin' || (Array.isArray(actor?.gymIds) && actor.gymIds.includes(gymId));
+
+  async function gymReady(q, gymId) {
+    const gym = plain(await q('Gym').where({ id: gymId }).first('id', 'name'));
+    if (!gym) return fail('gym_not_found', 404);
+    const en = plain(await q('LoyaltyGymEnablement').where({ gymId }).first());
+    if (!en?.enabled) return fail('gym_not_enabled', 409);
+    const gate = await gymGate.check(gymId, GYM_PURPOSES.CHECKIN);
+    if (!gate?.allowed) return fail('gym_not_eligible', 409, { code: gate?.code ?? 'unavailable' });
+    return { gym, enablement: en };
+  }
+
+  async function load(q, { actor, gymId, campaignId, lock = false }) {
+    if (typeof campaignId !== 'string' || !campaignId || campaignId.length > 100) return fail('campaign_not_found', 404);
+    let query = q('LoyaltyCampaign').where({ id: campaignId });
+    if (lock) query = query.forUpdate();
+    const c = plain(await query.first());
+    // A campaign of another gym is reported exactly like a missing one (no cross-gym probing).
+    if (!c || (gymId && c.gymId !== gymId) || !partnerOk(actor, c.gymId)) return fail('campaign_not_found', 404);
+    return { campaign: c };
+  }
+
+  const versionOk = (c, body) => {
+    if (!Number.isInteger(body?.version)) return fail('validation_failed', 422, { fields: [{ path: 'version', code: 'required' }] });
+    if (body.version !== c.version) return fail('version_conflict', 409, { version: c.version });
+    return null;
+  };
+
+  // ── writes ───────────────────────────────────────────────────────────────
+  async function record(trx, { actor, at, entityType, entityId, campaign, termsId = null, fromState, toState, reason = null, data = null, action, before = null, after = null }) {
+    await trx('LoyaltyEvent').insert({
+      id: newId('lev'), entityType, entityId, gymId: campaign.gymId, campaignId: campaign.id, termsId, fromState: fromState ?? null,
+      toState, actorId: actor.id, actorRole: actor.role === 'manager' ? 'owner' : actor.role, reason, requestId: actor.requestId ?? null,
+      data: data ? JSON.stringify({ ...data, actorRole: actor.role }) : JSON.stringify({ actorRole: actor.role }), at,
+    });
+    if (action) {
+      await trx('AuditLog').insert({
+        id: `aud_${randomUUID().slice(0, 12)}`, at, actor: actor.id, action, target: campaign.id,
+        before: before ? JSON.stringify(before) : null,
+        after: JSON.stringify({ ...(after || {}), gymId: campaign.gymId, termsId, role: actor.role, requestId: actor.requestId ?? null }),
+        reason,
+      });
+    }
+  }
+
+  /** Update the campaign under its version; 0 rows = someone else changed it first. */
+  async function bump(trx, c, patch, at) {
+    const n = await trx('LoyaltyCampaign').where({ id: c.id, version: c.version }).update({ ...patch, version: c.version + 1, updatedAt: at });
+    if (!n) throw Object.assign(new Error('version_conflict'), { loyalty: fail('version_conflict', 409) });
+    return { ...c, ...patch, version: c.version + 1 };
+  }
+
+  /** Map database refusals to API errors; anything unknown is rethrown. */
+  function mapDbError(err) {
+    if (err?.loyalty) return err.loyalty;
+    const text = `${err?.constraint ?? ''} ${err?.message ?? ''}`;
+    if (err?.code === '23505' && /one_live_per_gym/.test(text)) return fail('active_campaign_exists', 409);
+    if (err?.code === '23505' && /one_open|one_approved/.test(text)) return fail('version_conflict', 409);
+    if (err?.code === '23514' && /self_approval/.test(text)) return fail('self_approval', 403);
+    if (err?.code === '23514' && /committed_check|inventory/.test(text)) return fail('below_committed', 409);
+    if (err?.code === 'P0001') return fail('invalid_transition', 409, { detail: String(err.message).slice(0, 200) });
+    if (err?.code === '40P01' || err?.code === '40001') return fail('version_conflict', 409);
+    throw err;
+  }
+
+  async function tx(fn) {
+    try {
+      return await db.transaction(fn);
+    } catch (err) {
+      return mapDbError(err);
+    }
+  }
+
+  // Full terms input for validation: stored values overlaid with the request.
+  const termsInput = (t, c, body) => {
+    const base = {};
+    if (t) for (const k of TERMS_FIELDS) base[k] = t[k];
+    if (c) Object.assign(base, { startsAt: iso(c.startsAt), endsAt: iso(c.endsAt), inventoryTotal: c.inventoryTotal });
+    return { ...base, ...normaliseWindow(body || {}) };
+  };
+  const termsRow = v => ({
+    name: v.name, description: v.description, rewardName: v.rewardName, rewardDescription: v.rewardDescription, terms: v.terms,
+    rewardImageUrl: v.rewardImageUrl ?? null, qualifyingSources: v.qualifyingSources, eligibleCategories: v.eligibleCategories,
+    stampsRequired: v.stampsRequired, rewardValidityDays: v.rewardValidityDays, estimatedCostTzs: v.estimatedCostTzs,
+    rewardType: 'in_kind', visibility: v.visibility,
+  });
+  const validate = (input, enablement, { isNew }) => R.validateTerms(input, {
+    env: flags(), allowedCategories: enablement?.allowedCategories ?? [], allowManual: false, now: now(), isNew, limits,
+  });
+
+  // ── partner operations ───────────────────────────────────────────────────
+
+  async function list({ actor, gymId, status }) {
+    if (!partnerOk(actor, gymId)) return fail('not_your_gym', 403);
+    let q = db('LoyaltyCampaign').where({ gymId }).orderBy('createdAt', 'desc').limit(LIST_MAX);
+    if (typeof status === 'string' && status) q = q.where({ status });
+    const rows = (await q).map(plain);
+    const terms = rows.length ? (await db('LoyaltyCampaignTerms').whereIn('campaignId', rows.map(r => r.id)).orderBy('version')).map(plain) : [];
+    return { campaigns: rows.map(c => view(c, terms.filter(t => t.campaignId === c.id))) };
+  }
+
+  async function detail({ actor, gymId, campaignId }) {
+    const found = await load(db, { actor, gymId, campaignId });
+    if (found.error) return found;
+    const c = found.campaign;
+    const terms = await loadTerms(db, c.id);
+    return { campaign: view(c, terms, { termsVersions: terms.map(termsView), inventory: await inventoryOf(db, c) }) };
+  }
+
+  async function createDraft({ actor, gymId, body }) {
+    if (!partnerOk(actor, gymId)) return fail('not_your_gym', 403);
+    const ready = await gymReady(db, gymId);
+    if (ready.error) return ready;
+    const checked = validate(normaliseWindow(body || {}), ready.enablement, { isNew: true });
+    if (checked.fields) return fail('validation_failed', 422, { fields: checked.fields });
+    const v = checked.values;
+    const at = now();
+    return tx(async (trx) => {
+      const c = { id: newId('lcp'), gymId, status: 'draft', startsAt: v.startsAt, endsAt: v.endsAt, inventoryTotal: v.inventoryTotal, createdBy: actor.id, version: 1, createdAt: at, updatedAt: at };
+      await trx('LoyaltyCampaign').insert(c);
+      const t = { id: newId('lct'), campaignId: c.id, version: 1, status: 'draft', ...termsRow(v), createdBy: actor.id, createdAt: at, updatedAt: at };
+      await trx('LoyaltyCampaignTerms').insert(t);
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: c, termsId: t.id, toState: 'draft', action: 'loyalty.campaign_created', after: { status: 'draft' } });
+      await record(trx, { actor, at, entityType: 'terms', entityId: t.id, campaign: c, termsId: t.id, toState: 'draft' });
+      const saved = plain(await trx('LoyaltyCampaign').where({ id: c.id }).first());
+      return { campaign: view(saved, await loadTerms(trx, c.id)) };
+    });
+  }
+
+  /** Edit the open DRAFT terms (a new campaign, or a revision of a running one). */
+  async function editDraft({ actor, gymId, campaignId, body }) {
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      const terms = await loadTerms(trx, c.id);
+      const draft = terms.find(t => t.status === 'draft');
+      if (!draft) return fail('no_draft', 409, { status: c.status });
+      const ready = await gymReady(trx, c.gymId);
+      if (ready.error) return ready;
+      const isRevision = c.status !== 'draft';
+      const input = termsInput(draft, c, body);
+      if (isRevision) {
+        // A revision cannot move the start or touch inventory; a later end is a proposal applied on approval.
+        input.startsAt = iso(c.startsAt); input.inventoryTotal = c.inventoryTotal;
+        input.endsAt = body?.endsAt !== undefined ? normaliseWindow(body).endsAt : iso(draft.proposedEndsAt ?? c.endsAt);
+      }
+      const checked = validate(input, ready.enablement, { isNew: !isRevision });
+      if (checked.fields) return fail('validation_failed', 422, { fields: checked.fields });
+      const v = checked.values;
+      if (isRevision && +v.endsAt < +new Date(c.endsAt)) return fail('validation_failed', 422, { fields: [{ path: 'endsAt', code: 'cannot_shorten' }] });
+      await trx('LoyaltyCampaignTerms').where({ id: draft.id }).update({
+        ...termsRow(v), proposedEndsAt: isRevision && +v.endsAt !== +new Date(c.endsAt) ? v.endsAt : null, updatedAt: at,
+      });
+      const patch = isRevision ? {} : { startsAt: v.startsAt, endsAt: v.endsAt, inventoryTotal: v.inventoryTotal };
+      const next = await bump(trx, c, patch, at);
+      await record(trx, { actor, at, entityType: 'terms', entityId: draft.id, campaign: next, termsId: draft.id, fromState: 'draft', toState: 'draft',
+        data: { edited: Object.keys(body || {}).filter(k => k !== 'version').sort() }, action: 'loyalty.campaign_draft_edited' });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  /** Dry run: would the open draft pass submission now? Writes nothing. */
+  async function check({ actor, gymId, campaignId }) {
+    const found = await load(db, { actor, gymId, campaignId });
+    if (found.error) return found;
+    const c = found.campaign;
+    const terms = await loadTerms(db, c.id);
+    const draft = terms.find(t => t.status === 'draft');
+    if (!draft) return fail('no_draft', 409, { status: c.status });
+    const ready = await gymReady(db, c.gymId);
+    const isRevision = c.status !== 'draft';
+    const input = termsInput(draft, c, {});
+    if (isRevision) input.endsAt = iso(draft.proposedEndsAt ?? c.endsAt);
+    const checked = validate(input, ready.enablement, { isNew: !isRevision });
+    const problems = [...(checked.fields || [])];
+    if (ready.error) problems.push({ path: 'gym', code: ready.error });
+    return { valid: problems.length === 0, fields: problems };
+  }
+
+  async function submit({ actor, gymId, campaignId, body }) {
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      const draft = (await loadTerms(trx, c.id)).find(t => t.status === 'draft');
+      if (!draft) return fail('no_draft', 409, { status: c.status });
+      if (c.status !== 'draft' && !REVISABLE.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
+      const ready = await gymReady(trx, c.gymId);
+      if (ready.error) return ready;
+      const isRevision = c.status !== 'draft';
+      const input = termsInput(draft, c, {});
+      if (isRevision) input.endsAt = iso(draft.proposedEndsAt ?? c.endsAt);
+      const checked = validate(input, ready.enablement, { isNew: !isRevision });
+      if (checked.fields) return fail('validation_failed', 422, { fields: checked.fields });
+      if (!isRevision) {
+        const move = R.checkCampaignMove({ from: 'draft', to: 'pending_approval', role: actor.role });
+        if (!move.ok) return fail(move.error, 403);
+      }
+      await trx('LoyaltyCampaignTerms').where({ id: draft.id }).update({ status: 'pending_approval', submittedAt: at, submittedBy: actor.id, updatedAt: at });
+      const next = await bump(trx, c, isRevision ? {} : { status: 'pending_approval' }, at);
+      await record(trx, { actor, at, entityType: 'terms', entityId: draft.id, campaign: next, termsId: draft.id, fromState: 'draft', toState: 'pending_approval' });
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: draft.id, fromState: c.status,
+        toState: next.status, data: { revision: isRevision }, action: isRevision ? 'loyalty.campaign_revision_submitted' : 'loyalty.campaign_submitted',
+        before: { status: c.status }, after: { status: next.status } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  /** A fresh draft copy of `t` (after a withdrawal or rejection of a NEW campaign), so the partner can fix and resubmit. */
+  async function redraft(trx, c, t, actor, at) {
+    const versions = await trx('LoyaltyCampaignTerms').where({ campaignId: c.id }).max({ v: 'version' }).first();
+    const copy = { id: newId('lct'), campaignId: c.id, version: Number(versions.v) + 1, status: 'draft', createdBy: actor.id, createdAt: at, updatedAt: at };
+    for (const k of TERMS_FIELDS) copy[k] = t[k];
+    for (const k of ['name', 'description', 'rewardName', 'rewardDescription', 'terms']) copy[k] = JSON.stringify(t[k]);
+    await trx('LoyaltyCampaignTerms').insert(copy);
+    await record(trx, { actor, at, entityType: 'terms', entityId: copy.id, campaign: c, termsId: copy.id, toState: 'draft', data: { copiedFrom: t.id } });
+    return copy;
+  }
+
+  async function withdraw({ actor, gymId, campaignId, body }) {
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      const pending = (await loadTerms(trx, c.id)).find(t => t.status === 'pending_approval');
+      if (!pending) return fail('nothing_pending', 409, { status: c.status });
+      const isRevision = c.status !== 'pending_approval';
+      if (!isRevision) {
+        const move = R.checkCampaignMove({ from: 'pending_approval', to: 'draft', role: actor.role });
+        if (!move.ok) return fail(move.error, 403);
+      }
+      await trx('LoyaltyCampaignTerms').where({ id: pending.id }).update({ status: 'withdrawn', updatedAt: at });
+      const next = await bump(trx, c, isRevision ? {} : { status: 'draft' }, at);
+      await record(trx, { actor, at, entityType: 'terms', entityId: pending.id, campaign: next, termsId: pending.id, fromState: 'pending_approval', toState: 'withdrawn' });
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: pending.id, fromState: c.status, toState: next.status,
+        action: 'loyalty.campaign_withdrawn', before: { status: c.status }, after: { status: next.status } });
+      if (!isRevision) await redraft(trx, next, pending, actor, at);
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  /** New terms version for a scheduled/active/paused campaign. Applies to future enrolments only, after approval. */
+  async function createRevision({ actor, gymId, campaignId, body }) {
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      if (!REVISABLE.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
+      const terms = await loadTerms(trx, c.id);
+      if (terms.some(t => OPEN_TERMS.includes(t.status))) return fail('revision_open', 409);
+      const approved = terms.find(t => t.status === 'approved');
+      const ready = await gymReady(trx, c.gymId);
+      if (ready.error) return ready;
+      const changes = { ...(body || {}) }; delete changes.version;
+      for (const k of ['startsAt', 'inventoryTotal', 'gymId', 'rewardType']) {
+        if (changes[k] !== undefined && !(k === 'rewardType' && changes[k] === 'in_kind')) {
+          return fail('validation_failed', 422, { fields: [{ path: k, code: R.CHANGE_POLICY[k]?.via === 'direct' ? 'use_inventory_operation' : 'not_changeable' }] });
+        }
+      }
+      const input = termsInput(approved, c, changes);
+      input.startsAt = iso(c.startsAt); input.inventoryTotal = c.inventoryTotal;
+      const checked = validate(input, ready.enablement, { isNew: false });
+      if (checked.fields) return fail('validation_failed', 422, { fields: checked.fields });
+      const v = checked.values;
+      if (+v.endsAt < +new Date(c.endsAt)) return fail('validation_failed', 422, { fields: [{ path: 'endsAt', code: 'cannot_shorten' }] });
+      const material = R.materialChanges({ ...approved, endsAt: c.endsAt }, v);
+      const allChanged = [...TERMS_FIELDS, 'endsAt'].filter(k => {
+        if (k === 'endsAt') return +v.endsAt !== +new Date(c.endsAt);
+        return JSON.stringify(approved?.[k] ?? null) !== JSON.stringify(v[k] ?? null);
+      });
+      if (!allChanged.length) return fail('no_changes', 422);
+      const t = {
+        id: newId('lct'), campaignId: c.id, version: Math.max(...terms.map(x => x.version)) + 1, status: 'draft', ...termsRow(v),
+        proposedEndsAt: +v.endsAt !== +new Date(c.endsAt) ? v.endsAt : null, createdBy: actor.id, createdAt: at, updatedAt: at,
+      };
+      await trx('LoyaltyCampaignTerms').insert(t);
+      const next = await bump(trx, c, {}, at);
+      await record(trx, { actor, at, entityType: 'terms', entityId: t.id, campaign: next, termsId: t.id, toState: 'draft',
+        data: { revisionOf: approved?.id ?? null, changed: allChanged, material }, action: 'loyalty.campaign_revision_created', after: { changed: allChanged, material } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)), changed: allChanged, material };
+    });
+  }
+
+  async function pause({ actor, gymId, campaignId, body }) {
+    const r = reasonOf(body);
+    if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      const move = R.checkCampaignMove({ from: c.status, to: 'paused', role: actor.role });
+      if (!move.ok) return fail(move.error, move.error === 'role_not_allowed' ? 403 : 409, { status: c.status });
+      const next = await bump(trx, c, { status: 'paused', holdBy: 'owner', holdKind: 'voluntary', holdReason: r.value }, at);
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: c.status, toState: 'paused', reason: r.value,
+        data: { holdBy: 'owner', holdKind: 'voluntary' }, action: 'loyalty.campaign_paused', before: { status: c.status }, after: { status: 'paused', holdKind: 'voluntary' } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  async function resume({ actor, gymId, campaignId, body }) {
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      if (c.status !== 'paused') return fail('invalid_transition', 409, { status: c.status });
+      const move = R.checkCampaignMove({ from: 'paused', to: 'active', role: actor.role, holdBy: c.holdBy, holdKind: c.holdKind });
+      if (!move.ok) return fail(move.error, move.error === 'role_not_allowed' || move.error.endsWith('_hold') ? 403 : 409);
+      if (+new Date(c.endsAt) <= +at) return fail('campaign_ended', 409);
+      const ready = await gymReady(trx, c.gymId);
+      if (ready.error) return ready;
+      const next = await bump(trx, c, { status: 'active', holdBy: null, holdKind: null, holdReason: null }, at);
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: 'paused', toState: 'active',
+        data: { liftedHold: c.holdKind }, action: 'loyalty.campaign_resumed', before: { status: 'paused', holdKind: c.holdKind }, after: { status: 'active' } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  async function increaseInventory({ actor, gymId, campaignId, body }) {
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      if (!R.can(actor.role, 'campaign.inventory')) return fail('role_not_allowed', 403);
+      if (!INVENTORY_STATUSES.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
+      const next = body?.inventoryTotal;
+      const ok = R.checkInventoryChange({ next, committed: c.committedCount });
+      if (!ok.ok) return fail(ok.error === 'below_committed' ? 'below_committed' : 'validation_failed', ok.error === 'below_committed' ? 409 : 422,
+        ok.error === 'below_committed' ? { committed: c.committedCount } : { fields: [{ path: 'inventoryTotal', code: ok.error }] });
+      if (next <= c.inventoryTotal) return fail('not_an_increase', 409, { inventoryTotal: c.inventoryTotal });
+      const saved = await bump(trx, c, { inventoryTotal: next }, at);
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: saved, fromState: c.status, toState: c.status,
+        data: { inventoryFrom: c.inventoryTotal, inventoryTo: next }, action: 'loyalty.campaign_inventory_increased',
+        before: { inventoryTotal: c.inventoryTotal }, after: { inventoryTotal: next } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  /**
+   * Cancel (owner or FitFlex admin). Nothing committed yet: cancelled at once. Otherwise the campaign closes (D-R19):
+   * attendance ends now, reservations and issued rewards are kept, and it is finalised as cancelled only after the
+   * reconciliation of its window.
+   */
+  async function cancel({ actor, gymId, campaignId, body }) {
+    if (!R.can(actor.role, 'campaign.cancel') && actor.role !== 'admin') return fail('role_not_allowed', 403);
+    const r = reasonOf(body, { required: true });
+    if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      const direct = ['draft', 'pending_approval'].includes(c.status) || (c.status === 'scheduled' && c.committedCount === 0);
+      const to = direct ? 'cancelled' : 'closing';
+      const move = R.checkCampaignMove({ from: c.status, to, role: actor.role });
+      if (!move.ok) return fail(move.error, move.error === 'role_not_allowed' ? 403 : 409, { status: c.status });
+      for (const t of (await loadTerms(trx, c.id)).filter(x => OPEN_TERMS.includes(x.status))) {
+        await trx('LoyaltyCampaignTerms').where({ id: t.id }).update({ status: 'withdrawn', updatedAt: at });
+        await record(trx, { actor, at, entityType: 'terms', entityId: t.id, campaign: c, termsId: t.id, fromState: t.status, toState: 'withdrawn', reason: 'campaign cancelled' });
+      }
+      const patch = direct
+        ? { status: 'cancelled', endReason: 'cancelled', holdBy: null, holdKind: null, holdReason: null }
+        : { status: 'closing', endReason: 'cancelled', attendanceCutoffAt: at, holdBy: null, holdKind: null, holdReason: null };
+      const next = await bump(trx, c, patch, at);
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: c.status, toState: to, reason: r.value,
+        data: { attendanceCutoffAt: direct ? null : at.toISOString(), committed: c.committedCount }, action: 'loyalty.campaign_cancelled',
+        before: { status: c.status }, after: { status: to } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  async function history({ actor, gymId, campaignId }) {
+    const found = await load(db, { actor, gymId, campaignId });
+    if (found.error) return found;
+    const rows = (await db('LoyaltyEvent').where({ campaignId: found.campaign.id })
+      .orderBy([{ column: 'at', order: 'asc' }, { column: 'id', order: 'asc' }]).limit(500)).map(plain);
+    return {
+      history: rows.map(e => ({
+        at: iso(e.at), entityType: e.entityType, entityId: e.entityId, termsId: e.termsId, from: e.fromState, to: e.toState,
+        actorId: e.actorId, actorRole: e.data?.actorRole ?? e.actorRole, reason: e.reason, requestId: e.requestId, data: e.data,
+      })),
+    };
+  }
+
+  async function inventory({ actor, gymId, campaignId }) {
+    const found = await load(db, { actor, gymId, campaignId });
+    if (found.error) return found;
+    return { inventory: await inventoryOf(db, found.campaign) };
+  }
+
+  // ── FitFlex admin ────────────────────────────────────────────────────────
+
+  async function adminList({ status, gymId, q, queue, page = 1, pageSize = 25 }) {
+    const p = Math.max(1, Number.parseInt(page, 10) || 1);
+    const size = Math.min(100, Math.max(1, Number.parseInt(pageSize, 10) || 25));
+    const base = db('LoyaltyCampaign as c');
+    if (typeof status === 'string' && status) base.where('c.status', status);
+    if (typeof gymId === 'string' && gymId) base.where('c.gymId', gymId);
+    if (queue === true || queue === 'true' || queue === '1') {
+      base.whereExists(db('LoyaltyCampaignTerms as t').whereRaw('t."campaignId" = c.id').where('t.status', 'pending_approval'));
+    }
+    if (typeof q === 'string' && q.trim()) {
+      const like = `%${q.trim().slice(0, 80).replace(/[%_\\]/g, m => `\\${m}`)}%`;
+      base.where(b => b.where('c.id', q.trim()).orWhereExists(db('LoyaltyCampaignTerms as t2').whereRaw('t2."campaignId" = c.id')
+        .where(w => w.whereRaw(`t2.name->>'en' ILIKE ?`, [like]).orWhereRaw(`t2.name->>'sw' ILIKE ?`, [like]))));
+    }
+    const [{ n }] = await base.clone().count({ n: '*' });
+    const rows = (await base.clone().select('c.*').orderBy('c.updatedAt', 'desc').orderBy('c.id').limit(size).offset((p - 1) * size)).map(plain);
+    const terms = rows.length ? (await db('LoyaltyCampaignTerms').whereIn('campaignId', rows.map(r => r.id)).orderBy('version')).map(plain) : [];
+    const gyms = rows.length ? (await db('Gym').whereIn('id', [...new Set(rows.map(r => r.gymId))]).select('id', 'name')).map(plain) : [];
+    return {
+      campaigns: rows.map(c => view(c, terms.filter(t => t.campaignId === c.id), { gymName: gyms.find(g => g.id === c.gymId)?.name ?? null })),
+      page: p, pageSize: size, total: Number(n),
+    };
+  }
+
+  /** Does the approver have a stake in this campaign (same person as its author, or owner/staff of the gym)? */
+  async function selfInterest(q, actorId, c, t) {
+    const me = plain(await q('User').where({ id: actorId }).first('id', 'personId'));
+    const ids = new Set([actorId]);
+    if (me?.personId) for (const r of await q('User').where({ personId: me.personId }).select('id')) ids.add(r.id);
+    if ([c.createdBy, t?.createdBy, t?.submittedBy].some(x => x && ids.has(x))) return true;
+    const rows = (await q('User').whereIn('id', [...ids]).select('gymId', 'gymIds')).map(plain);
+    if (rows.some(r => r.gymId === c.gymId || (Array.isArray(r.gymIds) && r.gymIds.includes(c.gymId)))) return true;
+    const member = await q('OrgMembership').where({ gymId: c.gymId, status: 'active' })
+      .where(b => { b.whereIn('personaId', [...ids]); if (me?.personId) b.orWhere('personId', me.personId); }).first('id');
+    return Boolean(member);
+  }
+
+  async function approve({ actor, campaignId, body }) {
+    const r = reasonOf(body);
+    if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      const terms = await loadTerms(trx, c.id);
+      const pending = terms.find(t => t.status === 'pending_approval');
+      if (!pending) return fail('nothing_pending', 409, { status: c.status });
+      if (await selfInterest(trx, actor.id, c, pending)) return fail('self_approval', 403);
+      const ready = await gymReady(trx, c.gymId);
+      if (ready.error) return ready;
+      const first = c.status === 'pending_approval';
+      if (!first && !REVISABLE.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
+      if (first && +new Date(c.endsAt) <= +at) return fail('window_passed', 409);
+      const prior = terms.find(t => t.status === 'approved');
+      if (prior) {
+        await trx('LoyaltyCampaignTerms').where({ id: prior.id }).update({ status: 'superseded', updatedAt: at });
+        await record(trx, { actor, at, entityType: 'terms', entityId: prior.id, campaign: c, termsId: prior.id, fromState: 'approved', toState: 'superseded', data: { supersededBy: pending.id } });
+      }
+      await trx('LoyaltyCampaignTerms').where({ id: pending.id }).update({ status: 'approved', decidedBy: actor.id, decidedAt: at, decisionReason: r.value, updatedAt: at });
+      const patch = first ? { status: 'scheduled' } : {};
+      if (!first && pending.proposedEndsAt && +new Date(pending.proposedEndsAt) > +new Date(c.endsAt)) patch.endsAt = new Date(pending.proposedEndsAt);
+      const next = await bump(trx, c, patch, at);
+      const material = prior ? R.materialChanges(prior, { ...pending, endsAt: pending.proposedEndsAt }) : [];
+      await record(trx, { actor, at, entityType: 'terms', entityId: pending.id, campaign: next, termsId: pending.id, fromState: 'pending_approval', toState: 'approved', reason: r.value, data: { material } });
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: pending.id, fromState: c.status, toState: next.status, reason: r.value,
+        data: { revision: !first, material, endsAtFrom: patch.endsAt ? iso(c.endsAt) : undefined, endsAtTo: patch.endsAt ? iso(patch.endsAt) : undefined },
+        action: first ? 'loyalty.campaign_approved' : 'loyalty.campaign_revision_approved', before: { status: c.status, termsId: prior?.id ?? null }, after: { status: next.status } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  async function reject({ actor, campaignId, body }) {
+    const r = reasonOf(body, { required: true });
+    if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      const pending = (await loadTerms(trx, c.id)).find(t => t.status === 'pending_approval');
+      if (!pending) return fail('nothing_pending', 409, { status: c.status });
+      const first = c.status === 'pending_approval';
+      await trx('LoyaltyCampaignTerms').where({ id: pending.id }).update({ status: 'rejected', decidedBy: actor.id, decidedAt: at, decisionReason: r.value, updatedAt: at });
+      const next = await bump(trx, c, first ? { status: 'draft' } : {}, at);
+      await record(trx, { actor, at, entityType: 'terms', entityId: pending.id, campaign: next, termsId: pending.id, fromState: 'pending_approval', toState: 'rejected', reason: r.value });
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: pending.id, fromState: c.status, toState: next.status, reason: r.value,
+        data: { revision: !first }, action: first ? 'loyalty.campaign_rejected' : 'loyalty.campaign_revision_rejected', before: { status: c.status }, after: { status: next.status } });
+      if (first) await redraft(trx, next, pending, actor, at);
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  /** FitFlex hold (D-R18). Blocking kinds stop redemption of issued rewards and open a redemption interruption (D-R17). */
+  async function suspend({ actor, campaignId, body }) {
+    const r = reasonOf(body, { required: true });
+    const fields = [];
+    if (r.error) fields.push({ path: 'reason', code: r.error });
+    const kind = body?.holdKind ?? 'admin_suspension';
+    if (!R.ADMIN_HOLD_KINDS.includes(kind)) fields.push({ path: 'holdKind', code: 'invalid' });
+    if (fields.length) return fail('validation_failed', 422, { fields });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      if (c.status !== 'paused') {
+        const move = R.checkCampaignMove({ from: c.status, to: 'paused', role: 'admin' });
+        if (!move.ok) return fail(move.error, 409, { status: c.status });
+      }
+      const next = await bump(trx, c, { status: 'paused', holdBy: 'admin', holdKind: kind, holdReason: r.value }, at);
+      if (R.holdBlocksRedemption(kind)) {
+        const open = await trx('LoyaltyRedemptionInterruption').where({ scope: 'campaign', campaignId: c.id, cause: 'campaign_hold' }).whereNull('endedAt').first('id');
+        if (!open) {
+          const iid = newId('lri');
+          await trx('LoyaltyRedemptionInterruption').insert({ id: iid, scope: 'campaign', gymId: c.gymId, campaignId: c.id, cause: 'campaign_hold', holdKind: kind, startedAt: at, openedBy: actor.id, reason: r.value });
+          await record(trx, { actor, at, entityType: 'interruption', entityId: iid, campaign: next, toState: 'open', reason: r.value, data: { scope: 'campaign', cause: 'campaign_hold', holdKind: kind } });
+        }
+      }
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: c.status, toState: 'paused', reason: r.value,
+        data: { holdBy: 'admin', holdKind: kind, previousHold: c.holdKind ?? null, redemption: R.HOLD_REDEMPTION[kind] },
+        action: 'loyalty.campaign_suspended', before: { status: c.status, holdKind: c.holdKind ?? null }, after: { status: 'paused', holdKind: kind } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  async function liftSuspension({ actor, campaignId, body }) {
+    const r = reasonOf(body, { required: true });
+    if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      if (c.status !== 'paused' || c.holdBy === 'owner') return fail('not_suspended', 409, { status: c.status, holdBy: c.holdBy });
+      const move = R.checkCampaignMove({ from: 'paused', to: 'active', role: 'admin', holdBy: c.holdBy, holdKind: c.holdKind });
+      if (!move.ok) return fail(move.error, 409);
+      if (+new Date(c.endsAt) <= +at) return fail('campaign_ended', 409);
+      const ready = await gymReady(trx, c.gymId);
+      if (ready.error) return ready;
+      const next = await bump(trx, c, { status: 'active', holdBy: null, holdKind: null, holdReason: null }, at);
+      for (const i of await trx('LoyaltyRedemptionInterruption').where({ scope: 'campaign', campaignId: c.id, cause: 'campaign_hold' }).whereNull('endedAt').select('id')) {
+        await trx('LoyaltyRedemptionInterruption').where({ id: i.id }).update({ endedAt: at, closedBy: actor.id, updatedAt: at });
+        await record(trx, { actor, at, entityType: 'interruption', entityId: i.id, campaign: next, fromState: 'open', toState: 'closed', reason: r.value });
+      }
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: 'paused', toState: 'active', reason: r.value,
+        data: { liftedHold: c.holdKind, liftedHoldBy: c.holdBy }, action: 'loyalty.campaign_suspension_lifted', before: { status: 'paused', holdKind: c.holdKind }, after: { status: 'active' } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  /** Outstanding partner commitments across campaigns that still hold inventory (admin monitoring). */
+  async function commitments({ gymId } = {}) {
+    const q = db('LoyaltyCampaign').whereIn('status', ['scheduled', 'active', 'paused', 'closing']).orderBy('updatedAt', 'desc').limit(200);
+    if (typeof gymId === 'string' && gymId) q.where({ gymId });
+    const rows = (await q).map(plain);
+    const out = [];
+    for (const c of rows) {
+      const inv = await inventoryOf(db, c);
+      const approved = plain(await db('LoyaltyCampaignTerms').where({ campaignId: c.id, status: 'approved' }).first('estimatedCostTzs'));
+      const outstanding = inv.reservedProgressing + inv.issuedOutstanding + inv.underReview;
+      out.push({
+        campaignId: c.id, gymId: c.gymId, status: c.status, holdKind: c.holdKind, inventoryTotal: c.inventoryTotal, committed: inv.committed,
+        reserved: inv.reservedProgressing, issued: inv.issuedOutstanding, underReview: inv.underReview, redeemed: inv.redeemed,
+        // Partner-funded, in kind (D-R15): an ESTIMATE of the partner's cost from the approved terms, never a FitFlex liability.
+        estimatedPartnerCostOutstandingTzs: approved ? outstanding * approved.estimatedCostTzs : null,
+      });
+    }
+    return { commitments: out };
+  }
+
+  return {
+    list, detail, createDraft, editDraft, check, submit, withdraw, createRevision, pause, resume, increaseInventory, cancel,
+    history, inventory, adminList, approve, reject, suspend, liftSuspension, commitments,
+  };
+}

@@ -115,6 +115,8 @@ Invariants:
 
 ## 5. State machines
 
+> **Changed in M2 (2026-12-17):** a campaign that ran now ends through `closing` and is finalised only after reconciliation. See `docs/loyalty-m2-campaign-management.md` §5 and §9. The campaign graph below is the M1 version.
+
 Each one is enforced by a trigger and mirrored in `loyalty-rules.mjs`. A spec asserts the two are identical. New rows must start in the first status.
 
 **Campaign.** Who may make each move:

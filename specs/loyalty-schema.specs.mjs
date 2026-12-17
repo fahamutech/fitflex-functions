@@ -10,6 +10,7 @@ import { db } from '../src/infra/knex-store.mjs';
 
 const require = createRequire(import.meta.url);
 const migration = require('../db/migrations/20270309090000-loyalty-foundation.cjs');
+const m2migration = require('../db/migrations/20270317090000-loyalty-campaign-management.cjs');
 
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty schema specs run only with FITFLEX_USE_CI_DB=1');
 
@@ -80,6 +81,7 @@ async function teardown() {
     await trx.raw('SET LOCAL session_replication_role = replica');
     const c = made.campaigns;
     await trx('LoyaltyRedemptionAttempt').whereIn('gymId', made.gyms).del();
+    await trx('LoyaltyStampDayClaim').whereIn('campaignId', c).del(); // M2: follows the stamp ledger
     for (const type of ['restore', 'reverse']) await trx('LoyaltyStampEntry').whereIn('campaignId', c).where({ entryType: type }).del();
     await trx('LoyaltyStampEntry').whereIn('campaignId', c).del();
     await trx('LoyaltyRewardReview').whereIn('rewardId', trx('LoyaltyReward').whereIn('campaignId', c).select('id')).del();
@@ -109,17 +111,19 @@ test('migration: ten Loyalty tables; down drops them all when empty and up recre
   assert.equal(migration.TABLES.length, 10);
   await inRollback(async (trx) => {
     await trx.raw('SET LOCAL session_replication_role = replica');
-    for (const t of migration.TABLES) { // children first
+    for (const t of m2migration.TABLES) { // children first (M2's tables, then M1's)
       if (t === 'LoyaltyStampEntry') for (const type of ['restore', 'reverse']) await trx(t).where({ entryType: type }).del();
       await trx(t).del();
     }
     await trx.raw('SET LOCAL session_replication_role = origin');
+    await m2migration.down(trx); // M2 builds on these tables, so it comes off first
     await migration.down(trx);
     for (const t of migration.TABLES) assert.equal(await trx.schema.hasTable(t), false, `${t} dropped`);
     const fns = await trx.raw(`SELECT proname FROM pg_proc WHERE proname LIKE 'loyalty%'`);
     assert.deepEqual(fns.rows, [], 'trigger functions dropped');
     await migration.up(trx);
-    for (const t of migration.TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
+    await m2migration.up(trx);
+    for (const t of m2migration.TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
   });
   for (const t of migration.TABLES) assert.ok(await db.schema.hasTable(t), `${t} still there after the rollback`);
 });
@@ -225,12 +229,15 @@ test('campaigns: new rows start as draft; invalid moves are refused; pause needs
   await db('LoyaltyCampaign').where({ id: c }).update({ status: 'pending_approval' });
   await db('LoyaltyCampaign').where({ id: c }).update({ status: 'scheduled' });
   await db('LoyaltyCampaign').where({ id: c }).update({ status: 'active' });
-  await rejects(db('LoyaltyCampaign').where({ id: c }).update({ status: 'paused' }), /hold_paused_check/);
+  await rejects(db('LoyaltyCampaign').where({ id: c }).update({ status: 'paused' }), /hold_(kind_)?paused_check/);
   await db('LoyaltyCampaign').where({ id: c }).update({ status: 'paused', holdBy: 'admin', holdReason: 'suspended for review' });
   await rejects(db('LoyaltyCampaign').where({ id: c }).update({ status: 'active' }), /hold_paused_check/);
   await db('LoyaltyCampaign').where({ id: c }).update({ status: 'active', holdBy: null });
-  await db('LoyaltyCampaign').where({ id: c }).update({ status: 'completed' });
-  for (const to of ['active', 'paused', 'draft', 'cancelled']) {
+  // M2 (D-R19): a campaign that ran ends through closing and is finalised only on a covering reconciliation run.
+  await rejects(db('LoyaltyCampaign').where({ id: c }).update({ status: 'completed' }), /is not allowed/);
+  await db('LoyaltyCampaign').where({ id: c }).update({ status: 'closing', endReason: 'ended', attendanceCutoffAt: new Date() });
+  await rejects(db('LoyaltyCampaign').where({ id: c }).update({ status: 'completed' }), /finalisation needs/);
+  for (const to of ['active', 'paused', 'draft']) {
     await rejects(db('LoyaltyCampaign').where({ id: c }).update({ status: to, holdBy: to === 'paused' ? 'owner' : null }), /is not allowed/);
   }
   await rejects(db('LoyaltyCampaign').insert({ id: uid('lcp'), gymId: g, startsAt: new Date(Date.now() + DAY), endsAt: new Date(), inventoryTotal: 5, createdBy: 'x' }), /window_check/);
