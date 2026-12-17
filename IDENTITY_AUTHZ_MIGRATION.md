@@ -66,23 +66,41 @@ A decision under the membership model therefore considers Person + persona + org
 - Staff with different permissions at different gyms act only at the gyms where the scope is granted.
 - An owner acts only on gyms they actively own.
 
-## Not yet migrated (legacy rules, unaffected by the mode)
+### Gym operations (FBS-1.0, 2026-12-17)
 
-| Group | Routes | Current authorization |
-|---|---|---|
-| Check-in desk (`functions/checkins.mjs`) | 4 | `requireGymAcl('checkins')` + row `gymIds` |
-| Gym, trainer and payment management (`functions/owner-gyms.mjs`) | 12 | `requireGymAcl('gyms' \| 'trainers' \| 'payments' \| 'checkins')` + row `gymIds` |
-| Communications (`functions/communications.mjs`) | owner routes | `requireGymAcl('communications')` + row `gymIds` |
-| Gym sharing, reviews, challenges, social groups | 5 | `requireGymAcl('members' \| 'gyms')` |
-| Vendor (`functions/shop.mjs`) | all | `requireVendorPermission` (JWT) and `req.user.vendorId \|\| req.user.sub` |
-| Vendor invitations (`functions/invitations.mjs`, I6 slice C) | 5 | `requireAuth('vendor')` and `:vendorId` = the caller's own id (the vendor persona is the owner; staff cannot invite) |
-| Corporate / B2B | all | The B2B module's own organisation-user rules (not `OrgMembership`) |
-| Platform admin | all | `requireAcl` (portal staff ACL in the JWT) |
+Every route below was `requireAuth('gym_operator','gym_staff')` + `requireGymAcl('<scope>')` (JWT ACL) with gyms from the row's `gymIds`. It is now `requireGymAccess('<scope>', '<label>')`, and the handler's operator is `effectiveOperator(...)` unless noted. With `V2_ORG_AUTHZ` unset the decision, status and body are exactly as before (`specs/fbs-1-0-authz-coverage.specs.mjs` checks all 105 owner/operator routes against 12 token kinds). Under `enforce`: owner, or staff with an **active** membership whose ACL has the scope; gyms = those memberships' gyms.
 
-Two routes in this table are exceptions. Each carries its legacy guard **and** `requireGymAccess`, so under `enforce` it also needs an active membership with the scope (its gym set is still the row's `gymIds`):
+| Module | Endpoints | Scope | Org-authz label | Notes |
+|---|---|---|---|---|
+| `checkins.mjs` | `GET /operator/gyms/:gymId/entrance-qr`, `POST /operator/verify-qr`, `POST /operator/checkins`, `GET /operator/checkins` | `checkins` | `<METHOD path>` | |
+| `owner-gyms.mjs` | `GET /owner/invoices`, `GET /owner/earnings` | `payments` | `<METHOD path>` | |
+| `owner-gyms.mjs` | `GET /owner/gyms/:gymId/checkins` | `checkins` | `<METHOD path>` | |
+| `owner-gyms.mjs` | `PUT /owner/gyms/:gymId` | `gyms` | `<METHOD path>` | |
+| `owner-gyms.mjs` | `POST /owner/gyms` | `gyms` | `<METHOD path>` | Handler keeps the **stored** row: `createGym` saves `owner.gymIds` + the new gym, and a membership-scoped copy would drop the owner's other links. Creating a gym acts on no existing gym. |
+| `owner-gyms.mjs` | `POST /owner/gyms/:gymId/delete` | `gyms` | `<METHOD path>` | Handler keeps the stored row (same reason). Under `enforce` an owner must also hold an active membership at `:gymId` (else 403 `not_your_gym`); staff still get `owner_only`. |
+| `owner-gyms.mjs` | `POST /owner/trainers`, `POST /owner/trainers/:trainerId`, `POST /owner/trainers/:trainerId/remove`, `GET /owner/trainers`, `GET /owner/trainers/pending`, `POST /owner/trainers/:trainerId/decision` | `trainers` | `<METHOD path>` | |
+| `owner-settlements.mjs` | `GET /owner/settlements`, `GET /owner/settlements/:id` | `payments` | `<METHOD path>` | |
+| `gym-reviews.mjs` | `GET /operator/gym-reviews` | `gyms` | `<METHOD path>` | |
+| `gym-sharing.mjs` | `GET /owner/engagement` | `members` | `<METHOD path>` | |
+| `social.mjs` | the six `/owner/groups…` routes | `members` | `ANY /owner/groups*` | One shared guard; `gymOwner` resolves through `effectiveOperator`. |
+| `challenges.mjs` | the eleven `/owner/challenges…` routes | `members` | `ANY /owner/challenges*` | One shared guard; `gymCreator` resolves through `effectiveOperator`. |
+| `communications.mjs` | the 35 `/owner/communications…` routes (segments, audience preview, campaigns, templates, history, automations, analytics) | `communications` | `ANY /owner/communications*` | `gymSender` keeps its fresh account checks; under `enforce` its gyms are **intersected** with the gyms the `communications` memberships grant (never widened). |
+
+## Still on legacy rules
+
+| Group | Routes | Current authorization | Why |
+|---|---|---|---|
+| `GET /operator/dashboard` (`checkins.mjs`) | 1 | `requireAuth('gym_operator','gym_staff')`; settlement block from the JWT `aclPermissions` (`payments`) | Scope-less by design: any staff member sees the basic dashboard. A scope-less `requireGymAccess` would refuse all staff with org-authz off. See the FBS-1.0 matrix. |
+| `GET /owner/gyms` (`owner-gyms.mjs`) | 1 | `requireAuth('gym_operator','gym_staff')` + row `gymIds` | Same. |
+| Vendor (`functions/shop.mjs`) | all | `requireVendorPermission` (JWT) and `req.user.vendorId \|\| req.user.sub` | Not gym tenancy. |
+| Vendor invitations (`functions/invitations.mjs`, I6 slice C) | 5 | `requireAuth('vendor')` and `:vendorId` = the caller's own id | Not gym tenancy. |
+| Corporate / B2B | all | The B2B module's own organisation-user rules (not `OrgMembership`) | Not gym tenancy. |
+| Platform admin | all | `requireAcl` (portal staff ACL in the JWT) | Not gym tenancy. |
+
+Two migrated routes keep their legacy guard **as well as** `requireGymAccess`, so under `enforce` they need the scope in the token **and** an active membership with it (their handler's gym set is still the row's `gymIds`):
 - `GET /owner/members/:memberId/activity` (gym sharing): `requireGymAcl('members')` + `requireGymAccess('members', …)`.
 - `GET /owner/members/:memberId/communications` (communications): `requireGymAcl('communications')` + `requireGymAccess('communications', …)`.
 
-Before the route-guard fix (#199) both got a membership check (with `members`) from `GET /owner/members/:memberId`'s guard, which ran on the sub-paths. Declaring it on the routes keeps them membership-checked under `enforce`.
+Before the route-guard fix (#199) both got a membership check (with `members`) from `GET /owner/members/:memberId`'s guard, which ran on the sub-paths. Declaring it on the routes keeps them membership-checked under `enforce`. FBS-1.0 left both exactly as they were.
 
-Migrate these one group at a time, each after its predecessor has run clean in `shadow`.
+Turn `enforce` on only after every label above has run clean in `shadow` (`GET /admin/identity/org-authz`).
