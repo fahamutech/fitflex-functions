@@ -96,6 +96,7 @@ import { createPartnerNotifier } from '../services/partner-notifier.mjs';
 import { createSecurityEventService } from '../services/security-event-service.mjs';
 import { createSecurityIncidentService } from '../services/security-incident-service.mjs';
 import { webCheckinAlertsOn, securityIncidentReportsOn, securityReportMaxPerDay } from '../shared/feature-flags.mjs';
+import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -156,6 +157,7 @@ import { createPartnerCommercialService } from '../services/partner-commercial-s
 import { createPartnerBillingService } from '../services/partner-billing-service.mjs';
 import { createPartnerBillingLifecycle } from '../services/partner-billing-lifecycle.mjs';
 import { createPartnerAddOnService } from '../services/partner-addon-service.mjs';
+import { createPartnerUsageService } from '../services/partner-usage-service.mjs';
 import { createPartnerShadowService } from '../services/partner-shadow-service.mjs';
 import { exerciseById } from '../shared/exercise-library.mjs';
 import { createTierHolders } from '../services/tier-holders.mjs';
@@ -1901,6 +1903,19 @@ export const partnerCommercialService = createPartnerCommercialService({ db, pla
 
 // Partner monetisation · P3: shadow observation and commercial insights. Records and reports; never refuses, never charges.
 export const partnerShadowService = createPartnerShadowService({ db, plans: partnerPlanService, verifyToken: verifyJwt });
+// P4c slice 0 (BL-34): failed shadow observations reach operations. Does nothing while PARTNER_PLANS is off.
+opsService.register({
+  name: 'partner-shadow-health', hidden: () => !partnerPlansSwitchOn(), title: 'Partner shadow observation health', schedule: { type: 'every', minutes: 60 }, quiet: true,
+  description: 'Partner monetisation (shadow): when observations that failed to record today reach PARTNER_SHADOW_FAILURE_ALERT (default 20), raises one high-severity exception a day, which the staff alert job emails to OPS_ALERT_EMAILS. Feature keys, counts and error codes only.',
+  run: async (ctx) => {
+    if (!partnerPlansSwitchOn()) return { processed: 0, succeeded: 0, failed: 0, skipped: 'flag_off' };
+    const r = await partnerShadowService.healthCheck({
+      raise: e => ctx.raise(e), clear: k => ctx.clear(k, 'Below the alert level.'),
+      liveKeys: () => db('OpsException').where({ type: 'partner_shadow_failures' }).whereIn('status', ['open', 'investigating', 'retrying', 'permanently_failed']).pluck('dedupeKey'),
+    });
+    return { processed: 1, succeeded: 1, failed: 0, ...r };
+  },
+});
 
 // Partner monetisation · P4 (PARTNER_BILLING and its own switches, all off): charge ledger, TEST invoices, payment notices
 // decided through adminPaymentService, subscription lifecycle. Charges nobody for real and restricts nobody.
@@ -1909,4 +1924,17 @@ export const partnerBillingLifecycle = createPartnerBillingLifecycle({ db, plans
 
 // Partner monetisation · P4b (PARTNER_ADDONS, off): modular add-ons on the same charge, invoice and payment engine.
 // TEST records only; an add-on can only add to what a partner is entitled to, and nothing is restricted.
-export const partnerAddOnService = createPartnerAddOnService({ db, plans: partnerPlanService, billing: partnerBillingService });
+export const partnerAddOnService = createPartnerAddOnService({ db, plans: partnerPlanService, billing: partnerBillingService, usage: () => (partnerUsageSwitchOn() ? partnerUsageService : null) });
+
+// Partner monetisation · P4c (PARTNER_USAGE, off): consumption ledger, allowances, packs, rating, periods, reconciliation
+// and disputes on the same charge, invoice, payment and approval engine. TEST records only; nothing is restricted or charged for real.
+export const partnerUsageService = createPartnerUsageService({ db, plans: partnerPlanService, billing: partnerBillingService });
+opsService.register({
+  name: 'partner-usage', hidden: () => !partnerUsageSwitchOn(), title: 'Partner usage (TEST)', schedule: { type: 'every', minutes: 60 }, quiet: true,
+  description: 'Partner monetisation (TEST): reads the usage adapters, expires reservations and packs, puts ended periods in review and reconciles. Needs PARTNER_USAGE and PARTNER_BILLING_JOBS.',
+  run: async () => {
+    if (!partnerUsageSwitchOn() || !partnerBillingJobsSwitchOn()) return { processed: 0, succeeded: 0, failed: 0, skipped: 'flag_off' };
+    const r = await partnerUsageService.sweep();
+    return { processed: 1, succeeded: 1, failed: 0, reservationsExpired: r.reservationsExpired, packsExpired: r.packsExpired, periodsInReview: r.periodsInReview };
+  },
+});

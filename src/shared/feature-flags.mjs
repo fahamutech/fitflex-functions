@@ -889,3 +889,16 @@ export const partnerAddOnsOn = () => partnerBillingOn() && on('PARTNER_ADDONS');
  * cancel; orders are placed by billing staff on test accounts only. Needs PARTNER_ADDONS.
  */
 export const partnerAddOnsSelfServiceOn = () => partnerAddOnsOn() && on('PARTNER_ADDONS_SELF_SERVICE');
+
+/**
+ * Partner monetisation · P4c usage (docs/partner-usage-api.md). All off by default; each needs PARTNER_BILLING.
+ *   PARTNER_USAGE           the meter registry, consumption ledger, allowances, packs, rating, periods, reconciliation,
+ *                           disputes and the Usage Management Centre routes. TEST records only; nothing is restricted.
+ *   PARTNER_USAGE_ADAPTERS  the real adapters that read gym messages, campaigns, vendor import rows and delivered services
+ *                           into the ledger. Off: only explicit test events are recorded.
+ *   PARTNER_USAGE_SYNTHETIC the synthetic adapter for meters with no reliable source (test fixtures). Never on outside tests.
+ * Partner-placed overage authorisations and budgets follow PARTNER_ADDONS_SELF_SERVICE (off).
+ */
+export const partnerUsageOn = () => partnerBillingOn() && on('PARTNER_USAGE');
+export const partnerUsageAdaptersOn = () => partnerUsageOn() && on('PARTNER_USAGE_ADAPTERS');
+export const partnerUsageSyntheticOn = () => partnerUsageOn() && on('PARTNER_USAGE_SYNTHETIC');

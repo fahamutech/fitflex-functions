@@ -18,6 +18,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { PARTNER_TYPES, PARTNER_TYPE_OF_ROLE, SUBJECT_TYPE_OF_PARTNER_TYPE, PARTNER_TYPE_OF_SUBJECT_TYPE, normaliseEntitlements, UNLIMITED } from '../shared/partner-plans.mjs';
 import { effectiveMode, evaluateShadow, eatDay, resolveCommercial, subscriptionApplies, arrangementIsLive, membershipIsLive } from '../shared/partner-commercial.mjs';
 import { SHADOW_MAP } from '../shared/partner-shadow-map.mjs';
+import { safeErrorCode, SAFE_ERROR_CODE } from '../shared/safe-error.mjs';
 import { partnerPlansOn as defaultPlansOn, partnerPlansEnforceMode as defaultCeiling } from '../shared/feature-flags.mjs';
 
 /** Detailed observations are kept this long; the daily totals stay. */
@@ -133,24 +134,46 @@ export function createPartnerShadowService({
       }, dedupe);
     } catch (err) {
       stats.failures += 1;
-      stats.lastFailure = { at: now().toISOString(), feature: featureKey, message: String(err?.message || err).slice(0, 200) };
+      // A code only: an error message can hold request content, SQL values or personal data (P4c slice 0).
+      stats.lastFailure = { at: now().toISOString(), feature: featureKey, code: safeErrorCode(err) };
       // Ids and the feature only: never a body, a name or a token.
-      logger.warn(`[partner-shadow] observation failed feature=${featureKey} user=${claims?.sub ?? '-'}: ${stats.lastFailure.message}`);
-      void countFailure(featureKey, stats.lastFailure.message);
+      logger.warn(`[partner-shadow] observation failed feature=${featureKey} code=${stats.lastFailure.code}`);
+      void countFailure(featureKey, stats.lastFailure.code);
       return { error: 'observation_failed' };
     }
   }
 
   /**
    * P4b.1 (backlog BL-4): a failed observation is counted per day and feature, so that it is seen in Insights
-   * instead of only in a log line. The feature and an error message only: never request content. Best effort.
+   * instead of only in a log line. The feature and a safe error CODE only (safeErrorCode): never an error message, request
+   * content or personal data; the database refuses anything else. Best effort.
    */
-  async function countFailure(featureKey, message) {
+  async function countFailure(featureKey, code) {
     try {
       await db.raw(`INSERT INTO "PartnerShadowFailureDaily" (day, "featureKey", count, "lastError", "updatedAt") VALUES (?, ?, 1, ?, now())
         ON CONFLICT (day, "featureKey") DO UPDATE SET count = "PartnerShadowFailureDaily".count + 1, "lastError" = EXCLUDED."lastError", "updatedAt" = now()`,
-      [eatDay(now()), String(featureKey || 'unknown').slice(0, 80), String(message || '').slice(0, 200)]);
+      [eatDay(now()), String(featureKey || 'unknown').slice(0, 80), SAFE_ERROR_CODE.test(String(code || '')) ? String(code) : 'unknown']);
     } catch { /* counting a failure must never fail a request */ }
+  }
+  /**
+   * P4c slice 0 (BL-34): for the operations job. At or above the alert level, raise ONE operations exception a day
+   * (the existing staff alert job emails it to OPS_ALERT_EMAILS); below it, clear earlier days' exceptions. Feature keys,
+   * counts and error codes only.
+   */
+  async function healthCheck({ raise, clear, liveKeys = async () => [] }) {
+    const h = await failureHealth();
+    const today = eatDay(now());
+    const key = `partner_shadow_failures:${today}`;
+    if (h.alert) {
+      await raise({
+        type: 'partner_shadow_failures', severity: 'high', dedupeKey: key,
+        title: `${h.failedToday} partner shadow observations failed to record today (alert level ${h.alertThreshold})`,
+        detail: { day: today, failedToday: h.failedToday, alertThreshold: h.alertThreshold, features: h.byDay.filter(d => d.day === today).map(d => ({ featureKey: d.featureKey, count: d.count, lastError: d.lastError })) },
+      });
+    }
+    const stale = (await liveKeys()).filter(k => k !== key || !h.alert);
+    for (const k of stale) await clear(k);
+    return { alert: h.alert, failedToday: h.failedToday, cleared: stale.length };
   }
   /** Failed observations of the last 30 days, and whether today's count is over the alert threshold. */
   async function failureHealth() {
@@ -206,7 +229,7 @@ export function createPartnerShadowService({
         }
       } catch (err) {
         stats.failures += 1;
-        logger.warn(`[partner-shadow] watcher failed: ${String(err?.message || err).slice(0, 200)}`);
+        logger.warn(`[partner-shadow] watcher failed code=${safeErrorCode(err)}`);
       }
       next();
     };
@@ -472,5 +495,5 @@ export function createPartnerShadowService({
   }
 
   void subscriptionApplies;
-  return { observe, watcher, retention, countFailure, failureHealth, overview, adoption, impact, revenue, observations, defaultPlanComparison, stats: () => ({ ...stats }), map: SHADOW_MAP };
+  return { observe, watcher, retention, countFailure, failureHealth, healthCheck, overview, adoption, impact, revenue, observations, defaultPlanComparison, stats: () => ({ ...stats }), map: SHADOW_MAP };
 }

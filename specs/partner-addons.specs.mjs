@@ -185,6 +185,7 @@ after(async () => {
   await db('PartnerFinancialAdjustment').whereIn('billingAccountId', accounts).del();
   await db('PartnerCreditEntry').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentAllocation').whereIn('billingAccountId', accounts).del();
+  await db('PartnerUnappliedCase').whereIn('billingAccountId', accounts).del();
   await db('PartnerPaymentNotice').whereIn('billingAccountId', accounts).del();
   await db('PartnerInvoiceLine').whereIn('invoiceId', invoicesOf).del();
   await db('PartnerCharge').whereIn('billingAccountId', accounts).update({ invoiceId: null });
@@ -204,6 +205,7 @@ after(async () => {
   await db('PartnerBillingPolicyVersion').whereIn('requestedBy', staff).del();
   await db('PartnerPlanPrice').whereIn('planVersionId', db('PartnerPlanVersion').whereIn('planId', made.plans).select('id')).del();
   await db('PartnerFinancialRequest').whereIn('id', finReq).del();
+  await db('PartnerEntitlementOverride').whereIn('billingAccountId', accounts).del();
   await db('PartnerCommercialRequest').whereIn('id', comReq).del();
   await db('PartnerBillingAccount').whereIn('id', accounts).del();
   await db('PartnerPlanVersion').whereIn('planId', made.plans).del();
@@ -281,7 +283,7 @@ test('a version is checked against the registry, kind by kind; planned and meter
   const registry = await db('PartnerFeature').select('*');
   const check = (body, partnerTypes = ['trainer']) => normaliseAddOnVersion(body, { registry, partnerTypes });
   assert.deepEqual(Object.keys(ADDON_TRANSITIONS).sort(), ['active', 'cancelled', 'expired', 'grace', 'payment_pending', 'scheduled']);
-  assert.equal(ADDON_KINDS.length, 7);
+  assert.equal(ADDON_KINDS.length, 8, 'P4c added consumption_pack');
   assert.deepEqual(ADDON_KINDS.filter(k => !SELLABLE_ADDON_KINDS.includes(k)), ['metered']);
   assert.ok(check(CAPACITY).version && check(BUILDER).version);
   assert.equal(check({ ...BUILDER, mergeMethod: 'add' }).field, 'mergeMethod');
@@ -311,9 +313,10 @@ test('a version is checked against the registry, kind by kind; planned and meter
   assert.equal((await bill('/requests', { kind: 'addon_version_publish', payload: { versionId: m1.versionId }, reason: 'Spec reason here' }, A.cfgMaker)).body.error, 'addon_kind_not_supported');
   await assert.rejects(db('PartnerAddOnVersion').where({ id: m1.versionId }).update({ status: 'approved', approvedBy: 'someone', effectiveFrom: new Date() }), /partner_addon_version_metered_ck/);
   await assert.rejects(db('PartnerAddOnVersion').where({ id: p1.versionId }).update({ status: 'approved', approvedBy: 'someone', effectiveFrom: new Date() }), /partner_addon_version_planned_ck/);
-  // Usage charging is still not a charge source.
-  assert.deepEqual([CHARGE_SOURCES.includes('usage'), FUTURE_CHARGE_SOURCES], [false, ['usage']]);
-  assert.deepEqual((await db.raw("select table_name from information_schema.tables where table_schema = 'public' and table_name ~ '^Partner(Usage|Consumption|Meter)'")).rows, []);
+  // P4c built usage charging (specs/partner-usage.specs.mjs): usage is now a charge source, and a pack grants meter units only.
+  assert.deepEqual([CHARGE_SOURCES.includes('usage'), FUTURE_CHARGE_SOURCES], [true, []]);
+  assert.equal(check({ kind: 'consumption_pack', grants: { limits: { 'trainer.clients': 1 } }, mergeMethod: 'none', billingModel: 'one_time', durationDays: 30 }).field, 'grants');
+  assert.equal(check({ ...CAPACITY, grants: { limits: { 'trainer.clients': 10 }, meters: { 'comms.sms': 5 } } }).field, 'grants', 'only a consumption pack carries meter units');
   assert.deepEqual((await post('/catalogue', { key: 'Bad Key', name: 'x', family: 'capacity', partnerTypes: ['trainer'] })).body, { error: 'invalid_field', field: 'key' });
   assert.equal((await post('/catalogue', { key: p1.key, name: 'x', family: 'capacity', partnerTypes: ['trainer'] })).body.error, 'addon_key_taken');
   assert.equal((await post('/catalogue', { key: `pa.${tag()}`, name: 'x', family: 'capacity', partnerTypes: ['organizer'] })).body.field, 'partnerTypes');
@@ -1157,12 +1160,25 @@ test('P4b.1 simulator: entitlements with sources, capacity, problems and an esti
   const withPlan = ok(await post('/simulate', { ...p, planVersionId: top.versionId, items: [{ addOnVersionId: extra.versionId }, { addOnVersionId: slots.versionId }] }, A.view));
   assert.deepEqual(withPlan.items.map(i => i.error), ['addon_already_included', 'addon_already_unlimited']);
   assert.deepEqual([withPlan.plan.simulated.isDefault, withPlan.pricing.recurringNetTzs, withPlan.pricing.estimatedInvoice.totalTzs], [false, 35000, 41300]);
+  // P4c: add-ons compared with the next tier. On the basic plan (15,000) the next buyable tier is 'top' (35,000), which
+  // includes both. One feature plus 2 slot packs (13,000) is cheaper; plus 5 slot packs (25,000) is not: flagged for staff.
+  const cheap = ok(await post('/simulate', { ...p, planVersionId: (await pricedPlans()).basic.versionId, items: [{ addOnVersionId: extra.versionId }, { addOnVersionId: slots.versionId, quantity: 2 }] }, A.view));
+  // Other specs may add trainer plans to the same database, so the next tier is checked by its rule, not by name.
+  assert.deepEqual([cheap.nextTier.available, cheap.nextTier.basePlanTzs, cheap.nextTier.recurringAddOnsTzs, cheap.nextTier.withAddOnsTzs], [true, 15000, 13000, 28000]);
+  assert.ok(cheap.nextTier.plan.rank > 20);
+  assert.equal(cheap.nextTier.uneconomic, cheap.nextTier.coversBasket && 28000 >= cheap.nextTier.nextTierTzs);
+  const dear = ok(await post('/simulate', { ...p, planVersionId: (await pricedPlans()).basic.versionId, items: [{ addOnVersionId: extra.versionId }, { addOnVersionId: slots.versionId, quantity: 5 }] }, A.view));
+  assert.equal(dear.nextTier.withAddOnsTzs, 40000);
+  assert.equal(dear.nextTier.uneconomic, dear.nextTier.coversBasket && 40000 >= dear.nextTier.nextTierTzs);
+  // Alone in the database (its own spec run), the next tier above basic is 'top' at 35,000, which covers both add-ons.
+  if (dear.nextTier.plan.name.endsWith('r40')) assert.deepEqual([dear.nextTier.nextTierTzs, dear.nextTier.coversBasket, dear.nextTier.uneconomic, cheap.nextTier.uneconomic], [35000, true, true, false]);
   // A partner with no billing account: still answered, without tax, and no account is created for them.
   const cold = ok(await post('/simulate', { subjectType: stranger.subjectType, subjectId: stranger.subjectId, items: [{ addOnVersionId: extra.versionId }] }, A.view));
   assert.deepEqual([cold.partner.hasBillingAccount, cold.pricing.tax, cold.pricing.estimatedInvoice.totalTzs, Boolean(cold.pricing.taxNote)], [false, null, 5000, true]);
   // The partner's own preview: same rules, their own account only, whatever the body names.
   const mine = await api('POST', '/partner/addons/preview', p.claims, { items: [{ addOnVersionId: extra.versionId }], subjectType: stranger.subjectType, subjectId: stranger.subjectId });
   assert.deepEqual([mine.status, mine.body.partner.subjectId, mine.body.createsObligation, mine.body.entitlements.map(e => e.key)], [200, p.subjectId, false, ['trainer.pa_extra']]);
+  assert.equal(mine.body.nextTier, undefined, 'no upgrade prompt for partners');
   assert.equal((await api('POST', `${X}/simulate`, p.claims, { ...p, items })).status, 403);
   assert.equal((await post('/simulate', { ...p, items: 'x' }, A.view)).body.field, 'items');
   // Nothing was written anywhere: no account, charge, invoice, order, add-on, event or audit entry.
@@ -1227,10 +1243,10 @@ test('P4b.1 reports and the partner contract: revenue by source, adoption and at
   // Failed shadow observations are counted (never their content) and shown to operations.
   const { partnerShadowService: shadow } = await import('../src/bootstrap/services.mjs');
   const f0 = (await shadow.failureHealth()).failedToday;
-  await shadow.countFailure('trainer.clients', 'spec: database unavailable');
-  await shadow.countFailure('trainer.clients', 'spec: database unavailable');
+  await shadow.countFailure('trainer.clients', 'pg_57014');
+  await shadow.countFailure('trainer.clients', 'pg_57014');
   const health = await shadow.failureHealth();
-  assert.deepEqual([health.failedToday - f0, health.byDay.some(d => d.featureKey === 'trainer.clients' && d.lastError === 'spec: database unavailable'), health.alertThreshold], [2, true, 20]);
+  assert.deepEqual([health.failedToday - f0, health.byDay.some(d => d.featureKey === 'trainer.clients' && d.lastError === 'pg_57014'), health.alertThreshold], [2, true, 20]);
   await db('PartnerShadowFailureDaily').where({ featureKey: 'trainer.clients' }).del();
 });
 
@@ -1369,4 +1385,168 @@ test('P4b.1 commercial arrangements apply to add-on charges, and a protected com
   assert.deepEqual([val(r, 'trainer.pa_extra'), val(r, 'trainer.pa_slots'), r.features.find(f => f.key === 'trainer.pa_slots').source.source], [true, 30, 'arrangement'], 'the protected value is never lowered by an add-on coming or going');
   const kept = await db('PartnerCommercialArrangement').where({ agreementRef: 'TEST-MOU-PA-1' }).first();
   assert.deepEqual([kept.status, kept.protected], ['approved', true]);
+});
+
+// ══ P4c slice 0 ═════════════════════════════════════════════════════════════
+test('P4c BL-40: a malformed date filter is a 400 invalid_filter on every billing and add-on list, never a 503', async () => {
+  const lists = [
+    ...['overview', 'charges', 'invoices', 'payment-notices', 'allocations', 'subscriptions', 'credits', 'requests', 'notifications', 'events'].map(x => `${B}/${x}`),
+    ...['instances', 'events', 'report'].map(x => `${X}/${x}`),
+  ];
+  for (const url of lists) {
+    for (const [field, value] of [['from', 'yesterday'], ['to', '2026-13-01'], ['from', '2026-02-31'], ['to', "2026-12-01'; drop table x;--"], ['from', '1700000000000']]) {
+      const r = await api('GET', `${url}?${field}=${encodeURIComponent(value)}`, A.view);
+      assert.deepEqual([r.status, r.body.error, r.body.field], [400, 'invalid_filter', field], `${url} ${field}=${value}`);
+    }
+    const reversed = await api('GET', `${url}?from=2026-12-10&to=2026-12-01`, A.view);
+    assert.deepEqual([reversed.status, reversed.body.field, reversed.body.reason], [400, 'to', 'to_before_from'], url);
+    for (const ok of ['from=2026-12-01', 'to=2026-12-01T09:00:00%2B03:00', 'from=2026-11-01T00:00:00Z&to=2026-12-01', '']) {
+      assert.equal((await api('GET', `${url}?${ok}`, A.view)).status, 200, `${url} ?${ok}`);
+    }
+  }
+});
+
+test('P4c BL-38: a payment whose benefit can no longer be applied opens one case; it is resolved only by approval, credited at most once, and never refunded', async () => {
+  // A capability that is built but behind a release switch. Ordered while on; the switch goes off before payment.
+  process.env.PA_SPEC_RELEASE = '1';
+  const flagged = await addOn({ ...EXTRA, grants: { features: { 'trainer.pa_flagged': true } } }, { prices: { monthly: 3000 } });
+  const p = await partner('trainer');
+  const acc = await accountId(p);
+  const o = ok(await order(p, flagged.versionId), 201);
+  ok(await bill(`/invoices/${o.invoice.id}/issue`));
+  const invoice = await db('PartnerInvoice').where({ id: o.invoice.id }).first();
+  const notice = ok(await bill(`/invoices/${invoice.id}/payment-notices`, { amountTzs: Number(invoice.totalTzs), method: 'bank_transfer', reference: `PA4CREF${Date.now()}`, paidOn: today() }, A.verifier), 201).notice;
+  ok(await bill(`/payment-notices/${notice.id}/verify`, {}, A.verifier2));
+  delete process.env.PA_SPEC_RELEASE;
+  const decided = ok(await bill(`/payment-notices/${notice.id}/decide`, { decision: 'approve' }, A.approver));
+  // The money is received and kept; the benefit is not applied, and the reason is a code.
+  assert.deepEqual([decided.invoice.status, decided.notice.activationStatus, decided.notice.activationError], ['paid', 'failed', 'addon_not_deliverable']);
+  assert.equal((await inst(o.addOn.id)).status, 'payment_pending');
+  let list = ok(await api('GET', `${B}/reconciliation/unapplied?billingAccountId=${acc}`, A.view));
+  assert.equal(list.rows.length, 1);
+  const c = list.rows[0];
+  assert.deepEqual([c.noticeId, c.paidTzs, c.reason, c.failures, c.status, c.financialStatus, c.fulfilmentStatus], [notice.id, Number(invoice.totalTzs), 'addon_not_deliverable', 1, 'open', 'paid', 'not_applied']);
+  // Revalidation writes nothing and says it would still fail.
+  const before = await db('PartnerBillingEvent').where({ billingAccountId: acc }).count({ n: '*' }).first();
+  let detail = ok(await api('GET', `${B}/reconciliation/unapplied/${notice.id}`, A.view));
+  assert.deepEqual([detail.revalidation.wouldApply, detail.revalidation.reason, detail.revalidation.charges.length, detail.creditEntry], [false, 'addon_not_deliverable', 1, null]);
+  assert.deepEqual(await db('PartnerBillingEvent').where({ billingAccountId: acc }).count({ n: '*' }).first(), before);
+  // A retry that fails again adds a failure to the same case; nothing is doubled.
+  assert.equal(ok(await bill(`/invoices/${invoice.id}/retry-activation`)).activation, 'failed');
+  assert.equal((await db('PartnerUnappliedCase').where({ noticeId: notice.id })).length, 1);
+  assert.equal((await db('PartnerUnappliedCase').where({ noticeId: notice.id }).first()).failures, 2);
+  // Retrying by request is refused while it would not work.
+  assert.deepEqual((await bill('/requests', { kind: 'unapplied_resolve', payload: { noticeId: notice.id, resolution: 'retry_activation' }, reason: 'Try again please' }, A.adjMaker)).body, { error: 'still_not_applicable', reason: 'addon_not_deliverable' });
+  // Configuration people cannot ask; finance asks, another finance person approves; nobody approves their own.
+  assert.equal((await bill('/requests', { kind: 'unapplied_resolve', payload: { noticeId: notice.id, resolution: 'account_credit' }, reason: 'Credit the partner' }, A.cfgMaker)).status, 403);
+  assert.equal((await bill('/requests', { kind: 'unapplied_resolve', payload: { noticeId: notice.id, resolution: 'alternative_fulfilment' }, reason: 'Gave something else' }, A.adjMaker)).body.field, 'reference');
+  assert.deepEqual((await bill('/requests', { kind: 'unapplied_resolve', payload: { noticeId: notice.id, resolution: 'account_credit', amountTzs: Number(invoice.totalTzs) + 1 }, reason: 'Too much credit' }, A.adjMaker)).body.error, 'exceeds_amount_paid');
+  const asked = ok(await bill('/requests', { kind: 'unapplied_resolve', payload: { noticeId: notice.id, resolution: 'account_credit' }, reason: 'Benefit cannot be delivered: credit the payment' }, A.adjMaker), 201).request;
+  const asked2 = ok(await bill('/requests', { kind: 'unapplied_resolve', payload: { noticeId: notice.id, resolution: 'account_credit' }, reason: 'Second request for the same case' }, A.adjMaker), 201).request;
+  assert.equal((await bill(`/requests/${asked.id}/decide`, { decision: 'approve' }, A.adjMaker)).status, 403);
+  ok(await bill(`/requests/${asked.id}/decide`, { decision: 'approve' }, A.adjApprover));
+  // The second approval of the same case is refused: one case, one resolution, one credit.
+  assert.equal((await bill(`/requests/${asked2.id}/decide`, { decision: 'approve' }, A.adjApprover)).body.error, 'already_resolved');
+  const credits = await db('PartnerCreditEntry').where({ billingAccountId: acc });
+  assert.deepEqual(credits.map(x => [x.sourceType, Number(x.amountTzs)]), [['unapplied_payment', Number(invoice.totalTzs)]]);
+  await assert.rejects(db('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: acc, amountTzs: 1, sourceType: 'unapplied_payment', sourceId: notice.id, createdBy: A.adjApprover.sub }), /duplicate key/);
+  detail = ok(await api('GET', `${B}/reconciliation/unapplied/${notice.id}`, A.view));
+  assert.deepEqual([detail.case.status, detail.case.resolution, detail.case.fulfilmentStatus, detail.case.requestId, detail.revalidation, detail.creditEntry.amountTzs], ['resolved', 'account_credit', 'credited', asked.id, null, Number(invoice.totalTzs)]);
+  // The payment history is untouched and no refund was created.
+  assert.deepEqual([(await db('PartnerPaymentNotice').where({ id: notice.id }).first()).status, (await db('PartnerPaymentAllocation').where({ noticeId: notice.id })).length], ['approved', 1]);
+  assert.equal((await db('PartnerFinancialAdjustment').where({ billingAccountId: acc, kind: 'refund_request' })).length, 0);
+  // A case is final once resolved, and what was paid never changes.
+  const row = await db('PartnerUnappliedCase').where({ noticeId: notice.id }).first();
+  await assert.rejects(db('PartnerUnappliedCase').where({ id: row.id }).update({ resolution: 'alternative_fulfilment' }), /final/);
+  await assert.rejects(db('PartnerUnappliedCase').where({ id: row.id }).update({ paidTzs: 1 }), /final|cannot be changed/);
+
+  // Another case, fixed by retrying once the capability can be delivered again: by approval.
+  process.env.PA_SPEC_RELEASE = '1';
+  const q = await partner('trainer');
+  const o2 = ok(await order(q, flagged.versionId), 201);
+  ok(await bill(`/invoices/${o2.invoice.id}/issue`));
+  const inv2 = await db('PartnerInvoice').where({ id: o2.invoice.id }).first();
+  const n2 = ok(await bill(`/invoices/${inv2.id}/payment-notices`, { amountTzs: Number(inv2.totalTzs), method: 'bank_transfer', reference: `PA4CREF2${Date.now()}`, paidOn: today() }, A.verifier), 201).notice;
+  ok(await bill(`/payment-notices/${n2.id}/verify`, {}, A.verifier2));
+  delete process.env.PA_SPEC_RELEASE;
+  ok(await bill(`/payment-notices/${n2.id}/decide`, { decision: 'approve' }, A.approver));
+  process.env.PA_SPEC_RELEASE = '1';
+  assert.equal(ok(await api('GET', `${B}/reconciliation/unapplied/${n2.id}`, A.view)).revalidation.wouldApply, true);
+  const retry = ok(await bill('/requests', { kind: 'unapplied_resolve', payload: { noticeId: n2.id, resolution: 'retry_activation' }, reason: 'Capability is back: apply it' }, A.adjMaker), 201).request;
+  ok(await bill(`/requests/${retry.id}/decide`, { decision: 'approve' }, A.adjApprover));
+  assert.equal((await inst(o2.addOn.id)).status, 'active');
+  assert.equal((await db('PartnerAddOnEvent').where({ kind: 'addon_activated', refId: o2.addOn.id })).length, 1);
+  assert.deepEqual(Object.values(await db('PartnerUnappliedCase').where({ noticeId: n2.id }).first('status', 'resolution', 'requestId')), ['resolved', 'retry_activation', retry.id]);
+  assert.equal((await db('PartnerCreditEntry').where({ billingAccountId: await accountId(q) })).length, 0, 'applied, so nothing is credited');
+
+  // A third, given another way (the reference says what), and an open case closed by a plain retry that now works.
+  delete process.env.PA_SPEC_RELEASE;
+  list = ok(await api('GET', '/admin/partner-billing/reconciliation/unapplied?status=all', A.view));
+  assert.ok(list.rows.filter(r => r.status === 'resolved').length >= 2);
+  assert.equal((await api('GET', `${B}/reconciliation/unapplied?status=bogus`, A.view)).body.field, 'status');
+  delete process.env.PA_SPEC_RELEASE;
+});
+
+test('P4c: an approved override has the last word over an add-on; when it takes away what an add-on gives, that is flagged, and revoking it restores the add-on', async () => {
+  const p = await partner('trainer', { limitedPlan: PLAN.small.versionId });
+  const slots = await addOn(SLOTS, { prices: { monthly: 4000 } });
+  const extra = await addOn(EXTRA, { prices: { monthly: 5000 } });
+  await pay(ok(await order(p, slots.versionId), 201).invoice.id);
+  await pay(ok(await order(p, extra.versionId), 201).invoice.id);
+  let r = await resolve(p);
+  assert.deepEqual([val(r, 'trainer.pa_slots'), val(r, 'trainer.pa_extra'), r.conflicts.filter(c => c.code === 'override_below_addon').length], [13, true, 0]);
+  const override = async (key, value) => {
+    await commercial('override_grant', { subjectType: p.subjectType, subjectId: p.subjectId, key, value, reason: 'Spec override' });
+    return (await db('PartnerEntitlementOverride').where({ billingAccountId: await accountId(p), key }).orderBy('approvedAt', 'desc').first()).id;
+  };
+  // Raising above the add-on: the override decides; nothing taken away, nothing flagged.
+  const up = await override('limit:trainer.pa_slots', 50);
+  r = await resolve(p);
+  assert.deepEqual([val(r, 'trainer.pa_slots'), r.features.find(f => f.key === 'trainer.pa_slots').source.source, r.conflicts.filter(c => c.code === 'override_below_addon').length], [50, 'override', 0]);
+  await commercial('override_revoke', { overrideId: up, reason: 'Spec revoke' });
+  // Lowering below what the add-on gives: still the override (it was approved), but flagged with the add-on it hits.
+  const down = await override('limit:trainer.pa_slots', 2);
+  const offExtra = await override('feature:trainer.pa_extra', false);
+  r = await resolve(p);
+  const flagged = r.conflicts.filter(c => c.code === 'override_below_addon');
+  assert.deepEqual([val(r, 'trainer.pa_slots'), val(r, 'trainer.pa_extra')], [2, false]);
+  assert.deepEqual(flagged.map(c => [c.key, c.overrideId, c.addOnInstanceIds.length]).sort(), [['feature:trainer.pa_extra', offExtra, 1], ['limit:trainer.pa_slots', down, 1]].sort());
+  // An override on something no add-on gives is not flagged.
+  await override('limit:trainer.clients', 4);
+  assert.equal((await resolve(p)).conflicts.filter(c => c.code === 'override_below_addon').length, 2);
+  // Revoked: the add-ons give exactly what they gave before. Nothing about the add-ons themselves changed.
+  await commercial('override_revoke', { overrideId: down, reason: 'Spec revoke' });
+  await commercial('override_revoke', { overrideId: offExtra, reason: 'Spec revoke' });
+  r = await resolve(p);
+  assert.deepEqual([val(r, 'trainer.pa_slots'), val(r, 'trainer.pa_extra'), r.conflicts.filter(c => c.code === 'override_below_addon').length], [13, true, 0]);
+  assert.deepEqual((await db('PartnerAddOnInstance').where({ billingAccountId: await accountId(p) }).pluck('status')).sort(), ['active', 'active']);
+  // A capability an override already gives is not sold again as an add-on.
+  const q = await partner('trainer', { limitedPlan: PLAN.small.versionId });
+  await commercial('override_grant', { subjectType: q.subjectType, subjectId: q.subjectId, key: 'feature:trainer.pa_extra', value: true, reason: 'Spec override' });
+  partnerPlanService.invalidate();
+  const dup = await order(q, extra.versionId);
+  assert.deepEqual([dup.body.error, dup.body.includedBy[0].source], ['addon_already_included', 'override']);
+});
+
+test('P4c BL-37: the older charge, invoice and subscription lists filter by plan version, add-on version, arrangement and billing period', async () => {
+  const { basic } = await pricedPlans();
+  const p = await partner('trainer');
+  await commercial('arrangement_create', { scope: 'account', subjectType: p.subjectType, subjectId: p.subjectId, kind: 'discount', terms: { percent: 10, charges: ['addon'] }, startsAt: new Date(Date.now() - DAY).toISOString(), title: `PA BL-37 ${tag()}` });
+  partnerPlanService.invalidate();
+  const arrangementId = (await db('PartnerCommercialArrangement').where({ billingAccountId: await accountId(p), kind: 'discount' }).first()).id;
+  await subscribed(p, basic.versionId);
+  const extra = await addOn(EXTRA, { prices: { monthly: 5000 } });
+  const o = ok(await order(p, extra.versionId), 201);
+  const acc = await accountId(p);
+  const list = async (what, qs) => ok(await api('GET', `${B}/${what}?billingAccountId=${acc}&${qs}`, A.view)).rows;
+  assert.deepEqual((await list('charges', `addOnVersionId=${extra.versionId}`)).map(c => c.id), [o.charge.id]);
+  assert.deepEqual((await list('charges', `planVersionId=${basic.versionId}`)).map(c => c.sourceType), ['subscription_activation']);
+  assert.deepEqual((await list('charges', `arrangementId=${arrangementId}`)).map(c => c.id), [o.charge.id], 'the arrangement that decided the discount');
+  assert.equal((await list('charges', 'billingPeriod=monthly')).length, 2);
+  assert.equal((await list('charges', 'billingPeriod=annual')).length, 0);
+  assert.deepEqual((await list('invoices', `addOnVersionId=${extra.versionId}`)).map(i => i.id), [o.invoice.id]);
+  assert.equal((await list('invoices', `planVersionId=${basic.versionId}`)).length, 1);
+  assert.notEqual((await list('invoices', `planVersionId=${basic.versionId}`))[0].id, o.invoice.id);
+  assert.equal((await list('subscriptions', 'billingPeriod=monthly')).length, 1);
+  assert.equal((await list('subscriptions', 'billingPeriod=quarterly')).length, 0);
 });

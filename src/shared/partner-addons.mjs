@@ -3,7 +3,7 @@
 // this phase nothing reads entitlements to refuse a request (enforcement stays capped at shadow).
 import { UNLIMITED } from './partner-plans.mjs';
 
-export const ADDON_KINDS = Object.freeze(['boolean_feature', 'additive_capacity', 'max_value', 'fixed_pack', 'time_limited', 'professional_service', 'metered']);
+export const ADDON_KINDS = Object.freeze(['boolean_feature', 'additive_capacity', 'max_value', 'fixed_pack', 'time_limited', 'professional_service', 'metered', 'consumption_pack']);
 /** Kinds that can be approved in P4b. `metered` can be drafted for design only: metering, rating and reconciliation are P4c. */
 export const SELLABLE_ADDON_KINDS = Object.freeze(ADDON_KINDS.filter(k => k !== 'metered'));
 export const MERGE_METHODS = Object.freeze(['grant', 'add', 'max', 'none']);
@@ -42,6 +42,9 @@ const KIND_RULES = Object.freeze({
   time_limited:         { grants: 'either', merge: ['grant', 'add', 'max'], models: ['one_time', 'complimentary', 'promotional'], needsDuration: true },
   professional_service: { grants: 'none', merge: ['none'], models: ['one_time', 'complimentary', 'promotional'] },
   metered:              { grants: 'limits', merge: ['add'], models: ['recurring'] },
+  // P4c: units of one or more usage meters, consumed as they are used (grants.meters). It grants no entitlement.
+  // Sellable only for meters whose consumption is recorded reliably (implementation status "implemented").
+  consumption_pack:     { grants: 'meters', merge: ['none'], models: ['one_time', 'complimentary', 'promotional'], needsDuration: true },
 });
 
 /**
@@ -49,7 +52,7 @@ const KIND_RULES = Object.freeze({
  * `partnerTypes` are the add-on's.
  * → { version } normalised, or { error, field, … }.
  */
-export function normaliseAddOnVersion(raw, { registry = [], partnerTypes = [] } = {}) {
+export function normaliseAddOnVersion(raw, { registry = [], partnerTypes = [], meters = [] } = {}) {
   const r = isObject(raw) ? raw : {};
   const bad = (field, extra = {}) => ({ error: 'invalid_addon_version', field, ...extra });
   if (!ADDON_KINDS.includes(r.kind)) return bad('kind', { allowed: ADDON_KINDS });
@@ -69,6 +72,21 @@ export function normaliseAddOnVersion(raw, { registry = [], partnerTypes = [] } 
     limits[k] = v;
   }
   const nF = Object.keys(features).length; const nL = Object.keys(limits).length;
+  // P4c consumption packs: units per meter, checked against the meter registry (meters = [{ key, partnerTypes, implementationStatus }]).
+  const meterUnits = {}; let meterPlanned = [];
+  if (rule.grants === 'meters') {
+    if (nF || nL) return bad('grants', { hint: 'A consumption pack grants meter units only.' });
+    for (const [k, v] of Object.entries(isObject(g.meters) ? g.meters : {})) {
+      const m = meters.find(x => x.key === k);
+      if (!m) return bad(`grants.meters.${k}`, { code: 'unknown_meter' });
+      if (!intIn(v, 1, 10_000_000)) return bad(`grants.meters.${k}`);
+      if (partnerTypes.some(t => !m.partnerTypes.includes(t))) return bad(`grants.meters.${k}`, { code: 'meter_not_for_partner_type' });
+      meterUnits[k] = v;
+      if (m.implementationStatus !== 'implemented') meterPlanned.push(k);
+    }
+    if (!Object.keys(meterUnits).length) return bad('grants', { hint: 'Name at least one meter and its units.' });
+    if (!['none', 'next_pack'].includes(g.carryForward ?? 'none')) return bad('grants.carryForward');
+  } else if (isObject(g.meters) && Object.keys(g.meters).length) return bad('grants', { hint: 'Only a consumption pack carries meter units.' });
   if (rule.grants === 'none' && (nF || nL)) return bad('grants', { hint: 'A professional service grants no entitlement.' });
   if (rule.grants === 'features' && (!nF || nL)) return bad('grants', { hint: 'This kind grants features only.' });
   if (rule.grants === 'limits' && (!nL || nF)) return bad('grants', { hint: 'This kind grants limits only.' });
@@ -85,8 +103,9 @@ export function normaliseAddOnVersion(raw, { registry = [], partnerTypes = [] } 
     if (missing.length) return bad(`grants.${type === 'boolean' ? 'features' : 'limits'}.${k}`, { code: 'feature_not_for_partner_type', partnerTypes: missing });
   }
   // A capability that is planned, or only partly there ("partial": it exists but a purchase cannot deliver it), cannot be sold.
-  const planned = [...Object.keys(features), ...Object.keys(limits)].filter(k => byKey.get(k).availability !== 'implemented');
-  const partial = planned.filter(k => byKey.get(k).availability === 'partial');
+  const planned = [...[...Object.keys(features), ...Object.keys(limits)].filter(k => byKey.get(k).availability !== 'implemented'), ...meterPlanned];
+  const partial = planned.filter(k => byKey.get(k)?.availability === 'partial');
+  // A pack on a meter that is not reliably measured is "planned": it cannot be published (P4c instruction 1 §3).
   const implementationStatus = planned.length ? 'planned' : 'implemented';
 
   const recurring = r.billingModel === 'recurring';
@@ -108,7 +127,7 @@ export function normaliseAddOnVersion(raw, { registry = [], partnerTypes = [] } 
   if (!intIn(minQuantity, 1, 1000)) return bad('minQuantity');
   if (!intIn(maxQuantity, minQuantity, 1000)) return bad('maxQuantity');
   // Quantity multiplies an amount: it means nothing for a feature that is simply on, or for a "highest value" grant.
-  if (maxQuantity > 1 && mergeMethod !== 'add' && r.kind !== 'professional_service') return bad('maxQuantity', { hint: 'Only additive capacity, packs and services can be held more than once.' });
+  if (maxQuantity > 1 && mergeMethod !== 'add' && r.kind !== 'professional_service' && r.kind !== 'consumption_pack') return bad('maxQuantity', { hint: 'Only additive capacity, packs and services can be held more than once.' });
   const text = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
   // Aligned with the base subscription (renews with it, on its invoice) or on its own dates.
   const billingAlignment = r.billingAlignment ?? 'independent';
@@ -117,7 +136,7 @@ export function normaliseAddOnVersion(raw, { registry = [], partnerTypes = [] } 
   const firstPeriodPolicy = billingAlignment === 'subscription' ? (r.firstPeriodPolicy ?? 'future_activation') : 'full_period';
   if (!FIRST_PERIOD_POLICIES.includes(firstPeriodPolicy) || (billingAlignment === 'subscription') === (firstPeriodPolicy === 'full_period')) return bad('firstPeriodPolicy', { allowed: ['future_activation', 'initial_price'] });
   return { version: {
-    kind: r.kind, grants: { features, limits }, mergeMethod, billingModel: r.billingModel, billingPeriod, activationPolicy, expiryPolicy, durationDays,
+    kind: r.kind, grants: rule.grants === 'meters' ? { features, limits, meters: meterUnits, carryForward: g.carryForward ?? 'none' } : { features, limits }, mergeMethod, billingModel: r.billingModel, billingPeriod, activationPolicy, expiryPolicy, durationDays,
     renewalPolicy, minQuantity, maxQuantity, implementationStatus, taxPolicyRef: text(r.taxPolicyRef, 80), agreementRef: text(r.agreementRef, 200),
     billingAlignment, firstPeriodPolicy, decisionRef: text(r.decisionRef, 300),
   }, planned, partial };

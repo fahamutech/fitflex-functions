@@ -12,6 +12,7 @@ import {
   BILLING_PERIODS, PERIOD_MONTHS, SUBSCRIPTION_TRANSITIONS, canTransition, periodEnd, addDays, invoiceBalance, ageingBucket, displayState,
   DOCUMENT_CLASS, TEST_DOCUMENT_NOTICE,
 } from '../shared/partner-billing.mjs';
+import { dateFilterError, parseDateFilter } from '../shared/date-filters.mjs';
 
 const DAY_MS = 86_400_000;
 
@@ -397,7 +398,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   }
 
   // ── Lists and reports ────────────────────────────────────────────────────
-  const withinDates = (q, col, from, to) => { if (from) q.where(col, '>=', new Date(from)); if (to) q.where(col, '<', new Date(to)); return q; };
+  // Values are checked first (dateFilterError → 400 invalid_filter), then applied as given.
+  const withinDates = (q, col, from, to) => { const a = parseDateFilter(from); const b = parseDateFilter(to); if (a) q.where(col, '>=', a); if (b) q.where(col, '<', b); return q; };
   async function accountIdsFor({ partnerType, subjectType, subjectId, billingAccountId, cohortId }) {
     if (billingAccountId) return [billingAccountId];
     if (!partnerType && !subjectType && !subjectId && !cohortId) return null;
@@ -409,6 +411,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     return (await q).map(r => r.id);
   }
   async function listOf(table, shape, { statusCol = 'status', dateCol = 'createdAt', filters = {}, extra = null }) {
+    const badDate = dateFilterError(filters);
+    if (badDate) return badDate;
     const ids = await accountIdsFor(filters);
     let q = db(table);
     if (ids) q = q.whereIn('billingAccountId', ids.length ? ids : ['-']);
@@ -419,12 +423,23 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const accounts = await accountViews(rows.map(r => r.billingAccountId));
     return { status: 200, isTestData: true, rows: rows.map(r => ({ ...shape(r), partner: accounts.get(r.billingAccountId) || null })) };
   }
-  const charges = (f = {}) => listOf('PartnerCharge', chargeShape, { filters: f, extra: q => { if (f.sourceType) q.where('sourceType', f.sourceType); if (f.planVersionId) q.where('planVersionId', f.planVersionId); } });
-  const invoices = (f = {}) => listOf('PartnerInvoice', i => invoiceShape(i, now()), { filters: f, extra: q => { if (f.overdue === 'true') q.whereIn('status', ['issued', 'partially_paid']).where('dueAt', '<', now()); } });
+  // P4c slice 0 (BL-37): the same commercial filters as the add-on report, on the older lists. A charge carries them
+  // directly; an invoice matches when any of its charges does.
+  const chargeFilters = (q, f, col = id => id) => {
+    if (f.planVersionId) q.where(col('planVersionId'), f.planVersionId);
+    if (f.billingPeriod) q.where(col('billingPeriod'), f.billingPeriod);
+    if (f.arrangementId) q.whereRaw(`${col('"commercialSource"')}->>'decidedBy' = ?`, [f.arrangementId]);
+    if (f.addOnVersionId) q.whereIn(col('addOnInstanceId'), db('PartnerAddOnInstance').where({ addOnVersionId: f.addOnVersionId }).select('id'));
+    return q;
+  };
+  const hasChargeFilter = f => Boolean(f.planVersionId || f.billingPeriod || f.arrangementId || f.addOnVersionId);
+  const charges = (f = {}) => listOf('PartnerCharge', chargeShape, { filters: f, extra: q => { if (f.sourceType) q.where('sourceType', f.sourceType); chargeFilters(q, f); } });
+  const invoices = (f = {}) => listOf('PartnerInvoice', i => invoiceShape(i, now()), { filters: f, extra: q => { if (f.overdue === 'true') q.whereIn('status', ['issued', 'partially_paid']).where('dueAt', '<', now()); if (hasChargeFilter(f)) q.whereIn('id', chargeFilters(db('PartnerCharge').whereNotNull('invoiceId').select('invoiceId'), f)); } });
   const notices = (f = {}) => listOf('PartnerPaymentNotice', noticeShape, { dateCol: 'submittedAt', filters: f, extra: q => { if (f.invoiceId) q.where('invoiceId', f.invoiceId); } });
   const requests = (f = {}) => listOf('PartnerFinancialRequest', requestShape, { dateCol: 'requestedAt', filters: f, extra: q => { if (f.kind) q.where('kind', f.kind); } });
   async function subscriptions(f = {}) {
-    const out = await listOf('PartnerSubscription', subShape, { filters: f, extra: q => { q.whereNotNull('billingPeriod'); if (f.planVersionId) q.where('planVersionId', f.planVersionId); } });
+    const out = await listOf('PartnerSubscription', subShape, { filters: f, extra: q => { q.whereNotNull('billingPeriod'); if (f.planVersionId) q.where('planVersionId', f.planVersionId); if (f.billingPeriod) q.where('billingPeriod', f.billingPeriod); } });
+    if (out.error) return out;
     const vids = [...new Set(out.rows.flatMap(r => [r.planVersionId, r.pendingPlanVersionId]).filter(Boolean))];
     const versions = vids.length ? await db('PartnerPlanVersion as v').join('PartnerPlan as p', 'p.id', 'v.planId').whereIn('v.id', vids).select('v.id', 'v.version', 'p.name', 'p.key') : [];
     const byId = new Map(versions.map(v => [v.id, { planName: v.name, planKey: v.key, version: v.version }]));
@@ -432,9 +447,12 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   }
   async function allocations(f = {}) {
     const out = await listOf('PartnerPaymentAllocation', a => ({ id: a.id, noticeId: a.noticeId, billingAccountId: a.billingAccountId, target: a.target, invoiceId: a.invoiceId ?? null, amountTzs: n(a.amountTzs), reason: a.reason ?? null, createdBy: a.createdBy, createdAt: iso(a.createdAt) }), { statusCol: 'target', filters: f });
+    if (out.error) return out;
     return out;
   }
   async function credits(f = {}) {
+    const badDate = dateFilterError(f);
+    if (badDate) return badDate;
     const [notes, adjustments, entries] = await Promise.all([
       listOf('PartnerCreditNote', c => ({ id: c.id, number: c.number, invoiceId: c.invoiceId, billingAccountId: c.billingAccountId, netTzs: n(c.netTzs), taxTzs: n(c.taxTzs), totalTzs: n(c.totalTzs), disposition: c.disposition, reason: c.reason, requestedBy: c.requestedBy, approvedBy: c.approvedBy, issuedAt: iso(c.issuedAt) }), { statusCol: 'disposition', dateCol: 'issuedAt', filters: f }),
       listOf('PartnerFinancialAdjustment', a => ({ id: a.id, billingAccountId: a.billingAccountId, kind: a.kind, amountTzs: n(a.amountTzs), reason: a.reason, status: a.status, invoiceId: a.invoiceId ?? null, noticeId: a.noticeId ?? null, requestedBy: a.requestedBy, approvedBy: a.approvedBy, createdAt: iso(a.createdAt), disbursed: false }), { filters: f }),
@@ -443,6 +461,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     return { status: 200, isTestData: true, creditNotes: notes.rows, adjustments: adjustments.rows, creditEntries: entries.rows };
   }
   async function events(f = {}) {
+    const badDate = dateFilterError(f);
+    if (badDate) return badDate;
     const ids = await accountIdsFor(f);
     let q = db('PartnerBillingEvent');
     if (ids) q = q.whereIn('billingAccountId', ids.length ? ids : ['-']);
@@ -454,11 +474,14 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   }
   async function notifications(f = {}) {
     const out = await listOf('PartnerBillingNotification', x => ({ id: x.id, billingAccountId: x.billingAccountId, template: x.template, payload: x.payload, status: x.status, createdAt: iso(x.createdAt), sent: false }), { filters: f });
+    if (out.error) return out;
     return { ...out, templates: (await import('../shared/partner-billing.mjs')).NOTIFICATION_TEMPLATES, sending: false };
   }
 
   /** Invoiced, collected, outstanding, credits, refunds and recurring revenue: separate figures, never added together. All TEST data. */
   async function overview(f = {}) {
+    const badDate = dateFilterError(f);
+    if (badDate) return badDate;
     const at = now();
     const ids = await accountIdsFor(f);
     const scope = (q, col = 'billingAccountId') => (ids ? q.whereIn(col, ids.length ? ids : ['-']) : q);
@@ -487,7 +510,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       verifiedCollectionsTzs: n(alloc.total), outstandingTzs: outstanding, creditNotesTzs: n(notes.total), accountCreditTzs: n(credit.total),
       refundRequestsTzs: n(refunds.total), refundsDisbursedTzs: 0,
       monthlyRecurringRevenueTzs: mrr, annualisedRecurringRevenueTzs: mrr * 12, payingSubscriptions: subs.length,
-      ageing, queues: { paymentNotices: n(pendingNotices.c), financialRequests: n(pendingRequests.c), failedActivations: n(failed.c) },
+      ageing, queues: { paymentNotices: n(pendingNotices.c), financialRequests: n(pendingRequests.c), failedActivations: n(failed.c), unappliedPayments: n((await db('PartnerUnappliedCase').where({ status: 'open' }).count({ c: '*' }).first())?.c) },
     };
   }
   async function receivables(f = {}) {
@@ -508,7 +531,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   }
   /** What a person must look at: failed activations, payments that went to credit for a reason, books that do not add up. */
   async function reconciliation() {
-    const [failed, reviews, mismatched, unusedReviews, credited] = await Promise.all([
+    const [failed, reviews, mismatched, unusedReviews, credited, unapplied] = await Promise.all([
       db('PartnerPaymentNotice').where({ activationStatus: 'failed' }).orderBy('decidedAt', 'desc').limit(200),
       db('PartnerBillingEvent').where({ kind: 'payment_needs_review' }).orderBy('at', 'desc').limit(200),
       db.raw(`SELECT i.id, i.number, i."paidTzs", COALESCE(a.total, 0) AS allocated FROM "PartnerInvoice" i
@@ -516,10 +539,13 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
               WHERE i.status <> 'void' AND i."paidTzs" <> COALESCE(a.total, 0) LIMIT 200`),
       db('PartnerBillingEvent').where({ kind: 'unused_prepaid_review' }).orderBy('at', 'desc').limit(200),
       db('PartnerCreditEntry').select('billingAccountId').sum({ total: 'amountTzs' }).groupBy('billingAccountId').havingRaw('SUM("amountTzs") <> 0'),
+      // P4c slice 0 (BL-38): paid, not applied, still open.
+      db('PartnerUnappliedCase').where({ status: 'open' }).select('noticeId', 'invoiceId', 'billingAccountId', 'paidTzs', 'reason', 'failures', 'detectedAt').orderBy('detectedAt', 'desc').limit(200),
     ]);
     const accounts = await accountViews([...failed.map(f => f.billingAccountId), ...reviews.map(r => r.billingAccountId), ...credited.map(c => c.billingAccountId), ...unusedReviews.map(u => u.billingAccountId)]);
     return {
       status: 200, isTestData: true,
+      unappliedPayments: unapplied.map(u => ({ noticeId: u.noticeId, invoiceId: u.invoiceId, billingAccountId: u.billingAccountId, paidTzs: n(u.paidTzs), reason: u.reason, failures: u.failures, detectedAt: iso(u.detectedAt) })),
       failedActivations: failed.map(f => ({ ...noticeShape(f), partner: accounts.get(f.billingAccountId) || null })),
       paymentsNeedingReview: reviews.map(r => ({ at: iso(r.at), noticeId: r.refId, partner: accounts.get(r.billingAccountId) || null, ...r.data })),
       unusedPrepaidReviews: unusedReviews.map(r => ({ at: iso(r.at), subscriptionId: r.refId, partner: accounts.get(r.billingAccountId) || null, ...r.data })),

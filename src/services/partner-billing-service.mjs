@@ -18,13 +18,14 @@ import { randomUUID } from 'node:crypto';
 import { SUBJECT_TYPES, PARTNER_TYPE_OF_SUBJECT_TYPE, LIVE_SUBSCRIPTION_STATUSES } from '../shared/partner-plans.mjs';
 import {
   BILLING_PERIODS, CHARGE_SOURCES, CHARGE_KIND_OF_SOURCE, TAX_TREATMENTS, TAX_ROUNDINGS, PAYMENT_METHODS, FINANCIAL_REQUEST_KINDS,
-  CONFIG_REQUEST_KINDS, MAX_AMOUNT_TZS, DOCUMENT_CLASS, TEST_DOCUMENT_NOTICE, NOTIFICATION_TEMPLATES,
+  CONFIG_REQUEST_KINDS, MAX_AMOUNT_TZS, DOCUMENT_CLASS, TEST_DOCUMENT_NOTICE, NOTIFICATION_TEMPLATES, UNAPPLIED_RESOLUTIONS, activationError,
   tzs, priceCharge, invoiceTotals, decideCharge, periodEnd, addDays, eatDayOfMonth, unusedDays, unusedValue, normalisePolicy,
   invoiceBalance, settledStatus, allocatePayment, referenceKey, invoiceSeries, formatNumber, ageingBucket, displayState, divRound,
 } from '../shared/partner-billing.mjs';
 import {
   partnerBillingOn, partnerBillingInvoicingOn, partnerBillingPaymentsOn, partnerBillingJobsOn, partnerBillingNotificationsOn, partnerBillingProviderOn, partnerPlansEnforceMode,
 } from '../shared/feature-flags.mjs';
+import { safeErrorCode, SAFE_ERROR_CODE } from '../shared/safe-error.mjs';
 
 export const PAGE_DEFAULT = 50;
 export const PAGE_MAX = 500;
@@ -457,10 +458,10 @@ export function createPartnerBillingService({
       // P4b: an add-on charge takes effect on its add-on, once, the same way.
       if (c.addOnInstanceId) { await addOns().applyCharge(trx, c, invoice, actor); applied.push(c.id); continue; }
       const sub = await trx('PartnerSubscription').where({ id: c.subscriptionId }).forUpdate().first();
-      if (!sub) throw new Error(`subscription ${c.subscriptionId} of charge ${c.id} is missing`);
+      if (!sub) throw activationError('subscription_missing', `subscription ${c.subscriptionId} of charge ${c.id} is missing`);
       const at = now();
       if (c.sourceType === 'subscription_activation') {
-        if (sub.status !== 'payment_pending') throw new Error(`subscription ${sub.id} is ${sub.status}, not payment_pending`);
+        if (sub.status !== 'payment_pending') throw activationError('subscription_not_awaiting_payment', `subscription ${sub.id} is ${sub.status}, not payment_pending`);
         if (sub.replacesSubscriptionId) {
           const old = await trx('PartnerSubscription').where({ id: sub.replacesSubscriptionId }).forUpdate().first();
           if (old && LIVE_SUBSCRIPTION_STATUSES.includes(old.status)) {
@@ -483,7 +484,7 @@ export function createPartnerBillingService({
         await event(trx, { kind: 'subscription_activated', billingAccountId: sub.billingAccountId, refType: 'subscription', refId: sub.id, actor, data: { invoiceId: invoice.id, chargeId: c.id } });
         await notify(trx, { billingAccountId: sub.billingAccountId, template: 'subscription_changed', key: `activated:${sub.id}`, payload: { subscriptionId: sub.id, change: 'activated' } });
       } else if (c.sourceType === 'subscription_renewal') {
-        if (!['active', 'past_due', 'grace'].includes(sub.status)) throw new Error(`subscription ${sub.id} is ${sub.status}; a renewal cannot be applied`);
+        if (!['active', 'past_due', 'grace'].includes(sub.status)) throw activationError('subscription_not_live', `subscription ${sub.id} is ${sub.status}; a renewal cannot be applied`);
         // Early or late, the new period starts where the paid one ended: no day is lost and none is given away.
         // Paid early, the running period (and the plan the partner paid for) carries on untouched until its end;
         // the lifecycle run turns the period over, and applies a booked plan change, when that day comes.
@@ -505,7 +506,7 @@ export function createPartnerBillingService({
    * Activation runs in a savepoint. If it fails, the payment, its allocation and the invoice stay exactly as
    * recorded and the failure is written down for reconciliation; `retryActivation` finishes it later.
    */
-  async function settleSafely(trx, invoice, actor, noticeId) {
+  async function settleSafely(trx, invoice, actor, noticeId, { requestId = null, closeCase = true } = {}) {
     // An invoice wiped out by credit notes alone is a correction, not a payment: nothing is activated.
     const noted = await trx('PartnerCreditNote').where({ invoiceId: invoice.id, disposition: 'reduce_balance' }).sum({ t: 'totalTzs' }).first();
     if (n(noted?.t) >= n(invoice.totalTzs)) {
@@ -522,16 +523,98 @@ export function createPartnerBillingService({
           await q.clone().where({ activationStatus: 'failed' }).update({ activationStatus: 'done', activationError: null, updatedAt: now() });
           await q.clone().where({ activationStatus: 'none' }).update({ activationStatus: 'not_applicable', updatedAt: now() });
         }
+        // P4c slice 0 (BL-38): an open "paid, not applied" case is closed by the activation that finally worked.
+        if (closeCase) await closeUnappliedCase(trx, noticeId, { resolution: 'retry_activation', resolutionRef: applied.length ? `${applied.length} charge(s) applied` : 'nothing left to apply', requestId, actor });
       }
       return { activation: applied.length ? 'done' : 'not_applicable' };
     } catch (err) {
-      const message = String(err?.message || err).slice(0, 300);
-      if (noticeId) await trx('PartnerPaymentNotice').where({ id: noticeId }).update({ activationStatus: 'failed', activationError: message, updatedAt: now() });
-      await event(trx, { kind: 'activation_failed', billingAccountId: invoice.billingAccountId, refType: 'invoice', refId: invoice.id, actor: SYSTEM, data: { error: message, noticeId } });
-      logger.error?.(`[partner-billing] activation failed invoice=${invoice.id}: ${message}`);
-      return { activation: 'failed', error: message };
+      // A code, never the message: an error message can carry ids, amounts or personal data.
+      const reason = activationReasonOf(err);
+      if (noticeId) await trx('PartnerPaymentNotice').where({ id: noticeId }).update({ activationStatus: 'failed', activationError: reason, activationReason: reason, updatedAt: now() });
+      await event(trx, { kind: 'activation_failed', billingAccountId: invoice.billingAccountId, refType: 'invoice', refId: invoice.id, actor: SYSTEM, data: { reason, noticeId } });
+      logger.error?.(`[partner-billing] activation failed invoice=${invoice.id} reason=${reason}`);
+      if (noticeId) await openUnappliedCase(trx, { noticeId, invoice, reason });
+      return { activation: 'failed', error: reason, reason };
     }
   }
+  const activationReasonOf = err => (typeof err?.reason === 'string' && SAFE_ERROR_CODE.test(err.reason) ? err.reason : safeErrorCode(err));
+
+  // ── Paid, not applied (P4c slice 0, BL-38) ────────────────────────────────
+  // A case is opened when an approved payment's benefits could not be applied, and counts every further failure. It is
+  // closed once: by an activation that works, or by an approved request (unapplied_resolve). Money only moves by an
+  // approved account-credit entry, which is unique per notice. Nothing is ever refunded automatically.
+  async function openUnappliedCase(trx, { noticeId, invoice, reason }) {
+    const at = now();
+    const existing = await trx('PartnerUnappliedCase').where({ noticeId }).forUpdate().first();
+    if (existing) {
+      if (existing.status === 'open') await trx('PartnerUnappliedCase').where({ id: existing.id }).update({ failures: existing.failures + 1, lastFailedAt: at, reason });
+      return existing.id;
+    }
+    const paid = n((await trx('PartnerPaymentAllocation').where({ noticeId, invoiceId: invoice.id, target: 'invoice' }).sum({ t: 'amountTzs' }).first())?.t);
+    const id = uid('puc');
+    await trx('PartnerUnappliedCase').insert({ id, noticeId, invoiceId: invoice.id, billingAccountId: invoice.billingAccountId, paidTzs: paid, reason, failures: 1, detectedAt: at, lastFailedAt: at, status: 'open', isTest: true });
+    await event(trx, { kind: 'unapplied_case_opened', billingAccountId: invoice.billingAccountId, refType: 'unapplied_case', refId: id, actor: SYSTEM, dedupeKey: `unapplied_opened:${noticeId}`, data: { noticeId, invoiceId: invoice.id, paidTzs: paid, reason } });
+    return id;
+  }
+  async function closeUnappliedCase(trx, noticeId, { resolution, resolutionRef = null, requestId = null, actor }) {
+    const c = await trx('PartnerUnappliedCase').where({ noticeId, status: 'open' }).forUpdate().first();
+    if (!c) return null;
+    const at = now();
+    await trx('PartnerUnappliedCase').where({ id: c.id }).update({ status: 'resolved', resolution, resolutionRef: str(resolutionRef, 300), requestId, resolvedBy: actor, resolvedAt: at });
+    await event(trx, { kind: 'unapplied_case_resolved', billingAccountId: c.billingAccountId, refType: 'unapplied_case', refId: c.id, actor, dedupeKey: `unapplied_resolved:${noticeId}`, data: { noticeId, resolution, requestId } });
+    return c.id;
+  }
+  /**
+   * Would the benefits apply now? Runs the activation inside a transaction that is always rolled back: nothing is
+   * written. → { wouldApply, reason, charges: [{ id, kind, description }] }.
+   */
+  async function dryRunActivation(q, invoice) {
+    const pending = await q('PartnerCharge').where({ invoiceId: invoice.id }).whereNull('appliedAt')
+      .where(b => b.whereNotNull('subscriptionId').orWhereNotNull('addOnInstanceId')).select('id', 'sourceType', 'description');
+    const ROLLBACK = Symbol('dry-run');
+    let outcome = { wouldApply: true, reason: null };
+    const attempt = async (t) => {
+      try { await t.transaction(sp => applySettledInvoice(sp, invoice, SYSTEM)); } catch (err) { outcome = { wouldApply: false, reason: activationReasonOf(err) }; }
+      throw ROLLBACK;
+    };
+    try { await (q === db ? db.transaction(attempt) : q.transaction(attempt)); } catch (err) { if (err !== ROLLBACK) throw err; }
+    return { ...outcome, charges: pending.map(c => ({ id: c.id, kind: c.sourceType, description: c.description })) };
+  }
+  const caseShape = (c) => ({
+    id: c.id, noticeId: c.noticeId, invoiceId: c.invoiceId, billingAccountId: c.billingAccountId, paidTzs: n(c.paidTzs), reason: c.reason, failures: c.failures,
+    detectedAt: iso(c.detectedAt), lastFailedAt: iso(c.lastFailedAt), status: c.status, resolution: c.resolution ?? null, resolutionRef: c.resolutionRef ?? null,
+    requestId: c.requestId ?? null, resolvedBy: c.resolvedBy ?? null, resolvedAt: iso(c.resolvedAt), isTest: true,
+    // The two sides, said plainly: the money is received and kept; the benefit is or is not in place.
+    financialStatus: 'paid', fulfilmentStatus: c.status === 'open' ? 'not_applied' : ({ retry_activation: 'applied', alternative_fulfilment: 'fulfilled_otherwise', account_credit: 'credited' })[c.resolution],
+  });
+  async function unappliedCases({ status = 'open', billingAccountId = null, limit } = {}) {
+    if (!flags.billing()) return off();
+    if (status && !['open', 'resolved', 'all'].includes(status)) return fail('invalid_filter', 400, { field: 'status' });
+    let q = db('PartnerUnappliedCase');
+    if (status && status !== 'all') q = q.where({ status });
+    if (billingAccountId) q = q.where({ billingAccountId });
+    const rows = await q.orderBy('detectedAt', 'desc').limit(pageSize(limit));
+    const accounts = await accountViews(rows.map(r => r.billingAccountId));
+    return { status: 200, isTestData: true, resolutions: UNAPPLIED_RESOLUTIONS, rows: rows.map(r => ({ ...caseShape(r), partner: accounts.get(r.billingAccountId) || null })) };
+  }
+  /** One case with its invoice, payment and a fresh revalidation (read-only). */
+  async function unappliedCase(noticeId) {
+    if (!flags.billing()) return off();
+    const c = await db('PartnerUnappliedCase').where({ noticeId: String(noticeId || '') }).first();
+    if (!c) return fail('not_found', 404);
+    const [invoice, notice, history] = await Promise.all([
+      db('PartnerInvoice').where({ id: c.invoiceId }).first(), db('PartnerPaymentNotice').where({ id: c.noticeId }).first(),
+      db('PartnerBillingEvent').where({ refId: c.id }).orWhere(b => b.where({ refType: 'invoice', refId: c.invoiceId }).whereIn('kind', ['activation_failed', 'activation_retried'])).orderBy('at'),
+    ]);
+    const revalidation = c.status === 'open' ? await dryRunActivation(db, invoice) : null;
+    const credited = await db('PartnerCreditEntry').where({ sourceType: 'unapplied_payment', sourceId: c.noticeId }).first();
+    return {
+      status: 200, isTestData: true, case: { ...caseShape(c), partner: (await accountViews([c.billingAccountId])).get(c.billingAccountId) || null },
+      invoice: invoiceShape(invoice, now()), notice: noticeShape(notice), revalidation, creditEntry: credited ? { id: credited.id, amountTzs: n(credited.amountTzs), at: iso(credited.createdAt) } : null,
+      history: history.map(e => ({ at: iso(e.at), kind: e.kind, actorId: e.actorId ?? null, data: e.data ?? null })),
+    };
+  }
+
   /** Finish an activation that failed after the payment was recorded. Safe to repeat. */
   async function retryActivation({ invoiceId, actor }) {
     if (!flags.billing()) return off();
@@ -926,6 +1009,53 @@ export function createPartnerBillingService({
       if (amountOf(p) > paid - given) refuse('exceeds_amount_paid', 409, { paidTzs: paid, alreadyCreditedTzs: given });
       return { billingAccountId: sub.billingAccountId, extra: { subscriptionId: sub.id } };
     }),
+    // P4c slice 0 (BL-38): close a "paid, not applied" case. Finance asks, a second finance person approves. Never a refund.
+    unapplied_resolve: {
+      async prepare(q, p) {
+        const c = await q('PartnerUnappliedCase').where({ noticeId: String(p.noticeId || '') }).first();
+        if (!c) refuse('not_found', 404);
+        if (c.status !== 'open') refuse('already_resolved', 409, { resolution: c.resolution });
+        if (!UNAPPLIED_RESOLUTIONS.includes(p.resolution)) refuse('invalid_field', 400, { field: 'resolution', allowed: UNAPPLIED_RESOLUTIONS });
+        const payload = { noticeId: c.noticeId, resolution: p.resolution };
+        const summary = { title: 'Resolve a payment whose benefits were not applied (TEST)', resolution: p.resolution, paidTzs: n(c.paidTzs), reason: c.reason, invoiceId: c.invoiceId };
+        if (p.resolution === 'retry_activation') {
+          // Only offered when it would work now: checked without writing anything.
+          const invoice = await q('PartnerInvoice').where({ id: c.invoiceId }).first();
+          const check = await dryRunActivation(q, invoice);
+          if (!check.wouldApply) refuse('still_not_applicable', 409, { reason: check.reason });
+        } else if (p.resolution === 'alternative_fulfilment') {
+          const ref = str(p.reference, 300);
+          if (!ref || ref.length < 5) refuse('invalid_field', 400, { field: 'reference', hint: 'Say what was given instead (for example the approved grant request).' });
+          payload.reference = ref;
+          summary.reference = ref;
+        } else {
+          const amount = p.amountTzs == null ? n(c.paidTzs) : tzs(p.amountTzs);
+          if (amount == null || amount <= 0) refuse('invalid_field', 400, { field: 'amountTzs' });
+          if (amount > n(c.paidTzs)) refuse('exceeds_amount_paid', 409, { paidTzs: n(c.paidTzs) });
+          payload.amountTzs = amount;
+          summary.amountTzs = amount;
+        }
+        return { billingAccountId: c.billingAccountId, payload, summary };
+      },
+      async apply(trx, r, p, approver) {
+        const c = await trx('PartnerUnappliedCase').where({ noticeId: p.noticeId }).forUpdate().first();
+        if (!c || c.status !== 'open') refuse('already_resolved', 409);
+        let ref = p.reference ?? null;
+        if (p.resolution === 'retry_activation') {
+          const invoice = await trx('PartnerInvoice').where({ id: c.invoiceId }).forUpdate().first();
+          const out = await settleSafely(trx, invoice, approver, c.noticeId, { closeCase: false });
+          if (out.activation !== 'done' && out.activation !== 'not_applicable') refuse('still_not_applicable', 409, { reason: out.reason });
+          ref = out.activation === 'done' ? 'activation applied' : 'nothing left to apply';
+        } else if (p.resolution === 'account_credit') {
+          // Unique per notice (sourceType, sourceId): a second credit for the same payment is impossible.
+          const entry = await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: c.billingAccountId, amountTzs: p.amountTzs, sourceType: 'unapplied_payment', sourceId: c.noticeId, invoiceId: c.invoiceId, note: 'Paid, not applied: account credit by approval', createdBy: approver }).onConflict(['sourceType', 'sourceId']).ignore().returning('id');
+          if (!entry.length) refuse('already_credited', 409);
+          ref = entry[0].id;
+        }
+        await closeUnappliedCase(trx, c.noticeId, { resolution: p.resolution, resolutionRef: ref, requestId: r.id, actor: approver });
+        return { refType: 'unapplied_case', refId: c.id, resolution: p.resolution };
+      },
+    },
     refund_request: {
       async prepare(q, p) {
         const account = await findAccount(q, p);
@@ -1105,7 +1235,7 @@ export function createPartnerBillingService({
     internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, names, creditBalance, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
     shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
     configuration, switches,
-    draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation,
+    draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation, unappliedCases, unappliedCase,
     submitNotice, verifyNotice, withdrawNotice, decideNotice,
     createRequest, decideRequest, withdrawRequest, kindOfRequest,
   };
