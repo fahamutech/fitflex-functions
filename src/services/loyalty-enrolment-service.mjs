@@ -1,0 +1,425 @@
+// FitFlex Rewards (Loyalty) · M3 — member discovery, eligibility, joining, withdrawal and stamp cards (M3A, M3B; D-R21,
+// D-R22), plus the FitFlex admin side of M3: business availability records (D-R23), enrolment removal and the
+// reconciliation item queue. docs/loyalty-m3-enrolment-stamps.md §3–§4, §8.
+//
+// OFF BY DEFAULT: routes answer 404 feature_disabled unless LOYALTY and LOYALTY_ENROLMENT are on.
+//
+// Members see only their own participation, and only what they need: no other member, no partner cost, no inventory
+// figure (only whether the campaign is full). Joining is one transaction: eligibility, the terms the member accepted
+// (must be the campaign's current approved terms, else 409 terms_changed), capacity, one reservation (the database
+// counter refuses an overcommit), the enrolment period, consent, history and audit. A refusal writes only an attempt
+// record (D-R20) — never a partial enrolment or reservation. A repeated request with the same idempotency key returns
+// the same enrolment.
+// Writes only Loyalty* tables and AuditLog. Reads Subscription, User, Gym (and Loyalty tables).
+import { randomUUID } from 'node:crypto';
+import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
+import { effectiveSubscriptionStatus } from '../shared/subscription-status.mjs';
+import * as R from '../shared/loyalty-rules.mjs';
+import { newLoyaltyId as newId, openItem } from './loyalty-items.mjs';
+
+const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
+const fail = (error, status, extra = {}) => ({ error, status, ...extra });
+const KEY_RE = /^[\w.:-]{8,100}$/;
+
+export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => new Date() }) {
+  async function audit(q, { at, actor, action, target, before = null, after = null, reason = null }) {
+    await q('AuditLog').insert({
+      id: `aud_${randomUUID().slice(0, 12)}`, at, actor: actor.id, action, target,
+      before: before ? JSON.stringify(before) : null, after: JSON.stringify({ ...(after || {}), role: actor.role, requestId: actor.requestId ?? null }), reason,
+    });
+  }
+  async function event(q, { at, actor, entityType, entityId, c, termsId = null, from = null, to, reason = null, data = null }) {
+    await q('LoyaltyEvent').insert({
+      id: newId('lev'), entityType, entityId, gymId: c?.gymId ?? null, campaignId: c?.id ?? null, termsId, fromState: from, toState: to,
+      actorId: actor.id, actorRole: actor.role === 'admin' ? 'admin' : actor.role === 'system' ? 'system' : 'member', reason, requestId: actor.requestId ?? null,
+      data: JSON.stringify(data || {}), at,
+    });
+  }
+
+  // ── facts ─────────────────────────────────────────────────────────────────
+  async function facts(q, { userId, c, at }) {
+    const [terms, enablement, periods, subs, user, open, rewards, completions] = await Promise.all([
+      q('LoyaltyCampaignTerms').where({ campaignId: c.id, status: 'approved' }).first(),
+      q('LoyaltyGymEnablement').where({ gymId: c.gymId }).first(),
+      q('LoyaltyAvailabilityPeriod').where(b => b.where({ scope: 'programme' }).orWhere({ gymId: c.gymId })),
+      q('Subscription').where({ memberId: userId }).select('id', 'type', 'homeGymId', 'status', 'startedAt', 'expiresAt'),
+      q('User').where({ id: userId }).first('accountStatus'),
+      q('LoyaltyEnrolment').where({ campaignId: c.id, userId, status: 'active' }).first(),
+      q('LoyaltyReward').where({ campaignId: c.id, userId }),
+      q('LoyaltyCompletion').where({ campaignId: c.id, userId }),
+    ]);
+    const gate = await gymGate.check(c.gymId, GYM_PURPOSES.CHECKIN);
+    const memberships = subs.map(s => ({ ...plain(s), status: effectiveSubscriptionStatus(s, at) }));
+    const availability = R.availabilityAt(periods.map(plain), { at, gymId: c.gymId }).verdict;
+    const env = flags();
+    const verdict = R.memberEligibility({
+      campaign: c, terms: plain(terms), enablement: plain(enablement), gymAllowed: Boolean(gate?.allowed), availability, now: at, memberships,
+      accountRestricted: user?.accountStatus === 'suspended', openEnrolment: plain(open), rewards: rewards.map(plain), completions: completions.map(plain), env,
+    });
+    return { terms: plain(terms), verdict, open: plain(open) };
+  }
+
+  /** What a member may see of a campaign (no partner cost, no inventory figures). */
+  function memberView(c, terms, gymName) {
+    return {
+      id: c.id, gymId: c.gymId, gymName: gymName ?? null, status: c.status, startsAt: c.startsAt, endsAt: c.endsAt,
+      full: Number(c.committedCount) >= Number(c.inventoryTotal),
+      terms: terms ? {
+        id: terms.id, version: terms.version, name: terms.name, description: terms.description, rewardName: terms.rewardName,
+        rewardDescription: terms.rewardDescription, rewardImageUrl: terms.rewardImageUrl ?? null, terms: terms.terms, stampsRequired: terms.stampsRequired,
+        rewardValidityDays: terms.rewardValidityDays, maxStampsPerDay: terms.maxStampsPerDay, rewardsPerMember: terms.rewardsPerMember,
+        qualifyingSources: terms.qualifyingSources, eligibleCategories: terms.eligibleCategories,
+      } : null,
+      consentVersion: R.LOYALTY_CONSENT_VERSION,
+    };
+  }
+  const gymNames = async (q, ids) => new Map((ids.length ? await q('Gym').whereIn('id', [...new Set(ids)]).select('id', 'name') : []).map(g => [g.id, g.name]));
+  async function liveOf(q, enrolmentId) {
+    const r = await q('LoyaltyStampEntry').where({ enrolmentId }).sum({ n: 'delta' }).first();
+    return Number(r?.n || 0);
+  }
+
+  // ── member: discovery ─────────────────────────────────────────────────────
+  /** Campaigns at the member's direct-membership gyms (or ?gymId=), each with the member's eligibility. */
+  async function discover({ userId, gymId = null }) {
+    const at = now();
+    let gymIds;
+    if (gymId) gymIds = [String(gymId)];
+    else gymIds = (await db('Subscription').where({ memberId: userId, type: 'direct_sub' }).whereNotNull('homeGymId').distinct('homeGymId')).map(r => r.homeGymId);
+    if (!gymIds.length) return { campaigns: [] };
+    const rows = (await db('LoyaltyCampaign').whereIn('gymId', gymIds).whereIn('status', ['active', 'paused']).where('endsAt', '>', at)
+      .orderBy('startsAt', 'desc').limit(50)).map(plain);
+    const names = await gymNames(db, rows.map(r => r.gymId));
+    const out = [];
+    for (const c of rows) {
+      const f = await facts(db, { userId, c, at });
+      if (!f.terms || f.terms.visibility === 'members_only' && !['membership_expired', 'eligible', 'already_enrolled', 'already_rewarded', 'campaign_full'].includes(f.verdict.reason)) continue;
+      out.push({ ...memberView(c, f.terms, names.get(c.gymId)), eligibility: f.verdict.reason });
+    }
+    return { campaigns: out };
+  }
+
+  async function loadVisible(q, campaignId) {
+    if (typeof campaignId !== 'string' || campaignId.length > 100) return fail('campaign_not_found', 404);
+    const c = plain(await q('LoyaltyCampaign').where({ id: campaignId }).first());
+    if (!c || ['draft', 'pending_approval'].includes(c.status)) return fail('campaign_not_found', 404);
+    return { campaign: c };
+  }
+
+  async function detail({ userId, campaignId }) {
+    const got = await loadVisible(db, campaignId);
+    if (got.error) return got;
+    const c = got.campaign;
+    const f = await facts(db, { userId, c, at: now() });
+    const names = await gymNames(db, [c.gymId]);
+    const mine = await myCards({ userId, campaignId: c.id });
+    return { campaign: { ...memberView(c, f.terms, names.get(c.gymId)), eligibility: f.verdict.reason }, cards: mine.cards };
+  }
+
+  async function eligibility({ userId, campaignId }) {
+    const got = await loadVisible(db, campaignId);
+    if (got.error) return got;
+    const f = await facts(db, { userId, c: got.campaign, at: now() });
+    return { campaignId, eligibility: f.verdict.reason, eligible: f.verdict.eligible, termsId: f.terms?.id ?? null, consentVersion: R.LOYALTY_CONSENT_VERSION };
+  }
+
+  // ── member: joining (M3B) ─────────────────────────────────────────────────
+  async function recordAttempt({ c, userId, outcome, reason, key }) {
+    try {
+      await db('LoyaltyEnrolmentAttempt').insert({ id: newId('lea'), campaignId: c.id, userId, outcome, reason: reason ?? null, idempotencyKey: key ? `${key}:${outcome}:${randomUUID().slice(0, 8)}` : null, at: now() });
+    } catch { /* an attempt record is reporting only; never fail the answer for it */ }
+  }
+
+  async function enrol({ actor, campaignId, body = {} }) {
+    const userId = actor.id;
+    const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+    const fields = [];
+    if (!KEY_RE.test(key)) fields.push({ path: 'idempotencyKey', code: 'required' });
+    if (body.acceptTerms !== true) fields.push({ path: 'acceptTerms', code: 'must_accept' });
+    if (body.consentVersion !== R.LOYALTY_CONSENT_VERSION) fields.push({ path: 'consentVersion', code: 'unknown_version', expected: R.LOYALTY_CONSENT_VERSION });
+    if (typeof body.termsId !== 'string' || !body.termsId) fields.push({ path: 'termsId', code: 'required' });
+    if (fields.length) return fail('validation_failed', 422, { fields });
+
+    // Idempotency: the same key from the same member is the same enrolment.
+    const again = plain(await db('LoyaltyEnrolment').where({ idempotencyKey: key }).first());
+    if (again) {
+      if (again.userId !== userId || again.campaignId !== campaignId) return fail('idempotency_key_reused', 409);
+      return { enrolment: await cardOf(db, again), idempotent: true };
+    }
+    const got = await loadVisible(db, campaignId);
+    if (got.error) return got;
+    let refused = null;
+    try {
+      const out = await db.transaction(async (trx) => {
+        const at = now();
+        // The campaign row lock serialises joins on one campaign (capacity), and finalisation, with this join.
+        const c = plain(await trx('LoyaltyCampaign').where({ id: campaignId }).forUpdate().first());
+        const f = await facts(trx, { userId, c, at });
+        if (!f.verdict.eligible) { refused = { c, outcome: R.ATTEMPT_OUTCOME_OF[f.verdict.reason], reason: f.verdict.reason }; return fail(f.verdict.reason, 409, { eligibility: f.verdict.reason }); }
+        if (f.terms.id !== body.termsId) {
+          refused = { c, outcome: 'terms_changed', reason: 'terms_changed' };
+          return fail('terms_changed', 409, { termsId: f.terms.id, termsVersion: f.terms.version });
+        }
+        const previous = await trx('LoyaltyEnrolment').where({ campaignId: c.id, userId }).orderBy('periodNo', 'desc').first('id');
+        const e = {
+          id: newId('len'), campaignId: c.id, userId, termsId: f.terms.id, joinedAt: at, consentVersion: R.LOYALTY_CONSENT_VERSION,
+          termsAcceptedAt: at, consentAcceptedAt: at, idempotencyKey: key, previousEnrolmentId: previous?.id ?? null, createdAt: at, updatedAt: at,
+        };
+        await trx('LoyaltyEnrolment').insert(e);
+        const rewardId = newId('lrw');
+        await trx('LoyaltyReward').insert({ id: rewardId, campaignId: c.id, enrolmentId: e.id, userId, gymId: c.gymId, reservedAt: at, createdAt: at, updatedAt: at });
+        await trx('LoyaltyEnrolmentAttempt').insert({ id: newId('lea'), campaignId: c.id, userId, outcome: 'enrolled', enrolmentId: e.id, idempotencyKey: `${key}:enrolled`, at });
+        await event(trx, { at, actor, entityType: 'enrolment', entityId: e.id, c, termsId: f.terms.id, to: 'active', reason: 'member joined',
+          data: { periodNo: null, consentVersion: e.consentVersion, rewardId, previousEnrolmentId: e.previousEnrolmentId } });
+        await event(trx, { at, actor, entityType: 'reward', entityId: rewardId, c, to: 'reserved', reason: 'reservation on joining' });
+        await audit(trx, { at, actor, action: 'loyalty.enrolment_joined', target: e.id, after: { campaignId: c.id, gymId: c.gymId, termsId: f.terms.id, rewardId } });
+        const row = plain(await trx('LoyaltyEnrolment').where({ id: e.id }).first());
+        return { enrolment: await cardOf(trx, row) };
+      });
+      if (refused) await recordAttempt({ c: refused.c, userId, outcome: refused.outcome, reason: refused.reason, key });
+      return out;
+    } catch (err) {
+      const text = `${err?.constraint ?? ''} ${err?.message ?? ''}`;
+      const c = got.campaign;
+      if (err?.code === '23505' && /idempotencykey/i.test(text)) return enrol({ actor, campaignId, body }); // a concurrent twin won: answer as it
+      if (err?.code === '23505' && /one_open/.test(text)) { await recordAttempt({ c, userId, outcome: 'already_enrolled', reason: 'concurrent', key }); return fail('already_enrolled', 409, { eligibility: 'already_enrolled' }); }
+      if (err?.code === '23505' && /one_committed_per_member/.test(text)) { await recordAttempt({ c, userId, outcome: 'already_rewarded', key }); return fail('already_rewarded', 409, { eligibility: 'already_rewarded' }); }
+      if (err?.code === '23514' && /committed_check/.test(text)) { await recordAttempt({ c, userId, outcome: 'capacity_full', reason: 'inventory', key }); return fail('campaign_full', 409, { eligibility: 'campaign_full' }); }
+      throw err;
+    }
+  }
+
+  // ── member: withdrawal (D-R22) ────────────────────────────────────────────
+  async function ownOpen(q, { userId, campaignId, lock = false }) {
+    let query = q('LoyaltyEnrolment').where({ campaignId, userId, status: 'active' });
+    if (lock) query = query.forUpdate();
+    return plain(await query.first());
+  }
+
+  async function withdrawalPreview({ userId, campaignId }) {
+    const e = await ownOpen(db, { userId, campaignId });
+    if (!e) return fail('not_enrolled', 404);
+    const [terms, reward, completion] = await Promise.all([
+      db('LoyaltyCampaignTerms').where({ id: e.termsId }).first('stampsRequired'),
+      db('LoyaltyReward').where({ enrolmentId: e.id }).first(), db('LoyaltyCompletion').where({ enrolmentId: e.id }).first()]);
+    const effect = R.withdrawalEffect({ enrolment: e, liveStamps: await liveOf(db, e.id), stampsRequired: terms.stampsRequired, reward: plain(reward), completion: plain(completion) });
+    return { enrolmentId: e.id, effect };
+  }
+
+  async function withdraw({ actor, campaignId, body = {} }) {
+    if (body.acknowledged !== true) return fail('validation_failed', 422, { fields: [{ path: 'acknowledged', code: 'must_acknowledge' }] });
+    try {
+      return await db.transaction(async (trx) => {
+        const at = now();
+        const c = plain(await trx('LoyaltyCampaign').where({ id: campaignId }).forUpdate().first());
+        if (!c) return fail('not_enrolled', 404);
+        const e = await ownOpen(trx, { userId: actor.id, campaignId, lock: true });
+        if (!e) return fail('not_enrolled', 404);
+        if (body.enrolmentId && body.enrolmentId !== e.id) return fail('version_conflict', 409, { enrolmentId: e.id });
+        const terms = await trx('LoyaltyCampaignTerms').where({ id: e.termsId }).first('stampsRequired');
+        const reward = plain(await trx('LoyaltyReward').where({ enrolmentId: e.id }).forUpdate().first());
+        const completion = plain(await trx('LoyaltyCompletion').where({ enrolmentId: e.id }).first());
+        const live = await liveOf(trx, e.id);
+        const effect = R.withdrawalEffect({ enrolment: e, liveStamps: live, stampsRequired: terms.stampsRequired, reward, completion });
+        if (!effect.allowed) return fail(effect.code, 409);
+        await trx('LoyaltyEnrolment').where({ id: e.id, status: 'active' })
+          .update({ status: 'left', endedAt: at, endReason: 'member_left', withdrawalAcknowledgedAt: at, updatedAt: at });
+        if (reward?.status === 'reserved') {
+          await trx('LoyaltyReward').where({ id: reward.id, status: 'reserved' }).update({ status: 'released', releasedAt: at, releaseReason: 'member_left', version: reward.version + 1, updatedAt: at });
+          await event(trx, { at, actor, entityType: 'reward', entityId: reward.id, c, from: 'reserved', to: 'released', reason: 'member_left' });
+        }
+        await event(trx, { at, actor, entityType: 'enrolment', entityId: e.id, c, termsId: e.termsId, from: 'active', to: 'left', reason: 'member withdrew',
+          data: { stampsKept: live, acknowledgedAt: at } });
+        await audit(trx, { at, actor, action: 'loyalty.enrolment_withdrawn', target: e.id, before: { status: 'active', stamps: live }, after: { status: 'left', campaignId: c.id, gymId: c.gymId, released: reward?.status === 'reserved' } });
+        return { enrolment: await cardOf(trx, plain(await trx('LoyaltyEnrolment').where({ id: e.id }).first())), effect };
+      });
+    } catch (err) {
+      if (err?.code === 'P0001') return fail('invalid_transition', 409, { detail: String(err.message).slice(0, 200) });
+      throw err;
+    }
+  }
+
+  // ── member: cards, stamps, history ────────────────────────────────────────
+  /** A member's view of one participation period. */
+  async function cardOf(q, e) {
+    const [terms, reward, completion, c] = await Promise.all([
+      q('LoyaltyCampaignTerms').where({ id: e.termsId }).first(), q('LoyaltyReward').where({ enrolmentId: e.id }).first(),
+      q('LoyaltyCompletion').where({ enrolmentId: e.id }).first(), q('LoyaltyCampaign').where({ id: e.campaignId }).first()]);
+    const live = await liveOf(q, e.id);
+    const required = Number(terms?.stampsRequired || 0);
+    return {
+      enrolmentId: e.id, campaignId: e.campaignId, gymId: c?.gymId ?? null, campaignStatus: c?.status ?? null, campaignEndsAt: c?.endsAt ?? null,
+      name: terms?.name ?? null, rewardName: terms?.rewardName ?? null, termsVersion: terms?.version ?? null,
+      status: e.status, periodNo: e.periodNo, joinedAt: e.joinedAt, endedAt: e.endedAt ?? null, endReason: e.endReason ?? null,
+      stamps: live, stampsRequired: required, remaining: Math.max(0, required - live),
+      completed: completion?.status === 'pending_issuance' || completion?.status === 'issued', completedAt: completion?.completedAt ?? null,
+      reward: reward ? { status: reward.status, issuedAt: reward.issuedAt ?? null, expiresAt: reward.expiresAt ?? null } : null,
+    };
+  }
+
+  async function myCards({ userId, campaignId = null, all = false }) {
+    let q = db('LoyaltyEnrolment').where({ userId });
+    if (campaignId) q = q.where({ campaignId });
+    if (!all && !campaignId) {
+      q = q.where(b => b.where({ status: 'active' }).orWhereExists(db('LoyaltyCompletion as x').whereRaw('x."enrolmentId" = "LoyaltyEnrolment".id').where('x.status', 'pending_issuance')));
+    }
+    const rows = (await q.orderBy('joinedAt', 'desc').limit(100)).map(plain);
+    const cards = [];
+    for (const e of rows) cards.push(await cardOf(db, e));
+    return { cards };
+  }
+
+  async function stampHistory({ userId, enrolmentId }) {
+    const e = plain(await db('LoyaltyEnrolment').where({ id: enrolmentId, userId }).first());
+    if (!e) return fail('card_not_found', 404);
+    const rows = await db('LoyaltyStampEntry').where({ enrolmentId }).orderBy([{ column: 'createdAt', order: 'asc' }, { column: 'id', order: 'asc' }])
+      .select('entryType', 'delta', 'businessDate', 'occurredAt', 'reason', 'createdAt');
+    return { enrolmentId, stamps: rows.map(r => ({ type: r.entryType, delta: r.delta, businessDate: r.businessDate, visitAt: r.entryType === 'earn' ? r.occurredAt : null, reason: r.reason ?? null, recordedAt: r.createdAt })) };
+  }
+
+  // ── admin: business availability (D-R23) ─────────────────────────────────
+  async function listAvailability({ scope, gymId, limit = 100 }) {
+    let q = db('LoyaltyAvailabilityPeriod').orderBy('startedAt', 'desc').limit(Math.min(Number(limit) || 100, 500));
+    if (scope) q = q.where({ scope });
+    if (gymId) q = q.where({ gymId });
+    return { periods: (await q).map(plain) };
+  }
+
+  async function recordAvailability({ actor, body = {} }) {
+    const at = now();
+    const v = R.validateAvailability(body, { now: at });
+    if (!v.ok) return fail('validation_failed', 422, { fields: v.fields });
+    if (v.value.gymId && !(await db('Gym').where({ id: v.value.gymId }).first('id'))) return fail('gym_not_found', 404);
+    try {
+      return await db.transaction(async (trx) => {
+        const row = { id: newId('lap'), ...v.value, endedAt: v.value.endedAt, closedBy: v.value.endedAt ? actor.id : null, recordedAt: at, openedBy: actor.id,
+          requestId: actor.requestId ?? null, createdAt: at, updatedAt: at };
+        await trx('LoyaltyAvailabilityPeriod').insert(row);
+        await event(trx, { at, actor, entityType: 'availability', entityId: row.id, c: { gymId: row.gymId }, to: row.endedAt ? 'closed' : 'open', reason: row.reason,
+          data: { scope: row.scope, kind: row.kind, effect: row.effect, startedAt: row.startedAt, endedAt: row.endedAt, backdated: +row.startedAt < +at - 60_000 } });
+        await audit(trx, { at, actor, action: 'loyalty.availability_recorded', target: row.id, after: { scope: row.scope, gymId: row.gymId, kind: row.kind, effect: row.effect, startedAt: row.startedAt, endedAt: row.endedAt }, reason: row.reason });
+        return { period: plain(await trx('LoyaltyAvailabilityPeriod').where({ id: row.id }).first()) };
+      });
+    } catch (err) {
+      if (err?.code === '23505') return fail('period_already_open', 409);
+      throw err;
+    }
+  }
+
+  async function changeAvailability({ actor, periodId, body = {}, mode }) {
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (reason.length < 3 || reason.length > 500) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: 'required' }] });
+    return db.transaction(async (trx) => {
+      const at = now();
+      const p = plain(await trx('LoyaltyAvailabilityPeriod').where({ id: periodId }).forUpdate().first());
+      if (!p) return fail('period_not_found', 404);
+      if (p.voidedAt) return fail('period_voided', 409);
+      let patch;
+      if (mode === 'close') {
+        if (p.endedAt) return fail('period_closed', 409);
+        const endedAt = body.endedAt ? new Date(body.endedAt) : at;
+        if (Number.isNaN(+endedAt) || +endedAt <= +new Date(p.startedAt) || +endedAt > +at + 60_000) return fail('validation_failed', 422, { fields: [{ path: 'endedAt', code: 'invalid' }] });
+        patch = { endedAt, closedBy: actor.id, updatedAt: at };
+      } else {
+        patch = { voidedAt: at, voidedBy: actor.id, voidReason: reason, updatedAt: at };
+      }
+      await trx('LoyaltyAvailabilityPeriod').where({ id: p.id }).update(patch);
+      await event(trx, { at, actor, entityType: 'availability', entityId: p.id, c: { gymId: p.gymId }, from: p.endedAt ? 'closed' : 'open', to: mode === 'close' ? 'closed' : 'voided', reason });
+      await audit(trx, { at, actor, action: `loyalty.availability_${mode === 'close' ? 'closed' : 'voided'}`, target: p.id, before: { endedAt: p.endedAt }, after: patch, reason });
+      return { period: plain(await trx('LoyaltyAvailabilityPeriod').where({ id: p.id }).first()) };
+    });
+  }
+
+  // ── admin: enrolment removal (D-R22) ──────────────────────────────────────
+  async function removeEnrolment({ actor, enrolmentId, body = {} }) {
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    const kind = body.kind;
+    const fields = [];
+    if (!['administrative', 'suspected_fraud'].includes(kind)) fields.push({ path: 'kind', code: 'invalid' });
+    if (reason.length < 3 || reason.length > 500) fields.push({ path: 'reason', code: 'required' });
+    if (fields.length) return fail('validation_failed', 422, { fields });
+    return db.transaction(async (trx) => {
+      const at = now();
+      const e0 = plain(await trx('LoyaltyEnrolment').where({ id: enrolmentId }).first());
+      if (!e0) return fail('enrolment_not_found', 404);
+      const c = plain(await trx('LoyaltyCampaign').where({ id: e0.campaignId }).forUpdate().first());
+      const e = plain(await trx('LoyaltyEnrolment').where({ id: enrolmentId }).forUpdate().first());
+      if (e.status !== 'active') return fail('not_active', 409, { status: e.status });
+      const reward = plain(await trx('LoyaltyReward').where({ enrolmentId: e.id }).forUpdate().first());
+      const completion = plain(await trx('LoyaltyCompletion').where({ enrolmentId: e.id }).first());
+      if (kind === 'administrative' && completion?.status === 'pending_issuance') return fail('card_completed', 409);
+      const entries = (await trx('LoyaltyStampEntry').where({ enrolmentId: e.id }).select('id', 'entryType', 'delta', 'checkinId', 'businessDate', 'createdAt')).map(plain);
+      await trx('LoyaltyEnrolment').where({ id: e.id, status: 'active' })
+        .update({ status: 'removed', endedAt: at, endReason: kind === 'suspected_fraud' ? 'removed_suspected_fraud' : 'removed_by_fitflex', removalKind: kind, removedBy: actor.id, updatedAt: at });
+      let released = false;
+      let itemId = null;
+      if (kind === 'administrative' && reward?.status === 'reserved') {
+        await trx('LoyaltyReward').where({ id: reward.id, status: 'reserved' }).update({ status: 'released', releasedAt: at, releaseReason: 'member_removed', version: reward.version + 1, updatedAt: at });
+        released = true;
+      }
+      if (kind === 'suspected_fraud') {
+        // Evidence is kept: the reservation stays until the investigation is resolved; the ledger and history never change.
+        const item = await openItem(trx, { kind: 'fraud_investigation', dedupeKey: `fraud:${e.id}`, campaignId: c.id, gymId: c.gymId, enrolmentId: e.id, rewardId: reward?.id ?? null,
+          userId: e.userId, detail: { reason, entries: entries.length, liveStamps: entries.reduce((n, x) => n + Number(x.delta), 0), checkinIds: entries.map(x => x.checkinId).filter(Boolean).slice(0, 200),
+            rewardStatus: reward?.status ?? null, completion: completion?.status ?? null }, openedBy: actor.id }, at);
+        itemId = item.id;
+      }
+      await event(trx, { at, actor, entityType: 'enrolment', entityId: e.id, c, termsId: e.termsId, from: 'active', to: 'removed', reason, data: { kind, released, itemId } });
+      await audit(trx, { at, actor, action: 'loyalty.enrolment_removed', target: e.id, before: { status: 'active' }, after: { status: 'removed', kind, campaignId: c.id, gymId: c.gymId, released, itemId }, reason });
+      return { enrolmentId: e.id, status: 'removed', kind, reservationReleased: released, investigationItemId: itemId };
+    });
+  }
+
+  // ── admin: reconciliation items ───────────────────────────────────────────
+  async function listItems({ status = 'open', kind, campaignId, gymId, page = 1, pageSize = 50 }) {
+    const size = Math.min(Math.max(Number(pageSize) || 50, 1), 200);
+    const p = Math.max(Number(page) || 1, 1);
+    let q = db('LoyaltyReconcileItem');
+    if (status) q = q.where({ status });
+    if (kind) q = q.where({ kind });
+    if (campaignId) q = q.where({ campaignId });
+    if (gymId) q = q.where({ gymId });
+    const total = Number((await q.clone().count({ n: '*' }).first()).n);
+    const items = (await q.orderBy('openedAt', 'asc').limit(size).offset((p - 1) * size)).map(plain);
+    return { items, page: p, pageSize: size, total };
+  }
+
+  const ITEM_RESOLUTIONS = Object.freeze({
+    fraud_investigation: ['release_reservation', 'keep_reservation', 'dismissed'],
+    default: ['stamp_allocated', 'no_stamp', 'dismissed', 'member_claim_upheld', 'corrected'],
+  });
+
+  async function resolveItem({ actor, itemId, body = {} }) {
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    return db.transaction(async (trx) => {
+      const at = now();
+      const item = plain(await trx('LoyaltyReconcileItem').where({ id: itemId }).forUpdate().first());
+      if (!item) return fail('item_not_found', 404);
+      if (item.status !== 'open') return fail('item_resolved', 409);
+      const allowed = ITEM_RESOLUTIONS[item.kind] || ITEM_RESOLUTIONS.default;
+      const fields = [];
+      if (!allowed.includes(body.resolution)) fields.push({ path: 'resolution', code: 'invalid', allowed });
+      if (reason.length < 3 || reason.length > 500) fields.push({ path: 'reason', code: 'required' });
+      if (fields.length) return fail('validation_failed', 422, { fields });
+      // Resolving never writes a stamp: a missing stamp is allocated only by the processor or the reconciler (M4), which
+      // re-check eligibility at the visit. 'stamp_allocated' records that this happened.
+      if (item.kind === 'fraud_investigation' && body.resolution === 'release_reservation' && item.rewardId) {
+        const reward = plain(await trx('LoyaltyReward').where({ id: item.rewardId }).forUpdate().first());
+        if (reward?.status === 'reserved') {
+          await trx('LoyaltyReward').where({ id: reward.id, status: 'reserved' }).update({ status: 'released', releasedAt: at, releaseReason: 'member_removed', version: reward.version + 1, updatedAt: at });
+        }
+      }
+      await trx('LoyaltyReconcileItem').where({ id: item.id, status: 'open' })
+        .update({ status: 'resolved', resolution: body.resolution, resolvedBy: actor.id, resolvedAt: at, resolutionReason: reason, updatedAt: at });
+      await event(trx, { at, actor, entityType: 'item', entityId: item.id, c: { id: item.campaignId, gymId: item.gymId }, from: 'open', to: 'resolved', reason, data: { kind: item.kind, resolution: body.resolution } });
+      await audit(trx, { at, actor, action: 'loyalty.item_resolved', target: item.id, before: { status: 'open', kind: item.kind }, after: { status: 'resolved', resolution: body.resolution }, reason });
+      return { item: plain(await trx('LoyaltyReconcileItem').where({ id: item.id }).first()) };
+    });
+  }
+
+  return {
+    discover, detail, eligibility, enrol, withdrawalPreview, withdraw, myCards, stampHistory,
+    listAvailability, recordAvailability, closeAvailability: a => changeAvailability({ ...a, mode: 'close' }), voidAvailability: a => changeAvailability({ ...a, mode: 'void' }),
+    removeEnrolment, listItems, resolveItem,
+  };
+}

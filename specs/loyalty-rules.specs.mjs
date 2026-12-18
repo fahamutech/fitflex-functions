@@ -24,7 +24,7 @@ afterEach(() => { for (const f of LOYALTY_FLAGS) delete process.env[f]; });
 // ── Flags ─────────────────────────────────────────────────────────────────────
 
 test('flags: every Loyalty switch is off by default', () => {
-  assert.deepEqual(loyaltyFlags(), { loyalty: false, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false, campaigns: false, lifecycle: false });
+  assert.deepEqual(loyaltyFlags(), { loyalty: false, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false, campaigns: false, lifecycle: false, enrolment: false });
 });
 
 test('flags: every sub-switch needs the LOYALTY umbrella (precedence)', () => {
@@ -39,7 +39,7 @@ test('flags: every sub-switch needs the LOYALTY umbrella (precedence)', () => {
 
 test('flags: the umbrella alone turns nothing else on; values other than true/1/on/yes are off', () => {
   process.env.LOYALTY = 'yes';
-  assert.deepEqual(loyaltyFlags(), { loyalty: true, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false, campaigns: false, lifecycle: false });
+  assert.deepEqual(loyaltyFlags(), { loyalty: true, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false, campaigns: false, lifecycle: false, enrolment: false });
   process.env.LOYALTY = 'enabled';
   assert.equal(loyaltyOn(), false);
 });

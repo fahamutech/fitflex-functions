@@ -11,6 +11,7 @@ import { db } from '../src/infra/knex-store.mjs';
 const require = createRequire(import.meta.url);
 const migration = require('../db/migrations/20270309090000-loyalty-foundation.cjs');
 const m2migration = require('../db/migrations/20270317090000-loyalty-campaign-management.cjs');
+const m3migration = require('../db/migrations/20270320090000-loyalty-enrolment-stamps.cjs');
 
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty schema specs run only with FITFLEX_USE_CI_DB=1');
 
@@ -111,19 +112,21 @@ test('migration: ten Loyalty tables; down drops them all when empty and up recre
   assert.equal(migration.TABLES.length, 10);
   await inRollback(async (trx) => {
     await trx.raw('SET LOCAL session_replication_role = replica');
-    for (const t of m2migration.TABLES) { // children first (M2's tables, then M1's)
+    for (const t of m3migration.TABLES) { // children first (M3's, M2's, then M1's)
       if (t === 'LoyaltyStampEntry') for (const type of ['restore', 'reverse']) await trx(t).where({ entryType: type }).del();
       await trx(t).del();
     }
     await trx.raw('SET LOCAL session_replication_role = origin');
-    await m2migration.down(trx); // M2 builds on these tables, so it comes off first
+    await m3migration.down(trx); // M3 and M2 build on these tables, so they come off first
+    await m2migration.down(trx);
     await migration.down(trx);
     for (const t of migration.TABLES) assert.equal(await trx.schema.hasTable(t), false, `${t} dropped`);
     const fns = await trx.raw(`SELECT proname FROM pg_proc WHERE proname LIKE 'loyalty%'`);
     assert.deepEqual(fns.rows, [], 'trigger functions dropped');
     await migration.up(trx);
     await m2migration.up(trx);
-    for (const t of m2migration.TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
+    await m3migration.up(trx);
+    for (const t of m3migration.TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
   });
   for (const t of migration.TABLES) assert.ok(await db.schema.hasTable(t), `${t} still there after the rollback`);
 });

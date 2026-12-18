@@ -1,0 +1,74 @@
+// FitFlex Rewards (internal name Loyalty) · M3 — member campaign discovery, joining, withdrawal and stamp cards
+// (docs/loyalty-m3-enrolment-stamps.md §3–§4). Backend only; the app screens are M5.
+//
+// Dormant unless LOYALTY and LOYALTY_ENROLMENT are both set: every route answers 404 feature_disabled before sign-in.
+// Members only, and only their own participation (another member's card answers 404 card_not_found). No partner cost,
+// no inventory figures, no other member's data. Answers carry codes; the app owns the English and Swahili copy.
+import '../src/bootstrap/init.mjs';
+import { requireAuth } from '../src/auth/jwt.mjs';
+import { loyaltyEnrolmentService as svc } from '../src/bootstrap/services.mjs';
+import { requireLoyalty, requireLoyaltyEnrolment } from '../src/shared/feature-flags.mjs';
+import { chain, routeGuard } from '../src/shared/route-guard.mjs';
+
+const created = new Date().toISOString();
+const FLAG = '404 feature_disabled unless LOYALTY and LOYALTY_ENROLMENT are on.';
+// One composed function per route (never a literal array: the BFast runtime of 2026-12-10 500s on array guards).
+const guard = method => routeGuard(method, chain(requireLoyalty, requireLoyaltyEnrolment, requireAuth('member')));
+const requestIdOf = req => {
+  const h = req.headers?.['x-request-id'];
+  return typeof h === 'string' && /^[\w.:-]{1,100}$/.test(h) ? h : null;
+};
+function send(res, out, okStatus = 200) {
+  if (out?.error) {
+    const { error, status, ...rest } = out;
+    return res.status(status).json({ error, ...rest });
+  }
+  return res.status(out?.idempotent ? 200 : okStatus).json(out);
+}
+const route = (method, path, description, call, okStatus = 200, requestSample) => ({
+  created, method, path, description: `Member: ${description} ${FLAG}`, ...(requestSample ? { requestSample } : {}),
+  onGuard: guard(method),
+  onRequest: async (req, res) => {
+    try {
+      const actor = { id: req.user.sub, role: 'member', requestId: requestIdOf(req) };
+      return send(res, await call({ actor, userId: actor.id, params: req.params, body: req.body || {}, query: req.query || {} }), okStatus);
+    } catch (err) {
+      console.error('[loyalty-member] failed:', err?.message);
+      return res.status(503).json({ error: 'loyalty_unavailable' });
+    }
+  },
+});
+const ELIGIBILITY = 'eligibility is one of programme_unavailable, gym_unavailable, campaign_unavailable, campaign_expired, campaign_paused, administrative_restriction, membership_required, membership_expired, category_excluded, already_enrolled, already_rewarded, campaign_full, eligible.';
+
+export const memberLoyaltyCampaigns = route('get', '/me/loyalty/campaigns',
+  `running campaigns at the gyms where I have a gym membership (or ?gymId=) → { campaigns: [{ id, gymId, gymName, status, startsAt, endsAt, full, terms, consentVersion, eligibility }] }. ${ELIGIBILITY}`,
+  ({ userId, query }) => svc.discover({ userId, gymId: query.gymId || null }));
+
+export const memberLoyaltyCampaign = route('get', '/me/loyalty/campaigns/:campaignId',
+  'one campaign: reward, conditions and the terms I would join under, my eligibility, and my cards for it → { campaign, cards }. 404 campaign_not_found.',
+  ({ userId, params }) => svc.detail({ userId, campaignId: params.campaignId }));
+
+export const memberLoyaltyEligibility = route('get', '/me/loyalty/campaigns/:campaignId/eligibility',
+  `may I join now? → { campaignId, eligibility, eligible, termsId, consentVersion }. ${ELIGIBILITY}`,
+  ({ userId, params }) => svc.eligibility({ userId, campaignId: params.campaignId }));
+
+export const memberLoyaltyEnrol = route('post', '/me/loyalty/campaigns/:campaignId/enrol',
+  'join. Body { termsId (the terms I was shown), acceptTerms: true, consentVersion, idempotencyKey (8–100 chars) } → 201 { enrolment } (200 + idempotent: true for a repeat). Reserves one reward. 409 <eligibility reason> | terms_changed (+ termsId, termsVersion: show the new terms and ask again) | idempotency_key_reused; 422 validation_failed.',
+  ({ actor, params, body }) => svc.enrol({ actor, campaignId: params.campaignId, body }), 201,
+  { termsId: 'lct_…', acceptTerms: true, consentVersion: 'loyalty-consent-draft-1', idempotencyKey: 'join-2027-03-20-abcdef' });
+
+export const memberLoyaltyWithdrawalPreview = route('get', '/me/loyalty/campaigns/:campaignId/withdrawal',
+  'what leaving would do, to show before I confirm → { enrolmentId, effect: { allowed, stampsKept, stampsRequired, progressResumes: false, reservationReleased, rejoining, rejoinStartsAt } } or effect { allowed: false, code: card_completed }. 404 not_enrolled.',
+  ({ userId, params }) => svc.withdrawalPreview({ userId, campaignId: params.campaignId }));
+
+export const memberLoyaltyWithdraw = route('post', '/me/loyalty/campaigns/:campaignId/withdraw',
+  'leave. Body { acknowledged: true, enrolmentId? } → { enrolment, effect }. My stamps stay in my history but do not carry over if I rejoin (rejoining needs space and fresh acceptance). 409 card_completed (a completed card keeps its reward) | not_enrolled.',
+  ({ actor, params, body }) => svc.withdraw({ actor, campaignId: params.campaignId, body }), 200, { acknowledged: true });
+
+export const memberLoyaltyCards = route('get', '/me/loyalty/cards',
+  'my stamp cards: active ones and completed ones waiting for their reward (?all=true: every participation, past included) → { cards: [{ enrolmentId, campaignId, name, rewardName, status, periodNo, stamps, stampsRequired, remaining, completed, reward }] }.',
+  ({ userId, query }) => svc.myCards({ userId, all: query.all === 'true' }));
+
+export const memberLoyaltyCardStamps = route('get', '/me/loyalty/cards/:enrolmentId/stamps',
+  'the stamp history of one of my cards → { enrolmentId, stamps: [{ type: earn|reverse|restore|adjust, delta, businessDate, visitAt, reason, recordedAt }] }. 404 card_not_found.',
+  ({ userId, params }) => svc.stampHistory({ userId, enrolmentId: params.enrolmentId }));

@@ -682,3 +682,164 @@ export const CAPABILITIES = Object.freeze({
   'enrolment.self': ['member'],
 });
 export const can = (role, capability) => Boolean(CAPABILITIES[capability]?.includes(role));
+
+// ══ M3 — member enrolment and automatic stamps (D-R21..D-R25; docs/loyalty-m3-enrolment-stamps.md) ═══════════════
+
+// ── Historical business availability (D-R23) ───────────────────────────────────
+
+/**
+ * Each kind of availability period and what it means for a visit made inside it. The database CHECK mirrors this.
+ *   disqualify  FitFlex INTENTIONALLY switched the programme (or one gym's programme) off: visits never qualify
+ *   eligible    a technical outage, a stamp-processing interruption or a recovery window: visits still qualify when
+ *               processed, judged on everything else as it was at the visit
+ *   uncertain   nobody can say whether the programme was available: every visit becomes a reconciliation item
+ */
+export const AVAILABILITY_KINDS = Object.freeze({
+  programme_disabled: 'disqualify', gym_disabled: 'disqualify',
+  technical_outage: 'eligible', processing_interruption: 'eligible', operational_recovery: 'eligible',
+  availability_unknown: 'uncertain',
+});
+export const PROGRAMME_KINDS = Object.freeze(['programme_disabled', 'technical_outage', 'processing_interruption', 'operational_recovery', 'availability_unknown']);
+export const GYM_KINDS = Object.freeze(['gym_disabled', 'technical_outage', 'processing_interruption', 'operational_recovery', 'availability_unknown']);
+
+/**
+ * Business availability for a visit at `at` at `gymId`, from LoyaltyAvailabilityPeriod rows (programme-wide and this
+ * gym's). Voided rows are ignored. A disqualifying period wins over an uncertain one, which wins over an eligible one.
+ * Nothing recorded = available. → { verdict: 'eligible' | 'disqualify' | 'uncertain', periodIds }
+ */
+export function availabilityAt(periods, { at, gymId }) {
+  const t = ms(at);
+  const covering = (periods || []).filter(p => !p.voidedAt && (p.scope === 'programme' || p.gymId === gymId)
+    && ms(p.startedAt) <= t && (p.endedAt == null || t < ms(p.endedAt)));
+  const effects = covering.map(p => AVAILABILITY_KINDS[p.kind] || 'uncertain');
+  const pick = effect => covering.filter((_, i) => effects[i] === effect).map(p => p.id);
+  if (effects.includes('disqualify')) return { verdict: 'disqualify', periodIds: pick('disqualify') };
+  if (effects.includes('uncertain')) return { verdict: 'uncertain', periodIds: pick('uncertain') };
+  return { verdict: 'eligible', periodIds: pick('eligible') };
+}
+
+/** Validate a new availability period. → { ok, value } | { ok: false, fields } */
+export function validateAvailability(body = {}, { now = new Date() } = {}) {
+  const fields = [];
+  const scope = body.scope;
+  if (!['programme', 'gym'].includes(scope)) fields.push({ path: 'scope', code: 'invalid' });
+  const kinds = scope === 'gym' ? GYM_KINDS : PROGRAMME_KINDS;
+  if (!kinds.includes(body.kind)) fields.push({ path: 'kind', code: 'invalid' });
+  if (scope === 'gym' && (typeof body.gymId !== 'string' || !body.gymId.trim())) fields.push({ path: 'gymId', code: 'required' });
+  const startedAt = body.startedAt ? new Date(body.startedAt) : now;
+  if (Number.isNaN(+startedAt)) fields.push({ path: 'startedAt', code: 'invalid' });
+  else if (+startedAt > +now + 60_000) fields.push({ path: 'startedAt', code: 'in_future' });
+  const endedAt = body.endedAt ? new Date(body.endedAt) : null;
+  if (endedAt && (Number.isNaN(+endedAt) || +endedAt <= +startedAt)) fields.push({ path: 'endedAt', code: 'before_start' });
+  if (endedAt && +endedAt > +now + 60_000) fields.push({ path: 'endedAt', code: 'in_future' });
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (reason.length < 3 || reason.length > 500) fields.push({ path: 'reason', code: 'required' });
+  if (fields.length) return { ok: false, fields };
+  return { ok: true, value: { scope, kind: body.kind, gymId: scope === 'gym' ? body.gymId.trim() : null, startedAt, endedAt, reason, effect: AVAILABILITY_KINDS[body.kind] } };
+}
+
+// ── Member eligibility to join (M3A) ───────────────────────────────────────────
+
+/** The consent text version members accept on joining. DRAFT: pending Tanzanian counsel (D-R14). */
+export const LOYALTY_CONSENT_VERSION = 'loyalty-consent-draft-1';
+
+/** Every answer to "may I join this campaign now?", in the order they are checked. */
+export const MEMBER_ELIGIBILITY = Object.freeze(['programme_unavailable', 'gym_unavailable', 'campaign_unavailable', 'campaign_expired',
+  'campaign_paused', 'administrative_restriction', 'membership_required', 'membership_expired', 'category_excluded', 'already_enrolled',
+  'already_rewarded', 'campaign_full', 'eligible']);
+
+/**
+ * May this member join this campaign now? Pure; the caller loads the facts.
+ * facts: { campaign, terms, enablement, gymAllowed, availability ('eligible'|'disqualify'|'uncertain'), now,
+ *          memberships: [{ type, homeGymId, status, startedAt, expiresAt }] (the member's subscriptions; status already
+ *          effective), accountRestricted, openEnrolment, rewards: [member's rewards in this campaign], env }
+ * → { reason, eligible }
+ */
+export function memberEligibility(f) {
+  const now = f.now || new Date();
+  const out = reason => ({ reason, eligible: reason === 'eligible' });
+  const c = f.campaign;
+  if (!f.env?.loyalty || f.availability === 'disqualify') return out('programme_unavailable');
+  if (!f.enablement?.enabled || !f.enablement?.stampsEnabled || !f.gymAllowed) return out('gym_unavailable');
+  if (!c || !f.terms || ['draft', 'pending_approval', 'cancelled'].includes(c.status)) return out('campaign_unavailable');
+  if (['closing', 'completed'].includes(c.status) || ms(now) >= ms(c.endsAt)) return out('campaign_expired');
+  if (c.status === 'paused') return out(c.holdBy === 'owner' ? 'campaign_paused' : 'administrative_restriction');
+  if (c.status !== 'active') return out('campaign_unavailable');
+  if (f.accountRestricted) return out('administrative_restriction');
+  const here = (f.memberships || []).filter(s => s.homeGymId === c.gymId && s.type === 'direct_sub');
+  if (!here.length) {
+    const other = (f.memberships || []).some(s => s.status === 'active' && s.type !== 'direct_sub');
+    return out(other ? 'category_excluded' : 'membership_required');
+  }
+  const allowed = effectiveCategories({ env: f.env, allowedCategories: f.enablement.allowedCategories || [], eligibleCategories: f.terms.eligibleCategories || [] });
+  if (!allowed.includes('direct')) return out('category_excluded');
+  if (!here.some(s => s.status === 'active' && (!s.startedAt || ms(s.startedAt) <= ms(now)))) return out('membership_expired');
+  if (f.openEnrolment) return out('already_enrolled');
+  // One reward per member per campaign (D-R08, D-R22): any reward ever issued, or a completed card still waiting.
+  if ((f.rewards || []).some(r => r.issuedAt || ['issued', 'under_review', 'redeemed'].includes(r.status))) return out('already_rewarded');
+  if ((f.completions || []).some(x => x.status !== 'revoked')) return out('already_rewarded');
+  if (Number(c.committedCount) >= Number(c.inventoryTotal)) return out('campaign_full');
+  return out('eligible');
+}
+
+/** Enrolment-attempt outcome for an eligibility reason (LoyaltyEnrolmentAttempt.outcome). */
+export const ATTEMPT_OUTCOME_OF = Object.freeze({
+  programme_unavailable: 'programme_unavailable', gym_unavailable: 'gym_unavailable', campaign_unavailable: 'campaign_not_open',
+  campaign_expired: 'campaign_expired', campaign_paused: 'campaign_paused', administrative_restriction: 'administrative_restriction',
+  membership_required: 'membership_required', membership_expired: 'membership_expired', category_excluded: 'category_excluded',
+  already_enrolled: 'already_enrolled', already_rewarded: 'already_rewarded', campaign_full: 'capacity_full', eligible: 'enrolled',
+});
+
+// ── Withdrawal (D-R22) ─────────────────────────────────────────────────────────
+
+/**
+ * What withdrawing does, said to the member before they confirm. A completed card is not withdrawn (its reward is
+ * protected until M6 issues it).
+ */
+export function withdrawalEffect({ enrolment, liveStamps: live = 0, stampsRequired, reward, completion }) {
+  if (!enrolment || enrolment.status !== 'active') return { allowed: false, code: 'not_enrolled' };
+  if (completion && completion.status === 'pending_issuance') return { allowed: false, code: 'card_completed' };
+  return {
+    allowed: true,
+    stampsKept: live,
+    stampsRequired,
+    progressResumes: false,
+    reservationReleased: reward?.status === 'reserved',
+    rejoining: 'needs_capacity_and_fresh_acceptance',
+    rejoinStartsAt: 0,
+  };
+}
+
+// ── Stamp card progress and completion (M3C, D-R25) ────────────────────────────
+
+/**
+ * What the completion record should do after the live stamp count changed.
+ * → 'create' | 'revoke' | 'reinstate' | null
+ */
+export function completionChange({ live, required, completion }) {
+  if (!completion) return live >= required ? 'create' : null;
+  if (completion.status === 'pending_issuance' && live < required) return 'revoke';
+  if (completion.status === 'revoked' && live >= required) return 'reinstate';
+  return null;
+}
+
+/**
+ * The ledger action that brings one check-in's stamp on one campaign in line with the check-in's current status:
+ *   valid check-in, nothing standing           → earn (no earn yet) or restore (the last entry is a reversal)
+ *   not valid (disputed, flagged, voided), standing entry → reverse it
+ * entries: this campaign's ledger rows for this check-in. → { action: 'earn'|'restore'|'reverse'|null, target }
+ */
+export function ledgerActionFor({ checkinStatus, entries }) {
+  const rows = (entries || []).slice().sort((a, b) => ms(a.createdAt) - ms(b.createdAt) || String(a.id).localeCompare(String(b.id)));
+  const standing = standingEntries(rows);
+  const valid = (checkinStatus || 'valid') === 'valid';
+  if (!valid) return standing.length ? { action: 'reverse', target: standing[standing.length - 1] } : { action: null };
+  if (standing.length) return { action: null };
+  if (!rows.some(e => e.entryType === 'earn')) return { action: 'earn' };
+  const restored = new Set(rows.filter(e => e.restoresEntryId).map(e => e.restoresEntryId));
+  const open = rows.filter(e => e.entryType === 'reverse' && !restored.has(e.id));
+  return open.length ? { action: 'restore', target: open[open.length - 1] } : { action: null };
+}
+
+/** Why a check-in's status change reverses its stamp (LoyaltyStampEntry.reason). */
+export const REVERSAL_REASON = Object.freeze({ disputed: 'checkin_disputed', flagged: 'checkin_flagged', voided: 'checkin_voided' });

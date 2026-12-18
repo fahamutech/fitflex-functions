@@ -162,7 +162,9 @@ export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => 
         const final = c.endReason === 'cancelled' ? 'cancelled' : 'completed';
         const next = await step(c, trx, at, { status: final, finaliseRunId: runRow.id, finalisedAt: at });
         const reason = final === 'cancelled' ? 'campaign_cancelled' : 'campaign_ended';
+        // M3C: a member who reached the target keeps the reservation until M6 issues the reward (the database refuses too).
         const released = await trx('LoyaltyReward').where({ campaignId: c.id, status: 'reserved' })
+          .whereNotExists(trx('LoyaltyCompletion as x').whereRaw('x."rewardId" = "LoyaltyReward".id').where('x.status', 'pending_issuance'))
           .update({ status: 'released', releasedAt: at, releaseReason: reason, updatedAt: at }, ['id']);
         const ended = await trx('LoyaltyEnrolment').where({ campaignId: c.id, status: 'active' })
           .update({ status: 'ended', endedAt: at, endReason: reason, updatedAt: at }, ['id']);
