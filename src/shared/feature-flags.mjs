@@ -970,29 +970,42 @@ export function directoryReverifyMonths() {
  *   LOYALTY_NOTIFICATIONS      loyalty notices (M9). Needs LOYALTY.
  *   LOYALTY_PLATFORM_MEMBERS   lets FitFlex ALLOW the platform_pass category at a gym (D-R01). Needs LOYALTY.
  *   LOYALTY_SPONSORED_MEMBERS  lets FitFlex ALLOW the sponsored (company / insurer, b2b_benefit) category. Needs LOYALTY.
+ *   LOYALTY_CAMPAIGNS          M2: partner campaign management and FitFlex approval routes (/owner/loyalty/…/campaigns,
+ *                              /admin/loyalty/campaigns…). Needs LOYALTY. Off: those routes answer 404 feature_disabled.
+ *   LOYALTY_LIFECYCLE          M2: the campaign lifecycle processor (activation, end → closing, restriction watch,
+ *                              finalisation). Needs LOYALTY. Runs only when called; no schedule is registered.
  * A category is usable by a campaign only when its env switch is on (where it has one) AND the admin's per-gym
  * enablement allows it AND the campaign's terms include it: a gym can narrow FitFlex's choice, never widen it, and no
  * client or partner setting can turn any of these on. Trainer attendance is never eligible in the MVP (D-R02).
  */
 export const LOYALTY_FLAGS = Object.freeze(['LOYALTY', 'LOYALTY_STAMPS', 'LOYALTY_REDEEM', 'LOYALTY_NOTIFICATIONS',
-  'LOYALTY_PLATFORM_MEMBERS', 'LOYALTY_SPONSORED_MEMBERS']);
+  'LOYALTY_PLATFORM_MEMBERS', 'LOYALTY_SPONSORED_MEMBERS', 'LOYALTY_CAMPAIGNS', 'LOYALTY_LIFECYCLE']);
 export const loyaltyOn = () => on('LOYALTY');
 export const loyaltyStampsOn = () => loyaltyOn() && on('LOYALTY_STAMPS');
 export const loyaltyRedeemOn = () => loyaltyOn() && on('LOYALTY_REDEEM');
 export const loyaltyNotificationsOn = () => loyaltyOn() && on('LOYALTY_NOTIFICATIONS');
 export const loyaltyPlatformMembersOn = () => loyaltyOn() && on('LOYALTY_PLATFORM_MEMBERS');
 export const loyaltySponsoredMembersOn = () => loyaltyOn() && on('LOYALTY_SPONSORED_MEMBERS');
+export const loyaltyCampaignsOn = () => loyaltyOn() && on('LOYALTY_CAMPAIGNS');
+export const loyaltyLifecycleOn = () => loyaltyOn() && on('LOYALTY_LIFECYCLE');
 
 /** Every Loyalty switch as the server sees it now (what loyalty-rules takes as `env`). */
 export function loyaltyFlags() {
   return {
     loyalty: loyaltyOn(), stamps: loyaltyStampsOn(), redeem: loyaltyRedeemOn(), notifications: loyaltyNotificationsOn(),
     platformMembers: loyaltyPlatformMembersOn(), sponsoredMembers: loyaltySponsoredMembersOn(),
+    campaigns: loyaltyCampaignsOn(), lifecycle: loyaltyLifecycleOn(),
   };
 }
 
 /** First guard on every Loyalty route: 404 feature_disabled while LOYALTY is off (before sign-in is checked). */
 export function requireLoyalty(_req, res, next) {
   if (!loyaltyOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/** M2 campaign routes: 404 feature_disabled unless LOYALTY and LOYALTY_CAMPAIGNS are both on (before sign-in). */
+export function requireLoyaltyCampaigns(_req, res, next) {
+  if (!loyaltyCampaignsOn()) return res.status(404).json({ error: 'feature_disabled' });
   next();
 }
