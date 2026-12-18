@@ -12,6 +12,7 @@ import { SETTLEABLE_SUBSCRIPTION_TYPES } from '../src/shared/settlement-engine.m
 
 const require = createRequire(import.meta.url);
 const migration = require('../db/migrations/20270309090000-loyalty-foundation.cjs');
+const m2migration = require('../db/migrations/20270317090000-loyalty-campaign-management.cjs');
 
 const ALL_ON = { loyalty: true, stamps: true, redeem: true, notifications: true, platformMembers: true, sponsoredMembers: true };
 const PILOT = { loyalty: true, stamps: true };
@@ -23,7 +24,7 @@ afterEach(() => { for (const f of LOYALTY_FLAGS) delete process.env[f]; });
 // ── Flags ─────────────────────────────────────────────────────────────────────
 
 test('flags: every Loyalty switch is off by default', () => {
-  assert.deepEqual(loyaltyFlags(), { loyalty: false, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false });
+  assert.deepEqual(loyaltyFlags(), { loyalty: false, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false, campaigns: false, lifecycle: false });
 });
 
 test('flags: every sub-switch needs the LOYALTY umbrella (precedence)', () => {
@@ -38,7 +39,7 @@ test('flags: every sub-switch needs the LOYALTY umbrella (precedence)', () => {
 
 test('flags: the umbrella alone turns nothing else on; values other than true/1/on/yes are off', () => {
   process.env.LOYALTY = 'yes';
-  assert.deepEqual(loyaltyFlags(), { loyalty: true, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false });
+  assert.deepEqual(loyaltyFlags(), { loyalty: true, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false, campaigns: false, lifecycle: false });
   process.env.LOYALTY = 'enabled';
   assert.equal(loyaltyOn(), false);
 });
@@ -96,7 +97,8 @@ test('sources: verified QR and browser only by default; manual and backfill excl
 
 test('graphs: the rules and the database triggers allow exactly the same moves', () => {
   const pairs = moves => moves.map(([a, b]) => `${a}>${b}`).sort();
-  assert.deepEqual(pairs(R.CAMPAIGN_MOVES), pairs(migration.GRAPHS.CAMPAIGN_MOVES));
+  // M2 replaced the campaign graph (closing, D-R19); the database holds the newest migration's copy.
+  assert.deepEqual(pairs(R.CAMPAIGN_MOVES), pairs(m2migration.GRAPHS.CAMPAIGN_MOVES));
   assert.deepEqual(pairs(R.ENROLMENT_MOVES), pairs(migration.GRAPHS.ENROLMENT_MOVES));
   assert.deepEqual(pairs(R.REWARD_MOVES), pairs(migration.GRAPHS.REWARD_MOVES));
   assert.deepEqual(pairs(R.REVIEW_MOVES), pairs(migration.GRAPHS.REVIEW_MOVES));
@@ -113,8 +115,11 @@ test('campaign transitions: approval is FitFlex only; activation and completion 
   assert.equal(R.checkCampaignMove({ from: 'completed', to: 'active', role: 'admin' }).error, 'invalid_transition');
   assert.equal(R.checkCampaignMove({ from: 'cancelled', to: 'draft', role: 'admin' }).error, 'invalid_transition');
   assert.equal(R.checkCampaignMove({ from: 'scheduled', to: 'active', role: 'owner' }).error, 'role_not_allowed');
-  assert.equal(R.checkCampaignMove({ from: 'active', to: 'completed', role: 'owner' }).error, 'role_not_allowed');
-  assert.equal(R.checkCampaignMove({ from: 'active', to: 'cancelled', role: 'manager' }).error, 'role_not_allowed');
+  // M2: a campaign that ran ends through closing (D-R19); only the system finalises it.
+  assert.equal(R.checkCampaignMove({ from: 'active', to: 'completed', role: 'system' }).error, 'invalid_transition');
+  assert.equal(R.checkCampaignMove({ from: 'active', to: 'cancelled', role: 'owner' }).error, 'invalid_transition');
+  assert.equal(R.checkCampaignMove({ from: 'active', to: 'closing', role: 'manager' }).error, 'role_not_allowed');
+  assert.equal(R.checkCampaignMove({ from: 'closing', to: 'completed', role: 'admin' }).error, 'role_not_allowed');
 });
 
 test('campaign holds: an admin suspension is lifted only by an admin; a system hold by the system or an admin', () => {
