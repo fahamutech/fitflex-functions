@@ -13,7 +13,12 @@ import { users } from '../src/bootstrap/services.mjs';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { orgAuthzStats, resetOrgAuthzStats } from '../src/auth/org-authz.mjs';
-import { guardList } from '../src/shared/route-guard.mjs';
+import { guardList as routeGuards } from '../src/shared/route-guard.mjs';
+
+// A route written as routeGuard(method, chain(a, b, c)) exposes one method-scoped wrapper whose chain runs its parts
+// without returning a promise, so a probe could not wait for them. Unwrap it into the parts (each still method-scoped
+// in production; the probes here have no method, which forRoute treats as "run").
+const guardList = onGuard => routeGuards(onGuard).flatMap(g => (Array.isArray(g?.guard?.guards) ? g.guard.guards : [g]));
 import { ownerGymCheckins, ownerCreateGym, ownerDeleteGym, ownerMyInvoices } from '../functions/owner-gyms.mjs';
 import { operatorRecentCheckIns } from '../functions/checkins.mjs';
 import { ownerSettlements } from '../functions/owner-settlements.mjs';
@@ -68,15 +73,19 @@ async function guardsOnly(route, claims) {
   return { passed: true };
 }
 
+// Feature switches whose routes answer 404 feature_disabled BEFORE any auth while off. They are turned on while a mode
+// runs so the probes reach the authorisation guards (otherwise a route could hide from the inventory behind its flag).
+const ROUTE_FLAGS = ['GYM_CUSTOM_PASSES', 'LOYALTY', 'LOYALTY_CAMPAIGNS'];
+
 async function withMode(mode, fn) {
-  const saved = { a: process.env.IDENTITY_V2, b: process.env.V2_ORG_AUTHZ, c: process.env.GYM_CUSTOM_PASSES };
+  const keys = ['IDENTITY_V2', 'V2_ORG_AUTHZ', ...ROUTE_FLAGS];
+  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
   delete process.env.IDENTITY_V2; delete process.env.V2_ORG_AUTHZ;
   if (mode !== 'off') { process.env.IDENTITY_V2 = 'true'; process.env.V2_ORG_AUTHZ = mode === 'enforce' ? 'true' : 'shadow'; }
+  for (const k of ROUTE_FLAGS) process.env[k] = 'true';
   resetOrgAuthzStats();
   try { return await fn(); } finally {
-    for (const [k, v] of [['IDENTITY_V2', saved.a], ['V2_ORG_AUTHZ', saved.b], ['GYM_CUSTOM_PASSES', saved.c]]) {
-      if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    }
+    for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
   }
 }
 
