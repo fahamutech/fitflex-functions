@@ -63,21 +63,21 @@ test('member scan: URL form is verified like the payload; forged, unsigned, wron
 
 test('entrance QR: unchanged response while PORTAL_PUBLIC_URL is unset; webUrl only once it is set', async () => {
   const w = await world();
-  const direct = operatorService.gymEntranceQr({ operator: w.operator, gymId: w.gymId });
+  const direct = await operatorService.gymEntranceQr({ operator: w.operator, gymId: w.gymId });
   assert.deepEqual(Object.keys(direct.body).sort(), ['gymId', 'gymName', 'payload']);
   assert.equal(direct.body.payload, issueGymQr(w.gymId));
-  const adminOff = operatorService.gymEntranceQr({ gymId: w.gymId, isAdmin: true });
+  const adminOff = await operatorService.gymEntranceQr({ gymId: w.gymId, isAdmin: true });
   assert.deepEqual(Object.keys(adminOff.body).sort(), ['gymId', 'gymName', 'payload']);
 
   process.env.PORTAL_PUBLIC_URL = 'https://portal.example.test/';
-  for (const out of [operatorService.gymEntranceQr({ operator: w.operator, gymId: w.gymId }), operatorService.gymEntranceQr({ gymId: w.gymId, isAdmin: true })]) {
+  for (const out of [await operatorService.gymEntranceQr({ operator: w.operator, gymId: w.gymId }), await operatorService.gymEntranceQr({ gymId: w.gymId, isAdmin: true })]) {
     assert.equal(out.body.payload, issueGymQr(w.gymId));
     assert.equal(out.body.webUrl, `https://portal.example.test/g/?q=${encodeURIComponent(issueGymQr(w.gymId))}`);
     // The printed URL scans back into a valid check-in code.
     assert.equal((await operatorService.memberScanGym({ memberId: w.memberId, gymQr: out.body.webUrl })).status, 200);
   }
   process.env.PORTAL_PUBLIC_URL = '   ';
-  assert.ok(!('webUrl' in operatorService.gymEntranceQr({ gymId: w.gymId, isAdmin: true }).body), 'blank counts as unset');
+  assert.ok(!('webUrl' in (await operatorService.gymEntranceQr({ gymId: w.gymId, isAdmin: true })).body), 'blank counts as unset');
   assert.equal(operatorGymEntranceQr.path, '/operator/gyms/:gymId/entrance-qr');
   assert.equal(adminGymEntranceQr.path, '/admin/gyms/:gymId/entrance-qr');
 

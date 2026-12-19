@@ -2,8 +2,9 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl, optionalSessionClaims } from '../src/auth/jwt.mjs';
 import { hideTrainerPass, canSeeTrainerPass } from '../src/shared/trainer-access.mjs';
-import { gymService, partnerGate, moderationGate, gymPayoutOwner } from '../src/bootstrap/services.mjs';
+import { gymService, partnerGate, moderationGate, gymPayoutOwner, gymVisibility, gymStateService } from '../src/bootstrap/services.mjs';
 import { chain } from '../src/shared/route-guard.mjs';
+import { DIRECTORY, DIRECTORY_MANAGE, mayContributeListings } from '../src/shared/directory-access.mjs';
 
 const created = new Date().toISOString();
 
@@ -38,10 +39,12 @@ export const listGyms = {
 
 export const getGym = {
   created, method: 'get', path: '/gyms/:id',
-  description: 'Get a single gym. Public fields only: no commission rate, payout details, TIN or listing controls.',
+  description: 'Get a single gym. Public fields only: no commission rate, payout details, TIN or listing controls. A gym that is not on the public gym list (suspended, inactive, closed or not yet a partner) answers 404 not_found, except to admins, its own owners and staff, and people with history there (a visit, plan, pass or trainer booking).',
   onRequest: async (req, res) => {
-    const g = gymService.findById(req.params.id);
+    // Read from the database, not the in-memory copy, so a status change made elsewhere counts at once.
+    const g = await gymService.loadById(req.params.id);
     if (!g || await moderationGate.isBlocked('gym', g.id)) return res.status(404).json({ error: 'not_found' });
+    if (!(await gymVisibility.mayView(optionalSessionClaims(req), g))) return res.status(404).json({ error: 'not_found' });
     const [shown] = await partnerGate.badgeGyms([g]);
     res.json(forViewer(req, shown));
   }
@@ -54,9 +57,12 @@ const withPayoutOwner = async gym => (await gymPayoutOwner.decorateAdminGyms([gy
 
 export const adminListGyms = {
   created, method: 'get', path: '/admin/gyms',
-  description: 'Admin: list gyms. Each row also has payoutOwnerId, owners [{ id, displayName, email }] and payoutOwner { mode: named | first_owner, ownerId, source: named | only_owner | first_owner, reason: payout_owner_required | no_owner_account }.',
+  description: 'Admin: list partner gyms. Directory records (status listed, never commercial) are left out unless ?directory=include, which also needs `directory` or `directory_manage` (403 acl_forbidden). Each row also has payoutOwnerId, owners [{ id, displayName, email }] and payoutOwner { mode: named | first_owner, ownerId, source: named | only_owner | first_owner, reason: payout_owner_required | no_owner_account }.',
   onGuard: chain(requireAuth('admin'), requireAcl('gyms')),
-  onRequest: async (req, res) => res.json(await gymPayoutOwner.decorateAdminGyms(gymService.listAdmin({ full: req.query.full })))
+  onRequest: async (req, res) => {
+    if (req.query?.directory === 'include' && !mayContributeListings(req.user)) return res.status(403).json({ error: 'acl_forbidden', requiredScope: DIRECTORY });
+    res.json(await gymPayoutOwner.decorateAdminGyms(gymService.listAdmin({ full: req.query?.full, directory: req.query?.directory })));
+  }
 };
 
 export const adminUpsertGym = {
@@ -103,11 +109,33 @@ export const adminSetGymPayoutOwner = {
 
 export const adminDeleteGym = {
   created, method: 'delete', path: '/admin/gyms/:id',
-  description: 'Admin: delete a gym from the pilot catalogue.',
-  onGuard: chain(requireAuth('admin'), requireAcl('gyms')),
+  description: 'Admin (`gyms` for a partner gym, `directory_manage` for a directory listing): delete a gym created by mistake. Only a gym nothing refers to can be deleted: a gym with any history (visits, invoices, payouts, owners, staff, trainers, bookings, plans, reviews, messages …) answers 409 gym_has_activity_or_operator, with referencedBy [table names] when other records hold it. Such a gym is closed or unpublished instead, which keeps every record.',
+  onGuard: chain(requireAuth('admin'), requireAcl('gyms', DIRECTORY_MANAGE)),
   onRequest: async (req, res) => {
-    const result = await gymService.remove({ id: req.params.id, actorId: req.user?.sub });
-    if (result.error) return res.status(result.status).json({ error: result.error });
+    const result = await gymService.remove({ id: req.params.id, actor: req.user });
+    if (result.error) {
+      const { error, status, ...extra } = result;
+      return res.status(status).json({ error, ...extra });
+    }
     res.json({ ok: true, gym: result.gym });
+  }
+};
+
+// Directory listings have their own routes and permission: functions/gym-directory.mjs.
+// ── Gym directory Phase 1B: admin state tools (GYM_DIRECTORY; 404 feature_disabled while off) ──────────────────────
+
+export const adminChangeGymState = {
+  created, method: 'post', path: '/admin/gyms/:id/state',
+  description: "Admin (GYM_DIRECTORY): change a gym's state with a reason. `gyms` changes partner gyms and any commercialStatus; a directory listing's other fields, and publishing any gym that is not trading, need `directory_manage` (403 acl_forbidden { requiredScope }) and the owner's recorded permission (409 not_eligible_to_publish { problems }). Body: { reason, commercialStatus?, listingVisibility?, operatingStatus?, ownershipStatus? (disputed | unclaimed only), publicationBasis?, publicationBasisNote?, ownerReviewRequired? }. Suspending or closing stops new sales and visits only: paid plans, visits, invoices and payouts are kept. A gym that began as a directory listing is never made active without an owner whose KYC is approved. 409 gym_state_invalid { reason } for a combination that is not allowed. Audited. 404 feature_disabled while off.",
+  // Either permission opens the route; the service then judges each change against the gym it is for.
+  onGuard: chain(requireAuth('admin'), requireAcl('gyms', DIRECTORY_MANAGE)),
+  onRequest: async (req, res) => {
+    const { reason, ...changes } = req.body || {};
+    const result = await gymStateService.transition({ gymId: req.params.id, changes, reason, actor: req.user });
+    if (result.error) {
+      const { error, status, ...extra } = result;
+      return res.status(status).json({ error, ...extra });
+    }
+    res.json({ gym: result.gym });
   }
 };

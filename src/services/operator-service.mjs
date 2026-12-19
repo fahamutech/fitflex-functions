@@ -2,6 +2,8 @@
 // consuming a visit, the actual scan-to-checkin flow, recent activity, and
 // analytics for the owner/operator Home dashboard.
 import { MEMBER_UTC_OFFSET_MINUTES, localDay } from '../shared/member-progress.mjs';
+import { withoutDirectoryFields } from '../shared/gym-state.mjs';
+import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { resolveOperatorGymSelection, operatorGymIds } from '../shared/operator-gym-selection.mjs';
 import { CHECKIN_STATUS, publicCheckin } from '../shared/checkin-status.mjs';
 import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
@@ -30,6 +32,8 @@ export function createOperatorService({
   passLabels = null,
   // Is this account suspended (itself, or its Person)? (user) → boolean. The same check the check-in itself makes.
   accountSuspended = async (user) => user?.accountStatus === 'suspended',
+  // May this gym take a visit / print its entrance QR now? (R-05) Same gate as the check-in.
+  gymGate = LEGACY_GYM_GATE,
 }) {
   // B2B lookups must never break scanning: on any error, behave as before.
   const sponsored = async (fn) => {
@@ -91,6 +95,9 @@ export function createOperatorService({
       reason = 'select_gym';
     } else if (!gym) {
       return { status: 400, body: { error: 'operator_not_assigned_to_gym' } };
+    } else if (!(await gymGate.check(gym, GYM_PURPOSES.CHECKIN)).allowed) {
+      // The check-in would refuse a suspended, closed or not-yet-partner gym (R-05): the preview says so first.
+      reason = 'gym_not_available';
     } else if (await accountSuspended(member)) {
       // The check-in refuses a suspended account before anything else (check-in-service): the preview says the same.
       reason = CHECKIN_FAILURE.SUBSCRIPTION_INACTIVE;
@@ -323,8 +330,8 @@ export function createOperatorService({
     const memberStats = await memberManagement.getMemberStats({ owner: operator, gymId: gym.id });
 
     return {
-      gym,
-      gyms: ownedGyms,
+      gym: withoutDirectoryFields(gym),
+      gyms: ownedGyms.map(withoutDirectoryFields),
       todayCount,
       monthVisits,
       periodStart: localDay(periodStart),
@@ -377,10 +384,16 @@ export function createOperatorService({
   }
 
   /** The printable entrance QR for a gym the operator manages (or any gym, for admins). */
-  function gymEntranceQr({ operator, gymId, isAdmin = false }) {
-    const gym = gyms.find(g => g.id === gymId);
+  async function gymEntranceQr({ operator, gymId, isAdmin = false }) {
+    const gym = (await gyms.findByIdAsync?.(gymId)) || gyms.find(g => g.id === gymId);
     if (!gym) return { status: 404, body: { error: 'gym_not_found' } };
     if (!isAdmin && !operatorGymIds(operator).includes(gym.id)) return { status: 403, body: { error: 'not_your_gym' } };
+    // No entrance QR for a gym that cannot take visits, admins included (R-05). One printed before still refuses at scan time.
+    const eligibility = await gymGate.check(gym, GYM_PURPOSES.ENTRANCE_QR);
+    if (!eligibility.allowed) {
+      const { status, ...body } = gymRefusal(eligibility);
+      return { status, body };
+    }
     const payload = issueGymQr(gym.id);
     // The URL form for the printed web QR, only once the permanent portal host is set (PORTAL_PUBLIC_URL).
     const base = String(process.env.PORTAL_PUBLIC_URL || '').trim().replace(/\/+$/, '');

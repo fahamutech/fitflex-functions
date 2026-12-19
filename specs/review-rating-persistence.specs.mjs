@@ -28,7 +28,7 @@ async function makeUser(userType = 'member') {
 async function makeGym() {
   await gyms.ready;
   const id = uid('gym');
-  await gyms.insertAsync({ id, name: 'Rating Test Gym', tier: 'standard', location: 'Dar es Salaam', createdAt: now() });
+  await gyms.insertAsync({ id, name: 'Rating Test Gym', tier: 'standard', location: 'Dar es Salaam', status: 'active', createdAt: now() });
   created.gyms.push(id);
   return id;
 }
@@ -135,7 +135,8 @@ test('gym rating persists for a Gym missing from the primed cache', async () => 
   const svc = createGymReviewService({ gymReviews, gyms, checkins, subscriptions, users, auditLog });
   await gyms.ready;
   const gymId = uid('gym');
-  await db('Gym').insert({ id: gymId, name: 'Rating Test Gym', tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+  // Gym directory Phase 1B: a gym row written with no status is a directory listing; this one is a partner.
+  await db('Gym').insert({ id: gymId, name: 'Rating Test Gym', tier: 'standard', location: 'Dar es Salaam', status: 'active', updatedAt: new Date() });
   created.gyms.push(gymId);
   const memberId = await makeUser();
   await db('Checkin').insert({

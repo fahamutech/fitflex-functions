@@ -11,13 +11,16 @@
 // scope, and only gyms that exist and are still theirs.
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl, requireGymAcl } from '../src/auth/jwt.mjs';
-import { requireGymAccess } from '../src/auth/org-authz.mjs';
+import { requireGymAccess, effectiveOperator } from '../src/auth/org-authz.mjs';
 import { segmentService, campaignService, templateService, whatsappChannelService, communicationHistoryService, communicationAnalyticsService, automationService, communicationAccess } from '../src/bootstrap/services.mjs';
 import { chain } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 
-const ownerGuard = chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('communications'));
+// One org-authz label for the /owner/communications routes that share this guard (segments, preview, campaigns,
+// templates, history, automations, analytics). With org-authz off it decides exactly as requireGymAcl('communications').
+const ownerGuardFor = route => chain(requireAuth('gym_operator', 'gym_staff'), requireGymAccess('communications', route));
+const ownerGuard = ownerGuardFor('ANY /owner/communications*');
 const adminGuard = chain(requireAuth('admin'), requireAcl('communications'));
 
 function send(res, result, okStatus = 200) {
@@ -29,7 +32,19 @@ function send(res, result, okStatus = 200) {
 }
 
 // Who is sending, from the account as it is now; refused requests stop here.
-const gymSender = (req) => communicationAccess.gymSender(req);
+// communicationAccess.gymSender re-reads the account (fresh staff scope, existing gyms, gyms that still have an owner).
+// Under V2_ORG_AUTHZ enforce its gyms are further narrowed to those the persona's ACTIVE `communications` memberships
+// grant (an intersection, so nothing the sender check refused comes back). Off/shadow: unchanged (shadow records any
+// disagreement through effectiveOperator).
+const gymSender = async (req) => {
+  const sender = await communicationAccess.gymSender(req);
+  if (sender?.error || !sender?.owner) return sender;
+  const scoped = effectiveOperator(req, sender.owner);
+  if (req.orgAccess?.mode !== 'enforce') return sender;
+  const granted = new Set(scoped?.gymIds || []);
+  const gymIds = (sender.owner.gymIds || []).filter(id => granted.has(id));
+  return { ...sender, owner: { ...sender.owner, gymIds, gymId: gymIds[0] ?? null } };
+};
 const platformSender = (req) => communicationAccess.platformSender(req);
 const withSender = (senderOf, handler) => async (req, res) => {
   const sender = await senderOf(req);
@@ -281,7 +296,9 @@ export const ownerCommunicationMessage = ownerHistory.message;
 // `members`) from GET /owner/members/:memberId's guard running on this sub-path.
 export const ownerMemberCommunications = {
   ...ownerHistory.member,
-  onGuard: chain(ownerGuard, requireGymAccess('communications', 'GET /owner/members/:memberId/communications')),
+  // FBS-1.0: kept exactly as before (#199): token `communications` AND, under enforce, an active `communications`
+  // membership (route-guard-lockouts spec). The legacy requireGymAcl stays on purpose.
+  onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('communications'), requireGymAccess('communications', 'GET /owner/members/:memberId/communications')),
 };
 
 const adminHistory = historyRoutes('/admin', adminGuard, platformSender, 'Admin (FitFlex\'s own messages)');

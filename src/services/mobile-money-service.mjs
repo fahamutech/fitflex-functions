@@ -39,11 +39,12 @@
 // transaction id in `supersededReferences`: a success that names it later is
 // held, even in the moment a new prompt is being sent and `reference` is only
 // a claim placeholder.
+import { GYM_PURPOSES, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   toMsisdn, maybeSent, bankFor, toBankAccount, toOtp, AZAMPAY_BANKS, AZAMPAY_BANK_MAX_TZS, AZAMPAY_PAGE_LANGUAGES,
 } from '../integrations/payments/azampay.mjs';
-import { productTypeOfPayment, PRODUCT_TYPES } from '../shared/payment-product.mjs';
+import { productTypeOfPayment, PRODUCT_TYPES, isPartnerBillingPayment } from '../shared/payment-product.mjs';
 import { updateIf } from '../shared/conditional-update.mjs';
 import { upgradeApprovable } from '../shared/pass-upgrade.mjs';
 import {
@@ -116,6 +117,8 @@ export const PAYMENT_METHODS = Object.freeze({ MOBILE_MONEY: 'mobile_money', BAN
 
 export function createMobileMoneyService({
   paymentRequests, subscriptions, adminPaymentService, auditLog,
+  // May the gym a plan is for take a payment now? (gym directory Phase 1.) null = not checked (as before).
+  gymGate = null,
   client = null,           // null while AzamPay's credentials are not set
   provider = MOBILE_MONEY_PROVIDER, // 'azampay': written on the request and the audit actor
   enabled = () => false,   // the AZAMPAY_PAYMENTS flag
@@ -296,7 +299,10 @@ export function createMobileMoneyService({
     const same = typeof paymentRequests.filterByColumnAsync === 'function'
       ? await paymentRequests.filterByColumnAsync('reference', txn)
       : await paymentRequests.filterAsync((p) => p.reference === txn);
-    return same.some((p) => p.id !== request.id && p.status === 'approved');
+    // P5c gate (R-13): a partner billing notice's reference is not a provider transaction claim here. A partner notice
+    // paid by mobile money that names this transaction is refused at approval by the database
+    // (payment_reference_cross_product_guard), which this path reports as reference_already_used (held), as before.
+    return same.some((p) => p.id !== request.id && p.status === 'approved' && !isPartnerBillingPayment(p));
   }
 
   /** The member's own request, or an error. */
@@ -381,6 +387,20 @@ export function createMobileMoneyService({
     if (product === PRODUCT_TYPES.EVENT_ORDER) {
       const problem = await eventOrders.beforePrompt(request);
       if (problem?.error) return fail(problem.error, problem.status || 409, problem.expectedTzs != null ? { expectedTzs: problem.expectedTzs } : {});
+    }
+    // Gym directory Phase 1: no money is asked for a plan or pass at a gym that cannot take it now (suspended, closed,
+    // never commercial). The same refusal the sale itself gives.
+    if (gymGate) {
+      const sub = request.subscriptionId ? await subscriptions.findByIdAsync(request.subscriptionId) : null;
+      // A custom pass and a trainer session have no plan of their own: the request itself names the gym.
+      const gymId = sub
+        ? (sub.type !== 'platform_pass' ? sub.homeGymId : null)
+        : (request.passPurchaseId || request.bookingGroupId ? request.gymId : null);
+      if (gymId) {
+        const start = await gymGate.check(gymId, GYM_PURPOSES.PAYMENT_INITIATION);
+        // A plan whose gym row no longer exists is handled as before (no gym decision to apply).
+        if (!start.allowed && start.code !== 'gym_not_found') return gymRefusal(start);
+      }
     }
     // A shop order is prompted only while it still waits for this payment, in this amount, by this buyer.
     if (product === PRODUCT_TYPES.SHOP_ORDER) {

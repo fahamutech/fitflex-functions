@@ -26,7 +26,7 @@ const campaigns = svc();
 
 async function gym(name, location) {
   const id = uid('gym');
-  await db('Gym').insert({ id, name, tier: 'standard', location, updatedAt: new Date() });
+  await db('Gym').insert({ id, name, tier: 'standard', status: 'active', location, updatedAt: new Date() });
   made.gyms.push(id);
   return id;
 }

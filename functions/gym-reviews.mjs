@@ -1,7 +1,8 @@
 // Gym review REST surface — members rate gyms they've visited or hold a direct
 // subscription to; public read; admin moderation + tier-ranking signals.
 import '../src/bootstrap/init.mjs';
-import { requireAuth, requireAcl, requireGymAcl } from '../src/auth/jwt.mjs';
+import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
+import { requireGymAccess, effectiveOperator } from '../src/auth/org-authz.mjs';
 import { gymReviewService, resolveRequestUser } from '../src/bootstrap/services.mjs';
 import { resolveOperatorGymSelection } from '../src/shared/operator-gym-selection.mjs';
 import { chain } from '../src/shared/route-guard.mjs';
@@ -80,9 +81,9 @@ export const canReviewGym = {
 export const operatorGymReviews = {
   created, method: 'get', path: '/operator/gym-reviews',
   description: 'Gym owner or staff (gyms scope): read-only reviews + summary for one of their gyms. ?gymId= is required when they have more than one.',
-  onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAcl('gyms')),
+  onGuard: chain(requireAuth('gym_operator', 'gym_staff'), requireGymAccess('gyms', 'GET /operator/gym-reviews')),
   onRequest: async (req, res) => {
-    const operator = await resolveRequestUser(req);
+    const operator = effectiveOperator(req, await resolveRequestUser(req));
     if (!operator) return res.status(404).json({ error: 'user_not_found' });
     const selection = resolveOperatorGymSelection(operator, req.query?.gymId);
     if (!selection.ok) {

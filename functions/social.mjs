@@ -2,7 +2,8 @@
 // audience, kudos, comments, blocking and reports. Everything a member
 // shares is checked by socialService.canView on every read.
 import '../src/bootstrap/init.mjs';
-import { requireAuth, requireAcl, requireGymAcl } from '../src/auth/jwt.mjs';
+import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
+import { requireGymAccess, effectiveOperator } from '../src/auth/org-authz.mjs';
 import { socialService as svc, corporateService, resolveRequestUser, trainers, b2bEngagementAccess } from '../src/bootstrap/services.mjs';
 import { chain } from '../src/shared/route-guard.mjs';
 
@@ -62,7 +63,8 @@ async function trainerOwner(req) {
   return t ? { ownerType: 'trainer', ownerId: t.id, createdBy: req.user.sub } : { error: 'trainer_profile_not_found', status: 404 };
 }
 async function gymOwner(req) {
-  const owner = await resolveRequestUser(req);
+  // Under V2_ORG_AUTHZ enforce, the gyms the persona's ACTIVE `members` memberships grant; off/shadow: the stored row.
+  const owner = effectiveOperator(req, await resolveRequestUser(req));
   const mine = owner?.gymIds || (owner?.gymId ? [owner.gymId] : []);
   const gymId = req.query?.gymId || req.body?.gymId || (mine.length === 1 ? mine[0] : null);
   if (!gymId) return { error: 'gymId_required', status: 400 };
@@ -90,7 +92,8 @@ function ownerRoutes(prefix, guards, resolve, label) {
 const tr = ownerRoutes('/trainer', requireAuth('trainer'), trainerOwner, 'Trainer');
 export const trainerGroups = tr.list; export const trainerCreateGroup = tr.create; export const trainerGroupDetail = tr.detail;
 export const trainerUpdateGroup = tr.update; export const trainerArchiveGroup = tr.archive; export const trainerGroupMember = tr.member;
-const gy = ownerRoutes('/owner', [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('members')], gymOwner, 'Gym');
+// One org-authz label for the six /owner/groups routes (they share this guard).
+const gy = ownerRoutes('/owner', [requireAuth('gym_operator', 'gym_staff'), requireGymAccess('members', 'ANY /owner/groups*')], gymOwner, 'Gym');
 export const ownerGroups = gy.list; export const ownerCreateGroup = gy.create; export const ownerGroupDetail = gy.detail;
 export const ownerUpdateGroup = gy.update; export const ownerArchiveGroup = gy.archive; export const ownerGroupMember = gy.member;
 const co = ownerRoutes('/corporate', [requireAuth('corporate_hr', 'admin'), requireAcl('corporate')], companyOwner, 'Company HR');

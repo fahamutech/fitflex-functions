@@ -74,7 +74,7 @@ export const partnerBillingConfiguration = {
 };
 const lists = { charges: 'charges', invoices: 'invoices', 'payment-notices': 'notices', allocations: 'allocations', subscriptions: 'subscriptions', credits: 'credits', requests: 'requests', notifications: 'notifications', receivables: 'receivables', reconciliation: 'reconciliation' };
 const listRoute = (segment, description) => ({
-  created, method: 'get', path: `${BASE}/${segment}`, description: `PARTNER_BILLING. ${description} TEST data. Filters: partnerType, subjectType, subjectId, billingAccountId, cohortId, status (comma list), from, to, limit (≤ 500).`,
+  created, method: 'get', path: `${BASE}/${segment}`, description: `PARTNER_BILLING. ${description} TEST data. Filters: partnerType, subjectType, subjectId, billingAccountId, cohortId, status (comma list), from, to (a day or an ISO date-time; anything else 400 invalid_filter), and on charges and invoices planVersionId, addOnVersionId, arrangementId, billingPeriod (subscriptions: planVersionId, billingPeriod), limit (≤ 500).`,
   onGuard: read('get'), onRequest: (req, res) => answer(res, () => lifecycle[lists[segment]](q(req))),
 });
 export const partnerBillingCharges = listRoute('charges', 'The charge ledger; also sourceType, planVersionId.');
@@ -96,6 +96,18 @@ export const partnerBillingReversalCase = {
   created, method: 'get', path: `${BASE}/reconciliation/reversals/:noticeId`,
   description: 'PARTNER_BILLING. Guided reconciliation of one reversed payment: the payment, the invoice and what is outstanding again, the subscription and add-ons it paid for (never switched off automatically: `accessRemoved` is false), commercial commitments, account credit, and the actions a person should consider. 409 notice_not_reversed.',
   onGuard: read('get'), onRequest: (req, res) => answer(res, () => lifecycle.reversalCase(req.params.noticeId)),
+};
+// P4c slice 0 (BL-38): payments whose benefits could not be applied. Resolved only by an approved request
+// (kind unapplied_resolve: retry_activation | alternative_fulfilment | account_credit). Never a refund.
+export const partnerBillingUnapplied = {
+  created, method: 'get', path: `${BASE}/reconciliation/unapplied`,
+  description: 'PARTNER_BILLING. Payments whose benefits were not applied: each case shows the money side (paid, kept) and the fulfilment side (not applied, why: a code), how many attempts failed, and how it was resolved. Filters: status = open (default) | resolved | all, billingAccountId, limit. TEST data.',
+  onGuard: read('get'), onRequest: (req, res) => answer(res, () => billing.unappliedCases({ status: q(req).status || 'open', billingAccountId: q(req).billingAccountId || null, limit: q(req).limit })),
+};
+export const partnerBillingUnappliedCase = {
+  created, method: 'get', path: `${BASE}/reconciliation/unapplied/:noticeId`,
+  description: 'PARTNER_BILLING. One paid-but-unapplied case: the invoice, the payment notice, the credit entry if one was approved, its history, and for an open case a fresh revalidation (would the benefits apply now?) worked out in a transaction that is always rolled back: nothing is written. TEST data.',
+  onGuard: read('get'), onRequest: (req, res) => answer(res, () => billing.unappliedCase(req.params.noticeId)),
 };
 export const partnerBillingEvents = {
   created, method: 'get', path: `${BASE}/events`,
@@ -178,22 +190,23 @@ export const partnerBillingDecideNotice = act('/payment-notices/:id/decide', 'Bo
 // ── Financial requests ───────────────────────────────────────────────────────
 export const partnerBillingCreateRequest = {
   created, method: 'post', path: `${BASE}/requests`,
-  description: `PARTNER_BILLING. Body { kind, payload, reason (≥ 5 characters), documentRef? }. Kinds: ${FINANCIAL_REQUEST_KINDS.join(', ')}. Configuration kinds (${CONFIG_REQUEST_KINDS.join(', ')}) need partner_commercial; the rest need partner_finance_adjust. Nothing changes until a different person approves.`,
+  description: `PARTNER_BILLING. Body { kind, payload, reason (≥ 5 characters), documentRef?, idempotencyKey? } (or header Idempotency-Key: the same key and request returns the original, 200 replayed; a different request is 409 idempotency_key_conflict). Kinds: ${FINANCIAL_REQUEST_KINDS.join(', ')}. Configuration kinds (${CONFIG_REQUEST_KINDS.join(', ')}) need partner_commercial; the rest need partner_finance_adjust. Nothing changes until a different person approves.`,
   onGuard: makers('post'),
   onRequest: (req, res) => {
     const b = body(req);
     if (typeof b.kind === 'string' && FINANCIAL_REQUEST_KINDS.includes(b.kind) && !holds(req, scopeFor(b.kind, false))) return res.status(403).json({ error: 'acl_forbidden', requiredScope: scopeFor(b.kind, false) });
-    return answer(res, () => billing.createRequest({ kind: b.kind, payload: b.payload, reason: b.reason, documentRef: b.documentRef, actor: req.user.sub }));
+    const idempotencyKey = req.get?.('idempotency-key') ?? req.headers?.['idempotency-key'] ?? b.idempotencyKey ?? null;
+    return answer(res, () => billing.createRequest({ kind: b.kind, payload: b.payload, reason: b.reason, documentRef: b.documentRef, actor: req.user.sub, idempotencyKey }));
   },
 };
 export const partnerBillingDecideRequest = {
   created, method: 'post', path: `${BASE}/requests/:id/decide`,
-  description: 'PARTNER_BILLING. Body { decision: approve | reject, note? (needed to reject) }. Configuration kinds need partner_commercial_approve; the rest need partner_finance_approve. Nobody decides their own request, super-admins included (403 cannot_decide_own_request).',
+  description: 'PARTNER_BILLING. Body { decision: approve | reject, note? (needed to reject), acknowledgeDuplicate? (needed to approve a request flagged possible_duplicate) }. Configuration kinds need partner_commercial_approve; the rest need partner_finance_approve. Nobody decides their own request, super-admins included (403 cannot_decide_own_request).',
   onGuard: approvers('post'),
   onRequest: async (req, res) => {
     const kind = await billing.kindOfRequest(req.params.id);
     if (kind && !holds(req, scopeFor(kind, true))) return res.status(403).json({ error: 'acl_forbidden', requiredScope: scopeFor(kind, true) });
-    return answer(res, () => billing.decideRequest({ id: req.params.id, decision: body(req).decision, note: body(req).note, actor: req.user.sub }));
+    return answer(res, () => billing.decideRequest({ id: req.params.id, decision: body(req).decision, note: body(req).note, actor: req.user.sub, acknowledgeDuplicate: body(req).acknowledgeDuplicate === true }));
   },
 };
 export const partnerBillingWithdrawRequest = {

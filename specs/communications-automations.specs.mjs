@@ -37,7 +37,7 @@ async function user(fields) {
 }
 async function gym(name) {
   const id = uid('gym');
-  await db('Gym').insert({ id, name, tier: 'standard', location: uid('Moshi'), updatedAt: new Date() });
+  await db('Gym').insert({ id, name, tier: 'standard', status: 'active', location: uid('Moshi'), updatedAt: new Date() });
   made.gyms.push(id);
   return id;
 }

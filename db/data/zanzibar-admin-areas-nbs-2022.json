@@ -1,0 +1,2039 @@
+{
+ "source": "NBS/OCGS 2022 Population and Housing Census, Administrative Units Population Distribution Report, Tanzania Zanzibar (volume 1c), listed 17 December 2022",
+ "url": "https://www.nbs.go.tz/uploads/statistics/documents/en-1705484561-Administrative_units_Population_Distribution_Report_Tanzania_Zanzibar_volume1c.pdf",
+ "read": "2026-12-15",
+ "printedTypos": [
+  "Mjini 46: '46 MwembeMadema' (no full stop)",
+  "Kaskazini Pemba, Wete 20 and 24: comma for full stop"
+ ],
+ "councils": [
+  {
+   "region": "Kaskazini Unguja",
+   "council": "Kaskazini A",
+   "councilKind": "Town",
+   "population2022": 157369,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Kigunda",
+     "population2022": 2509
+    },
+    {
+     "no": 2,
+     "name": "Kilindi",
+     "population2022": 5790
+    },
+    {
+     "no": 3,
+     "name": "Banda Kuu",
+     "population2022": 7307
+    },
+    {
+     "no": 4,
+     "name": "Kiungani",
+     "population2022": 10302
+    },
+    {
+     "no": 5,
+     "name": "Fukuchani",
+     "population2022": 2360
+    },
+    {
+     "no": 6,
+     "name": "Kidoti",
+     "population2022": 3713
+    },
+    {
+     "no": 7,
+     "name": "Tazari",
+     "population2022": 4066
+    },
+    {
+     "no": 8,
+     "name": "Kilimani Tazari",
+     "population2022": 2839
+    },
+    {
+     "no": 9,
+     "name": "Bwereu",
+     "population2022": 2135
+    },
+    {
+     "no": 10,
+     "name": "Kivunge",
+     "population2022": 4806
+    },
+    {
+     "no": 11,
+     "name": "Muwange",
+     "population2022": 4061
+    },
+    {
+     "no": 12,
+     "name": "Pitanazako",
+     "population2022": 4911
+    },
+    {
+     "no": 13,
+     "name": "Potoa",
+     "population2022": 2855
+    },
+    {
+     "no": 14,
+     "name": "Kijini Matemwe",
+     "population2022": 2833
+    },
+    {
+     "no": 15,
+     "name": "Kigomani",
+     "population2022": 3749
+    },
+    {
+     "no": 16,
+     "name": "Kigongoni",
+     "population2022": 1634
+    },
+    {
+     "no": 17,
+     "name": "Juga Kuu",
+     "population2022": 2031
+    },
+    {
+     "no": 18,
+     "name": "Mbuyutende",
+     "population2022": 2793
+    },
+    {
+     "no": 19,
+     "name": "Mkwajuni",
+     "population2022": 6135
+    },
+    {
+     "no": 20,
+     "name": "Kibeni",
+     "population2022": 3743
+    },
+    {
+     "no": 21,
+     "name": "Moga",
+     "population2022": 1971
+    },
+    {
+     "no": 22,
+     "name": "Chutama",
+     "population2022": 2124
+    },
+    {
+     "no": 23,
+     "name": "Kidombo",
+     "population2022": 4836
+    },
+    {
+     "no": 24,
+     "name": "Matemwe Kaskazini",
+     "population2022": 1828
+    },
+    {
+     "no": 25,
+     "name": "Gamba",
+     "population2022": 3346
+    },
+    {
+     "no": 26,
+     "name": "Matemwe Kusini",
+     "population2022": 6152
+    },
+    {
+     "no": 27,
+     "name": "Pwani Mchangani",
+     "population2022": 5448
+    },
+    {
+     "no": 28,
+     "name": "Kikobweni",
+     "population2022": 3121
+    },
+    {
+     "no": 29,
+     "name": "Bandamaji",
+     "population2022": 1682
+    },
+    {
+     "no": 30,
+     "name": "Kinyasini",
+     "population2022": 6390
+    },
+    {
+     "no": 31,
+     "name": "Kandwi",
+     "population2022": 3104
+    },
+    {
+     "no": 32,
+     "name": "Chaani Masingini",
+     "population2022": 5143
+    },
+    {
+     "no": 33,
+     "name": "Mchenza Shauri",
+     "population2022": 1025
+    },
+    {
+     "no": 34,
+     "name": "Chaani Kubwa",
+     "population2022": 4145
+    },
+    {
+     "no": 35,
+     "name": "Mkokotoni",
+     "population2022": 5999
+    },
+    {
+     "no": 36,
+     "name": "Mto wa Pwani",
+     "population2022": 3503
+    },
+    {
+     "no": 37,
+     "name": "Pale",
+     "population2022": 1411
+    },
+    {
+     "no": 38,
+     "name": "Mchangani",
+     "population2022": 1475
+    },
+    {
+     "no": 39,
+     "name": "Kipange",
+     "population2022": 1155
+    },
+    {
+     "no": 40,
+     "name": "Muwanda",
+     "population2022": 984
+    },
+    {
+     "no": 41,
+     "name": "Gomani",
+     "population2022": 1114
+    },
+    {
+     "no": 42,
+     "name": "Uvivini",
+     "population2022": 4279
+    },
+    {
+     "no": 43,
+     "name": "Mtakuja",
+     "population2022": 2741
+    },
+    {
+     "no": 44,
+     "name": "Jongowe",
+     "population2022": 3821
+    }
+   ]
+  },
+  {
+   "region": "Kaskazini Unguja",
+   "council": "Kaskazini B",
+   "councilKind": "Town",
+   "population2022": 99921,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Mnyimbi",
+     "population2022": 2020
+    },
+    {
+     "no": 2,
+     "name": "Donge Mbiji",
+     "population2022": 1899
+    },
+    {
+     "no": 3,
+     "name": "Donge Pwani",
+     "population2022": 1907
+    },
+    {
+     "no": 4,
+     "name": "Mkataleni",
+     "population2022": 6026
+    },
+    {
+     "no": 5,
+     "name": "Donge Mtambile",
+     "population2022": 2579
+    },
+    {
+     "no": 6,
+     "name": "Donge Karange",
+     "population2022": 1479
+    },
+    {
+     "no": 7,
+     "name": "Donge Vijibweni",
+     "population2022": 956
+    },
+    {
+     "no": 8,
+     "name": "Njia ya Mtoni",
+     "population2022": 1339
+    },
+    {
+     "no": 9,
+     "name": "Majenzi",
+     "population2022": 968
+    },
+    {
+     "no": 10,
+     "name": "Kitope",
+     "population2022": 3931
+    },
+    {
+     "no": 11,
+     "name": "Kilombero",
+     "population2022": 2199
+    },
+    {
+     "no": 12,
+     "name": "Mbaleni",
+     "population2022": 2442
+    },
+    {
+     "no": 13,
+     "name": "Kwagube",
+     "population2022": 4836
+    },
+    {
+     "no": 14,
+     "name": "Mahonda",
+     "population2022": 5533
+    },
+    {
+     "no": 15,
+     "name": "Kinduni",
+     "population2022": 3653
+    },
+    {
+     "no": 16,
+     "name": "Matetema",
+     "population2022": 4368
+    },
+    {
+     "no": 17,
+     "name": "Upenja",
+     "population2022": 3026
+    },
+    {
+     "no": 18,
+     "name": "Kiwengwa",
+     "population2022": 5533
+    },
+    {
+     "no": 19,
+     "name": "Pangeni",
+     "population2022": 1492
+    },
+    {
+     "no": 20,
+     "name": "Mgambo",
+     "population2022": 2982
+    },
+    {
+     "no": 21,
+     "name": "Kisongoni",
+     "population2022": 1795
+    },
+    {
+     "no": 22,
+     "name": "Misufini",
+     "population2022": 7988
+    },
+    {
+     "no": 23,
+     "name": "Makoba",
+     "population2022": 4141
+    },
+    {
+     "no": 24,
+     "name": "Kiongwe Kidogo",
+     "population2022": 1288
+    },
+    {
+     "no": 25,
+     "name": "Kidanzini",
+     "population2022": 3468
+    },
+    {
+     "no": 26,
+     "name": "Mafufuni",
+     "population2022": 5534
+    },
+    {
+     "no": 27,
+     "name": "Mangapwani",
+     "population2022": 3537
+    },
+    {
+     "no": 28,
+     "name": "Fujoni",
+     "population2022": 3463
+    },
+    {
+     "no": 29,
+     "name": "Kiombamvua",
+     "population2022": 3843
+    },
+    {
+     "no": 30,
+     "name": "Mkadini",
+     "population2022": 4862
+    },
+    {
+     "no": 31,
+     "name": "Zingwezingwe",
+     "population2022": 834
+    }
+   ]
+  },
+  {
+   "region": "Kusini Unguja",
+   "council": "Kati",
+   "councilKind": "Town",
+   "population2022": 132717,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Kiboje Mwembeshauri",
+     "population2022": 1830
+    },
+    {
+     "no": 2,
+     "name": "Kiboje Mkwajuni",
+     "population2022": 1994
+    },
+    {
+     "no": 3,
+     "name": "Ghana",
+     "population2022": 2816
+    },
+    {
+     "no": 4,
+     "name": "Mgeni Haji",
+     "population2022": 1409
+    },
+    {
+     "no": 5,
+     "name": "Uzini",
+     "population2022": 1088
+    },
+    {
+     "no": 6,
+     "name": "Mitakawani",
+     "population2022": 1177
+    },
+    {
+     "no": 7,
+     "name": "Tunduni",
+     "population2022": 1441
+    },
+    {
+     "no": 8,
+     "name": "Charawe",
+     "population2022": 1571
+    },
+    {
+     "no": 9,
+     "name": "Bambi",
+     "population2022": 3991
+    },
+    {
+     "no": 10,
+     "name": "Pagali",
+     "population2022": 1515
+    },
+    {
+     "no": 11,
+     "name": "Umbuji",
+     "population2022": 2258
+    },
+    {
+     "no": 12,
+     "name": "Mchangani Shamba",
+     "population2022": 2397
+    },
+    {
+     "no": 13,
+     "name": "Mpapa",
+     "population2022": 1973
+    },
+    {
+     "no": 14,
+     "name": "Kijibwemtu",
+     "population2022": 381
+    },
+    {
+     "no": 15,
+     "name": "Kidimni",
+     "population2022": 7327
+    },
+    {
+     "no": 16,
+     "name": "Machui",
+     "population2022": 1677
+    },
+    {
+     "no": 17,
+     "name": "Miwani",
+     "population2022": 2903
+    },
+    {
+     "no": 18,
+     "name": "Koani",
+     "population2022": 6353
+    },
+    {
+     "no": 19,
+     "name": "Jendele",
+     "population2022": 3020
+    },
+    {
+     "no": 20,
+     "name": "Chwaka",
+     "population2022": 5701
+    },
+    {
+     "no": 21,
+     "name": "Marumbi",
+     "population2022": 2152
+    },
+    {
+     "no": 22,
+     "name": "Uroa",
+     "population2022": 3768
+    },
+    {
+     "no": 23,
+     "name": "Pongwe",
+     "population2022": 1325
+    },
+    {
+     "no": 24,
+     "name": "Ndijani Mseweni",
+     "population2022": 4290
+    },
+    {
+     "no": 25,
+     "name": "Cheju",
+     "population2022": 2510
+    },
+    {
+     "no": 26,
+     "name": "Ukongoroni",
+     "population2022": 1156
+    },
+    {
+     "no": 27,
+     "name": "Pete",
+     "population2022": 2108
+    },
+    {
+     "no": 28,
+     "name": "Ndijani Mwembepunda",
+     "population2022": 1691
+    },
+    {
+     "no": 29,
+     "name": "Zawiyani",
+     "population2022": 994
+    },
+    {
+     "no": 30,
+     "name": "Dunga Bweni",
+     "population2022": 5808
+    },
+    {
+     "no": 31,
+     "name": "Ubago",
+     "population2022": 7406
+    },
+    {
+     "no": 32,
+     "name": "Dunga Kiembeni",
+     "population2022": 3700
+    },
+    {
+     "no": 33,
+     "name": "Jumbi",
+     "population2022": 14457
+    },
+    {
+     "no": 34,
+     "name": "Tunguu",
+     "population2022": 8879
+    },
+    {
+     "no": 35,
+     "name": "Binguni",
+     "population2022": 3097
+    },
+    {
+     "no": 36,
+     "name": "Bungi",
+     "population2022": 4446
+    },
+    {
+     "no": 37,
+     "name": "Unguja Ukuu Kaepwani",
+     "population2022": 2330
+    },
+    {
+     "no": 38,
+     "name": "Kikungwi",
+     "population2022": 1768
+    },
+    {
+     "no": 39,
+     "name": "Uzi",
+     "population2022": 3075
+    },
+    {
+     "no": 40,
+     "name": "Ng'ambwa",
+     "population2022": 1158
+    },
+    {
+     "no": 41,
+     "name": "Unguja Ukuu Kaebona",
+     "population2022": 1788
+    },
+    {
+     "no": 42,
+     "name": "Tindini",
+     "population2022": 1989
+    }
+   ]
+  },
+  {
+   "region": "Kusini Unguja",
+   "council": "Kusini",
+   "councilKind": "District",
+   "population2022": 63156,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Michamvi",
+     "population2022": 3465
+    },
+    {
+     "no": 2,
+     "name": "Paje",
+     "population2022": 8023
+    },
+    {
+     "no": 3,
+     "name": "Bwejuu",
+     "population2022": 4115
+    },
+    {
+     "no": 4,
+     "name": "Dongwe",
+     "population2022": 5007
+    },
+    {
+     "no": 5,
+     "name": "Jambiani Kikadini",
+     "population2022": 4344
+    },
+    {
+     "no": 6,
+     "name": "Jambiani Kibigija",
+     "population2022": 5830
+    },
+    {
+     "no": 7,
+     "name": "Kitogani",
+     "population2022": 2081
+    },
+    {
+     "no": 8,
+     "name": "Muungoni",
+     "population2022": 2281
+    },
+    {
+     "no": 9,
+     "name": "Nganani",
+     "population2022": 2647
+    },
+    {
+     "no": 10,
+     "name": "Mzuri",
+     "population2022": 2330
+    },
+    {
+     "no": 11,
+     "name": "Kajengwa",
+     "population2022": 3251
+    },
+    {
+     "no": 12,
+     "name": "Kijini",
+     "population2022": 3112
+    },
+    {
+     "no": 13,
+     "name": "Kiongoni",
+     "population2022": 1618
+    },
+    {
+     "no": 14,
+     "name": "Tasani",
+     "population2022": 1973
+    },
+    {
+     "no": 15,
+     "name": "Mtende",
+     "population2022": 1743
+    },
+    {
+     "no": 16,
+     "name": "Kibuteni",
+     "population2022": 701
+    },
+    {
+     "no": 17,
+     "name": "Kizimkazi Dimbani",
+     "population2022": 2726
+    },
+    {
+     "no": 18,
+     "name": "Kizimkazi Mkunguni",
+     "population2022": 4138
+    },
+    {
+     "no": 19,
+     "name": "Muyuni A",
+     "population2022": 1425
+    },
+    {
+     "no": 20,
+     "name": "Muyuni B",
+     "population2022": 1259
+    },
+    {
+     "no": 21,
+     "name": "Muyuni C",
+     "population2022": 1087
+    }
+   ]
+  },
+  {
+   "region": "Mjini Magharibi",
+   "council": "Mjini",
+   "councilKind": "Municipal",
+   "population2022": 219007,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Shangani",
+     "population2022": 1853
+    },
+    {
+     "no": 2,
+     "name": "Mkunazini",
+     "population2022": 1651
+    },
+    {
+     "no": 3,
+     "name": "Kiponda",
+     "population2022": 1353
+    },
+    {
+     "no": 4,
+     "name": "Malindi",
+     "population2022": 3055
+    },
+    {
+     "no": 5,
+     "name": "Mchangani",
+     "population2022": 2057
+    },
+    {
+     "no": 6,
+     "name": "Vikokotoni",
+     "population2022": 1617
+    },
+    {
+     "no": 7,
+     "name": "Mlandege",
+     "population2022": 1861
+    },
+    {
+     "no": 8,
+     "name": "Gulioni",
+     "population2022": 2342
+    },
+    {
+     "no": 9,
+     "name": "Makadara",
+     "population2022": 2251
+    },
+    {
+     "no": 10,
+     "name": "Muembetanga",
+     "population2022": 2376
+    },
+    {
+     "no": 11,
+     "name": "Mitiulaya",
+     "population2022": 2826
+    },
+    {
+     "no": 12,
+     "name": "Shaurimoyo",
+     "population2022": 5597
+    },
+    {
+     "no": 13,
+     "name": "Saateni",
+     "population2022": 2557
+    },
+    {
+     "no": 14,
+     "name": "Kwamtipura",
+     "population2022": 8541
+    },
+    {
+     "no": 15,
+     "name": "Mkele",
+     "population2022": 4164
+    },
+    {
+     "no": 16,
+     "name": "Mboriborini",
+     "population2022": 2559
+    },
+    {
+     "no": 17,
+     "name": "Mapinduzi",
+     "population2022": 2356
+    },
+    {
+     "no": 18,
+     "name": "Mwembemakumbi",
+     "population2022": 4723
+    },
+    {
+     "no": 19,
+     "name": "Maruhubi",
+     "population2022": 3697
+    },
+    {
+     "no": 20,
+     "name": "Masumbani",
+     "population2022": 4988
+    },
+    {
+     "no": 21,
+     "name": "Chumbuni",
+     "population2022": 7226
+    },
+    {
+     "no": 22,
+     "name": "Karakana",
+     "population2022": 2446
+    },
+    {
+     "no": 23,
+     "name": "Banko",
+     "population2022": 6867
+    },
+    {
+     "no": 24,
+     "name": "Kilimahewa Juu",
+     "population2022": 4745
+    },
+    {
+     "no": 25,
+     "name": "Kilimahewa Bondeni",
+     "population2022": 5280
+    },
+    {
+     "no": 26,
+     "name": "Amani",
+     "population2022": 6113
+    },
+    {
+     "no": 27,
+     "name": "Kwa Wazee",
+     "population2022": 4488
+    },
+    {
+     "no": 28,
+     "name": "Nyerere",
+     "population2022": 6456
+    },
+    {
+     "no": 29,
+     "name": "Sogea",
+     "population2022": 4711
+    },
+    {
+     "no": 30,
+     "name": "Kwamtumwajeni",
+     "population2022": 3872
+    },
+    {
+     "no": 31,
+     "name": "Magomeni",
+     "population2022": 6503
+    },
+    {
+     "no": 32,
+     "name": "Meya",
+     "population2022": 6039
+    },
+    {
+     "no": 33,
+     "name": "Mpendae",
+     "population2022": 4810
+    },
+    {
+     "no": 34,
+     "name": "Kwabintiamrani",
+     "population2022": 8822
+    },
+    {
+     "no": 35,
+     "name": "Kilimani",
+     "population2022": 2337
+    },
+    {
+     "no": 36,
+     "name": "Migombani",
+     "population2022": 7920
+    },
+    {
+     "no": 37,
+     "name": "Urusi",
+     "population2022": 7363
+    },
+    {
+     "no": 38,
+     "name": "Jang'ombe",
+     "population2022": 5890
+    },
+    {
+     "no": 39,
+     "name": "Kidongo Chekundu",
+     "population2022": 1998
+    },
+    {
+     "no": 40,
+     "name": "Matarumbeta",
+     "population2022": 4404
+    },
+    {
+     "no": 41,
+     "name": "Kwaalinatu",
+     "population2022": 3398
+    },
+    {
+     "no": 42,
+     "name": "Mwembeladu",
+     "population2022": 2534
+    },
+    {
+     "no": 43,
+     "name": "Miembeni",
+     "population2022": 3758
+    },
+    {
+     "no": 44,
+     "name": "Muembeshauri",
+     "population2022": 1853
+    },
+    {
+     "no": 45,
+     "name": "Rahaleo",
+     "population2022": 2129
+    },
+    {
+     "no": 46,
+     "name": "MwembeMadema",
+     "population2022": 1839
+    },
+    {
+     "no": 47,
+     "name": "Kikwajuni Juu",
+     "population2022": 2380
+    },
+    {
+     "no": 48,
+     "name": "Kikwajuni Bondeni",
+     "population2022": 2400
+    },
+    {
+     "no": 49,
+     "name": "Kisimamajongoo",
+     "population2022": 2307
+    },
+    {
+     "no": 50,
+     "name": "Kisiwandui",
+     "population2022": 1344
+    },
+    {
+     "no": 51,
+     "name": "Mnazimmoja",
+     "population2022": 2129
+    },
+    {
+     "no": 52,
+     "name": "Sebleni",
+     "population2022": 7016
+    },
+    {
+     "no": 53,
+     "name": "Muungano",
+     "population2022": 4898
+    },
+    {
+     "no": 54,
+     "name": "Kwaalimsha",
+     "population2022": 2782
+    },
+    {
+     "no": 55,
+     "name": "Mikunguni",
+     "population2022": 2800
+    },
+    {
+     "no": 56,
+     "name": "Kwahani",
+     "population2022": 4726
+    }
+   ]
+  },
+  {
+   "region": "Mjini Magharibi",
+   "council": "Magharibi A",
+   "councilKind": "Municipal",
+   "population2022": 329645,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Bububu",
+     "population2022": 5646
+    },
+    {
+     "no": 2,
+     "name": "Mbuzini",
+     "population2022": 20049
+    },
+    {
+     "no": 3,
+     "name": "Kijichi",
+     "population2022": 14513
+    },
+    {
+     "no": 4,
+     "name": "Dole",
+     "population2022": 7598
+    },
+    {
+     "no": 5,
+     "name": "Kizimbani",
+     "population2022": 4167
+    },
+    {
+     "no": 6,
+     "name": "Chemchem",
+     "population2022": 9871
+    },
+    {
+     "no": 7,
+     "name": "Chuini",
+     "population2022": 16076
+    },
+    {
+     "no": 8,
+     "name": "Kama",
+     "population2022": 8156
+    },
+    {
+     "no": 9,
+     "name": "Kihinani",
+     "population2022": 13167
+    },
+    {
+     "no": 10,
+     "name": "Kikaangoni",
+     "population2022": 13485
+    },
+    {
+     "no": 11,
+     "name": "Mfenesini",
+     "population2022": 6447
+    },
+    {
+     "no": 12,
+     "name": "Mwakaje",
+     "population2022": 5624
+    },
+    {
+     "no": 13,
+     "name": "Bumbwisudi",
+     "population2022": 3043
+    },
+    {
+     "no": 14,
+     "name": "Mwera",
+     "population2022": 19199
+    },
+    {
+     "no": 15,
+     "name": "Muembe Mchomeke",
+     "population2022": 9107
+    },
+    {
+     "no": 16,
+     "name": "Kianga",
+     "population2022": 19968
+    },
+    {
+     "no": 17,
+     "name": "Masingini",
+     "population2022": 10455
+    },
+    {
+     "no": 18,
+     "name": "Mtoni Kidatu",
+     "population2022": 13824
+    },
+    {
+     "no": 19,
+     "name": "Mtoni ChemChem",
+     "population2022": 16503
+    },
+    {
+     "no": 20,
+     "name": "Welezo",
+     "population2022": 7808
+    },
+    {
+     "no": 21,
+     "name": "Uholanzi",
+     "population2022": 8146
+    },
+    {
+     "no": 22,
+     "name": "Mtofaani",
+     "population2022": 7186
+    },
+    {
+     "no": 23,
+     "name": "Michikichini",
+     "population2022": 15558
+    },
+    {
+     "no": 24,
+     "name": "Hawaii",
+     "population2022": 3354
+    },
+    {
+     "no": 25,
+     "name": "Mto pepo",
+     "population2022": 10815
+    },
+    {
+     "no": 26,
+     "name": "Munduli",
+     "population2022": 11688
+    },
+    {
+     "no": 27,
+     "name": "Mtoni",
+     "population2022": 15765
+    },
+    {
+     "no": 28,
+     "name": "Sharifu Msa",
+     "population2022": 6230
+    },
+    {
+     "no": 29,
+     "name": "Mwanyanya",
+     "population2022": 10692
+    },
+    {
+     "no": 30,
+     "name": "Kibweni",
+     "population2022": 10185
+    },
+    {
+     "no": 31,
+     "name": "Kwa Goa",
+     "population2022": 5320
+    }
+   ]
+  },
+  {
+   "region": "Mjini Magharibi",
+   "council": "Magharibi B",
+   "councilKind": "Municipal",
+   "population2022": 344517,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Mwanakwerekwe",
+     "population2022": 19729
+    },
+    {
+     "no": 2,
+     "name": "Mikarafuuni",
+     "population2022": 8393
+    },
+    {
+     "no": 3,
+     "name": "Magogoni",
+     "population2022": 7942
+    },
+    {
+     "no": 4,
+     "name": "Jitimai",
+     "population2022": 3707
+    },
+    {
+     "no": 5,
+     "name": "Sokoni",
+     "population2022": 4863
+    },
+    {
+     "no": 6,
+     "name": "Melinne",
+     "population2022": 9473
+    },
+    {
+     "no": 7,
+     "name": "Taveta",
+     "population2022": 5429
+    },
+    {
+     "no": 8,
+     "name": "Kijitoupele",
+     "population2022": 24538
+    },
+    {
+     "no": 9,
+     "name": "Uzi",
+     "population2022": 17994
+    },
+    {
+     "no": 10,
+     "name": "Kinuni",
+     "population2022": 11014
+    },
+    {
+     "no": 11,
+     "name": "Mnarani",
+     "population2022": 15323
+    },
+    {
+     "no": 12,
+     "name": "Pangawe",
+     "population2022": 13764
+    },
+    {
+     "no": 13,
+     "name": "Muembe Majogoo",
+     "population2022": 11130
+    },
+    {
+     "no": 14,
+     "name": "Kibondeni",
+     "population2022": 7955
+    },
+    {
+     "no": 15,
+     "name": "Uwandani",
+     "population2022": 14257
+    },
+    {
+     "no": 16,
+     "name": "Chunga",
+     "population2022": 13935
+    },
+    {
+     "no": 17,
+     "name": "Mambosasa",
+     "population2022": 17365
+    },
+    {
+     "no": 18,
+     "name": "Fuoni Kipungani",
+     "population2022": 10103
+    },
+    {
+     "no": 19,
+     "name": "Fuoni Migombani",
+     "population2022": 7035
+    },
+    {
+     "no": 20,
+     "name": "Maungani",
+     "population2022": 10858
+    },
+    {
+     "no": 21,
+     "name": "Kisauni",
+     "population2022": 17962
+    },
+    {
+     "no": 22,
+     "name": "Tomondo",
+     "population2022": 17717
+    },
+    {
+     "no": 23,
+     "name": "Fumba",
+     "population2022": 1989
+    },
+    {
+     "no": 24,
+     "name": "Bweleo",
+     "population2022": 1893
+    },
+    {
+     "no": 25,
+     "name": "Dimani",
+     "population2022": 3586
+    },
+    {
+     "no": 26,
+     "name": "Kombeni",
+     "population2022": 7920
+    },
+    {
+     "no": 27,
+     "name": "Nyamanzi",
+     "population2022": 2547
+    },
+    {
+     "no": 28,
+     "name": "Shakani",
+     "population2022": 8111
+    },
+    {
+     "no": 29,
+     "name": "Chukwani",
+     "population2022": 13197
+    },
+    {
+     "no": 30,
+     "name": "Kiembesamaki",
+     "population2022": 5313
+    },
+    {
+     "no": 31,
+     "name": "Mbweni",
+     "population2022": 9164
+    },
+    {
+     "no": 32,
+     "name": "Mombasa",
+     "population2022": 8934
+    },
+    {
+     "no": 33,
+     "name": "Kwa Mchina",
+     "population2022": 3623
+    },
+    {
+     "no": 34,
+     "name": "Michungwani",
+     "population2022": 7754
+    }
+   ]
+  },
+  {
+   "region": "Kaskazini Pemba",
+   "council": "Wete",
+   "councilKind": "Town",
+   "population2022": 148712,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Fundo",
+     "population2022": 4095
+    },
+    {
+     "no": 2,
+     "name": "Gando",
+     "population2022": 4265
+    },
+    {
+     "no": 3,
+     "name": "Ukunjwi",
+     "population2022": 3691
+    },
+    {
+     "no": 4,
+     "name": "Junguni",
+     "population2022": 3661
+    },
+    {
+     "no": 5,
+     "name": "Finya",
+     "population2022": 3232
+    },
+    {
+     "no": 6,
+     "name": "Mgogoni",
+     "population2022": 3623
+    },
+    {
+     "no": 7,
+     "name": "Kizimbani",
+     "population2022": 6184
+    },
+    {
+     "no": 8,
+     "name": "Kinyasini",
+     "population2022": 4605
+    },
+    {
+     "no": 9,
+     "name": "Kipangani",
+     "population2022": 3913
+    },
+    {
+     "no": 10,
+     "name": "Selem",
+     "population2022": 2522
+    },
+    {
+     "no": 11,
+     "name": "Jadida",
+     "population2022": 2107
+    },
+    {
+     "no": 12,
+     "name": "Mtemani",
+     "population2022": 4470
+    },
+    {
+     "no": 13,
+     "name": "Bopwe",
+     "population2022": 5939
+    },
+    {
+     "no": 14,
+     "name": "Utaani",
+     "population2022": 4160
+    },
+    {
+     "no": 15,
+     "name": "Pandani",
+     "population2022": 6879
+    },
+    {
+     "no": 16,
+     "name": "Maziwani",
+     "population2022": 2243
+    },
+    {
+     "no": 17,
+     "name": "Mzambarau Takao",
+     "population2022": 3499
+    },
+    {
+     "no": 18,
+     "name": "Shengejuu",
+     "population2022": 2972
+    },
+    {
+     "no": 19,
+     "name": "Kiungoni",
+     "population2022": 5510
+    },
+    {
+     "no": 20,
+     "name": "Pembeni",
+     "population2022": 2806
+    },
+    {
+     "no": 21,
+     "name": "Mjananza",
+     "population2022": 2137
+    },
+    {
+     "no": 22,
+     "name": "Mlindo",
+     "population2022": 2563
+    },
+    {
+     "no": 23,
+     "name": "Mchanga Mdogo",
+     "population2022": 4592
+    },
+    {
+     "no": 24,
+     "name": "Kojani",
+     "population2022": 6120
+    },
+    {
+     "no": 25,
+     "name": "Kinyikani",
+     "population2022": 2965
+    },
+    {
+     "no": 26,
+     "name": "Chwale",
+     "population2022": 3354
+    },
+    {
+     "no": 27,
+     "name": "Mpambani",
+     "population2022": 2355
+    },
+    {
+     "no": 28,
+     "name": "Kambini",
+     "population2022": 4005
+    },
+    {
+     "no": 29,
+     "name": "Kangagani",
+     "population2022": 3874
+    },
+    {
+     "no": 30,
+     "name": "Kiuyu Minungwini",
+     "population2022": 6023
+    },
+    {
+     "no": 31,
+     "name": "Kiuyu Kigongoni",
+     "population2022": 3629
+    },
+    {
+     "no": 32,
+     "name": "Mtambwe Kaskazini",
+     "population2022": 7473
+    },
+    {
+     "no": 33,
+     "name": "Kisiwani",
+     "population2022": 3488
+    },
+    {
+     "no": 34,
+     "name": "Mtambwe Kusini",
+     "population2022": 5276
+    },
+    {
+     "no": 35,
+     "name": "Piki",
+     "population2022": 5105
+    },
+    {
+     "no": 36,
+     "name": "Limbani",
+     "population2022": 5377
+    }
+   ]
+  },
+  {
+   "region": "Kaskazini Pemba",
+   "council": "Micheweni",
+   "councilKind": "District",
+   "population2022": 123379,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Majenzi",
+     "population2022": 3001
+    },
+    {
+     "no": 2,
+     "name": "Micheweni",
+     "population2022": 3705
+    },
+    {
+     "no": 3,
+     "name": "Shumba Mjini",
+     "population2022": 6035
+    },
+    {
+     "no": 4,
+     "name": "Chamboni",
+     "population2022": 4062
+    },
+    {
+     "no": 5,
+     "name": "Shanake",
+     "population2022": 4237
+    },
+    {
+     "no": 6,
+     "name": "Kiuyu Mbuyuni",
+     "population2022": 5630
+    },
+    {
+     "no": 7,
+     "name": "Maziwa Ng'ombe",
+     "population2022": 8897
+    },
+    {
+     "no": 8,
+     "name": "Sizini",
+     "population2022": 5808
+    },
+    {
+     "no": 9,
+     "name": "Mjini Wingwi",
+     "population2022": 6040
+    },
+    {
+     "no": 10,
+     "name": "Wingwi Mapofu",
+     "population2022": 5482
+    },
+    {
+     "no": 11,
+     "name": "Wingwi Njuguni",
+     "population2022": 3518
+    },
+    {
+     "no": 12,
+     "name": "Mtemani",
+     "population2022": 4525
+    },
+    {
+     "no": 13,
+     "name": "Tondooni",
+     "population2022": 4712
+    },
+    {
+     "no": 14,
+     "name": "Makangale",
+     "population2022": 4100
+    },
+    {
+     "no": 15,
+     "name": "Msuka Magharibi",
+     "population2022": 5104
+    },
+    {
+     "no": 16,
+     "name": "Msuka Mashariki",
+     "population2022": 5309
+    },
+    {
+     "no": 17,
+     "name": "Kifundi",
+     "population2022": 4188
+    },
+    {
+     "no": 18,
+     "name": "Konde",
+     "population2022": 7500
+    },
+    {
+     "no": 19,
+     "name": "Kipange",
+     "population2022": 3191
+    },
+    {
+     "no": 20,
+     "name": "Mihogoni",
+     "population2022": 3253
+    },
+    {
+     "no": 21,
+     "name": "Tumbe Magharibi",
+     "population2022": 6008
+    },
+    {
+     "no": 22,
+     "name": "Tumbe Mashariki",
+     "population2022": 7163
+    },
+    {
+     "no": 23,
+     "name": "Shumba Viamboni",
+     "population2022": 2695
+    },
+    {
+     "no": 24,
+     "name": "Chimba",
+     "population2022": 4033
+    },
+    {
+     "no": 25,
+     "name": "Kinowe",
+     "population2022": 5183
+    }
+   ]
+  },
+  {
+   "region": "Kusini Pemba",
+   "council": "Chake Chake",
+   "councilKind": "Town",
+   "population2022": 136298,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Chanjaani",
+     "population2022": 4552
+    },
+    {
+     "no": 2,
+     "name": "Shungi",
+     "population2022": 3691
+    },
+    {
+     "no": 3,
+     "name": "Madungu",
+     "population2022": 5869
+    },
+    {
+     "no": 4,
+     "name": "Tibirinzi",
+     "population2022": 5138
+    },
+    {
+     "no": 5,
+     "name": "Chachani",
+     "population2022": 990
+    },
+    {
+     "no": 6,
+     "name": "Kichungwani",
+     "population2022": 2213
+    },
+    {
+     "no": 7,
+     "name": "Msingini",
+     "population2022": 2748
+    },
+    {
+     "no": 8,
+     "name": "Wawi",
+     "population2022": 8430
+    },
+    {
+     "no": 9,
+     "name": "Wara",
+     "population2022": 5774
+    },
+    {
+     "no": 10,
+     "name": "Mkoroshoni",
+     "population2022": 4156
+    },
+    {
+     "no": 11,
+     "name": "Mvumoni",
+     "population2022": 3560
+    },
+    {
+     "no": 12,
+     "name": "Mgogoni",
+     "population2022": 3841
+    },
+    {
+     "no": 13,
+     "name": "Kibokoni",
+     "population2022": 3049
+    },
+    {
+     "no": 14,
+     "name": "Gombani",
+     "population2022": 5520
+    },
+    {
+     "no": 15,
+     "name": "Ole",
+     "population2022": 4188
+    },
+    {
+     "no": 16,
+     "name": "Mchanga Mrima",
+     "population2022": 4069
+    },
+    {
+     "no": 17,
+     "name": "Mjini Ole",
+     "population2022": 4200
+    },
+    {
+     "no": 18,
+     "name": "Vitongoji",
+     "population2022": 6394
+    },
+    {
+     "no": 19,
+     "name": "Ng'ambwa",
+     "population2022": 3579
+    },
+    {
+     "no": 20,
+     "name": "Uwandani",
+     "population2022": 3071
+    },
+    {
+     "no": 21,
+     "name": "Pujini",
+     "population2022": 5734
+    },
+    {
+     "no": 22,
+     "name": "Matale",
+     "population2022": 5100
+    },
+    {
+     "no": 23,
+     "name": "Mfikiwa",
+     "population2022": 2857
+    },
+    {
+     "no": 24,
+     "name": "Chonga",
+     "population2022": 4642
+    },
+    {
+     "no": 25,
+     "name": "Mgelema",
+     "population2022": 1877
+    },
+    {
+     "no": 26,
+     "name": "Kilindi",
+     "population2022": 5343
+    },
+    {
+     "no": 27,
+     "name": "Ziwani",
+     "population2022": 4549
+    },
+    {
+     "no": 28,
+     "name": "Kwale",
+     "population2022": 4431
+    },
+    {
+     "no": 29,
+     "name": "Mbuzini",
+     "population2022": 3665
+    },
+    {
+     "no": 30,
+     "name": "Ndagoni",
+     "population2022": 5684
+    },
+    {
+     "no": 31,
+     "name": "Wesha",
+     "population2022": 4439
+    },
+    {
+     "no": 32,
+     "name": "Michungwani",
+     "population2022": 2945
+    }
+   ]
+  },
+  {
+   "region": "Kusini Pemba",
+   "council": "Mkoani",
+   "councilKind": "Town",
+   "population2022": 135052,
+   "shehia": [
+    {
+     "no": 1,
+     "name": "Ngwachani",
+     "population2022": 4544
+    },
+    {
+     "no": 2,
+     "name": "Wambaa",
+     "population2022": 3913
+    },
+    {
+     "no": 3,
+     "name": "Chumbageni",
+     "population2022": 4329
+    },
+    {
+     "no": 4,
+     "name": "Mgagadu",
+     "population2022": 3791
+    },
+    {
+     "no": 5,
+     "name": "Chambani",
+     "population2022": 7460
+    },
+    {
+     "no": 6,
+     "name": "Ukutini",
+     "population2022": 3321
+    },
+    {
+     "no": 7,
+     "name": "Dodo",
+     "population2022": 5679
+    },
+    {
+     "no": 8,
+     "name": "Mwambe",
+     "population2022": 6008
+    },
+    {
+     "no": 9,
+     "name": "Shamiani",
+     "population2022": 1264
+    },
+    {
+     "no": 10,
+     "name": "Jombwe",
+     "population2022": 3853
+    },
+    {
+     "no": 11,
+     "name": "Mchakwe",
+     "population2022": 3005
+    },
+    {
+     "no": 12,
+     "name": "Kiwani",
+     "population2022": 3747
+    },
+    {
+     "no": 13,
+     "name": "Mtangani",
+     "population2022": 3526
+    },
+    {
+     "no": 14,
+     "name": "Kendwa",
+     "population2022": 5595
+    },
+    {
+     "no": 15,
+     "name": "Kisiwapanza",
+     "population2022": 3740
+    },
+    {
+     "no": 16,
+     "name": "Kangani",
+     "population2022": 5014
+    },
+    {
+     "no": 17,
+     "name": "Kengeja",
+     "population2022": 7202
+    },
+    {
+     "no": 18,
+     "name": "Kuukuu",
+     "population2022": 2545
+    },
+    {
+     "no": 19,
+     "name": "Mkungu",
+     "population2022": 2304
+    },
+    {
+     "no": 20,
+     "name": "Chole",
+     "population2022": 1796
+    },
+    {
+     "no": 21,
+     "name": "Mtambile",
+     "population2022": 7000
+    },
+    {
+     "no": 22,
+     "name": "Mizingani",
+     "population2022": 2677
+    },
+    {
+     "no": 23,
+     "name": "Mjimbini",
+     "population2022": 3210
+    },
+    {
+     "no": 24,
+     "name": "Minazini",
+     "population2022": 2457
+    },
+    {
+     "no": 25,
+     "name": "Ng'ombeni",
+     "population2022": 3711
+    },
+    {
+     "no": 26,
+     "name": "Makombeni",
+     "population2022": 2154
+    },
+    {
+     "no": 27,
+     "name": "Mbuguani",
+     "population2022": 2107
+    },
+    {
+     "no": 28,
+     "name": "Uweleni",
+     "population2022": 3063
+    },
+    {
+     "no": 29,
+     "name": "Changaweni",
+     "population2022": 2602
+    },
+    {
+     "no": 30,
+     "name": "Makoongwe",
+     "population2022": 1695
+    },
+    {
+     "no": 31,
+     "name": "Shidi",
+     "population2022": 1343
+    },
+    {
+     "no": 32,
+     "name": "Michenzani",
+     "population2022": 3896
+    },
+    {
+     "no": 33,
+     "name": "Mbuyuni",
+     "population2022": 3179
+    },
+    {
+     "no": 34,
+     "name": "Stahabu",
+     "population2022": 3094
+    },
+    {
+     "no": 35,
+     "name": "Mkanyageni",
+     "population2022": 4431
+    },
+    {
+     "no": 36,
+     "name": "Chokocho",
+     "population2022": 5797
+    }
+   ]
+  }
+ ]
+}

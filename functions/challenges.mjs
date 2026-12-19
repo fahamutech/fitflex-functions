@@ -1,7 +1,8 @@
 // Challenge engine REST surface. Members see and join challenges; FitFlex
 // (admin), trainers, gyms (owner/staff) and corporate HR create them.
 import '../src/bootstrap/init.mjs';
-import { requireAuth, requireAcl, requireGymAcl } from '../src/auth/jwt.mjs';
+import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
+import { requireGymAccess, effectiveOperator } from '../src/auth/org-authz.mjs';
 import { chain } from '../src/shared/route-guard.mjs';
 import {
   challengeService as svc, corporateService, resolveRequestUser, trainers, b2bEngagementAccess,
@@ -74,7 +75,8 @@ async function trainerCreator(req) {
 }
 
 async function gymCreator(req, gymId) {
-  const owner = await resolveRequestUser(req);
+  // Under V2_ORG_AUTHZ enforce, the gyms the persona's ACTIVE `members` memberships grant; off/shadow: the stored row.
+  const owner = effectiveOperator(req, await resolveRequestUser(req));
   const mine = owner?.gymIds || (owner?.gymId ? [owner.gymId] : []);
   const id = gymId || (mine.length === 1 ? mine[0] : null);
   if (!id) return { error: 'gymId_required', status: 400 };
@@ -190,7 +192,8 @@ export const trainerPublishChallenge = trainerR.publish;
 export const trainerPauseChallenge = trainerR.pause;
 export const trainerResumeChallenge = trainerR.resume;
 
-const gymR = creatorRoutes('/owner', [requireAuth('gym_operator', 'gym_staff'), requireGymAcl('members')], gymCreator, 'Gym');
+// One org-authz label for the eleven /owner/challenges routes (they share this guard).
+const gymR = creatorRoutes('/owner', [requireAuth('gym_operator', 'gym_staff'), requireGymAccess('members', 'ANY /owner/challenges*')], gymCreator, 'Gym');
 export const ownerChallenges = gymR.list;
 export const ownerCreateChallenge = gymR.create;
 export const ownerCancelChallenge = gymR.cancel;

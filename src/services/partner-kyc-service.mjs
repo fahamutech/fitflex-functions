@@ -740,7 +740,10 @@ export function createPartnerKycService({
     const ids = owner ? (owner.gymIds?.length ? owner.gymIds : (owner.gymId ? [owner.gymId] : [])) : [];
     for (const id of ids) {
       const gym = await gyms.findByIdAsync(id);
-      if (gym?.status === 'pending_verification') await gyms.updateAsync(g => g.id === id, { status: 'active' });
+      // KYC approved: an onboarding gym becomes an active partner, its state spelled out (gym directory Phase 1B).
+      if (gym?.status === 'pending_verification') {
+        await gyms.updateAsync(g => g.id === id, { commercialStatus: 'active', listingVisibility: 'published', status: 'active', commercialStatusReason: 'kyc_approved' });
+      }
     }
   }
 

@@ -1,6 +1,7 @@
 // Finance service — legacy gym usage/billing summaries, the legacy
 // period-based distribution report (read-only: it no longer creates
 // invoices), and simple book-keeping (money in vs out).
+import { countsAsPartner } from '../shared/gym-state.mjs';
 import { isPartnerBillingPayment } from '../shared/payment-product.mjs';
 import { DELETED_PERSON_LABEL } from '../shared/deleted-person.mjs';
 
@@ -13,7 +14,8 @@ export function createFinanceService({ gyms, checkins, invoices, users, gymPayou
    * - Otherwise → bill at day rate
    */
   async function computeGymUsageSummaries() {
-    const allGyms = gyms.filter(() => true);
+    // Partners only: a directory listing (never commercial) has no usage, invoices or payouts (Phase 1, Q-18).
+    const allGyms = gyms.filter(countsAsPartner);
     const allCheckins = await checkins.allAsync();
     const summaries = [];
 
@@ -169,7 +171,8 @@ export function createFinanceService({ gyms, checkins, invoices, users, gymPayou
     const settings = settingsService.ensureDefaultSettings();
     const periodDays = settings.paymentPeriodDays || 14;
     const periods = await buildPeriods(periodDays);
-    const allGyms = gyms.filter(() => true);
+    // Partners only: a directory listing (never commercial) has no usage, invoices or payouts (Phase 1, Q-18).
+    const allGyms = gyms.filter(countsAsPartner);
     const allCheckins = await checkins.allAsync();
     const allInvoices = await invoices.allAsync();
 

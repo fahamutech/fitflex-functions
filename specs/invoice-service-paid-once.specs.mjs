@@ -62,7 +62,7 @@ after(async () => {
 async function dbInvoice() {
   const gymId = `gym_pay_${randomUUID().slice(0, 8)}`;
   const id = `inv_pay_${randomUUID().slice(0, 8)}`;
-  await db('Gym').insert({ id: gymId, name: 'Pay Gym', tier: 'standard', location: 'Dar', updatedAt: new Date() });
+  await db('Gym').insert({ id: gymId, name: 'Pay Gym', tier: 'standard', status: 'active', location: 'Dar', updatedAt: new Date() });
   await db('Invoice').insert({ id, gymId, gymName: 'Pay Gym', amount: 70000, status: 'unpaid', createdBy: 'spec' });
   made.gyms.push(gymId); made.invoices.push(id);
   return id;

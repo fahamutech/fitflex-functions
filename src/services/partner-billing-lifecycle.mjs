@@ -12,11 +12,12 @@ import {
   BILLING_PERIODS, PERIOD_MONTHS, SUBSCRIPTION_TRANSITIONS, canTransition, periodEnd, addDays, invoiceBalance, ageingBucket, displayState,
   DOCUMENT_CLASS, TEST_DOCUMENT_NOTICE,
 } from '../shared/partner-billing.mjs';
+import { dateFilterError, parseDateFilter } from '../shared/date-filters.mjs';
 
 const DAY_MS = 86_400_000;
 
 export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () => null, logger = console }) {
-  const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, flags, now, SYSTEM } = billing.internals;
+  const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, jurisdictionAt, syncDueJurisdictions, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM } = billing.internals;
   const { subShape, chargeShape, invoiceShape, noticeShape, requestShape } = billing.shapes;
 
   async function sellable(planVersionId, billingPeriod, q) {
@@ -195,7 +196,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       const sub = await trx('PartnerSubscription').where({ id: subscriptionId }).first();
       if (!sub) refuse('not_found', 404);
       const account = await trx('PartnerBillingAccount').where({ id: sub.billingAccountId }).first();
-      const tax = account.taxJurisdiction ? await trx('PartnerTaxPolicyVersion').where({ jurisdiction: account.taxJurisdiction }).orderBy('version', 'desc').first() : null;
+      const jurisdiction = await jurisdictionAt(account, now(), trx);
+      const tax = jurisdiction ? await trx('PartnerTaxPolicyVersion').where({ jurisdiction }).orderBy('version', 'desc').first() : null;
       const id = uid('psa');
       const rows = await trx('PartnerSubscriptionAgreement').insert({ id, billingAccountId: sub.billingAccountId, subscriptionId, agreementVersion: version, termsRef: terms, planVersionId: sub.planVersionId, refundPolicyRef: str(refundPolicyRef, 300), taxPolicyVersionId: tax?.id ?? null, acceptedAt: at, acceptedBy: by, effectiveAt: sub.currentPeriodStart || at, recordedBy: actor }).onConflict(['subscriptionId', 'agreementVersion']).ignore().returning('id');
       if (!rows.length) refuse('agreement_already_recorded', 409);
@@ -203,12 +205,30 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       return { status: 201, agreement: { id, subscriptionId, agreementVersion: version, termsRef: terms, refundPolicyRef: str(refundPolicyRef, 300), acceptedAt: iso(at), acceptedBy: by, planVersionId: sub.planVersionId, taxPolicyVersionId: tax?.id ?? null } };
     });
   }
+  const FINANCIAL_ACTIVITY_TABLES = ['PartnerPaymentNotice', 'PartnerCreditEntry', 'PartnerCreditNote', 'PartnerFinancialAdjustment',
+    'PartnerCharge', 'PartnerAddOnOrder', 'PartnerUsageRating', 'PartnerUsageReservation', 'PartnerUsagePack'];
   async function setTaxJurisdiction({ billingAccountId, subjectType, subjectId, jurisdiction, actor }) {
     if (!flags.billing()) return off();
     const j = jurisdiction == null ? null : str(jurisdiction, 40);
     return run(async (trx) => {
       const account = await accountFrom(trx, { billingAccountId, subjectType, subjectId }, actor);
       if (j && !(await trx('PartnerTaxPolicyVersion').where({ jurisdiction: j }).first())) refuse('tax_configuration_missing', 409, { jurisdiction: j });
+      // P5c gate (review R-10): one person only sets the FIRST jurisdiction of an account that has no issued invoice. Any
+      // change after that needs a second person (request kind tax_jurisdiction_change), with a reason and an effective date.
+      await trx('PartnerBillingAccount').where({ id: account.id }).forUpdate().first('id');
+      if ((account.taxJurisdiction ?? null) === j) return { status: 200, billingAccountId: account.id, taxJurisdiction: j, unchanged: true };
+      // Owner 2026-12-16 (§8): one person may set the first jurisdiction only before ANY financial activity exists on the
+      // account: an issued invoice, a payment notice, credit, a credit note, an adjustment, a charge, an add-on order or
+      // usage that was rated, reserved or bought. Draft invoices and subscriptions alone are not financial activity.
+      let issued = await trx('PartnerInvoice').where({ billingAccountId: account.id }).whereNot({ status: 'draft' }).first('id');
+      for (const t of FINANCIAL_ACTIVITY_TABLES) {
+        if (issued) break;
+        if (await trx.schema.hasTable(t)) issued = await trx(t).where({ billingAccountId: account.id }).first('billingAccountId');
+      }
+      const hasHistory = await trx.schema.hasTable('PartnerTaxJurisdictionAssignment');
+      const history = hasHistory ? await trx('PartnerTaxJurisdictionAssignment').where({ billingAccountId: account.id }).first('id') : null;
+      if (account.taxJurisdiction || issued || history || !j) refuse('tax_jurisdiction_needs_approval', 409, { requestKind: 'tax_jurisdiction_change' });
+      if (hasHistory) await trx('PartnerTaxJurisdictionAssignment').insert({ id: uid('pta'), billingAccountId: account.id, jurisdiction: j, previousJurisdiction: null, effectiveFrom: new Date(0), source: 'initial', requestedBy: actor, isTest: true });
       await trx('PartnerBillingAccount').where({ id: account.id }).update({ taxJurisdiction: j, updatedAt: now() });
       await event(trx, { kind: 'tax_jurisdiction_set', billingAccountId: account.id, refType: 'billing_account', refId: account.id, actor, data: { before: account.taxJurisdiction ?? null, after: j } });
       await audit(trx, { actor, action: 'partner_tax_jurisdiction_set', target: account.id, before: { taxJurisdiction: account.taxJurisdiction ?? null }, after: { taxJurisdiction: j } });
@@ -358,6 +378,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   async function runLifecycle({ at = now(), subscriptionIds = null, addOnInstanceIds = null } = {}) {
     if (!flags.billing() || !flags.jobs()) return { status: 200, ran: false, reason: 'lifecycle_disabled' };
     if (!(await policyAt(at))) return { status: 200, ran: false, reason: 'billing_policy_missing' };
+    await syncDueJurisdictions(at); // P5c gate (review F5)
     const counts = { subscriptions: 0, periodsStarted: 0, trialsEnded: 0, renewalCharges: 0, renewalInvoices: 0, invoicesIssued: 0, pastDue: 0, cancelled: 0, expired: 0, reminders: 0, notifications: 0, failures: 0 };
     // `subscriptionIds` narrows a run to the subscriptions named (a person re-running one account; tests).
     let due = db('PartnerSubscription').whereIn('status', ['trialing', 'payment_pending', 'active', 'past_due', 'grace']).whereNotNull('billingPeriod');
@@ -397,7 +418,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   }
 
   // ── Lists and reports ────────────────────────────────────────────────────
-  const withinDates = (q, col, from, to) => { if (from) q.where(col, '>=', new Date(from)); if (to) q.where(col, '<', new Date(to)); return q; };
+  // Values are checked first (dateFilterError → 400 invalid_filter), then applied as given.
+  const withinDates = (q, col, from, to) => { const a = parseDateFilter(from); const b = parseDateFilter(to); if (a) q.where(col, '>=', a); if (b) q.where(col, '<', b); return q; };
   async function accountIdsFor({ partnerType, subjectType, subjectId, billingAccountId, cohortId }) {
     if (billingAccountId) return [billingAccountId];
     if (!partnerType && !subjectType && !subjectId && !cohortId) return null;
@@ -409,6 +431,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     return (await q).map(r => r.id);
   }
   async function listOf(table, shape, { statusCol = 'status', dateCol = 'createdAt', filters = {}, extra = null }) {
+    const badDate = dateFilterError(filters);
+    if (badDate) return badDate;
     const ids = await accountIdsFor(filters);
     let q = db(table);
     if (ids) q = q.whereIn('billingAccountId', ids.length ? ids : ['-']);
@@ -419,12 +443,23 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const accounts = await accountViews(rows.map(r => r.billingAccountId));
     return { status: 200, isTestData: true, rows: rows.map(r => ({ ...shape(r), partner: accounts.get(r.billingAccountId) || null })) };
   }
-  const charges = (f = {}) => listOf('PartnerCharge', chargeShape, { filters: f, extra: q => { if (f.sourceType) q.where('sourceType', f.sourceType); if (f.planVersionId) q.where('planVersionId', f.planVersionId); } });
-  const invoices = (f = {}) => listOf('PartnerInvoice', i => invoiceShape(i, now()), { filters: f, extra: q => { if (f.overdue === 'true') q.whereIn('status', ['issued', 'partially_paid']).where('dueAt', '<', now()); } });
+  // P4c slice 0 (BL-37): the same commercial filters as the add-on report, on the older lists. A charge carries them
+  // directly; an invoice matches when any of its charges does.
+  const chargeFilters = (q, f, col = id => id) => {
+    if (f.planVersionId) q.where(col('planVersionId'), f.planVersionId);
+    if (f.billingPeriod) q.where(col('billingPeriod'), f.billingPeriod);
+    if (f.arrangementId) q.whereRaw(`${col('"commercialSource"')}->>'decidedBy' = ?`, [f.arrangementId]);
+    if (f.addOnVersionId) q.whereIn(col('addOnInstanceId'), db('PartnerAddOnInstance').where({ addOnVersionId: f.addOnVersionId }).select('id'));
+    return q;
+  };
+  const hasChargeFilter = f => Boolean(f.planVersionId || f.billingPeriod || f.arrangementId || f.addOnVersionId);
+  const charges = (f = {}) => listOf('PartnerCharge', chargeShape, { filters: f, extra: q => { if (f.sourceType) q.where('sourceType', f.sourceType); chargeFilters(q, f); } });
+  const invoices = (f = {}) => listOf('PartnerInvoice', i => invoiceShape(i, now()), { filters: f, extra: q => { if (f.overdue === 'true') q.whereIn('status', ['issued', 'partially_paid']).where('dueAt', '<', now()); if (hasChargeFilter(f)) q.whereIn('id', chargeFilters(db('PartnerCharge').whereNotNull('invoiceId').select('invoiceId'), f)); } });
   const notices = (f = {}) => listOf('PartnerPaymentNotice', noticeShape, { dateCol: 'submittedAt', filters: f, extra: q => { if (f.invoiceId) q.where('invoiceId', f.invoiceId); } });
   const requests = (f = {}) => listOf('PartnerFinancialRequest', requestShape, { dateCol: 'requestedAt', filters: f, extra: q => { if (f.kind) q.where('kind', f.kind); } });
   async function subscriptions(f = {}) {
-    const out = await listOf('PartnerSubscription', subShape, { filters: f, extra: q => { q.whereNotNull('billingPeriod'); if (f.planVersionId) q.where('planVersionId', f.planVersionId); } });
+    const out = await listOf('PartnerSubscription', subShape, { filters: f, extra: q => { q.whereNotNull('billingPeriod'); if (f.planVersionId) q.where('planVersionId', f.planVersionId); if (f.billingPeriod) q.where('billingPeriod', f.billingPeriod); } });
+    if (out.error) return out;
     const vids = [...new Set(out.rows.flatMap(r => [r.planVersionId, r.pendingPlanVersionId]).filter(Boolean))];
     const versions = vids.length ? await db('PartnerPlanVersion as v').join('PartnerPlan as p', 'p.id', 'v.planId').whereIn('v.id', vids).select('v.id', 'v.version', 'p.name', 'p.key') : [];
     const byId = new Map(versions.map(v => [v.id, { planName: v.name, planKey: v.key, version: v.version }]));
@@ -432,9 +467,12 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   }
   async function allocations(f = {}) {
     const out = await listOf('PartnerPaymentAllocation', a => ({ id: a.id, noticeId: a.noticeId, billingAccountId: a.billingAccountId, target: a.target, invoiceId: a.invoiceId ?? null, amountTzs: n(a.amountTzs), reason: a.reason ?? null, createdBy: a.createdBy, createdAt: iso(a.createdAt) }), { statusCol: 'target', filters: f });
+    if (out.error) return out;
     return out;
   }
   async function credits(f = {}) {
+    const badDate = dateFilterError(f);
+    if (badDate) return badDate;
     const [notes, adjustments, entries] = await Promise.all([
       listOf('PartnerCreditNote', c => ({ id: c.id, number: c.number, invoiceId: c.invoiceId, billingAccountId: c.billingAccountId, netTzs: n(c.netTzs), taxTzs: n(c.taxTzs), totalTzs: n(c.totalTzs), disposition: c.disposition, reason: c.reason, requestedBy: c.requestedBy, approvedBy: c.approvedBy, issuedAt: iso(c.issuedAt) }), { statusCol: 'disposition', dateCol: 'issuedAt', filters: f }),
       listOf('PartnerFinancialAdjustment', a => ({ id: a.id, billingAccountId: a.billingAccountId, kind: a.kind, amountTzs: n(a.amountTzs), reason: a.reason, status: a.status, invoiceId: a.invoiceId ?? null, noticeId: a.noticeId ?? null, requestedBy: a.requestedBy, approvedBy: a.approvedBy, createdAt: iso(a.createdAt), disbursed: false }), { filters: f }),
@@ -443,6 +481,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     return { status: 200, isTestData: true, creditNotes: notes.rows, adjustments: adjustments.rows, creditEntries: entries.rows };
   }
   async function events(f = {}) {
+    const badDate = dateFilterError(f);
+    if (badDate) return badDate;
     const ids = await accountIdsFor(f);
     let q = db('PartnerBillingEvent');
     if (ids) q = q.whereIn('billingAccountId', ids.length ? ids : ['-']);
@@ -454,11 +494,14 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   }
   async function notifications(f = {}) {
     const out = await listOf('PartnerBillingNotification', x => ({ id: x.id, billingAccountId: x.billingAccountId, template: x.template, payload: x.payload, status: x.status, createdAt: iso(x.createdAt), sent: false }), { filters: f });
+    if (out.error) return out;
     return { ...out, templates: (await import('../shared/partner-billing.mjs')).NOTIFICATION_TEMPLATES, sending: false };
   }
 
   /** Invoiced, collected, outstanding, credits, refunds and recurring revenue: separate figures, never added together. All TEST data. */
   async function overview(f = {}) {
+    const badDate = dateFilterError(f);
+    if (badDate) return badDate;
     const at = now();
     const ids = await accountIdsFor(f);
     const scope = (q, col = 'billingAccountId') => (ids ? q.whereIn(col, ids.length ? ids : ['-']) : q);
@@ -487,7 +530,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       verifiedCollectionsTzs: n(alloc.total), outstandingTzs: outstanding, creditNotesTzs: n(notes.total), accountCreditTzs: n(credit.total),
       refundRequestsTzs: n(refunds.total), refundsDisbursedTzs: 0,
       monthlyRecurringRevenueTzs: mrr, annualisedRecurringRevenueTzs: mrr * 12, payingSubscriptions: subs.length,
-      ageing, queues: { paymentNotices: n(pendingNotices.c), financialRequests: n(pendingRequests.c), failedActivations: n(failed.c) },
+      ageing, queues: { paymentNotices: n(pendingNotices.c), financialRequests: n(pendingRequests.c), failedActivations: n(failed.c), unappliedPayments: n((await db('PartnerUnappliedCase').where({ status: 'open' }).count({ c: '*' }).first())?.c) },
     };
   }
   async function receivables(f = {}) {
@@ -508,7 +551,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   }
   /** What a person must look at: failed activations, payments that went to credit for a reason, books that do not add up. */
   async function reconciliation() {
-    const [failed, reviews, mismatched, unusedReviews, credited] = await Promise.all([
+    const [failed, reviews, mismatched, unusedReviews, credited, unapplied] = await Promise.all([
       db('PartnerPaymentNotice').where({ activationStatus: 'failed' }).orderBy('decidedAt', 'desc').limit(200),
       db('PartnerBillingEvent').where({ kind: 'payment_needs_review' }).orderBy('at', 'desc').limit(200),
       db.raw(`SELECT i.id, i.number, i."paidTzs", COALESCE(a.total, 0) AS allocated FROM "PartnerInvoice" i
@@ -516,10 +559,17 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
               WHERE i.status <> 'void' AND i."paidTzs" <> COALESCE(a.total, 0) LIMIT 200`),
       db('PartnerBillingEvent').where({ kind: 'unused_prepaid_review' }).orderBy('at', 'desc').limit(200),
       db('PartnerCreditEntry').select('billingAccountId').sum({ total: 'amountTzs' }).groupBy('billingAccountId').havingRaw('SUM("amountTzs") <> 0'),
+      // P4c slice 0 (BL-38): paid, not applied, still open.
+      db('PartnerUnappliedCase').where({ status: 'open' }).select('noticeId', 'invoiceId', 'billingAccountId', 'paidTzs', 'reason', 'failures', 'detectedAt').orderBy('detectedAt', 'desc').limit(200),
     ]);
     const accounts = await accountViews([...failed.map(f => f.billingAccountId), ...reviews.map(r => r.billingAccountId), ...credited.map(c => c.billingAccountId), ...unusedReviews.map(u => u.billingAccountId)]);
     return {
       status: 200, isTestData: true,
+      // P5c gate (review R-02): what reversed payments left owed (used credit, held credit-note credit), until two people close it.
+      reversalObligations: (await db.schema.hasTable('PartnerReversalReconciliation'))
+        ? (await db('PartnerReversalReconciliation').where({ status: 'open' }).orderBy('createdAt', 'desc').limit(200)).map(o => ({ noticeId: o.noticeId, invoiceId: o.invoiceId, billingAccountId: o.billingAccountId, owedTzs: n(o.consumedCreditTzs) + n(o.creditNoteConsumedTzs), heldTzs: n(o.creditNoteHoldTzs), createdAt: iso(o.createdAt) }))
+        : [],
+      unappliedPayments: unapplied.map(u => ({ noticeId: u.noticeId, invoiceId: u.invoiceId, billingAccountId: u.billingAccountId, paidTzs: n(u.paidTzs), reason: u.reason, failures: u.failures, detectedAt: iso(u.detectedAt) })),
       failedActivations: failed.map(f => ({ ...noticeShape(f), partner: accounts.get(f.billingAccountId) || null })),
       paymentsNeedingReview: reviews.map(r => ({ at: iso(r.at), noticeId: r.refId, partner: accounts.get(r.billingAccountId) || null, ...r.data })),
       unusedPrepaidReviews: unusedReviews.map(r => ({ at: iso(r.at), subscriptionId: r.refId, partner: accounts.get(r.billingAccountId) || null, ...r.data })),
@@ -548,6 +598,9 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const planOf = subscription ? await versionWithPlan(subscription.planVersionId) : null;
     const resolvedNow = await plans.resolve(account.subjectType, account.subjectId, { at });
     const credit = await creditBalance(account.id);
+    // P5c gate (review R-02): what this reversal left owed, and credit held until that is closed.
+    const obligation = (await db.schema.hasTable('PartnerReversalReconciliation')) ? await db('PartnerReversalReconciliation').where({ noticeId }).first() : null;
+    const spendable = await spendableCredit(account.id);
     const outstanding = ['issued', 'partially_paid'].includes(invoice.status) ? invoiceBalance(invoice) : 0;
     const live = subscription && LIVE_SUBSCRIPTION_STATUSES.includes(subscription.status);
     // Add-ons bought on the same invoice (P4b). The table is absent until that migration has run.
@@ -559,7 +612,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const viaArrangement = resolvedNow?.planSource?.source === 'arrangement';
     const required = [];
     if (outstanding > 0) required.push({ action: 'await_new_payment', why: 'The invoice has an outstanding balance again.', amountTzs: outstanding });
-    if (outstanding > 0 && credit > 0) required.push({ action: 'apply_account_credit', why: 'The account holds credit that can settle part or all of it.', amountTzs: Math.min(credit, outstanding) });
+    if (obligation?.status === 'open') required.push({ action: 'resolve_credit_obligation', why: 'Credit from this payment was already used, or credit-note credit no longer has paid money behind it. Two people close it (debit adjustment, repaid or written off); nothing is clawed back automatically.', amountTzs: n(obligation.consumedCreditTzs) + n(obligation.creditNoteConsumedTzs), heldTzs: n(obligation.creditNoteHoldTzs) });
+    if (outstanding > 0 && spendable > 0) required.push({ action: 'apply_account_credit', why: 'The account holds credit that can settle part or all of it.', amountTzs: Math.min(spendable, outstanding) });
     if (live && viaArrangement) required.push({ action: 'keep_under_commitment', why: 'An existing commercial commitment already gives this partner a plan; the subscription may not be needed.' });
     if (live && outstanding > 0) required.push({ action: 'cancel_at_period_end', why: 'If no payment follows, the subscription can be ended at the period end. It is not switched off automatically.' });
     if (live) required.push({ action: 'period_correction_requested', why: 'If the paid period should change, ask for an approved period correction.' });
@@ -571,7 +625,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       invoice: { id: invoice.id, number: invoice.number, status: invoice.status, totalTzs: n(invoice.totalTzs), paidTzs: n(invoice.paidTzs), creditedTzs: n(invoice.creditedTzs), dueAt: iso(invoice.dueAt) },
       outstandingTzs: outstanding,
       subscription: subscription ? { ...subShape(subscription), plan: planOf ? { name: planOf.plan.name, version: planOf.version.version } : null, accessRemoved: false } : null,
-      addOns, commitments, planSource: resolvedNow?.planSource ?? null, accountCreditTzs: credit,
+      addOns, commitments, planSource: resolvedNow?.planSource ?? null, accountCreditTzs: credit, heldCreditTzs: await heldCredit(account.id),
+      creditObligation: obligation ? { status: obligation.status, paymentCreditTzs: n(obligation.paymentCreditTzs), reversedCreditTzs: n(obligation.reversedCreditTzs), consumedCreditTzs: n(obligation.consumedCreditTzs), creditNoteHoldTzs: n(obligation.creditNoteHoldTzs), creditNoteConsumedTzs: n(obligation.creditNoteConsumedTzs), resolution: obligation.resolution ?? null, resolutionRef: obligation.resolutionRef ?? null } : null,
       requiredActions: required, allowedDecisions: REVERSAL_ACTIONS,
       decision: resolved ? { at: iso(resolved.at), by: resolved.actorId, ...resolved.data } : null,
     };
@@ -579,8 +634,11 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   async function reversals({ state = 'open' } = {}) {
     const rows = await db('PartnerPaymentNotice').where({ status: 'reversed' }).orderBy('reversedAt', 'desc').limit(200);
     const done = new Set((await db('PartnerBillingEvent').where({ kind: 'reversal_resolved' }).whereIn('refId', rows.map(r => r.id).concat('-')).pluck('refId')));
+    // Re-review N5: a case with money still owed stays in the open list, whatever decision was recorded.
+    const owing = new Set((await db.schema.hasTable('PartnerReversalReconciliation'))
+      ? await db('PartnerReversalReconciliation').where({ status: 'open' }).whereIn('noticeId', rows.map(r => r.id).concat('-')).pluck('noticeId') : []);
     const accounts = await accountViews(rows.map(r => r.billingAccountId));
-    const all = rows.map(r => ({ noticeId: r.id, invoiceId: r.invoiceId, amountTzs: n(r.amountTzs), reference: r.reference, reversedAt: iso(r.reversedAt), state: done.has(r.id) ? 'resolved' : 'open', partner: accounts.get(r.billingAccountId) || null }));
+    const all = rows.map(r => ({ noticeId: r.id, invoiceId: r.invoiceId, amountTzs: n(r.amountTzs), reference: r.reference, reversedAt: iso(r.reversedAt), state: done.has(r.id) && !owing.has(r.id) ? 'resolved' : 'open', obligationOpen: owing.has(r.id), partner: accounts.get(r.billingAccountId) || null }));
     return { status: 200, isTestData: true, rows: state === 'all' ? all : all.filter(r => r.state === state) };
   }
   /** Record what was decided for a reversed payment. Changes no financial record and no subscription. */
@@ -592,6 +650,12 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const found = await reversalCase(noticeId);
     if (found.error) return found;
     if (found.state === 'resolved') return fail('already_resolved', 409);
+    // Re-review N5: "no action needed" cannot be recorded while the reversal left money owed or held.
+    if (decision === 'no_action_needed' && found.creditObligation?.status === 'open') return fail('credit_obligation_open', 409, { requiredAction: 'resolve_credit_obligation' });
+    // P5c gate (review R-02): recording the administrator's decision does not touch money. A credit obligation the
+    // reversal left stays open (held credit stays held, owed stays owed) in PartnerReversalReconciliation until two people
+    // close it (reversal_reconcile); the reconciliation view keeps listing it. (A block here broke the owner-reviewed P4
+    // reversal flow, portal e2e partner-billing.spec.ts.)
     return run(async (trx) => {
       const rows = await trx('PartnerBillingEvent').insert({ id: uid('pbe'), at: now(), billingAccountId: found.partner?.billingAccountId ?? null, kind: 'reversal_resolved', refType: 'payment_notice', refId: noticeId, actorId: actor, dedupeKey: `reversal_resolved:${noticeId}`, data: JSON.stringify({ decision, note: why, outstandingTzs: found.outstandingTzs }) }).onConflict('dedupeKey').ignore().returning('id');
       if (!rows.length) refuse('already_resolved', 409);

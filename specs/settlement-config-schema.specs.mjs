@@ -34,7 +34,7 @@ async function rejects(trx, fn, code) {
 
 async function makeGym(trx, tier = 'standard') {
   const id = uid('gym');
-  await trx('Gym').insert({ id, name: 'Settlement Config Gym', tier, location: 'Dar es Salaam', updatedAt: new Date() });
+  await trx('Gym').insert({ id, name: 'Settlement Config Gym', tier, status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
   return id;
 }
 
@@ -66,7 +66,7 @@ test('the approved Dar values are seeded and active from 1 Jun 2026 (moved back 
 test('the collection API keeps calendar dates as "YYYY-MM-DD" and money and basis points as integers', async () => {
   const cards = collection('gym_rate_cards');
   const gymId = uid('gym');
-  await db('Gym').insert({ id: gymId, name: 'Wiring Gym', tier: 'standard', location: 'Dar', updatedAt: new Date() });
+  await db('Gym').insert({ id: gymId, name: 'Wiring Gym', tier: 'standard', status: 'active', location: 'Dar', updatedAt: new Date() });
   try {
     const id = uid('rc');
     await cards.insertAsync({ id, gymId, version: 1, gymTier: 'standard', retailDailyTzs: 5000, retailWeeklyTzs: 15000, retailMonthlyTzs: 50000,

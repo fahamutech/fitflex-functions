@@ -108,7 +108,7 @@ const DESTINATION = { kind: 'verified_account', ownerId: 'owner-1', accountId: '
 /** A live statement of a locked run (or a shadow / unlocked one), and a workflow whose payout check the test controls. */
 async function setup(trx, { mode = 'live', locked = true, amounts = { preliminaryTzs: 40000, networkAdjustmentTzs: -5000, finalNetTzs: 35000 }, start = '2026-11-01', end = '2026-12-01' } = {}) {
   const gymId = uid('gym');
-  await trx('Gym').insert({ id: gymId, name: 'Workflow Gym', tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+  await trx('Gym').insert({ id: gymId, name: 'Workflow Gym', tier: 'standard', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
   const run = { id: uid('run'), mode, periodStartDate: start, periodEndDate: end, status: 'draft', engineVersion: 'settlement-engine/1', createdBy: 'system' };
   await trx('SettlementRun').insert(run);
   const statement = { id: uid('gs'), runId: run.id, mode, gymId, periodStartDate: start, periodEndDate: end, memberCycleCount: 3, qualifyingVisitCount: 15, ...amounts };

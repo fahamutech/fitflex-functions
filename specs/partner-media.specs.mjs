@@ -862,7 +862,7 @@ test('M2 purge: admin gym delete and owner gym delete purge that gym; a re-creat
   assert.equal(hero.status, 201, JSON.stringify(hero.body));
   const logoItem = await brandSet('gym', gymId, 'logo');
   await hit('POST', `/admin/partner-media/${logoItem.body.item.id}/take-down`, { claims: adminClaims(P.super), body: { revision: 1, reason: 'other', note: 'private note' } });
-  assert.equal((await gymService.remove({ id: gymId, actorId: P.super })).error, undefined);
+  assert.equal((await gymService.remove({ id: gymId, actor: { sub: P.super, userType: 'admin' } })).error, undefined);
   await assertPurged(gymId, 'gymService.remove');
   assert.equal((await hit('GET', `/admin/partner-media/${hero.body.item.id}/preview`, { claims: adminClaims(P.super) })).status, 404);
   const purgeAudit = await db('AuditLog').where({ action: 'partner_media.purged' }).whereIn('target', [hero.body.item.id, logoItem.body.item.id]);
@@ -881,7 +881,7 @@ test('M2 purge: admin gym delete and owner gym delete purge that gym; a re-creat
   }
   // The old file can be uploaded again (its hash went with the purge).
   assert.equal((await heroFor(claimsOf(reborn, 'gym_operator'), { gymId })).status, 201);
-  await gymService.remove({ id: gymId, actorId: P.super });
+  await gymService.remove({ id: gymId, actor: { sub: P.super, userType: 'admin' } });
   await db('User').where({ id: reborn }).update({ gymIds: [] });
 
   // Owner deletes one of their gyms: ownerGymService.deleteGym.
@@ -892,7 +892,8 @@ test('M2 purge: admin gym delete and owner gym delete purge that gym; a re-creat
   assert.equal((await heroFor(ownClaims, { gymId: g2.gym.id })).status, 201);
   assert.equal((await logoFor(ownClaims, { gymId: g2.gym.id })).status, 201);
   const ownerRow = await db('User').where({ id: own }).first();
-  assert.deepEqual(await ownerGymService.deleteGym({ owner: ownerRow, gymId: g2.gym.id }), { ok: true });
+  // Gym directory R-03: the last owner leaving is a removal request; the gym row and its history stay, its media are purged.
+  assert.deepEqual(await ownerGymService.deleteGym({ owner: ownerRow, gymId: g2.gym.id }), { ok: true, outcome: 'removal_requested' });
   await assertPurged(g2.gym.id, 'ownerGymService.deleteGym');
 });
 

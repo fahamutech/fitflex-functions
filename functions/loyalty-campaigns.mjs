@@ -1,0 +1,111 @@
+// FitFlex Rewards (internal name Loyalty) · M2 — partner campaign management (docs/loyalty-m2-campaign-management.md §4).
+//
+// Dormant unless LOYALTY and LOYALTY_CAMPAIGNS are both set: every route answers 404 feature_disabled before sign-in.
+// Gym owners (every gym they hold) and staff with the `loyalty_manage` scope (their gym only). Staff with only
+// `loyalty_redeem` get 403 acl_forbidden. Cancelling is owner-only (FitFlex admins cancel through /admin).
+// A campaign of another gym answers 404 campaign_not_found, exactly like a missing one.
+import '../src/bootstrap/init.mjs';
+import { requireAuth } from '../src/auth/jwt.mjs';
+import { requireGymAccess, effectiveOperator } from '../src/auth/org-authz.mjs';
+import { loyaltyCampaignService as svc, resolveRequestUser } from '../src/bootstrap/services.mjs';
+import { requireLoyalty, requireLoyaltyCampaigns } from '../src/shared/feature-flags.mjs';
+import { gymLoyaltyRole, STAFF_SCOPE_MANAGE } from '../src/shared/loyalty-rules.mjs';
+import { chain, routeGuard } from '../src/shared/route-guard.mjs';
+
+const created = new Date().toISOString();
+const BASE = '/owner/loyalty/gyms/:gymId/campaigns';
+const ONE = `${BASE}/:campaignId`;
+const FLAG = '404 feature_disabled unless LOYALTY and LOYALTY_CAMPAIGNS are on.';
+const WHO = 'Owner, or staff with `loyalty_manage` (403 acl_forbidden otherwise).';
+// One composed function per route (never a literal array: the BFast runtime of 2026-12-10 500s on array guards).
+const guard = (method, label) => routeGuard(method, chain(requireLoyalty, requireLoyaltyCampaigns, requireAuth('gym_operator', 'gym_staff'),
+  requireGymAccess(STAFF_SCOPE_MANAGE, label)));
+
+const requestIdOf = req => {
+  const h = req.headers?.['x-request-id'];
+  return typeof h === 'string' && /^[\w.:-]{1,100}$/.test(h) ? h : null;
+};
+async function actorOf(req) {
+  const row = effectiveOperator(req, await resolveRequestUser(req));
+  const gymIds = row?.gymIds || (row?.gymId ? [row.gymId] : []);
+  return { id: req.user.sub, role: gymLoyaltyRole(req.user), gymIds, requestId: requestIdOf(req) };
+}
+function send(res, out, okStatus = 200) {
+  if (out?.error) {
+    const { error, status, ...rest } = out;
+    return res.status(status).json({ error, ...rest });
+  }
+  return res.status(okStatus).json(out);
+}
+async function answer(req, res, work, okStatus) {
+  try {
+    const actor = await actorOf(req);
+    if (!actor.role || actor.role === 'staff') return res.status(403).json({ error: 'acl_forbidden', requiredScope: STAFF_SCOPE_MANAGE });
+    return send(res, await work(actor, req.params, req.body || {}), okStatus);
+  } catch (err) {
+    console.error('[loyalty-campaigns] failed:', err?.message);
+    return res.status(503).json({ error: 'loyalty_unavailable' });
+  }
+}
+const route = (method, path, name, description, call, okStatus, requestSample) => ({
+  created, method, path, description: `${description} ${WHO} ${FLAG}`, ...(requestSample ? { requestSample } : {}),
+  onGuard: guard(method, `${method.toUpperCase()} ${path}`),
+  onRequest: (req, res) => answer(req, res, (actor, p, body) => call({ actor, gymId: p.gymId, campaignId: p.campaignId, body, query: req.query || {} }), okStatus),
+});
+
+export const ownerLoyaltyCampaigns = route('get', BASE, 'list',
+  'My gym\'s FitFlex Rewards campaigns (newest first, at most 100) → { campaigns: [campaign] }. ?status= filters. 403 not_your_gym.',
+  ({ actor, gymId, query }) => svc.list({ actor, gymId, status: query.status }));
+
+export const ownerLoyaltyCampaignCreate = route('post', BASE, 'create',
+  'Create a DRAFT campaign. Body: { name, description, rewardName, rewardDescription, terms (each { en, sw }), rewardImageUrl? (https), startsAt, endsAt (ISO instant or EAT day "YYYY-MM-DD"), stampsRequired 2–50, rewardValidityDays 1–365, inventoryTotal 1–100000, estimatedCostTzs 0–10,000,000, eligibleCategories? (default ["direct"]; within the gym\'s FitFlex allowance), qualifyingSources? (verified QR / browser only; manual refused), visibility? }. Partner-funded in-kind rewards only: cash, transferable, entitlement, points or discount fields are refused. The gym must be enabled by FitFlex and eligible (409 gym_not_enabled | gym_not_eligible). → 201 { campaign }. 422 validation_failed + fields.',
+  ({ actor, gymId, body }) => svc.createDraft({ actor, gymId, body }), 201,
+  { name: { en: 'Visit 10 times', sw: '[SW-PENDING] Visit 10 times' }, description: { en: 'Free towel after 10 visits', sw: '[SW-PENDING]' }, rewardName: { en: 'Gym towel', sw: '[SW-PENDING]' }, rewardDescription: { en: 'One FitFlex towel', sw: '[SW-PENDING]' }, terms: { en: 'One per member.', sw: '[SW-PENDING]' }, startsAt: '2027-02-01', endsAt: '2027-04-30', stampsRequired: 10, rewardValidityDays: 30, inventoryTotal: 50, estimatedCostTzs: 15000 });
+
+export const ownerLoyaltyCampaign = route('get', ONE, 'detail',
+  'One campaign with every terms version and its inventory breakdown → { campaign }. 404 campaign_not_found.',
+  ({ actor, gymId, campaignId }) => svc.detail({ actor, gymId, campaignId }));
+
+export const ownerLoyaltyCampaignEditDraft = route('put', `${ONE}/draft`, 'editDraft',
+  'Edit the open draft terms (a new campaign: also dates and inventory; a revision: terms and a later endsAt only). Body: changed fields + version. → { campaign }. 409 no_draft | version_conflict, 422 validation_failed.',
+  ({ actor, gymId, campaignId, body }) => svc.editDraft({ actor, gymId, campaignId, body }));
+
+export const ownerLoyaltyCampaignValidate = route('post', `${ONE}/validate`, 'validate',
+  'Dry run: would the open draft pass submission now? Writes nothing. → { valid, fields }.',
+  ({ actor, gymId, campaignId }) => svc.check({ actor, gymId, campaignId }));
+
+export const ownerLoyaltyCampaignSubmit = route('post', `${ONE}/submit`, 'submit',
+  'Send the open draft to FitFlex for approval. Body { version }. A new campaign → pending_approval (409 active_campaign_exists if the gym already has one live); a revision stays live meanwhile. → { campaign }.',
+  ({ actor, gymId, campaignId, body }) => svc.submit({ actor, gymId, campaignId, body }));
+
+export const ownerLoyaltyCampaignWithdraw = route('post', `${ONE}/withdraw`, 'withdraw',
+  'Withdraw terms awaiting approval. Body { version }. A new campaign goes back to draft with a fresh editable copy. → { campaign }. 409 nothing_pending.',
+  ({ actor, gymId, campaignId, body }) => svc.withdraw({ actor, gymId, campaignId, body }));
+
+export const ownerLoyaltyCampaignRevise = route('post', `${ONE}/revisions`, 'revise',
+  'Propose revised terms for a scheduled/active/paused campaign (draft; submit it for approval). Body: changed fields + version. Start date, gym and reward type cannot change; endsAt only later; inventory has its own operation. Enrolled members keep their terms; approved revisions apply to future enrolments. → 201 { campaign, changed, material }. 409 revision_open, 422 no_changes.',
+  ({ actor, gymId, campaignId, body }) => svc.createRevision({ actor, gymId, campaignId, body }), 201);
+
+export const ownerLoyaltyCampaignPause = route('post', `${ONE}/pause`, 'pause',
+  'Pause a scheduled or active campaign (voluntary: issued rewards can still be redeemed). Body { version, reason? }. → { campaign }.',
+  ({ actor, gymId, campaignId, body }) => svc.pause({ actor, gymId, campaignId, body }));
+
+export const ownerLoyaltyCampaignResume = route('post', `${ONE}/resume`, 'resume',
+  'Resume your own pause. Body { version }. A FitFlex suspension or system restriction cannot be lifted here (403 admin_hold | system_hold). → { campaign }. 409 campaign_ended.',
+  ({ actor, gymId, campaignId, body }) => svc.resume({ actor, gymId, campaignId, body }));
+
+export const ownerLoyaltyCampaignInventory = route('post', `${ONE}/inventory`, 'inventory',
+  'Increase inventory. Body { version, inventoryTotal } (higher than now; never below what is committed). → { campaign }. 409 not_an_increase | below_committed.',
+  ({ actor, gymId, campaignId, body }) => svc.increaseInventory({ actor, gymId, campaignId, body }));
+
+export const ownerLoyaltyCampaignCancel = route('post', `${ONE}/cancel`, 'cancel',
+  'Cancel (owner only; managers get 403 role_not_allowed). Body { version, reason 3–500 }. Nothing committed: cancelled now. Otherwise closing: attendance stops now, reservations and issued rewards are kept until FitFlex reconciles the window. → { campaign }.',
+  ({ actor, gymId, campaignId, body }) => svc.cancel({ actor, gymId, campaignId, body }));
+
+export const ownerLoyaltyCampaignHistory = route('get', `${ONE}/history`, 'history',
+  'Everything that happened to this campaign and its terms, oldest first → { history: [{ at, entityType, entityId, termsId, from, to, actorId, actorRole, reason, requestId, data }] }.',
+  ({ actor, gymId, campaignId }) => svc.history({ actor, gymId, campaignId }));
+
+export const ownerLoyaltyCampaignInventoryView = route('get', `${ONE}/inventory`, 'inventoryView',
+  'Inventory breakdown → { inventory: { total, committed, available, reservedProgressing, issuedOutstanding, underReview, redeemed, released, expired, voided, utilisation, enrolmentAttempts, capacityRejected, zeroStampEnrolments, averageDaysToFirstStamp, inactiveEnrolments, … } }.',
+  ({ actor, gymId, campaignId }) => svc.inventory({ actor, gymId, campaignId }));

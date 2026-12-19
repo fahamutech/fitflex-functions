@@ -25,7 +25,7 @@ const campaigns = createCampaignService({
 
 async function gym(name) {
   const id = uid('gym');
-  await db('Gym').insert({ id, name, tier: 'standard', location: uid('Tanga'), updatedAt: new Date() });
+  await db('Gym').insert({ id, name, tier: 'standard', status: 'active', location: uid('Tanga'), updatedAt: new Date() });
   made.gyms.push(id);
   return id;
 }

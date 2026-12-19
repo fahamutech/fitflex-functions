@@ -162,16 +162,16 @@ export function createPartnerPlanService({
     return { partnerType, subjectType, subjectId: distinct[0], self: false, ...(mine.length === 1 ? { gymId: mine[0] } : {}) };
   }
 
-  async function defaultPlanOf(partnerType, at = now()) {
-    const plan = await db('PartnerPlan').where({ partnerType, isDefault: true, status: 'active' }).first();
+  async function defaultPlanOf(partnerType, at = now(), q = db) {
+    const plan = await q('PartnerPlan').where({ partnerType, isDefault: true, status: 'active' }).first();
     if (!plan) return null;
-    const version = currentVersionOf(await db('PartnerPlanVersion').where({ planId: plan.id }), at);
+    const version = currentVersionOf(await q('PartnerPlanVersion').where({ planId: plan.id }), at);
     return version ? { plan, version } : null;
   }
 
-  async function versionWithPlan(versionId) {
-    const version = versionId ? await db('PartnerPlanVersion').where({ id: versionId }).first() : null;
-    const plan = version ? await db('PartnerPlan').where({ id: version.planId }).first() : null;
+  async function versionWithPlan(versionId, q = db) {
+    const version = versionId ? await q('PartnerPlanVersion').where({ id: versionId }).first() : null;
+    const plan = version ? await q('PartnerPlan').where({ id: version.planId }).first() : null;
     return plan ? { plan, version } : null;
   }
 
@@ -186,20 +186,21 @@ export function createPartnerPlanService({
    */
   // `withoutAddOns`: the plan and arrangements alone (is an add-on redundant?). `extraAddOns`: hypothetical add-ons
   // merged in for a simulation. Neither writes anything.
-  async function resolve(subjectType, subjectId, { at = null, previewVersionId = null, withoutAddOns = false, extraAddOns = [] } = {}) {
+  async function resolve(subjectType, subjectId, { at = null, previewVersionId = null, withoutAddOns = false, extraAddOns = [], q = db } = {}) {
+    // `q`: a caller's open transaction (P5a BL-41: one connection per usage transaction, not two).
     const partnerType = PARTNER_TYPE_OF_SUBJECT_TYPE[subjectType];
     if (!partnerType || !subjectId) return fail('invalid_subject', 400);
     const when = at || now();
-    const found = await db('PartnerBillingAccount').where({ subjectType, subjectId }).first();
+    const found = await q('PartnerBillingAccount').where({ subjectType, subjectId }).first();
     const account = found && found.status === 'active' ? found : null;
     const [registry, defaultPlan, launch, subject, kyc, approvedDates] = await Promise.all([
-      db('PartnerFeature').select('*'),
-      defaultPlanOf(partnerType, when),
-      db('PartnerCommercialSetting').where({ key: 'commercial_launch_date' }).first('value'),
-      db('User').where({ id: subjectId }).first('createdAt'),
+      q('PartnerFeature').select('*'),
+      defaultPlanOf(partnerType, when, q),
+      q('PartnerCommercialSetting').where({ key: 'commercial_launch_date' }).first('value'),
+      q('User').where({ id: subjectId }).first('createdAt'),
       // Verification: the day the partner's KYC case was approved (suspended cases were approved first).
-      db('PartnerKycCase').where({ userId: subjectId }).whereIn('status', ['approved', 'suspended']).whereNotNull('decidedAt').orderBy('decidedAt').first('decidedAt'),
-      db('PartnerCommercialDate').where({ subjectType, subjectId }).whereNull('supersededAt').select('kind', 'date'),
+      q('PartnerKycCase').where({ userId: subjectId }).whereIn('status', ['approved', 'suspended']).whereNotNull('decidedAt').orderBy('decidedAt').first('decidedAt'),
+      q('PartnerCommercialDate').where({ subjectType, subjectId }).whereNull('supersededAt').select('kind', 'date'),
     ]);
     let subscription = null;
     let memberships = [];
@@ -208,20 +209,20 @@ export function createPartnerPlanService({
     let overrides = [];
     let addOns = [];
     if (account) {
-      const row = await db('PartnerSubscription').where({ billingAccountId: account.id }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).first();
-      const picked = row ? await versionWithPlan(row.planVersionId) : null;
+      const row = await q('PartnerSubscription').where({ billingAccountId: account.id }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).first();
+      const picked = row ? await versionWithPlan(row.planVersionId, q) : null;
       if (picked) subscription = { row, ...picked };
-      memberships = await db('PartnerCohortMember').where({ billingAccountId: account.id });
+      memberships = await q('PartnerCohortMember').where({ billingAccountId: account.id });
       const liveCohortIds = memberships.filter(m => membershipIsLive(m, when)).map(m => m.cohortId);
       cohorts = liveCohortIds.length
-        ? (await db('PartnerCohort').whereIn('id', liveCohortIds).where({ status: 'active' })).filter(c => c.partnerTypes.includes(partnerType))
+        ? (await q('PartnerCohort').whereIn('id', liveCohortIds).where({ status: 'active' })).filter(c => c.partnerTypes.includes(partnerType))
         : [];
-      arrangementRows = await db('PartnerCommercialArrangement')
+      arrangementRows = await q('PartnerCommercialArrangement')
         .where(b => { b.where({ billingAccountId: account.id }); if (cohorts.length) b.orWhereIn('cohortId', cohorts.map(c => c.id)); });
-      overrides = await db('PartnerEntitlementOverride').where({ billingAccountId: account.id });
+      overrides = await q('PartnerEntitlementOverride').where({ billingAccountId: account.id });
       // P4b: add-ons the account holds and whose period includes `when`. Ignored unless PARTNER_ADDONS is on.
       if (addOnsOn() && !withoutAddOns) {
-        const rows = await db('PartnerAddOnInstance as i').join('PartnerAddOnVersion as v', 'v.id', 'i.addOnVersionId').join('PartnerAddOn as a', 'a.id', 'i.addOnId')
+        const rows = await q('PartnerAddOnInstance as i').join('PartnerAddOnVersion as v', 'v.id', 'i.addOnVersionId').join('PartnerAddOn as a', 'a.id', 'i.addOnId')
           .where('i.billingAccountId', account.id).whereIn('i.status', LIVE_ADDON_STATES)
           .select('i.id', 'i.addOnId', 'i.quantity', 'i.status', 'i.currentPeriodStart', 'i.currentPeriodEnd', 'i.graceEndsAt', 'v.grants', 'v.mergeMethod', 'a.key as addOnKey');
         addOns = rows.filter(i => (!i.currentPeriodStart || new Date(i.currentPeriodStart) <= when)
@@ -239,10 +240,10 @@ export function createPartnerPlanService({
     };
     const arrangements = [];
     for (const row of arrangementRows) {
-      const grant = row.kind === 'plan_grant' || row.kind === 'grandfather' ? await versionWithPlan(row.terms?.planVersionId) : null;
+      const grant = row.kind === 'plan_grant' || row.kind === 'grandfather' ? await versionWithPlan(row.terms?.planVersionId, q) : null;
       arrangements.push({ row, window: arrangementWindow(row, context), cohort: cohorts.find(c => c.id === row.cohortId) || null, plan: grant?.plan ?? null, version: grant?.version ?? null });
     }
-    const previewVersion = previewVersionId ? await versionWithPlan(previewVersionId) : null;
+    const previewVersion = previewVersionId ? await versionWithPlan(previewVersionId, q) : null;
     if (previewVersionId && (!previewVersion || previewVersion.plan.partnerType !== partnerType)) return fail('preview_version_not_found', 404);
     if (extraAddOns.length && addOnsOn()) addOns = [...addOns, ...extraAddOns];
     const r = resolveCommercial({ partnerType, defaultPlan, subscription, arrangements, overrides, registry, now: when, previewVersion, addOns });

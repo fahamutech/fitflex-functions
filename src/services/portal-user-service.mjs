@@ -5,6 +5,14 @@ import { normalizeEmail, sameEmail } from '../shared/identifiers.mjs';
 
 // Must cover every requireAcl(scope) in functions/*.mjs (enforced by specs/portal-acl-scopes.specs.mjs)
 // plus the scopes the portal's Users page offers, or admins can't grant them.
+/**
+ * Partner monetisation P5b.1 (independent review R-01): the second-person ("checker") scopes of partner billing and
+ * commercial work. Only a super-admin may grant them, so one person cannot make themselves a second account and approve
+ * their own request. Other approval scopes (refunds, settlements, B2B billing, promotions) are unchanged pending an owner
+ * decision. Removing one of these scopes follows the normal rule.
+ */
+export const SUPER_ADMIN_GRANT_ONLY_SCOPES = Object.freeze(['partner_commercial_approve', 'partner_billing_verify', 'partner_billing_approve', 'partner_finance_approve']);
+
 export const PORTAL_ACL_SCOPES = [
   'gyms', 'owners', 'trainers', 'members', 'shop', 'payments', 'approvals', 'settings', 'users',
   'analytics', 'challenges', 'rewards', 'social', 'corporate', 'vendors', 'communications',
@@ -23,6 +31,10 @@ export const PORTAL_ACL_SCOPES = [
   'moderation', 'moderation_decide', 'promotions', 'promotions_approve', 'campaigns', 'promotion_analytics',
   // Admin-managed app photos: upload, edit and publish (one admin publishes alone, owner decision D-4).
   'brand_media',
+  // Gym directory (GYM_DIRECTORY; src/shared/directory-access.mjs): listings FitFlex shows for information only. `directory`
+  // adds and edits drafts; `directory_manage` also publishes, merges and archives. Neither opens a partner gym, and `gyms`
+  // includes neither.
+  'directory', 'directory_manage',
   // Read-only audit log viewer (GET /admin/audit-log).
   'audit',
   // Refunds: deciding and paying are separate grants once REFUND_SPLIT_SCOPES is on (listing/raising stay `payments`).
@@ -42,6 +54,11 @@ export const PORTAL_ACL_SCOPES = [
   //   partner_finance_approve    financial adjustment approver
   //   partner_finance_view       read-only finance
   'partner_billing', 'partner_billing_verify', 'partner_billing_approve', 'partner_finance_adjust', 'partner_finance_approve', 'partner_finance_view',
+  // P5b (BL-50, P5A-Q3, P5B-D4): finance-only billing-account lookup (business fields and the billing email); grants nothing else.
+  'partner_billing_lookup',
+  // FitFlex Rewards (LOYALTY): which gyms may run loyalty programmes and with which member categories (M1); later the
+  // campaign approval queue and review cases. Not `rewards`, which is the challenge-reward fulfilment queue.
+  'loyalty',
 ];
 
 /** Shortest password accepted when an admin replaces the start password (Firebase's own floor is 6). */
@@ -140,6 +157,13 @@ export function createPortalUserService({
       return refuse('portal_user_create_refused', { actorId, target: email, requested, error: 'actor_not_found', message: 'The signed-in account could not be found.' });
     }
     if (!caller.superAdmin) {
+      const checker = aclPermissions.filter(p => SUPER_ADMIN_GRANT_ONLY_SCOPES.includes(p));
+      if (checker.length) {
+        return refuse('portal_user_create_refused', {
+          actorId: caller.id, target: email, requested, error: 'checker_scope_super_admin_only',
+          message: 'Only a super-admin can give an approver permission for partner billing or commercial work.', extra: { scopes: checker },
+        });
+      }
       const exceeding = aclPermissions.filter(p => !caller.scopes.includes(p));
       if (exceeding.length) {
         return refuse('portal_user_create_refused', {
@@ -337,6 +361,10 @@ export function createPortalUserService({
       if (scopesChange) {
         const added = patch.aclPermissions.filter(p => !currentScopes.includes(p));
         const removed = currentScopes.filter(p => !patch.aclPermissions.includes(p));
+        const checker = added.filter(p => SUPER_ADMIN_GRANT_ONLY_SCOPES.includes(p));
+        if (checker.length) {
+          return refused('checker_scope_super_admin_only', 'Only a super-admin can give an approver permission for partner billing or commercial work.', { scopes: checker });
+        }
         const exceeding = [...added, ...removed].filter(p => !caller.scopes.includes(p));
         if (exceeding.length) {
           return refused('acl_grant_exceeds_own', 'You can only grant or remove permissions you hold yourself.', { exceeding });

@@ -5,12 +5,15 @@ import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fund
 import { CHECKIN_STATUS, sourceForMethod, isDuplicateVisit, isDuplicateIntent } from '../shared/checkin-status.mjs';
 import { localDay } from '../shared/member-progress.mjs';
 import { randomUUID } from 'node:crypto';
+import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 
 export function createCheckInService({ users, gyms, subscriptions, checkins, getTierConfig, trainers = null, b2bFunding = null, gymOpenToPass = null,
   // A visit was recorded: (checkin) → void. Told to the gym; never allowed to fail the check-in.
   onCheckin = async () => {},
   // A renewal paid early becomes active when its start comes: (subs, now) → subs with started ones promoted.
   promoteStarted = async (subs) => subs,
+  // May this gym take a visit now? (R-05) { check(gym, purpose) → { allowed, code } }. Default: the gym's status is 'active'.
+  gymGate = LEGACY_GYM_GATE,
   // Is this account suspended (itself, or its Person)? (user) → boolean. The same test sign-in applies.
   accountSuspended = async (user) => user?.accountStatus === 'suspended' }) {
   const recorded = row => { Promise.resolve().then(() => onCheckin(row)).catch(() => {}); };
@@ -165,8 +168,13 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
   async function assess({ memberId, gymId, now }) {
     const member = await users.findByIdAsync(memberId);
     if (!member) return { done: true, result: { ok: false, failure: 'member_not_found' } };
-    const gym = gyms.find(g => g.id === gymId);
+    // The gym as the database has it now: a suspension or closure made on another server counts at once (R-05).
+    const gym = (gyms.findByIdAsync ? await gyms.findByIdAsync(gymId) : null) || gyms.find(g => g.id === gymId);
     if (!gym) return { done: true, result: { ok: false, failure: 'gym_not_found' } };
+    // A suspended, closed or not-yet-partner gym takes no visit, by any route and with any QR printed before (R-05).
+    // Checked before the same-day repeat below, so a visit made earlier today is not handed back as a new one either.
+    const eligibility = await gymGate.check(gym, GYM_PURPOSES.CHECKIN);
+    if (!eligibility.allowed) return { done: true, result: gymRefusal(eligibility, { asCheckin: true }) };
     // A suspended account gets no visit by any route: not on its own plan, not on a sponsor's benefit, not as
     // the gym's home trainer, and not as a repeat of a visit made earlier today. Decided here, before any of
     // those are looked at. Refused with the code every client already shows ("plan inactive").

@@ -41,7 +41,7 @@ async function world(trx) {
   const { configService } = services(trx);
   const gym = async (tier, retail) => {
     const id = uid(`gym${tier[0]}`);
-    await trx('Gym').insert({ id, name: `Clawback ${tier}`, tier, location: 'Dar es Salaam', updatedAt: new Date() });
+    await trx('Gym').insert({ id, name: `Clawback ${tier}`, tier, status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
     const card = (await configService.createRateCard({ gymId: id, ...retail, actorId: 'maker' }, { trx })).rateCard;
     assert.ok((await configService.activate({ kind: 'rate_card', id: card.id, effectiveFrom: '2026-10-01', actorId: 'checker' }, { trx })).rateCard);
     return id;
