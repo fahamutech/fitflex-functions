@@ -47,7 +47,7 @@ async function world(trx) {
   const activate = (kind, id) => configService.activate({ kind, id, effectiveFrom: '2026-10-01', actorId: 'checker' }, { trx });
   const gym = async (tier, retail) => {
     const id = uid(`gym${tier[0]}`);
-    await trx('Gym').insert({ id, name: `Settlement ${tier}`, tier, location: 'Dar es Salaam', updatedAt: new Date() });
+    await trx('Gym').insert({ id, name: `Settlement ${tier}`, tier, status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
     const card = (await configService.createRateCard({ gymId: id, ...retail, actorId: 'maker' }, { trx })).rateCard;
     assert.ok((await activate('rate_card', card.id)).rateCard);
     return id;
@@ -210,7 +210,7 @@ test('a disputed visit or a gym with no rate card holds the whole cycle: nothing
 
   const noCard = await memberCycle(trx);
   const bareGym = uid('gym');
-  await trx('Gym').insert({ id: bareGym, name: 'No Card Gym', tier: 'premium', location: 'Dar', updatedAt: new Date() });
+  await trx('Gym').insert({ id: bareGym, name: 'No Card Gym', tier: 'premium', status: 'active', location: 'Dar', updatedAt: new Date() });
   await visits(trx, noCard, w.gymD, 3);
   await visits(trx, noCard, bareGym, 2, { firstDay: 10 });
 

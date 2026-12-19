@@ -19,6 +19,7 @@
 //   vendor staff (slice C) a vendor_staff persona for that Person at the
 //                inviting vendor, with the invitation's role and permissions.
 //                Only the vendor (owner) invites.
+import { gymRefusal } from '../shared/gym-eligibility.mjs';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { newLinkToken, repairLinkToken } from '../shared/link-token.mjs';
 import { normalizeEmail, normalizePhone } from '../shared/identifiers.mjs';
@@ -86,6 +87,8 @@ export function createInvitationService({
   senders = null, startPin = null, isRegistered = null, appLink = () => null, newTrainerProfile = null,
   // (userId) → 'sw' | 'en' | null: the language the person chose for messages (CommunicationPreference.locale).
   localeOf = async () => null,
+  // May the invitation's gym sell the plan it carries now? (Phase 1 gate) (gymId) → { allowed, code } | null.
+  gymSaleGate = null,
 }) {
   const gymOf = gymId => (gymId ? db('Gym').where({ id: gymId }).first('id', 'name') : null);
   // An invitation or membership points at its organisation through gymId or vendorId.
@@ -733,6 +736,9 @@ export function createInvitationService({
     }
     const { plan, payment } = inv.payload || {};
     if (!plan) return { error: 'invitation_has_no_plan', status: 409 };
+    // The plan starts a gym membership: not at a gym that is suspended, closed or not yet a partner.
+    const sale = gymSaleGate ? await gymSaleGate(inv.gymId) : null;
+    if (sale && !sale.allowed) return gymRefusal(sale);
     await activateDirectMembership({
       memberId: member.id, gymId: inv.gymId, tier: plan.tier,
       startDate: plan.startDate, endDate: plan.endDate,

@@ -80,7 +80,14 @@ test('a member\'s details with age; each read is audited without the values', as
   await call(adminMemberPersonalDetails, as(adminId, 'admin'), { params: { id: member } });
   const views = await db('AuditLog').where({ actor: adminId, action: 'personal_details_viewed', target: member });
   assert.equal(views.length, 2, 'one audit entry per read');
-  const text = JSON.stringify(views);
+  // The entry names who looked at whom, and nothing else.
+  for (const v of views) {
+    assert.equal(v.before, null);
+    assert.deepEqual(v.after, { subject: { type: 'member', id: member } });
+  }
+  // No value may appear anywhere else in it. The entry's own id, time and the two people's ids are random or
+  // clock-derived and can contain "168" by chance (e.g. a time ending .168Z), so they are left out of this check.
+  const text = JSON.stringify(views.map(({ id, at, actor, target, ...rest }) => ({ ...rest, after: { subject: { type: rest.after?.subject?.type } } })));
   for (const value of [dob, 'female', '168', '61.5']) assert.ok(!text.includes(value), `audit must not hold ${value}`);
 });
 

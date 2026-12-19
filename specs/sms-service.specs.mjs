@@ -63,7 +63,7 @@ const reload = (id) => db('CommunicationMessage').where({ id }).first();
 
 before(async () => {
   w.gym = uid('gym');
-  await db('Gym').insert({ id: w.gym, name: 'Kilele Gym', tier: 'standard', location: uid('Moshi'), updatedAt: new Date() });
+  await db('Gym').insert({ id: w.gym, name: 'Kilele Gym', tier: 'standard', status: 'active', location: uid('Moshi'), updatedAt: new Date() });
   made.gyms.push(w.gym);
   w.owner = await user({ userType: 'gym_operator', gymIds: [w.gym] });
   w.A = { senderType: 'gym', owner: { id: w.owner, gymIds: [w.gym] }, actorId: w.owner };

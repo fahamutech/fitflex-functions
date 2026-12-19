@@ -45,11 +45,16 @@ const READERS = {
   'src/infra/gym-pass-store-pg.mjs': 'by_reference',
   'src/infra/shop-order-store-pg.mjs': 'by_reference',
   'src/infra/trainer-slot-store-pg.mjs': 'by_reference',
+  // P5c gate (R-15): found by the wider detector (aliased query builders). Each joins a product table on its own key.
+  'src/services/automation-service.mjs': 'by_reference',            // failed direct-gym-plan payments: JOIN Subscription ON p.subscriptionId
+  'src/services/shop-reconciliation-service.mjs': 'by_reference',   // shop orders: JOIN ShopOrder ON p.orderId / p."orderId" = o.id
+  'src/services/trainer-outcome-reconciliation.mjs': 'by_reference', // trainer bookings: JOIN ON b.paymentRequestId
   // The payer's own request by id, then a product allow-list (payableProducts): PARTNER_BILLING is on no list.
   'src/services/mobile-money-service.mjs': 'product_allow_list',
-  // Deliberately every product: one transaction reference confirms one payment, whatever it pays for.
-  'src/infra/payment-reference-store.mjs': 'all_products_on_purpose',
-  'src/shared/manual-payment.mjs': 'all_products_on_purpose',
+  // Member transaction references (R-13): every member product, never a partner billing row (separate namespace).
+  // One provider transaction paying two products is refused by the database (payment_reference_cross_product_guard).
+  'src/infra/payment-reference-store.mjs': 'helper',
+  'src/shared/manual-payment.mjs': 'helper',
   // Deliberately every row of the account: erasing an account clears the payer's phone on all of them.
   'src/infra/account-erasure-store-pg.mjs': 'all_products_on_purpose',
   // The partner billing module itself.
@@ -75,7 +80,15 @@ function sources() {
   walk(join(root, 'functions'));
   return out;
 }
-const touchesPayments = text => /\bpaymentRequests\b|['"`]PaymentRequest['"`]|\bpayment_requests\b/.test(text);
+/** Comments removed, so a mention in prose is not a reader. */
+const code = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+// P5c gate (R-15): also aliased query builders ('PaymentRequest as p'), quoted identifiers in raw SQL ("PaymentRequest")
+// and SQL text that names the table after FROM / JOIN / UPDATE / INTO.
+const READER_PATTERNS = [
+  /\bpaymentRequests\b/, /['"`]PaymentRequest['"`]/, /\bpayment_requests\b/,
+  /['"`]PaymentRequest\s+(as\s+)?\w+['"`]/i, /"PaymentRequest"/, /['"`][^'"`\n]*\b(from|join|update|into)\s+"?PaymentRequest"?\b/i,
+];
+const touchesPayments = text => READER_PATTERNS.slice(0, 3).some(r => r.test(text)) || READER_PATTERNS.some(r => r.test(code(text)));
 
 test('every reader of PaymentRequest is classified; a new one must be decided before it ships', () => {
   const found = sources().filter(f => touchesPayments(readFileSync(f, 'utf8'))).map(f => relative(root, f)).sort();
@@ -120,4 +133,61 @@ test('classification: partner billing is its own product and is checked before e
   assert.deepEqual([isPartnerBillingPayment(partner), isMemberPayment(partner), isMemberPayment({ id: 'm' }), isMemberPayment(null), isPartnerBillingPayment(null)], [true, false, true, false, false]);
   assert.deepEqual(memberPaymentsOnly([partner, { id: 'm1' }, { id: 'm2', orderId: 'o' }]).map(r => r.id), ['m1', 'm2']);
   assert.deepEqual(memberPaymentsOnly(null), []);
+});
+
+test('R-15 the detector sees aliases, raw SQL and quoted identifiers', () => {
+  for (const sample of [
+    "db('PaymentRequest as p').join('Subscription as s', 's.id', 'p.subscriptionId')",
+    "db('TrainerBooking as b').join('PaymentRequest as p', 'p.id', 'b.paymentRequestId')",
+    'db.raw(`select 1 from "PaymentRequest" p where p.status = ?`)',
+    "trx.raw('UPDATE \"PaymentRequest\" SET note = ?')",
+    "knex.from('PaymentRequest')",
+  ]) assert.equal(touchesPayments(sample), true, sample);
+  assert.equal(touchesPayments('// PaymentRequest as p is mentioned in a comment only'), false);
+});
+
+// Every aliased or raw query in a by_reference reader must FILTER or JOIN on the product key it follows (a key that is
+// only selected does not count): a join/where call whose own arguments name the key, or SQL ON/WHERE naming it.
+const KEY = '(subscriptionId|orderId|eventOrderId|bookingGroupId|passPurchaseId|paymentRequestId|partnerNoticeId)';
+const FOLLOWS_KEY = [
+  new RegExp(`\\b(join|leftJoin|innerJoin|where|andWhere|whereIn|whereRaw|whereNotNull)\\(\\s*[^()]*${KEY}`),
+  new RegExp(`\\b(ON|on|WHERE|where|AND|and)\\b[^;()\\n]*${KEY}`),
+  /\b(whereIn|where)\(\s*['"`](p\.)?id['"`]/, /\bwhere\(\s*\{\s*(['"`]p\.id['"`]|id)\b/,
+];
+test('R-15 every aliased or raw PaymentRequest query in a by_reference reader filters or joins on a product key', () => {
+  let inspected = 0;
+  for (const [file, kind] of Object.entries(READERS)) {
+    if (kind !== 'by_reference') continue;
+    const text = code(readFileSync(join(root, file), 'utf8'));
+    for (const m of text.matchAll(/['"`]PaymentRequest\s+(as\s+)?\w+['"`]|"PaymentRequest"/gi)) {
+      const end = text.indexOf(';', m.index);
+      const stmt = text.slice(Math.max(0, text.lastIndexOf(';', m.index) + 1), end < 0 ? m.index + 600 : end);
+      inspected += 1;
+      assert.ok(FOLLOWS_KEY.some(r => r.test(stmt)), `${file}: a PaymentRequest query does not filter or join on a product key:\n${stmt.trim().slice(0, 300)}`);
+    }
+  }
+  assert.ok(inspected >= 13, `expected to inspect at least 13 queries, inspected ${inspected}`);
+});
+
+// Database objects that read PaymentRequest (triggers, functions, views) are classified too: they run for every product.
+const DB_OBJECTS = {
+  'partner_observation_guard_trg': 'observation test guard; refuses writes while observation is on, every product alike',
+  'zz_paymentrequest_gym_must_be_commercial': 'gym-bound member payments only (gymId); a partner billing row has no gymId',
+  'payment_reference_cross_product_trg': 'R-13: one provider transaction approves one payment across products, on purpose',
+};
+const DB_FUNCTIONS = {
+  payment_reference_cross_product_guard: 'R-13 trigger function: one provider transaction approves one payment across products, on purpose',
+};
+test('R-15 every trigger on PaymentRequest is classified', async () => {
+  if (process.env.FITFLEX_USE_CI_DB !== '1') return;
+  const { db } = await import('../src/infra/knex-store.mjs');
+  const { rows } = await db.raw(`select tgname from pg_trigger where tgrelid = '"PaymentRequest"'::regclass and not tgisinternal order by 1`);
+  assert.deepEqual(rows.map(r => r.tgname).sort(), Object.keys(DB_OBJECTS).sort(), 'classify every trigger on PaymentRequest in DB_OBJECTS');
+  const views = await db.raw(`select schemaname || '.' || viewname as v from pg_views where definition ilike '%paymentrequest%'`);
+  assert.deepEqual(views.rows, [], 'a view over PaymentRequest must be classified here before it ships');
+  // Review F9: materialized views and database functions (on any table) that read PaymentRequest are classified too.
+  const mviews = await db.raw(`select matviewname from pg_matviews where definition ilike '%paymentrequest%'`);
+  assert.deepEqual(mviews.rows, [], 'a materialized view over PaymentRequest must be classified here before it ships');
+  const fns = await db.raw(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosrc ilike '%"PaymentRequest"%' order by 1`);
+  assert.deepEqual(fns.rows.map(r => r.proname), Object.keys(DB_FUNCTIONS).sort(), 'classify every database function that reads PaymentRequest in DB_FUNCTIONS');
 });

@@ -6,6 +6,7 @@
 // or benefit of another organisation is simply "not found".
 //
 // Rules only: no usage is counted and no money moves here (Phase 3 and 4).
+import { isDirectoryOnly } from '../shared/gym-state.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   PROGRAM_TYPES, PROGRAM_TRANSITIONS, CLOSED_PROGRAM_STATUSES, LIVE_PROGRAM_FIELDS,
@@ -278,6 +279,11 @@ export function createB2BProgramService({
       if (absent.length) missing[key] = absent;
     };
     await check('gymIds', ids => gyms.filterAsync(g => ids.includes(g.id)));
+    // A directory listing (never a FitFlex partner) can never be named in a company or insurer benefit (Phase 1, D-03).
+    if (rules.gymIds?.length) {
+      const listings = (await gyms.filterAsync(g => rules.gymIds.includes(g.id))).filter(isDirectoryOnly).map(g => g.id);
+      if (listings.length) return fail('gym_not_partner', 400, { gymIds: listings });
+    }
     await check('trainerIds', ids => trainers.filterAsync(t => ids.includes(t.id)));
     await check('vendorIds', async ids => (await users.filterByColumnInAsync('id', ids)).filter(u => u.userType === 'vendor'));
     await check('challengeIds', async ids => (await challenges.filterByColumnInAsync('id', ids))

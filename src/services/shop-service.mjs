@@ -11,6 +11,7 @@ import { VENDOR_COMMISSION_PCT, vendorCommissionPct, priceOrderLine, vendorShare
 import { csvDocument } from '../shared/csv-export.mjs';
 import { hashPassword } from '../auth/password-credentials.mjs';
 import { OPEN_GATE } from './partner-gate.mjs';
+import { GYM_PURPOSES, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { OPEN_PUBLIC_GATE } from './moderation-gate.mjs';
 import { vendorStockLedgerOn, vendorBuyerContactOn, vendorToolsOptions, vendorCustomersOn, shopFlashSalesOn, vendorBarcodesOn } from '../shared/feature-flags.mjs';
 import { parseBarcodeFields, parseLookupCode, barcodeError } from '../shared/vendor-barcode.mjs';
@@ -81,6 +82,8 @@ const priceNow = product => (product.effectivePriceTzs != null ? Number(product.
 export function createShopService({ products, shopOrders, users, auditLog, marketplaceEnquiries, marketplaceNotifications, productReviews, paymentRequests = null, partnerGate = OPEN_GATE, partnerKycCases = null,
   // Moderation: pending, rejected, suspended and hidden products and vendors are not shown to buyers.
   publicGate = OPEN_PUBLIC_GATE,
+  // Gym directory Phase 1: may a new order be collected at this gym? null = not wired (in-memory specs): not checked.
+  gymGate = null,
   // A paid order was cancelled and the money is owed back: ({ order, amountTzs, reasonCode, actorId, role }) → refund.
   // Returns the refund; throws if it could not be raised (the failure is recorded). null = nothing configured.
   onRefundDue = async () => null,
@@ -984,6 +987,11 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
       const earlier = await orderStore.findReplay({ buyerId, key: String(key), fingerprint });
       if (earlier?.error) return { error: earlier.error, status: earlier.status };
       if (earlier) return earlier.order.paymentStatus === 'paid' ? { order: earlier.order, status: 201, replayed: true } : { order: earlier.order, paymentRequest: earlier.paymentRequest, status: 202, replayed: true };
+    }
+    // A directory listing, or a partner that is not trading, takes no new parcels (an id we do not know passes, as before).
+    if (gymGate && deliveryMethod === 'gym_pickup') {
+      const pickup = await gymGate.check(body.pickupGymId, GYM_PURPOSES.SHOP_PICKUP);
+      if (!pickup.allowed && pickup.code !== 'gym_not_found') return gymRefusal(pickup);
     }
     // Reserving stock costs other customers: an unpaid order holds it until paid or expired, so one
     // buyer may not hold an unbounded number of them.

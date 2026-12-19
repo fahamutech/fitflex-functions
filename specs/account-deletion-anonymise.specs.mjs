@@ -56,7 +56,7 @@ async function world() {
   const firebaseUid = uid('fb');
   const gymId = uid('gym_del');
   const vendorId = uid('usr_vendor');
-  await db('Gym').insert({ id: gymId, name: 'Deletion Gym', tier: 'standard', location: 'Dar', updatedAt: at });
+  await db('Gym').insert({ id: gymId, name: 'Deletion Gym', tier: 'standard', status: 'active', location: 'Dar', updatedAt: at });
   await db('User').insert({ id: vendorId, userType: 'vendor', displayName: 'Shop', accountStatus: 'active', approvalStatus: 'approved', updatedAt: at });
   await db('User').insert({ id, userType: 'member', displayName: PERSON_NAME, phone, email, firebaseUid, photoUrl: '/storage/x/asha.jpg', accountStatus: 'active', updatedAt: at });
   const { personId } = await db('User').where({ id }).first('personId');
@@ -373,7 +373,7 @@ test('a trainer still sees a past booking of a deleted member, with no person on
   await trainers.insertAsync({ id: trainerId, userId: trainerUser, displayName: 'Coach', status: 'active', gymIds: [] });
   const bookingId = uid('bkg');
   const gymId = uid('gym_bkg');
-  await db('Gym').insert({ id: gymId, name: 'Booking Gym', tier: 'standard', location: 'Dar', updatedAt: at });
+  await db('Gym').insert({ id: gymId, name: 'Booking Gym', tier: 'standard', status: 'active', location: 'Dar', updatedAt: at });
   await db('TrainerBooking').insert({ id: bookingId, memberId, trainerId, gymId, date: '2026-10-30', slot: '10:00', amountTzs: 20000, trainerPayoutTzs: 18000, status: 'confirmed', updatedAt: at });
 
   assert.equal((await del(memberId)).statusCode, 200);
@@ -418,7 +418,7 @@ test('blocked cases are unchanged and touch nothing', async () => {
   const ownerId = uid('usr_gymowner');
   const gymId = uid('gym_block');
   const memberId = uid('usr_visitor');
-  await db('Gym').insert({ id: gymId, name: 'Busy', tier: 'standard', location: 'Dar', updatedAt: at });
+  await db('Gym').insert({ id: gymId, name: 'Busy', tier: 'standard', status: 'active', location: 'Dar', updatedAt: at });
   await db('User').insert({ id: ownerId, userType: 'gym_operator', gymId, gymIds: [gymId], phone: uid('+255'), accountStatus: 'active', updatedAt: at });
   await db('User').insert({ id: memberId, userType: 'member', accountStatus: 'active', updatedAt: at });
   await db('Checkin').insert({ id: uid('chk'), memberId, gymId, timestamp: at, method: 'gym_scanned', subscriptionType: 'platform_pass', passTier: 'starter', visitNumberInCycle: 1, gymTier: 'standard', creditsDeductedTzs: 0, visitConsumed: true, status: 'valid', businessDate: '2026-10-29', source: 'member_qr_by_staff' });
@@ -478,7 +478,7 @@ test('a gym statement calculated after the deletion is identical to one calculat
   const configService = createSettlementConfigService({ db: trx, now: () => new Date('2026-09-01T09:00:00.000Z') });
   const settlement = createSettlementService({ db: trx, configService, now: () => new Date('2026-12-02T09:00:00.000Z'), logger: { error() {} } });
   const gymId = uid('gym_stl');
-  await trx('Gym').insert({ id: gymId, name: 'Settlement premium', tier: 'premium', location: 'Dar es Salaam', updatedAt: new Date() });
+  await trx('Gym').insert({ id: gymId, name: 'Settlement premium', tier: 'premium', status: 'active', location: 'Dar es Salaam', updatedAt: new Date() });
   const card = (await configService.createRateCard({ gymId, retailDailyTzs: 20000, retailWeeklyTzs: 70000, retailMonthlyTzs: 250000, actorId: 'maker' }, { trx })).rateCard;
   assert.ok((await configService.activate({ kind: 'rate_card', id: card.id, effectiveFrom: '2026-10-01', actorId: 'checker' }, { trx })).rateCard);
 

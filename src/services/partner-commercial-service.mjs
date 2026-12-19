@@ -365,6 +365,11 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     const issues = validateEntitlements(v.fields.entitlements, await registry(), plan.partnerType);
     if (issues.errors.length) return fail('invalid_entitlements', 400, { issues });
     return db.transaction(async (trx) => {
+      // P5c gate (review R-12): checked again under the version's row lock, which a publish request also takes, so a
+      // draft cannot change between "no review is pending" and the write.
+      const locked = await trx('PartnerPlanVersion').where({ id: versionId }).forUpdate().first();
+      if (!locked || locked.status !== 'draft') return fail('plan_version_immutable', 409);
+      if (await trx('PartnerCommercialRequest').where({ kind: 'plan_version_publish', targetId: versionId, status: 'pending' }).first('id')) return fail('plan_version_under_review', 409);
       const n = await trx('PartnerPlanVersion').where({ id: versionId, status: 'draft' }).update({ ...v.fields, entitlements: json(normaliseEntitlements(v.fields.entitlements)) });
       if (!n) return fail('plan_version_immutable', 409);
       const saved = await trx('PartnerPlanVersion').where({ id: versionId }).first();
@@ -441,6 +446,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       },
       async apply(trx, r, { approver, at }) {
         const version = await trx('PartnerPlanVersion').where({ id: r.payload.versionId }).forUpdate().first();
+        // P5b.1 (review R-03): whoever drafted the version cannot approve it, even when someone else filed the request.
+        if (version.createdBy && version.createdBy === approver) return fail('cannot_approve_own_draft', 403);
         await trx('PartnerPlan').where({ id: version.planId }).forUpdate().first('id');
         const start = later(r.effectiveFrom ? new Date(r.effectiveFrom) : null, at);
         const approved = await trx('PartnerPlanVersion').where({ planId: version.planId, status: 'approved' });
@@ -1054,9 +1061,19 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     if (!reason || reason.length < 3) return fail('reason_required', 400);
     const effectiveFrom = when(body.effectiveFrom);
     if (effectiveFrom === undefined) return fail('invalid_request', 400, { field: 'effectiveFrom' });
-    const prepared = await handlers[body.kind].prepare(isObject(body.payload) ? body.payload : {}, { q: db, effectiveFrom });
-    if (prepared.error) return prepared;
+    const payloadIn = isObject(body.payload) ? body.payload : {};
+    const first = await handlers[body.kind].prepare(payloadIn, { q: db, effectiveFrom });
+    if (first.error) return first;
     return db.transaction(async (trx) => {
+      // P5c gate (review R-12): requests for the same change are serialised, so two people asking at once cannot both
+      // pass the "already pending" check; a plan version is locked (as a draft edit locks it) and checked again.
+      await trx.raw('select pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner-commercial-request:${body.kind}:${first.subjectType ?? ''}:${first.subjectId ?? ''}:${first.targetId ?? ''}`]);
+      let prepared = first;
+      if (first.targetType === 'plan_version') {
+        await trx('PartnerPlanVersion').where({ id: first.targetId }).forUpdate().first('id');
+        prepared = await handlers[body.kind].prepare(payloadIn, { q: trx, effectiveFrom });
+        if (prepared.error) return prepared;
+      }
       // The same change is not asked for twice at once.
       const pending = await trx('PartnerCommercialRequest').where({ kind: body.kind, status: 'pending' });
       const same = pending.find((r) => {
@@ -1325,7 +1342,13 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
 
   // ── Partners and the simulator ─────────────────────────────────────────────
 
-  /** GET /partners: find partners by name, email or phone, with the plan each resolves to. */
+  /**
+   * An email shown only enough to tell partners apart (P5b.1, review R-04): the first two characters and the domain.
+   * The full billing email is the finance lookup's (partner_billing_lookup, audited); phone numbers are never returned.
+   */
+  const maskEmail = (e) => { if (!e || !String(e).includes('@')) return null; const [u, d] = String(e).split('@'); return `${u.slice(0, 2)}***@${d}`; };
+
+  /** GET /partners: find partners by name, email or phone (matched, never returned in full), with the plan each resolves to. */
   async function searchPartners({ q: term, partnerType, limit } = {}) {
     if (given(partnerType) && !PARTNER_TYPES.includes(partnerType)) return fail('invalid_filter', 400, { field: 'partnerType' });
     const types = (given(partnerType) ? [partnerType] : PARTNER_TYPES).map(t => USER_TYPE_OF_SUBJECT_TYPE[SUBJECT_TYPE_OF_PARTNER_TYPE[t]]);
@@ -1341,8 +1364,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       const subjectType = Object.keys(USER_TYPE_OF_SUBJECT_TYPE).find(k => USER_TYPE_OF_SUBJECT_TYPE[k] === u.userType);
       const r = await plans.resolve(subjectType, u.id);
       items.push({
-        subjectType, subjectId: u.id, partnerType: PARTNER_TYPE_OF_SUBJECT_TYPE[subjectType], name: u.displayName || u.email || u.id,
-        email: u.email ?? null, phone: u.phone ?? null, accountStatus: u.accountStatus ?? null, onboardedAt: iso(u.createdAt),
+        subjectType, subjectId: u.id, partnerType: PARTNER_TYPE_OF_SUBJECT_TYPE[subjectType], name: u.displayName || maskEmail(u.email) || u.id,
+        email: maskEmail(u.email), accountStatus: u.accountStatus ?? null, onboardedAt: iso(u.createdAt),
         billingAccountId: r.billingAccountId ?? null, plan: r.error ? null : { key: r.plan.key, name: r.plan.name, version: r.version.version, source: r.planSource.source },
         cohorts: r.error ? [] : r.cohorts.map(c => c.key), conflicts: r.error ? 0 : r.conflicts.length,
       });
@@ -1372,7 +1395,7 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     ]);
     const versions = subs.length ? await db('PartnerPlanVersion as v').join('PartnerPlan as p', 'p.id', 'v.planId').whereIn('v.id', subs.map(s => s.planVersionId)).select('v.id', 'v.version', 'v.status', 'p.key', 'p.name') : [];
     return {
-      partner: { subjectType, subjectId: user.id, partnerType: r.partnerType, name: user.displayName || user.email || user.id, email: user.email ?? null, accountStatus: user.accountStatus ?? null, onboardedAt: iso(user.createdAt) },
+      partner: { subjectType, subjectId: user.id, partnerType: r.partnerType, name: user.displayName || maskEmail(user.email) || user.id, email: maskEmail(user.email), accountStatus: user.accountStatus ?? null, onboardedAt: iso(user.createdAt) },
       at: iso(t), billingAccountId: r.billingAccountId,
       // Nothing is charged and nothing is refused, whatever this page shows.
       charging: false, enforcement: enforceMode(), restrictionsApplied: false,

@@ -889,3 +889,139 @@ export const partnerAddOnsOn = () => partnerBillingOn() && on('PARTNER_ADDONS');
  * cancel; orders are placed by billing staff on test accounts only. Needs PARTNER_ADDONS.
  */
 export const partnerAddOnsSelfServiceOn = () => partnerAddOnsOn() && on('PARTNER_ADDONS_SELF_SERVICE');
+
+/**
+ * Partner monetisation · P4c usage (docs/partner-usage-api.md). All off by default; each needs PARTNER_BILLING.
+ *   PARTNER_USAGE           the meter registry, consumption ledger, allowances, packs, rating, periods, reconciliation,
+ *                           disputes and the Usage Management Centre routes. TEST records only; nothing is restricted.
+ *   PARTNER_USAGE_ADAPTERS  the real adapters that read gym messages, campaigns, vendor import rows and delivered services
+ *                           into the ledger. Off: only explicit test events are recorded.
+ *   PARTNER_USAGE_SYNTHETIC the synthetic adapter for meters with no reliable source (test fixtures). Never on outside tests.
+ * Partner-placed overage authorisations and budgets follow PARTNER_ADDONS_SELF_SERVICE (off).
+ */
+export const partnerUsageOn = () => partnerBillingOn() && on('PARTNER_USAGE');
+export const partnerUsageAdaptersOn = () => partnerUsageOn() && on('PARTNER_USAGE_ADAPTERS');
+export const partnerUsageSyntheticOn = () => partnerUsageOn() && on('PARTNER_USAGE_SYNTHETIC');
+/** P5a: the service-cost registry, provider reconciliation, margin reports and the pricing simulator (TEST). Off by default. */
+export const partnerCostsOn = () => partnerUsageOn() && on('PARTNER_USAGE_COSTS');
+/** P5b: retention policies, legal holds and archival manifests (BL-52; nothing is ever deleted or moved). Off by default. */
+export const partnerRetentionOn = () => partnerUsageOn() && on('PARTNER_USAGE_RETENTION');
+/** P5b: the finance-only billing-account lookup (BL-50, scope partner_billing_lookup). Off by default. */
+export const partnerBillingLookupOn = () => partnerBillingOn() && on('PARTNER_BILLING_LOOKUP');
+/**
+ * P5b: the isolated usage observation store and the Commercial Intelligence routes. TEST / synthetic data only;
+ * observation of production sources is NOT authorised. PARTNER_OBSERVATION_ENVIRONMENTS lists where it may run (no default).
+ */
+export const partnerObservationOn = () => partnerUsageOn() && on('PARTNER_USAGE_OBSERVATION');
+/**
+ * Partner monetisation P5b.1 · controlled removal of an ENDED observation run's records and aggregates (two people),
+ * PARTNER_OBSERVATION_REMOVAL. Off by default. Needs observation on and an allowlisted non-production environment;
+ * production deletion is not authorised.
+ */
+export const partnerObservationRemovalOn = () => partnerObservationOn() && on('PARTNER_OBSERVATION_REMOVAL');
+
+/**
+ * Gym directory Phase 1 · the central gym commerce gate (src/services/gym-commerce-gate.mjs), GYM_COMMERCE_GATE:
+ *   'off'      (default) only the mandatory rules apply: a directory-only, onboarding, suspended, closed or merged gym
+ *              sells and admits nothing. These match what the legacy status checks already refused, and a directory
+ *              listing is refused in EVERY mode.
+ *   'shadow'   as off, and the extra rules for existing partners (an active gym with no owner, flagged for review)
+ *              are assessed and logged as "would refuse", never applied.
+ *   'enforce'  the extra rules refuse too.
+ */
+export function gymCommerceGateMode() {
+  const value = String(process.env.GYM_COMMERCE_GATE ?? '').trim().toLowerCase();
+  if (value === 'shadow') return 'shadow';
+  if (value === 'enforce') return 'enforce';
+  return 'off';
+}
+/**
+ * Gym directory Phase 1 · admin directory tools (GYM_DIRECTORY). Off: the admin state-change endpoint answers 404
+ * feature_disabled. There are no public directory endpoints or screens in Phase 1 whatever this says.
+ */
+export const gymDirectoryOn = () => on('GYM_DIRECTORY');
+
+/**
+ * Gym directory Phase 2 · on what basis a gym that is not a partner may be published (GYM_DIRECTORY_PUBLICATION_BASES, a
+ * comma-separated list). Owner decision 2026-12-14: only the owner's recorded permission, until a separate policy decision
+ * is made. Unset, empty or with any word it does not know: owner permission only. Whatever this says, an owner who
+ * declined or withdrew is never published, and publishing shows nothing to the public by itself.
+ */
+export function directoryPublicationBases() {
+  const known = ['owner_consent', 'public_source', 'admin_decision'];
+  const asked = String(process.env.GYM_DIRECTORY_PUBLICATION_BASES ?? '').split(',').map(s => s.trim()).filter(Boolean);
+  return asked.length && asked.every(b => known.includes(b)) ? [...new Set(['owner_consent', ...asked])] : ['owner_consent'];
+}
+/** Months after which a listing's details are due another check (GYM_DIRECTORY_REVERIFY_MONTHS, 1 to 36; default 6). */
+export function directoryReverifyMonths() {
+  const n = Number(process.env.GYM_DIRECTORY_REVERIFY_MONTHS);
+  return Number.isInteger(n) && n >= 1 && n <= 36 ? n : 6;
+}
+
+/**
+ * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
+ * docs/plans/rewards-m0-assessment-2026-12-16.md; owner approval 2026-12-16). ALL OFF unless set. Precedence:
+ *   LOYALTY                    umbrella. Off: every /admin/loyalty*, /owner/loyalty*, /me/loyalty* and /loyalty* route
+ *                              answers 404 feature_disabled before sign-in, and nothing reads or writes Loyalty tables.
+ *   LOYALTY_STAMPS             stamp collection (processor + reconciliation, M3/4). Needs LOYALTY. Off = a processing
+ *                              pause: no stamp is written; earned stamps and rewards are untouched.
+ *   LOYALTY_REDEEM             reward codes and redemption (M6). Needs LOYALTY. Off: rewards stay listed and keep their
+ *                              expiry; nothing is redeemed.
+ *   LOYALTY_NOTIFICATIONS      loyalty notices (M9). Needs LOYALTY.
+ *   LOYALTY_PLATFORM_MEMBERS   lets FitFlex ALLOW the platform_pass category at a gym (D-R01). Needs LOYALTY.
+ *   LOYALTY_SPONSORED_MEMBERS  lets FitFlex ALLOW the sponsored (company / insurer, b2b_benefit) category. Needs LOYALTY.
+ *   LOYALTY_CAMPAIGNS          M2: partner campaign management and FitFlex approval routes (/owner/loyalty/…/campaigns,
+ *                              /admin/loyalty/campaigns…). Needs LOYALTY. Off: those routes answer 404 feature_disabled.
+ *   LOYALTY_LIFECYCLE          M2: the campaign lifecycle processor (activation, end → closing, restriction watch,
+ *                              finalisation). Needs LOYALTY. Runs only when called; no schedule is registered.
+ * A category is usable by a campaign only when its env switch is on (where it has one) AND the admin's per-gym
+ * enablement allows it AND the campaign's terms include it: a gym can narrow FitFlex's choice, never widen it, and no
+ * client or partner setting can turn any of these on. Trainer attendance is never eligible in the MVP (D-R02).
+ */
+export const LOYALTY_FLAGS = Object.freeze(['LOYALTY', 'LOYALTY_STAMPS', 'LOYALTY_REDEEM', 'LOYALTY_NOTIFICATIONS',
+  'LOYALTY_PLATFORM_MEMBERS', 'LOYALTY_SPONSORED_MEMBERS', 'LOYALTY_CAMPAIGNS', 'LOYALTY_LIFECYCLE']);
+export const loyaltyOn = () => on('LOYALTY');
+export const loyaltyStampsOn = () => loyaltyOn() && on('LOYALTY_STAMPS');
+export const loyaltyRedeemOn = () => loyaltyOn() && on('LOYALTY_REDEEM');
+export const loyaltyNotificationsOn = () => loyaltyOn() && on('LOYALTY_NOTIFICATIONS');
+export const loyaltyPlatformMembersOn = () => loyaltyOn() && on('LOYALTY_PLATFORM_MEMBERS');
+export const loyaltySponsoredMembersOn = () => loyaltyOn() && on('LOYALTY_SPONSORED_MEMBERS');
+export const loyaltyCampaignsOn = () => loyaltyOn() && on('LOYALTY_CAMPAIGNS');
+export const loyaltyLifecycleOn = () => loyaltyOn() && on('LOYALTY_LIFECYCLE');
+
+/** Every Loyalty switch as the server sees it now (what loyalty-rules takes as `env`). */
+export function loyaltyFlags() {
+  return {
+    loyalty: loyaltyOn(), stamps: loyaltyStampsOn(), redeem: loyaltyRedeemOn(), notifications: loyaltyNotificationsOn(),
+    platformMembers: loyaltyPlatformMembersOn(), sponsoredMembers: loyaltySponsoredMembersOn(),
+    campaigns: loyaltyCampaignsOn(), lifecycle: loyaltyLifecycleOn(),
+  };
+}
+
+/** First guard on every Loyalty route: 404 feature_disabled while LOYALTY is off (before sign-in is checked). */
+export function requireLoyalty(_req, res, next) {
+  if (!loyaltyOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/** M2 campaign routes: 404 feature_disabled unless LOYALTY and LOYALTY_CAMPAIGNS are both on (before sign-in). */
+export function requireLoyaltyCampaigns(_req, res, next) {
+  if (!loyaltyCampaignsOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/**
+ * FBS-1.0b (owner approval 2026-12-17), dormant by default.
+ * STAFF_SESSION_REVOCATION: a gym staff member's existing sessions end when they are removed, lose a permission or
+ * a gym, are suspended, or when an owner leaves a gym they work at (they are then taken off that gym).
+ * STRICT_GYM_SCOPE: a gymId that is not the caller's is refused (403 not_your_gym) instead of being replaced by
+ * their own gyms; the operator dashboard's settlement block follows the account's current scope; removing a trainer
+ * who is not at the caller's gyms is refused; one owner's edits to a staff member shared with another owner are
+ * limited to their own gyms.
+ */
+export function staffSessionRevocationOn() {
+  return on('STAFF_SESSION_REVOCATION');
+}
+export function strictGymScopeOn() {
+  return on('STRICT_GYM_SCOPE');
+}

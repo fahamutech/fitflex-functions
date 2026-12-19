@@ -12,10 +12,13 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { deleteFirebaseUserIfUnshared } from '../shared/firebase-identity.mjs';
 import { parseStringList } from '../shared/parse-list.mjs';
 import { normalizeEmail, sameEmail } from '../shared/identifiers.mjs';
-import { staffPinChangeRequiredOn } from '../shared/feature-flags.mjs';
+import { staffPinChangeRequiredOn, staffSessionRevocationOn, strictGymScopeOn } from '../shared/feature-flags.mjs';
 import { mustChangeStartCredential } from '../shared/credential-change.mjs';
 
-export const GYM_STAFF_ACL_SCOPES = ['members', 'checkins', 'payments', 'trainers', 'gyms', 'shop', 'communications'];
+// FitFlex Rewards (Loyalty, M1): `loyalty_redeem` lets ordinary staff redeem rewards with only what fulfilment needs;
+// `loyalty_manage` makes a staff member a programme manager (campaigns, inventory, reports). Neither is given to anyone
+// by default, so every existing staff member keeps exactly the access they had (D-R11). Nothing reads them until M2/M6.
+export const GYM_STAFF_ACL_SCOPES = ['members', 'checkins', 'payments', 'trainers', 'gyms', 'shop', 'communications', 'loyalty_redeem', 'loyalty_manage'];
 
 /** The Firebase password the app and portal derive from a PIN (mobile pin_credentials.dart, portal passwordForPin). */
 export const firebasePasswordForPin = pin => `fitflex-pin:${pin}`;
@@ -141,11 +144,32 @@ export function createOwnerStaffService({
     return { staff: hydrateStaff(created) };
   }
 
+  /**
+   * FBS-1.0b A (STAFF_SESSION_REVOCATION): end this staff profile's sessions (not the Person's other personas). Sessions
+   * issued before the cut-off are refused by requireAuth; the next sign-in carries the current ACL and gyms.
+   */
+  async function endStaffSessions(userId, at = Date.now()) {
+    if (!db) return;
+    await db('User').where({ id: userId }).update({ sessionsValidAfter: secondStart(at) });
+    forgetSession(userId);
+  }
+
+  /** Did this change take anything away (a scope, a gym, or an active account)? Additions never end sessions. */
+  function reduces(before, after) {
+    const lostScope = (before.aclPermissions || []).some(p => !(after.aclPermissions || []).includes(p));
+    const lostGym = (before.gymIds || []).some(g => !(after.gymIds || []).includes(g));
+    const suspended = after.accountStatus === 'suspended' && before.accountStatus !== 'suspended';
+    return lostScope || lostGym || suspended;
+  }
+
   async function update({ ownerGymIds, staffId, body, actorId }) {
     const target = await users.findAsync(u => u.id === staffId && u.userType === 'gym_staff');
     if (!target) return { error: 'staff_not_found', status: 404 };
     if (!(target.gymIds || []).some(id => ownerGymIds.includes(id))) return { error: 'staff_not_at_your_gym', status: 403 };
     const { displayName, aclPermissions, gymIds, accountStatus } = body || {};
+    // FBS-1.0b D (STRICT_GYM_SCOPE): gyms of the same staff member that another owner runs.
+    const strict = strictGymScopeOn();
+    const otherOwnersGyms = strict ? (target.gymIds || []).filter(id => !ownerGymIds.includes(id)) : [];
     const patch = {};
     if (displayName) patch.displayName = displayName;
     if (Array.isArray(aclPermissions)) {
@@ -156,16 +180,26 @@ export function createOwnerStaffService({
     if (gymIds !== undefined) {
       const scopedGymIds = parseStringList(gymIds, []).filter(id => ownerGymIds.includes(id));
       if (scopedGymIds.length === 0) return { error: 'must_assign_to_at_least_one_owned_gym', status: 400 };
-      patch.gymIds = scopedGymIds;
-      patch.gymId = scopedGymIds[0];
+      // Strict: the other owners' gyms stay; only the caller's part of the list is replaced.
+      patch.gymIds = [...scopedGymIds, ...otherOwnersGyms];
+      patch.gymId = patch.gymIds.includes(target.gymId) ? target.gymId : patch.gymIds[0];
     }
     if (accountStatus && ['active', 'suspended'].includes(accountStatus)) patch.accountStatus = accountStatus;
+    if (otherOwnersGyms.length) {
+      // The ACL and the account status are one per account, so they apply at the other owner's gyms too: an owner
+      // may not change them for a staff member they share (per-gym permissions come with FBS-1.4).
+      const sameList = (a, b) => [...(a || [])].sort().join() === [...(b || [])].sort().join();
+      const aclChange = patch.aclPermissions && !sameList(patch.aclPermissions, target.aclPermissions);
+      const statusChange = patch.accountStatus && patch.accountStatus !== (target.accountStatus || 'active');
+      if (aclChange || statusChange) return { error: 'staff_shared_with_other_owner', status: 409 };
+    }
     const updated = await users.upsertAsync(u => u.id === target.id, { ...target, ...patch, updatedAt: new Date().toISOString() });
     await auditLog.insertAsync({
       id: randomUUID(), at: new Date().toISOString(),
       actor: actorId, action: 'gym_staff_updated',
       target: target.id, before: { aclPermissions: target.aclPermissions, gymIds: target.gymIds, accountStatus: target.accountStatus }, after: patch,
     });
+    if (staffSessionRevocationOn() && reduces(target, { ...target, ...patch })) await endStaffSessions(target.id);
     return { staff: hydrateStaff(updated) };
   }
 
@@ -173,6 +207,22 @@ export function createOwnerStaffService({
     const target = await users.findAsync(u => u.id === staffId && u.userType === 'gym_staff');
     if (!target) return { error: 'staff_not_found', status: 404 };
     if (!(target.gymIds || []).some(id => ownerGymIds.includes(id))) return { error: 'staff_not_at_your_gym', status: 403 };
+    // FBS-1.0b D (STRICT_GYM_SCOPE): a staff member who also works at another owner's gym is only taken off the
+    // caller's gyms; the account stays for the other owner.
+    const otherOwnersGyms = strictGymScopeOn() ? (target.gymIds || []).filter(id => !ownerGymIds.includes(id)) : [];
+    if (otherOwnersGyms.length) {
+      await users.upsertAsync(u => u.id === target.id, {
+        ...target, gymIds: otherOwnersGyms,
+        gymId: otherOwnersGyms.includes(target.gymId) ? target.gymId : otherOwnersGyms[0], updatedAt: new Date().toISOString(),
+      });
+      await auditLog.insertAsync({
+        id: randomUUID(), at: new Date().toISOString(),
+        actor: actorId, action: 'gym_staff_unlinked',
+        target: target.id, before: { gymIds: target.gymIds }, after: { gymIds: otherOwnersGyms },
+      });
+      if (staffSessionRevocationOn()) await endStaffSessions(target.id);
+      return { ok: true };
+    }
     await deleteFirebaseUserIfUnshared({ users, row: target, initFirebaseAdmin, getAdminAuth, logTag: 'owner-staff' });
     await users.removeAsync(u => u.id === target.id);
     await auditLog.insertAsync({
@@ -180,7 +230,39 @@ export function createOwnerStaffService({
       actor: actorId, action: 'gym_staff_removed',
       target: target.id, before: { email: target.email }, after: null,
     });
+    // The account is gone; with STAFF_SESSION_REVOCATION on, requireAuth ends its sessions (the audit row above
+    // marks the id as removed staff). Drop the cached status so that happens on the next request.
+    if (staffSessionRevocationOn()) forgetSession(target.id);
     return { ok: true };
+  }
+
+  /**
+   * FBS-1.0b B1 (STAFF_SESSION_REVOCATION): an owner stopped holding these gyms (FitFlex staff reassigned the gym,
+   * deleted the owner, or the owner removed the gym from their account). Every gym staff member working there is
+   * taken off those gyms and their sessions end; one left with no gym is suspended. Who appointed whom is not
+   * recorded, so this covers every staff member at the gym; the owners who hold it now add back the people they
+   * want. No-op while the flag is off.
+   */
+  async function unassignOnOwnerChange({ gymIds, actorId = null, reason = 'owner_left_gym' }) {
+    if (!staffSessionRevocationOn() || !db || !gymIds?.length) return { unassigned: [] };
+    const rows = await db('User').where({ userType: 'gym_staff' }).whereRaw('"gymIds" && ?::text[]', [gymIds]).select('id');
+    const unassigned = [];
+    for (const { id } of rows) {
+      const row = await users.findAsync(u => u.id === id);
+      if (!row) continue;
+      const remaining = (row.gymIds || []).filter(g => !gymIds.includes(g));
+      const patch = { gymIds: remaining, gymId: remaining.includes(row.gymId) ? row.gymId : (remaining[0] ?? null) };
+      if (!remaining.length) patch.accountStatus = 'suspended';
+      await users.upsertAsync(u => u.id === id, { ...row, ...patch, updatedAt: new Date().toISOString() });
+      await auditLog.insertAsync({
+        id: randomUUID(), at: new Date().toISOString(),
+        actor: actorId, action: 'gym_staff_unassigned_on_transfer',
+        target: id, before: { gymIds: row.gymIds, accountStatus: row.accountStatus }, after: { ...patch, reason },
+      });
+      await endStaffSessions(id);
+      unassigned.push(id);
+    }
+    return { unassigned };
   }
 
   // ── B3a: start PIN reset and the forced change ──────────────────────────────
@@ -378,5 +460,5 @@ export function createOwnerStaffService({
     return { user: await users.findByIdAsync(user.id) };
   }
 
-  return { list, create, update, remove, resetPin, changeStartPin };
+  return { list, create, update, remove, resetPin, changeStartPin, unassignOnOwnerChange };
 }

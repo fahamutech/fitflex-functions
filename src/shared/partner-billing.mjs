@@ -5,20 +5,24 @@
 export const BILLING_PERIODS = Object.freeze(['monthly', 'quarterly', 'annual']);
 export const PERIOD_MONTHS = Object.freeze({ monthly: 1, quarterly: 3, annual: 12 });
 /** Charge sources the ledger accepts in P4. The table also allows the future ones; the service refuses them. */
-export const CHARGE_SOURCES = Object.freeze(['subscription_activation', 'subscription_renewal', 'one_time', 'adjustment', 'addon_recurring', 'addon_one_time']);
+export const CHARGE_SOURCES = Object.freeze(['subscription_activation', 'subscription_renewal', 'one_time', 'adjustment', 'addon_recurring', 'addon_one_time', 'usage']);
 /** Usage-based charges need their own consumption ledger (P4c). Shadow observations are never a source. */
-export const FUTURE_CHARGE_SOURCES = Object.freeze(['usage']);
+export const FUTURE_CHARGE_SOURCES = Object.freeze([]);
 /** Which commercial "charge kind" (P2 arrangements) a source counts as, for exemptions and discounts. */
-export const CHARGE_KIND_OF_SOURCE = Object.freeze({ subscription_activation: 'plan', subscription_renewal: 'plan', one_time: 'one_time', adjustment: 'one_time', addon_recurring: 'addon', addon_one_time: 'addon' });
+export const CHARGE_KIND_OF_SOURCE = Object.freeze({ subscription_activation: 'plan', subscription_renewal: 'plan', one_time: 'one_time', adjustment: 'one_time', addon_recurring: 'addon', addon_one_time: 'addon', usage: 'usage' });
 export const TAX_TREATMENTS = Object.freeze(['standard', 'exempt', 'zero_rated', 'not_registered']);
 export const TAX_ROUNDINGS = Object.freeze(['half_up', 'half_even', 'down', 'up']);
 export const PAYMENT_METHODS = Object.freeze(['bank_transfer', 'mobile_money', 'cash_deposit', 'cheque', 'other']);
 export const FINANCIAL_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'one_time_charge', 'charge_release', 'charge_cancel',
   'invoice_void', 'credit_note', 'account_credit', 'debit_adjustment', 'unused_prepaid_credit', 'duplicate_payment_credit',
   'refund_request', 'payment_reversal', 'trial_extension', 'subscription_period_correction',
-  'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_end', 'addon_extend']);
+  'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_end', 'addon_extend', 'unapplied_resolve', 'reversal_reconcile', 'tax_jurisdiction_change', 'usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end', 'usage_overage_authorize', 'usage_budget_set', 'usage_correction', 'usage_late_review', 'usage_held_release', 'usage_overage_use_repair', 'cost_rate_publish', 'cost_rate_retire', 'cost_reconciliation_resolve',
+  // P5b: capture resume, dead-letter replay, retention (two-person; financial-adjustment scopes)
+  'usage_capture_resume', 'usage_outbox_replay', 'retention_policy_set', 'legal_hold_place', 'legal_hold_release', 'retention_archive_approve',
+  // P5b: observation runs (two-person approval and resume)
+  'observation_run_approve', 'observation_run_resume', 'observation_removal']);
 /** Which request kinds are commercial configuration, and which are financial adjustments. Decides the scope needed. */
-export const CONFIG_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'plan_price_set', 'trial_extension', 'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_extend']);
+export const CONFIG_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 'tax_policy_publish', 'tax_jurisdiction_change', 'plan_price_set', 'trial_extension', 'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_extend', 'usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end', 'cost_rate_publish', 'cost_rate_retire', 'observation_run_approve', 'observation_run_resume', 'observation_removal']);
 export const MAX_AMOUNT_TZS = 1_000_000_000;
 /** P4 ceiling, the pattern of MAX_ENFORCEMENT_MODE: every document is a test document. */
 export const DOCUMENT_CLASS = 'test';
@@ -171,6 +175,8 @@ export const PROPOSED_TEST_POLICY = Object.freeze({
   reminderDaysBefore: [3, 1], earlyRenewal: 'extend_from_period_end', downgrade: 'at_period_end', cancellation: 'at_period_end',
   upgrade: 'after_verified_payment', proration: 'none', timezone: BILLING_TIMEZONE, initialBillingPeriod: 'monthly',
   redundantAddOnRenewal: 'stop_at_period_end',
+  // P4c: usage periods are EAT calendar months; a period may close this many days after it ends (late events go to the next).
+  usagePeriod: 'calendar_month', usageReconciliationWindowDays: 3,
 });
 const intIn = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 /** → { rules } or { error, field }. Only the documented options are accepted; nothing is guessed. */
@@ -186,13 +192,16 @@ export function normalisePolicy(raw) {
     || need('proration', r.proration === 'none') || need('timezone', r.timezone === BILLING_TIMEZONE)
     || need('initialBillingPeriod', BILLING_PERIODS.includes(r.initialBillingPeriod))
     // P4b.1: an add-on made redundant by an upgrade stops renewing at its period end (the paid period is kept), or is left alone.
-    || need('redundantAddOnRenewal', ['stop_at_period_end', 'keep'].includes(r.redundantAddOnRenewal ?? 'stop_at_period_end'));
+    || need('redundantAddOnRenewal', ['stop_at_period_end', 'keep'].includes(r.redundantAddOnRenewal ?? 'stop_at_period_end'))
+    || need('usagePeriod', ['calendar_month'].includes(r.usagePeriod ?? 'calendar_month'))
+    || need('usageReconciliationWindowDays', intIn(r.usageReconciliationWindowDays ?? 3, 0, 31));
   if (bad) return bad;
   return { rules: {
     trialDays: r.trialDays, graceDays: r.graceDays, pastDueDays: r.pastDueDays ?? 0, trialsPerAccount: 1, renewalLeadDays: r.renewalLeadDays,
     invoiceDueDays: r.invoiceDueDays, reminderDaysBefore: reminders, earlyRenewal: r.earlyRenewal, downgrade: r.downgrade, cancellation: r.cancellation,
     upgrade: r.upgrade, proration: r.proration, timezone: r.timezone, initialBillingPeriod: r.initialBillingPeriod,
     redundantAddOnRenewal: r.redundantAddOnRenewal ?? 'stop_at_period_end',
+    usagePeriod: r.usagePeriod ?? 'calendar_month', usageReconciliationWindowDays: r.usageReconciliationWindowDays ?? 3,
   } };
 }
 
@@ -256,4 +265,18 @@ export function ageingBucket(dueAt, at = new Date()) {
 }
 
 export const NOTIFICATION_TEMPLATES = Object.freeze(['trial_ending', 'renewal_approaching', 'invoice_issued', 'payment_notice_received', 'payment_verified',
-  'payment_rejected', 'payment_due', 'grace_ending', 'subscription_expired', 'subscription_changed']);
+  'payment_rejected', 'payment_due', 'grace_ending', 'subscription_expired', 'subscription_changed',
+  // P5a BL-42: prepared (or suppressed), deduplicated, never sent in this phase.
+  'usage_budget_warning', 'usage_pack_warning']);
+
+/** P4c slice 0 (BL-38): how a paid-but-unapplied case can be closed. Never a refund. */
+export const UNAPPLIED_RESOLUTIONS = Object.freeze(['retry_activation', 'alternative_fulfilment', 'account_credit']);
+/** P5c gate (review R-02): how two people close what a reversed payment left owed. Never a refund or a removal of credit. */
+export const REVERSAL_RESOLUTIONS = Object.freeze(['debit_adjustment', 'repaid', 'written_off']);
+
+/** An activation failure with a reason code that can be stored and shown (never the message). */
+export function activationError(reason, message) {
+  const err = new Error(message);
+  err.reason = reason;
+  return err;
+}

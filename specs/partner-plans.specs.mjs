@@ -161,6 +161,7 @@ after(async () => {
   if (made.overrides.length) await db('PartnerEntitlementOverride').whereIn('id', made.overrides).del();
   await db('PartnerEntitlementOverride').whereIn('billingAccountId', made.accounts).del();
   await db('PartnerSubscription').whereIn('billingAccountId', made.accounts).del();
+  if (await db.schema.hasTable('PartnerTaxJurisdictionAssignment')) await db('PartnerTaxJurisdictionAssignment').whereIn('billingAccountId', made.accounts).del();
   await db('PartnerBillingAccount').whereIn('id', made.accounts).del();
   await db('PartnerPlanVersion').whereIn('planId', made.plans).del();
   await db('PartnerPlan').whereIn('id', made.plans).del();

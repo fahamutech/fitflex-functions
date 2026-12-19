@@ -304,3 +304,41 @@ test('the create route refuses staff granting beyond their scopes before touchin
   assert.equal(out.body.error, 'acl_grant_exceeds_own');
   assert.deepEqual(out.body.exceeding, ['payments']);
 });
+
+// ── P5b.1 (independent review R-01): partner checker scopes are granted by a super-admin only ─────────────
+const CHECKERS = ['partner_commercial_approve', 'partner_billing_verify', 'partner_billing_approve', 'partner_finance_approve'];
+
+test('R-01 staff holding a partner checker scope cannot create a second account with it', async () => {
+  for (const scope of CHECKERS) {
+    const staff = await adminRow({ aclPermissions: ['users', 'partner_finance_adjust', scope] });
+    const out = await createService().create({
+      email: `${uniq('new')}@example.com`, password: 'pw-123456', aclPermissions: [scope], actor: { id: staff.id, portalUser: true, aclPermissions: staff.aclPermissions },
+    });
+    assert.equal(out.error, 'checker_scope_super_admin_only', scope);
+    assert.equal(out.status, 403);
+    assert.equal((await refusals(staff.id, 'portal_user_create_refused')).length, 1);
+  }
+});
+
+test('R-01 staff cannot add a partner checker scope to an existing account, but may remove one they hold', async () => {
+  const staff = await adminRow({ aclPermissions: ['users', 'partner_finance_approve', 'partner_billing'] });
+  const other = await adminRow({ aclPermissions: ['partner_billing'] });
+  const add = await put(claimsOf(staff), other.id, { aclPermissions: ['partner_billing', 'partner_finance_approve'] });
+  assert.equal(add.statusCode, 403); assert.equal(add.body.error, 'checker_scope_super_admin_only');
+  assert.deepEqual((await reload(other.id)).aclPermissions, ['partner_billing']);
+  const holder = await adminRow({ aclPermissions: ['partner_billing', 'partner_finance_approve'] });
+  const remove = await put(claimsOf(staff), holder.id, { aclPermissions: ['partner_billing'] });
+  assert.equal(remove.statusCode, 200, JSON.stringify(remove.body));
+  assert.deepEqual((await reload(holder.id)).aclPermissions, ['partner_billing']);
+});
+
+test('R-01 a super-admin may grant partner checker scopes; other approval scopes keep the existing rule', async () => {
+  const sup = await adminRow({ portalUser: false });
+  const result = await createService().create({ email: `${uniq('new')}@example.com`, password: 'pw-123456', aclPermissions: [...CHECKERS], actor: { id: sup.id, portalUser: false } });
+  assert.ok(!result.error, JSON.stringify(result));
+  made.push(result.user.id);
+  const staff = await adminRow({ aclPermissions: ['users', 'refunds_approve'] });
+  const other = await createService().create({ email: `${uniq('new')}@example.com`, password: 'pw-123456', aclPermissions: ['refunds_approve'], actor: { id: staff.id, portalUser: true, aclPermissions: staff.aclPermissions } });
+  assert.ok(!other.error, 'refunds_approve is unchanged pending an owner decision (R-01 platform-wide)');
+  made.push(other.user.id);
+});

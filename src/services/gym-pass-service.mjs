@@ -18,6 +18,7 @@
 // Abuse limits (security review of PR #355): per-actor and per-target-contact caps, a cooldown after a person LEAVES
 // (they are blocked from that buyer's passes), a cap on SMS/WhatsApp sends per purchase, a sanitised buyer name in
 // every outgoing text, and a rule that the buyer may resume only what the buyer suspended.
+import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { newLinkToken, repairLinkToken } from '../shared/link-token.mjs';
 import { friendInvitationLimits } from './friend-invitation-service.mjs';
@@ -83,6 +84,8 @@ export const GYM_PASS_LIST_MAX = 200;
 
 export function createGymPassService({
   store, gyms, users, auditLog,
+  // May the gym sell / fulfil a pass now? (gym directory Phase 1 commerce gate.) Default: its status is 'active'.
+  gymGate = LEGACY_GYM_GATE,
   // { findMember({type,value}) → member|null, contactsFor(userId) → [{type,value}] }: VERIFIED contacts only.
   contacts,
   // Member blocks (the friends feature's `blocks` collection, rows { blockerId, blockedId }); optional.
@@ -265,7 +268,7 @@ export function createGymPassService({
   /** Public: a live gym's active plans. */
   async function publicPlans(gymId) {
     const gym = gymOf(String(gymId));
-    if (!gym || (gym.status && gym.status !== 'active')) return { error: 'gym_not_found', status: 404 };
+    if (!gym || !(await gymGate.check(gym, GYM_PURPOSES.GYM_PASS)).allowed) return { error: 'gym_not_found', status: 404 };
     return { gymId: gym.id, plans: (await store.listPlans(gym.id, { status: 'active' })).map(planView) };
   }
 
@@ -318,7 +321,8 @@ export function createGymPassService({
     if (plan.status !== 'active') return { error: 'plan_not_available', status: 409 };
     const gym = gymOf(plan.gymId);
     if (!gym) return { error: 'gym_not_found', status: 404 };
-    if (gym.status && gym.status !== 'active') return { error: 'gym_not_available', status: 409 };
+    const sale = await gymGate.check(gym, GYM_PURPOSES.GYM_PASS);
+    if (!sale.allowed) return gymRefusal(sale);
     if (plan.terms) {
       if (termsVersion == null) return { error: 'terms_not_accepted', status: 400, termsVersion: plan.termsVersion };
       if (Number(termsVersion) !== plan.termsVersion) return { error: 'terms_changed', status: 409, termsVersion: plan.termsVersion };
@@ -494,6 +498,10 @@ export function createGymPassService({
     return sent;
   }
 
+  /** Was this purchase's payment already held because its gym could not take it? (Read by target, never the whole log.) */
+  const wasHeld = async purchaseId => ((await auditLog.filterByColumnAsync?.('target', purchaseId)) || [])
+    .some(a => a.action === 'gym_pass_purchase_fulfilment_held');
+
   /**
    * The hook of the payment service: a pass purchase's payment was decided. Approved → activate (one transaction,
    * dated from now); rejected / cancelled / put back to pending → access stops. Safe to call again.
@@ -509,6 +517,15 @@ export function createGymPassService({
       }
       const pending = await store.purchaseForPayment(request.id);
       if (!pending) return { error: 'gym_pass_purchase_missing', status: 409 };
+      // Already held for its gym: a repeated or late decision never activates it and never records a second refund due.
+      if (await wasHeld(pending.id)) return null;
+      // The gym was suspended, closed or never commercial by the time the money arrived: the payment stands, nothing
+      // is activated, and the purchase waits as pending for a refund (Phase 1, Q-11).
+      const fulfil = await gymGate.check(pending.gymId, GYM_PURPOSES.PAYMENT_FULFILMENT);
+      if (!fulfil.allowed && fulfil.code !== 'gym_not_found') {
+        await audit(actorId, 'gym_pass_purchase_fulfilment_held', pending.id, null, { gymEligibility: fulfil.code, paymentRequestId: request.id, refundDue: true });
+        return null;
+      }
       const resolved = new Map();
       for (const b of await store.pendingContactsOf(pending.id)) {
         if (!b.contactValue) continue;

@@ -158,7 +158,7 @@ async function world(trx) {
   const { configService } = settlementFor(trx);
   const gym = async () => {
     const id = uid('gym');
-    await trx('Gym').insert({ id, name: 'B2B Gym', tier: 'standard', location: 'Dar es Salaam', ratePerDay: 5000, updatedAt: new Date() });
+    await trx('Gym').insert({ id, name: 'B2B Gym', tier: 'standard', status: 'active', location: 'Dar es Salaam', ratePerDay: 5000, updatedAt: new Date() });
     const card = (await configService.createRateCard({ gymId: id, retailDailyTzs: 5000, retailWeeklyTzs: 15000, retailMonthlyTzs: 50000, actorId: 'maker' }, { trx })).rateCard;
     assert.ok((await configService.activate({ kind: 'rate_card', id: card.id, effectiveFrom: '2026-10-01', actorId: 'checker' }, { trx })).rateCard);
     return id;

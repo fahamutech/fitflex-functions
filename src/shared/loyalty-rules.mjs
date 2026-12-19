@@ -1,0 +1,684 @@
+// FitFlex Rewards (internal name Loyalty) · M1 — pure business rules. No I/O; every function is unit-tested in
+// specs/loyalty-rules.specs.mjs. Design: docs/loyalty-m1-foundation.md; owner decisions D-R01..D-R16 (2026-12-16).
+//
+// What lives here, and who uses it when:
+//   categories      which member category a check-in belongs to (from the check-in itself, never stored on the member)
+//   sources         which ways of recording a visit can earn a stamp (verified QR and browser only in the pilot)
+//   graphs          allowed status changes and WHO may make each one (the database enforces the same graphs, not the who)
+//   history         "what was true at time T": enablement, campaign status and enrolment periods (§3.2)
+//   stampDecision   may this check-in earn a stamp on this enrolment? (used by the M3/4 processor and reconciliation)
+//   terms           campaign terms validation, material-change detection (D-R13)
+//   inventory       the reservation model and its invariants (D-R08)
+//   review          reward review outcomes and how expiry is protected during a review (D-R06)
+//   EAT             Africa/Dar_es_Salaam days and months (UTC+3, no daylight saving)
+//   capabilities    what owner, manager, staff, admin and member may do (D-R11)
+//
+// Nothing here creates a subscription, grants access, creates a check-in, payment or payout, or changes settlement.
+
+import { localDay, MEMBER_UTC_OFFSET_MINUTES } from './member-progress.mjs';
+
+// ── Categories (D-R01, D-R02) ─────────────────────────────────────────────────
+
+export const LOYALTY_CATEGORIES = Object.freeze(['direct', 'platform_pass', 'sponsored', 'trainer']);
+
+/** Checkin.subscriptionType → Loyalty category. Unknown types are not a category (never eligible). */
+const CATEGORY_OF_TYPE = Object.freeze({
+  direct_sub: 'direct',          // a gym's own plan, including custom gym passes (their child subscriptions are direct_sub)
+  platform_pass: 'platform_pass',
+  roaming_topup: 'platform_pass',
+  b2b_benefit: 'sponsored',      // company or insurer funded
+  trainer_pass: 'trainer',
+  trainer_home: 'trainer',
+});
+
+/** The member category of ONE visit, from the check-in row (so it is the category at the time of attendance). */
+export function categoryOfCheckin(checkin) {
+  return CATEGORY_OF_TYPE[checkin?.subscriptionType] ?? null;
+}
+
+/** Categories the platform may allow at all, given the env switches. Trainer is never eligible in the MVP. */
+export function platformCategories(env = {}) {
+  const out = ['direct'];
+  if (env.platformMembers) out.push('platform_pass');
+  if (env.sponsoredMembers) out.push('sponsored');
+  return out;
+}
+
+/**
+ * What a campaign may actually use: env ∩ the admin's per-gym allowance ∩ the campaign's terms. A gym can only
+ * narrow; it can never widen what FitFlex allows (D-R01).
+ */
+export function effectiveCategories({ env = {}, allowedCategories = [], eligibleCategories = [] }) {
+  const platform = new Set(platformCategories(env));
+  const allowed = new Set(allowedCategories);
+  return eligibleCategories.filter(c => platform.has(c) && allowed.has(c));
+}
+
+// ── Sources (D-R04) ───────────────────────────────────────────────────────────
+
+/** Verified ways a visit is recorded: staff scanned the member, or the member scanned the gym (app or browser). */
+export const VERIFIED_SOURCES = Object.freeze(['member_qr_by_staff', 'gym_qr_by_member', 'web_gym_qr_by_member']);
+/** Owner/staff typed the visit in by hand: excluded by default, only ever by explicit configuration. */
+export const MANUAL_SOURCE = 'owner_manual';
+/** admin_backfill (and anything unknown) never earns. */
+export const DEFAULT_QUALIFYING_SOURCES = VERIFIED_SOURCES;
+
+// ── Status graphs and who may move them ──────────────────────────────────────
+
+export const ROLES = Object.freeze(['admin', 'owner', 'manager', 'staff', 'member', 'system']);
+
+/**
+ * [from, to, roles]. The database copy (M2 migration 20270317090000 GRAPHS) has the same pairs.
+ * M2 (D-R19): a campaign that ran never jumps straight to completed / cancelled. It goes to `closing` (attendance over,
+ * outstanding reservations kept) and is finalised by the system only after a reconciliation run covering its whole
+ * window has finished with nothing left to decide. Rejection is pending_approval → draft with the terms `rejected`.
+ */
+export const CAMPAIGN_MOVES = Object.freeze([
+  ['draft', 'pending_approval', ['owner', 'manager']],
+  ['draft', 'cancelled', ['owner', 'admin']],
+  ['pending_approval', 'draft', ['owner', 'manager', 'admin']],   // withdraw (partner) or reject (admin)
+  ['pending_approval', 'scheduled', ['admin']],                    // FitFlex approval is mandatory (D-R13)
+  ['pending_approval', 'cancelled', ['owner', 'admin']],
+  ['scheduled', 'active', ['system']],
+  ['scheduled', 'paused', ['owner', 'manager', 'admin', 'system']],
+  ['scheduled', 'cancelled', ['owner', 'admin']],                  // only while nothing is committed (database check)
+  ['scheduled', 'closing', ['owner', 'admin', 'system']],
+  ['active', 'paused', ['owner', 'manager', 'admin', 'system']],
+  ['active', 'closing', ['owner', 'admin', 'system']],             // end reached (system) or cancelled (owner/admin)
+  ['paused', 'active', ['owner', 'manager', 'admin', 'system']],
+  ['paused', 'closing', ['owner', 'admin', 'system']],
+  ['closing', 'completed', ['system']],
+  ['closing', 'cancelled', ['system']],
+]);
+export const ENROLMENT_MOVES = Object.freeze([
+  ['active', 'left', ['member']],
+  ['active', 'removed', ['admin']],
+  ['active', 'ended', ['system']],
+]);
+export const REWARD_MOVES = Object.freeze([
+  ['reserved', 'issued', ['system']],
+  ['reserved', 'released', ['system', 'member', 'admin']],
+  ['issued', 'redeemed', ['owner', 'manager', 'staff']],
+  ['issued', 'under_review', ['system', 'admin']],
+  ['issued', 'expired', ['system']],
+  ['issued', 'voided', ['admin']],
+  ['under_review', 'issued', ['admin']],
+  ['under_review', 'voided', ['admin']],
+]);
+export const REVIEW_MOVES = Object.freeze([['open', 'resolved', ['admin']]]);
+
+const moveIn = (moves, from, to) => moves.find(([a, b]) => a === from && b === to) ?? null;
+
+/** Generic: is from → to a move of this graph, and may `role` make it? */
+export function checkMove(moves, { from, to, role }) {
+  const move = moveIn(moves, from, to);
+  if (!move) return { ok: false, error: 'invalid_transition' };
+  if (!move[2].includes(role)) return { ok: false, error: 'role_not_allowed' };
+  return { ok: true };
+}
+
+/** Who holds a paused campaign when `role` pauses it. */
+export const holdByOf = role => (role === 'admin' ? 'admin' : role === 'system' ? 'system' : 'owner');
+
+/**
+ * Why a campaign is paused (D-R18). `voluntary` is the partner's own pause; the rest are FitFlex's. The system uses
+ * commercial_restriction when the gym stops passing the gym gate.
+ */
+export const HOLD_KINDS = Object.freeze(['voluntary', 'commercial_restriction', 'admin_suspension', 'suspected_fraud',
+  'safety_compliance', 'permanent_closure']);
+export const ADMIN_HOLD_KINDS = Object.freeze(HOLD_KINDS.filter(k => k !== 'voluntary'));
+/**
+ * Redemption of rewards ALREADY ISSUED while the campaign is held (D-R18). Issued rewards are never removed by a hold.
+ *   allowed  the member can still redeem (ordinary voluntary pause)
+ *   blocked  redemption stops; the time counts as a redemption interruption, so the reward's validity is protected (D-R17)
+ * commercial_restriction and admin_suspension are `blocked` until an administrator resolves the case: the instructions
+ * do not say whether they allow redemption, so the safer reading is used and listed for the founder (report §17).
+ * Blocking never moves the cost of the reward to FitFlex.
+ */
+export const HOLD_REDEMPTION = Object.freeze({
+  voluntary: 'allowed', commercial_restriction: 'blocked', admin_suspension: 'blocked', suspected_fraud: 'blocked',
+  safety_compliance: 'blocked', permanent_closure: 'blocked',
+});
+export const holdBlocksRedemption = kind => HOLD_REDEMPTION[kind] === 'blocked';
+
+/**
+ * Campaign moves, with the hold rules: an admin hold (suspension) is lifted only by an admin; a system hold (gym became
+ * ineligible, programme disabled) only by the system or an admin; the partner lifts only their own pause.
+ */
+export function checkCampaignMove({ from, to, role, holdBy = null, holdKind = null }) {
+  const base = checkMove(CAMPAIGN_MOVES, { from, to, role });
+  if (!base.ok) return base;
+  if (from === 'paused' && to === 'active') {
+    if (holdKind === 'permanent_closure') return { ok: false, error: 'closure_permanent' };
+    if (holdBy === 'admin' && role !== 'admin') return { ok: false, error: 'admin_hold' };
+    if (holdBy === 'system' && !['system', 'admin'].includes(role)) return { ok: false, error: 'system_hold' };
+  }
+  return { ok: true };
+}
+
+export const checkEnrolmentMove = args => checkMove(ENROLMENT_MOVES, args);
+export const checkRewardMove = args => checkMove(REWARD_MOVES, args);
+export const checkReviewMove = args => checkMove(REVIEW_MOVES, args);
+
+/** Statuses that hold inventory (D-R08). redeemed stays committed forever. */
+export const COMMITTED_REWARD_STATUSES = Object.freeze(['reserved', 'issued', 'under_review', 'redeemed']);
+export const LIVE_CAMPAIGN_STATUSES = Object.freeze(['pending_approval', 'scheduled', 'active', 'paused']);
+/** Ended for attendance but not yet finalised: reservations are kept (D-R19). Not "live": the gym may start another. */
+export const CLOSING_STATUS = 'closing';
+export const FINAL_CAMPAIGN_STATUSES = Object.freeze(['completed', 'cancelled']);
+
+// ── Behaviour of existing rewards under each switch (§3.4) ────────────────────
+
+/**
+ * Can this reward be redeemed now? Separate from code expiry (a code is short-lived; the reward has its own expiresAt).
+ * `campaign` and `gym` states do NOT block an issued reward: a paused, ended or completed campaign still honours it
+ * (D-R05 of M0: earned rewards are never silently removed). Only the redeem switch, review, expiry and status block.
+ */
+export function redeemable(reward, { now = new Date(), env = {} } = {}) {
+  if (!env.loyalty || !env.redeem) return { ok: false, error: 'redemption_disabled' };
+  if (!reward) return { ok: false, error: 'not_found' };
+  if (reward.status === 'under_review') return { ok: false, error: 'under_review' };
+  if (reward.status === 'redeemed') return { ok: false, error: 'already_redeemed' };
+  if (reward.status !== 'issued') return { ok: false, error: 'not_issued' };
+  if (!reward.expiresAt || +new Date(reward.expiresAt) <= +new Date(now)) return { ok: false, error: 'expired_reward' };
+  return { ok: true };
+}
+
+/** May the lifecycle job expire this reward now? Never while under review. */
+export function expirable(reward, now = new Date()) {
+  return reward?.status === 'issued' && Boolean(reward.expiresAt) && +new Date(reward.expiresAt) <= +new Date(now);
+}
+
+// ── History: what was true at time T (§3.2) ──────────────────────────────────
+
+const ms = v => +new Date(v);
+
+/**
+ * The entity's state at `at` from its LoyaltyEvent rows (any order): the newest event at or before `at`. `initial` is
+ * the state before the first event. Returns { state, data }.
+ */
+export function stateAt(events, at, initial = null) {
+  const t = ms(at);
+  let best = null;
+  for (const e of events || []) {
+    if (ms(e.at) <= t && (!best || ms(e.at) > ms(best.at) || (ms(e.at) === ms(best.at) && String(e.id) > String(best.id)))) best = e;
+  }
+  return best ? { state: best.toState, data: best.data ?? null } : { state: initial, data: null };
+}
+
+/** Gym enablement at `at`: { enabled, stampsEnabled, allowedCategories } (all off before the first event). */
+export function enablementAt(events, at) {
+  const { state, data } = stateAt(events, at, 'disabled');
+  return {
+    enabled: state === 'enabled',
+    stampsEnabled: state === 'enabled' && data?.stampsEnabled !== false,
+    allowedCategories: state === 'enabled' && Array.isArray(data?.allowedCategories) ? data.allowedCategories : [],
+  };
+}
+
+/** Was the campaign 'active' at `at` (from its status events) and inside its window? */
+export function campaignActiveAt({ campaign, events, at }) {
+  if (!campaign) return false;
+  const t = ms(at);
+  if (!(t >= ms(campaign.startsAt) && t < ms(campaign.endsAt))) return false;
+  // A cancellation ends attendance at the moment of cancelling (D-R19): later visits never count.
+  if (campaign.attendanceCutoffAt && t >= ms(campaign.attendanceCutoffAt)) return false;
+  // closing is entered at or after the cut-off; a visit before it was made while the campaign was still running.
+  const state = stateAt(events, at, 'draft').state;
+  return state === 'active';
+}
+
+/** The member's enrolment PERIOD covering `at`, if any. Each rejoin is its own row, so history survives. */
+export function enrolmentAt(enrolments, { userId, campaignId, at }) {
+  const t = ms(at);
+  return (enrolments || []).find(e => e.userId === userId && e.campaignId === campaignId
+    && ms(e.joinedAt) <= t && (e.endedAt == null || t < ms(e.endedAt))) ?? null;
+}
+
+// ── Stamp eligibility (FR-03, D-R01, D-R02, D-R04, D-R05) ─────────────────────
+
+/**
+ * May `checkin` earn a stamp on `enrolment`? Everything is judged AT THE VISIT TIME (checkin.timestamp), so a visit
+ * processed late (a delayed event, downtime, an admin replay) is decided exactly as it would have been at once, and a
+ * visit made while the member was not enrolled, the campaign was not active, or the gym's stamps were paused never earns.
+ *
+ * input: { checkin, campaign, campaignEvents, terms, enrolment, enablementEvents, env, liveEarnDays }
+ *   terms           the terms version the enrolment joined under (members keep their terms: D-R13)
+ *   liveEarnDays    Set of businessDate strings this enrolment already has a live (unreversed) earn for
+ * → { ok: true, category, businessDate } | { ok: false, reason, retry? }
+ *   retry: true only for "processing paused" (LOYALTY_STAMPS off): the visit may still earn when processing resumes.
+ */
+export function stampDecision({ checkin, campaign, campaignEvents = [], terms, enrolment, enablementEvents = [], env = {}, liveEarnDays = new Set(), platformEvents }) {
+  if (!env.loyalty || !env.stamps) return { ok: false, reason: 'processing_paused', retry: true };
+  // M2: with the platform history given, the programme and the category switches are read AT THE VISIT. A pause of
+  // processing alone (LOYALTY_STAMPS) never disqualifies: only the processing time differs.
+  let visitEnv = env;
+  if (platformEvents !== undefined && checkin?.timestamp) {
+    const p = platformAt(platformEvents, checkin.timestamp);
+    if (!p.programme) return { ok: false, reason: 'programme_off_at_visit' };
+    visitEnv = p.env;
+  }
+  if (!checkin?.id || !checkin.timestamp) return { ok: false, reason: 'not_a_visit' };
+  if ((checkin.status || 'valid') !== 'valid') return { ok: false, reason: 'checkin_not_valid' };
+  if (!campaign || checkin.gymId !== campaign.gymId) return { ok: false, reason: 'wrong_gym' };
+  const at = checkin.timestamp;
+  const sources = terms?.qualifyingSources || DEFAULT_QUALIFYING_SOURCES;
+  if (!checkin.source || !sources.includes(checkin.source)) return { ok: false, reason: 'source_not_qualifying' };
+  const category = categoryOfCheckin(checkin);
+  if (!category) return { ok: false, reason: 'category_unknown' };
+  if (category === 'trainer') return { ok: false, reason: 'trainer_excluded' };
+  const enablement = enablementAt(enablementEvents, at);
+  if (!enablement.enabled) return { ok: false, reason: 'gym_not_enabled_at_visit' };
+  if (!enablement.stampsEnabled) return { ok: false, reason: 'stamps_paused_at_visit' };
+  const usable = effectiveCategories({ env: visitEnv, allowedCategories: enablement.allowedCategories, eligibleCategories: terms?.eligibleCategories || [] });
+  if (!usable.includes(category)) return { ok: false, reason: 'category_not_eligible' };
+  if (!enrolment || enrolment.userId !== checkin.memberId || enrolment.campaignId !== campaign.id
+    || !(ms(enrolment.joinedAt) <= ms(at) && (enrolment.endedAt == null || ms(at) < ms(enrolment.endedAt)))) {
+    return { ok: false, reason: 'not_enrolled_at_visit' };
+  }
+  if (!campaignActiveAt({ campaign, events: campaignEvents, at })) {
+    const held = stateAt(campaignEvents, at, 'draft');
+    const hold = held.state === 'paused' ? held.data?.holdBy : null;
+    return { ok: false, reason: hold === 'system' || hold === 'admin' ? 'gym_restricted_at_visit' : 'campaign_not_active_at_visit' };
+  }
+  const businessDate = checkin.businessDate || eatDay(at);
+  if (liveEarnDays.has(businessDate)) return { ok: false, reason: 'daily_cap' };
+  return { ok: true, category, businessDate };
+}
+
+/** Live stamp count of an enrolment's ledger (Σ delta; the ledger is the truth, cards are views). */
+export const liveStamps = entries => (entries || []).reduce((n, e) => n + Number(e.delta || 0), 0);
+
+/**
+ * Positive entries (earn / restore) still standing: not reversed by a later entry. Used for "which days already have a
+ * live stamp" (daily cap) and for "what a void reverses".
+ */
+export function standingEntries(entries) {
+  const reversed = new Set((entries || []).filter(e => e.reversesEntryId).map(e => e.reversesEntryId));
+  return (entries || []).filter(e => (e.entryType === 'earn' || e.entryType === 'restore') && !reversed.has(e.id));
+}
+
+/** The businessDates with a live stamp (earn or restored earn). */
+export function liveEarnDaysOf(entries) {
+  // Reverse and restore entries carry the check-in id of the earn they follow, so the day comes from that earn.
+  const dayOfCheckin = new Map((entries || []).filter(e => e.entryType === 'earn').map(e => [e.checkinId, e.businessDate]));
+  return new Set(standingEntries(entries).map(e => dayOfCheckin.get(e.checkinId)).filter(Boolean));
+}
+
+/**
+ * D-R06: a stamp that counted towards an issued reward was reversed. → the reward status to move to and the review
+ * kind to open, or null when nothing changes.
+ *   issued and the remaining stamps still meet the threshold → nothing
+ *   issued and short → under_review (redemption blocked) with kind stamp_reversed_before_redemption
+ *   redeemed → stays redeemed; open stamp_reversed_after_redemption for investigation
+ *   reserved / any other → nothing (progress simply goes down)
+ */
+export function rewardEffectOfReversal({ reward, liveAfter, stampsRequired }) {
+  if (!reward) return null;
+  if (reward.status === 'issued') return liveAfter >= stampsRequired ? null : { toStatus: 'under_review', reviewKind: 'stamp_reversed_before_redemption' };
+  if (reward.status === 'redeemed') return { toStatus: null, reviewKind: 'stamp_reversed_after_redemption' };
+  return null;
+}
+
+// ── Reviews (D-R06) ───────────────────────────────────────────────────────────
+
+export const REVIEW_DEADLINE_DAYS = 14;
+/** The least time a member gets to redeem after a review gives the reward back. */
+export const POST_REVIEW_MIN_DAYS = 7;
+const DAY_MS = 86_400_000;
+
+export const reviewDeadline = (openedAt, days = REVIEW_DEADLINE_DAYS) => new Date(ms(openedAt) + days * DAY_MS);
+
+/** Which resolutions fit which review, and what each does to the reward. */
+const RESOLUTIONS = Object.freeze({
+  stamp_reversed_before_redemption: { reinstated: 'issued', kept: 'issued', voided: 'voided' },
+  admin_opened: { reinstated: 'issued', kept: 'issued', voided: 'voided' },
+  // Redeemed is history: the record stays; the review only documents the investigation. No member is charged (D-R06.5).
+  stamp_reversed_after_redemption: { no_action: null },
+});
+
+/** → { ok, rewardStatus } | { ok: false, error }. A reason of 3+ characters is required. */
+export function checkResolution({ kind, resolution, reason }) {
+  const map = RESOLUTIONS[kind];
+  if (!map) return { ok: false, error: 'invalid_kind' };
+  if (!(resolution in map)) return { ok: false, error: 'resolution_not_allowed' };
+  if (typeof reason !== 'string' || reason.trim().length < 3) return { ok: false, error: 'reason_required' };
+  return { ok: true, rewardStatus: map[resolution] };
+}
+
+/**
+ * Expiry protection: a review never eats the member's time. When a reward goes back to issued, it keeps the time it
+ * had left when the review opened, counted from the resolution, and never less than POST_REVIEW_MIN_DAYS.
+ */
+export function expiryAfterReview({ expiresAtOpen, openedAt, resolvedAt, minDays = POST_REVIEW_MIN_DAYS }) {
+  const remaining = Math.max(0, ms(expiresAtOpen) - ms(openedAt));
+  return new Date(ms(resolvedAt) + Math.max(remaining, minDays * DAY_MS));
+}
+
+// ── Redemption interruptions and expiry protection (D-R17) ─────────────────────
+
+/** Minimum time a member gets to redeem after redemption is restored (D-R17: at least 7 days). */
+export const RESTORE_MIN_DAYS = 7;
+
+/**
+ * Merge interruption periods into disjoint ones. Open periods (endedAt null) run to +∞. Overlapping or touching periods
+ * become one, so two causes at once (a global switch and a campaign suspension) never extend a reward twice.
+ * → [{ from: Date, to: Date|null }] sorted.
+ */
+export function mergeInterruptions(periods) {
+  const rows = (periods || []).map(p => ({ from: ms(p.startedAt ?? p.from), to: p.endedAt ?? p.to ?? null }))
+    .map(p => ({ from: p.from, to: p.to == null ? Infinity : ms(p.to) }))
+    .filter(p => Number.isFinite(p.from) && p.to >= p.from)
+    .sort((a, b) => a.from - b.from);
+  const out = [];
+  for (const p of rows) {
+    const last = out[out.length - 1];
+    if (last && p.from <= last.to) last.to = Math.max(last.to, p.to);
+    else out.push({ ...p });
+  }
+  return out.map(p => ({ from: new Date(p.from), to: Number.isFinite(p.to) ? new Date(p.to) : null }));
+}
+
+/**
+ * The expiry a reward should have, computed from its ORIGINAL expiry and every interruption that touched it (D-R17).
+ * Deterministic: the same inputs always give the same answer, so re-running never extends twice.
+ *   - Periods before the reward was issued count only from issuedAt.
+ *   - A period that starts at or after the reward's (already adjusted) expiry is ignored: a reward that had legitimately
+ *     expired before the interruption is not brought back.
+ *   - After each finished period the member gets the time they had left when it started, and never less than minDays.
+ *   - While a period is still open the reward cannot expire: { open: true } and expiresAt stays as computed so far.
+ * → { expiresAt: Date, open: boolean, applied: [{ from, to, remainingMs, newExpiresAt }] }
+ */
+export function protectedExpiry({ originalExpiresAt, issuedAt, interruptions = [], minDays = RESTORE_MIN_DAYS }) {
+  let expiry = ms(originalExpiresAt);
+  const start = issuedAt == null ? -Infinity : ms(issuedAt);
+  const applied = [];
+  let open = false;
+  for (const p of mergeInterruptions(interruptions)) {
+    const from = Math.max(ms(p.from), start);
+    const to = p.to == null ? Infinity : ms(p.to);
+    if (to <= from) continue;
+    if (from >= expiry) continue;            // it had already expired: nothing to protect
+    if (!Number.isFinite(to)) { open = true; break; }
+    const remainingMs = expiry - from;
+    expiry = to + Math.max(remainingMs, minDays * DAY_MS);
+    applied.push({ from: new Date(from), to: new Date(to), remainingMs, newExpiresAt: new Date(expiry) });
+  }
+  return { expiresAt: new Date(expiry), open, applied };
+}
+
+/** Stable key of the periods an expiry was computed from (LoyaltyRewardExpiryAdjustment.basisKey). */
+export function interruptionBasisKey(applied) {
+  return (applied || []).map(a => `${ms(a.from)}-${ms(a.to)}`).join('|') || 'none';
+}
+
+// ── Platform availability history (M1 follow-up: historical eligibility) ──────
+
+/**
+ * Loyalty availability at `at`, from 'platform' LoyaltyEvent rows the lifecycle processor writes whenever it sees the
+ * switches change (data = loyaltyFlags()). Before the first record Loyalty was never on.
+ * → { programme: boolean, stamps: boolean, redeem: boolean, env }
+ */
+export function platformAt(events, at) {
+  const { state, data } = stateAt(events, at, 'off');
+  const env = state === 'on' && data && typeof data === 'object' ? data : {};
+  return { programme: state === 'on', stamps: Boolean(env.stamps), redeem: Boolean(env.redeem), env };
+}
+
+/**
+ * Every reason a visit can fail to qualify, separated (M1 follow-up). Distinguishes what was true AT THE VISIT from what
+ * is true NOW, which is what decides "never" versus "later":
+ *   programme_off_at_visit        the whole programme (LOYALTY) was off when the visit happened: never earns
+ *   processing_paused (retry)     stamp processing (LOYALTY_STAMPS) is off now: the visit is decided when it resumes
+ *   gym_not_enabled_at_visit      FitFlex had not enabled the gym
+ *   stamps_paused_at_visit        stamping at that gym was switched off
+ *   campaign_not_active_at_visit  the campaign was paused (any hold), not started, or over
+ *   category_not_eligible         the member's category was not allowed then (env switch, gym allowance or terms)
+ *   gym_restricted_at_visit       the partner was under a FitFlex restriction (a system or admin hold on the campaign)
+ * Suspended or closed gyms take no check-in at all (check-in service, R-05), so no visit exists to judge.
+ */
+export const INELIGIBILITY_REASONS = Object.freeze(['processing_paused', 'programme_off_at_visit', 'not_a_visit', 'checkin_not_valid',
+  'wrong_gym', 'source_not_qualifying', 'category_unknown', 'trainer_excluded', 'gym_not_enabled_at_visit', 'stamps_paused_at_visit',
+  'category_not_eligible', 'not_enrolled_at_visit', 'gym_restricted_at_visit', 'campaign_not_active_at_visit', 'daily_cap']);
+
+// ── Finalisation (D-R19) ───────────────────────────────────────────────────────
+
+/**
+ * May a closing campaign be finalised with this reconciliation run? Mirrors the database check (loyalty_campaign_guard):
+ * the run belongs to the campaign, has finished, says nothing is left to decide, covers [startsAt, attendanceCutoffAt]
+ * and started after the cut-off (so every delayed event for the window had the chance to arrive).
+ */
+export function finalisationReady({ campaign, run }) {
+  if (!campaign || campaign.status !== 'closing') return { ok: false, error: 'not_closing' };
+  if (!run) return { ok: false, error: 'awaiting_reconciliation' };
+  if (run.campaignId !== campaign.id) return { ok: false, error: 'run_other_campaign' };
+  if (run.status !== 'finished') return { ok: false, error: 'run_not_finished' };
+  if (!run.finalisable || Number(run.openItems || 0) > 0) return { ok: false, error: 'open_items' };
+  if (ms(run.windowFrom) > ms(campaign.startsAt) || ms(run.windowTo) < ms(campaign.attendanceCutoffAt)) return { ok: false, error: 'window_not_covered' };
+  if (ms(run.startedAt) < ms(campaign.attendanceCutoffAt)) return { ok: false, error: 'run_before_cutoff' };
+  return { ok: true };
+}
+
+// ── Inactive reservations (D-R20) ──────────────────────────────────────────────
+
+/**
+ * Reporting only: reservations are never forfeited for inactivity (D-R20; a future policy needs founder approval).
+ * enrolments: [{ id, joinedAt, status }], firstStampAt: Map(enrolmentId → Date), inactiveDays threshold for "inactive".
+ */
+export function enrolmentActivity({ enrolments = [], firstStampAt = new Map(), lastStampAt = new Map(), now = new Date(), inactiveDays = 30 }) {
+  const active = enrolments.filter(e => e.status === 'active');
+  const zero = active.filter(e => !firstStampAt.has(e.id));
+  const waits = enrolments.filter(e => firstStampAt.has(e.id)).map(e => ms(firstStampAt.get(e.id)) - ms(e.joinedAt));
+  const cutoff = ms(now) - inactiveDays * DAY_MS;
+  const inactive = active.filter(e => ms(lastStampAt.get(e.id) ?? e.joinedAt) < cutoff);
+  return {
+    activeEnrolments: active.length,
+    zeroStampEnrolments: zero.length,
+    averageDaysToFirstStamp: waits.length ? Math.round((waits.reduce((a, b) => a + b, 0) / waits.length / DAY_MS) * 10) / 10 : null,
+    inactiveEnrolments: inactive.length,
+    inactiveDays,
+  };
+}
+
+// ── Terms (FR-01, D-R13, D-R15) ──────────────────────────────────────────────
+
+export const TERMS_LIMITS = Object.freeze({
+  stampsRequired: [2, 50], rewardValidityDays: [1, 365], estimatedCostTzs: [0, 10_000_000], inventoryTotal: [1, 100_000],
+  maxCampaignDays: 366, nameMax: 80, descriptionMax: 500, termsMax: 2000,
+});
+
+const bilingual = (v, max) => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return { error: 'required' };
+  const en = typeof v.en === 'string' ? v.en.trim() : '';
+  const sw = typeof v.sw === 'string' ? v.sw.trim() : '';
+  if (!en || !sw) return { error: 'en_and_sw_required' };
+  if (en.length > max || sw.length > max) return { error: 'too_long' };
+  return { value: { en, sw } };
+};
+const intIn = (v, [lo, hi]) => Number.isInteger(v) && v >= lo && v <= hi;
+
+/**
+ * Validate a campaign's terms and window. `allowedCategories` is the gym's admin allowance, `env` the switches,
+ * `allowManual` whether FitFlex configured manual visits to count (false in the pilot: D-R04).
+ * → { values } | { fields: [{ path, code }] }
+ */
+export function validateTerms(input, { env = {}, allowedCategories = ['direct'], allowManual = false, now = new Date(), isNew = true, limits = {} } = {}) {
+  const b = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const fields = []; const values = {};
+  const bad = (path, code) => fields.push({ path, code });
+  // Limits can be narrowed (never widened beyond TERMS_LIMITS, which the database CHECKs also hold).
+  const L = { ...TERMS_LIMITS };
+  for (const [k, v] of Object.entries(limits || {})) {
+    if (Array.isArray(TERMS_LIMITS[k]) && Array.isArray(v)) L[k] = [Math.max(TERMS_LIMITS[k][0], v[0]), Math.min(TERMS_LIMITS[k][1], v[1])];
+    else if (typeof TERMS_LIMITS[k] === 'number' && Number.isInteger(v)) L[k] = Math.min(TERMS_LIMITS[k], v);
+  }
+  // Pilot: partner-funded, in-kind, one per member, not transferable, no cash alternative, no entitlement (D-R15).
+  for (const key of ['cashValue', 'cashAlternative', 'transferable', 'entitlement', 'passDays', 'discountPercent', 'points']) {
+    if (b[key] !== undefined && b[key] !== null && b[key] !== false) bad(key, 'not_allowed');
+  }
+  if (b.fundedBy !== undefined && b.fundedBy !== 'partner') bad('fundedBy', 'not_allowed');
+  if (b.rewardsPerMember !== undefined && b.rewardsPerMember !== 1) bad('rewardsPerMember', 'not_allowed');
+  if (b.maxStampsPerDay !== undefined && b.maxStampsPerDay !== 1) bad('maxStampsPerDay', 'not_allowed');
+  if (b.rewardImageUrl !== undefined && b.rewardImageUrl !== null) {
+    if (typeof b.rewardImageUrl !== 'string' || b.rewardImageUrl.length > 1000 || !/^https:\/\/[^\s]+$/.test(b.rewardImageUrl)) bad('rewardImageUrl', 'invalid');
+    else values.rewardImageUrl = b.rewardImageUrl;
+  } else values.rewardImageUrl = null;
+  for (const [key, max] of [['name', L.nameMax], ['description', L.descriptionMax], ['rewardName', L.nameMax],
+    ['rewardDescription', L.descriptionMax], ['terms', L.termsMax]]) {
+    const r = bilingual(b[key], max);
+    if (r.error) bad(key, r.error); else values[key] = r.value;
+  }
+  for (const key of ['stampsRequired', 'rewardValidityDays', 'estimatedCostTzs', 'inventoryTotal']) {
+    if (!intIn(b[key], L[key])) bad(key, 'out_of_range'); else values[key] = b[key];
+  }
+  if (b.rewardType !== undefined && b.rewardType !== 'in_kind') bad('rewardType', 'not_allowed'); // D-R15
+  values.rewardType = 'in_kind';
+  if (b.visibility !== undefined && !['public', 'members_only'].includes(b.visibility)) bad('visibility', 'invalid');
+  values.visibility = b.visibility ?? 'public';
+  const sources = b.qualifyingSources ?? [...DEFAULT_QUALIFYING_SOURCES];
+  if (!Array.isArray(sources) || !sources.length || sources.some(s => ![...VERIFIED_SOURCES, MANUAL_SOURCE].includes(s))) bad('qualifyingSources', 'invalid');
+  else if (sources.includes(MANUAL_SOURCE) && !allowManual) bad('qualifyingSources', 'manual_not_allowed');
+  else values.qualifyingSources = [...new Set(sources)];
+  const cats = b.eligibleCategories ?? ['direct'];
+  if (!Array.isArray(cats) || !cats.length || cats.some(c => !LOYALTY_CATEGORIES.includes(c))) bad('eligibleCategories', 'invalid');
+  else if (cats.includes('trainer')) bad('eligibleCategories', 'trainer_excluded');
+  else if (effectiveCategories({ env, allowedCategories, eligibleCategories: cats }).length !== new Set(cats).size) bad('eligibleCategories', 'category_not_allowed');
+  else values.eligibleCategories = [...new Set(cats)];
+  const s = new Date(b.startsAt); const e = new Date(b.endsAt);
+  if (Number.isNaN(+s)) bad('startsAt', 'invalid');
+  if (Number.isNaN(+e)) bad('endsAt', 'invalid');
+  if (!Number.isNaN(+s) && !Number.isNaN(+e)) {
+    if (+e <= +s) bad('endsAt', 'before_start');
+    else if (+e - +s > L.maxCampaignDays * DAY_MS) bad('endsAt', 'too_long');
+    if (isNew && +s < +new Date(now) - 5 * 60_000) bad('startsAt', 'in_past');
+    values.startsAt = s; values.endsAt = e;
+  }
+  return fields.length ? { fields } : { values };
+}
+
+/** Changes that need FitFlex to approve again (D-R13). Wording-only changes to name/description do not. */
+export const MATERIAL_TERMS_KEYS = Object.freeze(['stampsRequired', 'rewardValidityDays', 'eligibleCategories', 'qualifyingSources',
+  'rewardName', 'rewardDescription', 'terms', 'rewardType', 'estimatedCostTzs', 'endsAt']);
+
+/**
+ * How each change to a running campaign is treated (M2 §6). Every revision of terms needs FitFlex approval; `material`
+ * marks what the reviewer must look at. Members already enrolled keep the terms they joined under (enrolment.termsId),
+ * so a revision only ever applies to future enrolments: no retrospective disadvantage.
+ *   via: 'revision'   new terms version → pending_approval → approved (supersedes the previous approved version)
+ *        'direct'     its own audited operation, no approval (it cannot disadvantage anyone)
+ *        'never'      refused once submitted (database guard)
+ */
+export const CHANGE_POLICY = Object.freeze({
+  rewardType: { via: 'never', note: 'in_kind only in the pilot (D-R15)' },
+  rewardName: { via: 'revision', material: true },
+  rewardDescription: { via: 'revision', material: true },
+  rewardImageUrl: { via: 'revision', material: false },
+  name: { via: 'revision', material: false },
+  description: { via: 'revision', material: false },
+  stampsRequired: { via: 'revision', material: true },
+  startsAt: { via: 'never', note: 'fixed once submitted' },
+  endsAt: { via: 'revision', material: true, note: 'extend only; never shortened (cancel instead)' },
+  eligibleCategories: { via: 'revision', material: true },
+  qualifyingSources: { via: 'revision', material: true },
+  rewardValidityDays: { via: 'revision', material: true },
+  terms: { via: 'revision', material: true },
+  estimatedCostTzs: { via: 'revision', material: true },
+  visibility: { via: 'revision', material: false },
+  inventoryTotal: { via: 'direct', note: 'increase only; never below what is committed' },
+  gymId: { via: 'never', note: 'one gym per campaign (D-R07)' },
+});
+const same = (a, b) => JSON.stringify(Array.isArray(a) ? [...a].sort() : a) === JSON.stringify(Array.isArray(b) ? [...b].sort() : b);
+export function materialChanges(oldTerms, newTerms) {
+  const norm = v => (v instanceof Date ? v.toISOString() : v);
+  return MATERIAL_TERMS_KEYS.filter(k => k in (newTerms || {}) && newTerms[k] != null && !same(norm(oldTerms?.[k]), norm(newTerms[k])));
+}
+
+// ── Inventory (D-R08) ─────────────────────────────────────────────────────────
+
+/**
+ * The inventory picture of one campaign from its rewards (each enrolment holds one reservation).
+ *   total                configured inventory
+ *   committed            reserved + issued + under_review + redeemed (what the database counter holds)
+ *   available            total − committed: capacity left for NEW enrolments
+ *   reservedProgressing  cards still collecting stamps
+ *   issuedOutstanding    earned, not yet redeemed
+ *   underReview          earned, blocked by a review
+ *   redeemed             handed over; never comes back
+ *   released / expired / voided   reservations given back (withdrawal, campaign ended, reward expired, voided)
+ * `ok` is the invariant check: committed ≤ total and the counter (when given) equals the recount.
+ */
+export function inventoryBreakdown({ inventoryTotal, rewards = [], committedCount = null }) {
+  const n = s => rewards.filter(r => r.status === s).length;
+  const view = {
+    total: inventoryTotal, reservedProgressing: n('reserved'), issuedOutstanding: n('issued'), underReview: n('under_review'),
+    redeemed: n('redeemed'), released: n('released'), expired: n('expired'), voided: n('voided'),
+  };
+  view.committed = view.reservedProgressing + view.issuedOutstanding + view.underReview + view.redeemed;
+  view.available = Math.max(0, inventoryTotal - view.committed);
+  view.ok = view.committed <= inventoryTotal && (committedCount == null || committedCount === view.committed);
+  return view;
+}
+
+/** May the partner set inventory to `next`? Never below what is already committed (existing commitments stand). */
+export function checkInventoryChange({ next, committed }) {
+  if (!intIn(next, TERMS_LIMITS.inventoryTotal)) return { ok: false, error: 'out_of_range' };
+  if (next < committed) return { ok: false, error: 'below_committed', committed };
+  return { ok: true };
+}
+
+/** Which reservations are released when, and by whom (the 'reserved' → 'released' reasons). */
+export const RELEASE_REASONS = Object.freeze(['member_left', 'member_removed', 'campaign_ended', 'campaign_cancelled']);
+
+// ── EAT dates ─────────────────────────────────────────────────────────────────
+
+export const LOYALTY_TIME_ZONE = 'Africa/Dar_es_Salaam';
+const OFFSET_MS = MEMBER_UTC_OFFSET_MINUTES * 60_000;
+/** EAT calendar day ("YYYY-MM-DD") of an instant. Check-ins carry it already as businessDate. */
+export const eatDay = ts => localDay(ts);
+/** EAT calendar month ("YYYY-MM"). */
+export const eatMonth = ts => localDay(ts).slice(0, 7);
+/** UTC instants bounding an EAT day: [start, end). */
+export function eatDayBounds(day) {
+  const start = new Date(Date.parse(`${day}T00:00:00Z`) - OFFSET_MS);
+  return { start, end: new Date(+start + DAY_MS) };
+}
+/** UTC instants bounding an EAT month: [start, end). */
+export function eatMonthBounds(month) {
+  const [y, m] = month.split('-').map(Number);
+  const start = new Date(Date.UTC(y, m - 1, 1) - OFFSET_MS);
+  const end = new Date(Date.UTC(y, m, 1) - OFFSET_MS);
+  return { start, end };
+}
+
+// ── Capabilities (D-R11) ──────────────────────────────────────────────────────
+
+/** Gym staff ACL scopes Loyalty adds (owner-staff-service GYM_STAFF_ACL_SCOPES). */
+export const STAFF_SCOPE_REDEEM = 'loyalty_redeem';
+export const STAFF_SCOPE_MANAGE = 'loyalty_manage';
+
+/** A gym-side user's Loyalty role: owner, manager (loyalty_manage), staff (loyalty_redeem), or null. */
+export function gymLoyaltyRole(user) {
+  if (user?.userType === 'gym_operator') return 'owner';
+  if (user?.userType !== 'gym_staff') return null;
+  const acl = Array.isArray(user.aclPermissions) ? user.aclPermissions : [];
+  if (acl.includes(STAFF_SCOPE_MANAGE)) return 'manager';
+  if (acl.includes(STAFF_SCOPE_REDEEM)) return 'staff';
+  return null;
+}
+
+export const CAPABILITIES = Object.freeze({
+  'campaign.view': ['owner', 'manager', 'admin'],
+  'campaign.manage': ['owner', 'manager'],           // create, edit drafts, submit, withdraw, revise, pause/resume own pause
+  'campaign.cancel': ['owner'],
+  'campaign.inventory': ['owner', 'manager'],        // raise inventory (never below committed)
+  'campaign.approve': ['admin'],
+  'campaign.suspend': ['admin'],
+  'report.view': ['owner', 'manager', 'admin'],
+  'participants.view': ['owner', 'manager', 'admin'], // minimal fields only (D-R10)
+  'reward.redeem': ['owner', 'manager', 'staff'],    // staff see only what fulfilment needs
+  'stamps.adjust': ['admin'],
+  'reward.review': ['admin'],
+  'gym.enable': ['admin'],
+  'enrolment.self': ['member'],
+});
+export const can = (role, capability) => Boolean(CAPABILITIES[capability]?.includes(role));

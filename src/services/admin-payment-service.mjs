@@ -1,6 +1,7 @@
 // Admin payment-request review — approve/reject pilot payments. List rows
 // embed a LEAN member/subscription projection only (not the full user row
 // with memberProfile/aclPermissions) to keep the list endpoint's payload small.
+import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
 import { randomUUID } from 'node:crypto';
 import { paidPlanPatch, SCHEDULED } from '../shared/subscription-status.mjs';
 import { productTypeOfPayment, PRODUCT_TYPES, isPartnerBillingPayment, memberPaymentsOnly } from '../shared/payment-product.mjs';
@@ -19,9 +20,14 @@ const USE_PARTNER_BILLING = Object.freeze({ error: 'use_partner_billing', status
 const CHANGE_CLEARED = { changeRequestedStatus: null, changeRequestedBy: null, changeRequestedAt: null, changeRequestReason: null };
 const text = (v, max = 500) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 
+/** A paid plan whose gym could no longer take it when the money arrived (gym directory Phase 1): a refund is due. */
+export const FULFILMENT_HELD = 'fulfilment_held';
+
 export function createAdminPaymentService({
   paymentRequests, subscriptions, users, auditLog,
   gyms = null,
+  // May the gym a plan is for be fulfilled now? (gym directory Phase 1 commerce gate.) null = not checked (as before).
+  gymGate = null,
   onBookingPayment = async () => {},
   onOrderPayment = async () => {},
   // Before a shop order's payment is confirmed: (request, { amountTzs }) → null | { error, status }.
@@ -144,6 +150,24 @@ export function createAdminPaymentService({
     // member already has a running plan of the same product, from the day that plan ends
     // (a renewal paid early is never lost; owner decision 2026-11-15).
     if (status === 'approved') {
+      const held = await subscriptions.findByIdAsync(request.subscriptionId);
+      // Already held for its gym: a repeated or late callback never turns it into a membership.
+      if (held?.status === FULFILMENT_HELD) return;
+      // A plan bound to one gym (the gym's own plan, a trainer pass) is not started at a gym that by now is suspended,
+      // closed or was never commercial: the payment stands, the plan waits as held, and a refund is due (Phase 1, Q-11).
+      const gymId = held && held.type !== 'platform_pass' ? held.homeGymId : null;
+      if (gymId && gymGate) {
+        const fulfil = await gymGate.check(gymId, GYM_PURPOSES.PAYMENT_FULFILMENT);
+        // A plan whose gym row no longer exists is a data problem, not a gym decision: handled as before (not held).
+        if (!fulfil.allowed && fulfil.code !== 'gym_not_found') {
+          await subscriptions.updateByIdAsync(request.subscriptionId, { status: FULFILMENT_HELD, paymentRef: reference || `ADMIN_${request.id}` });
+          await auditLog.insertAsync({
+            id: randomUUID(), at: new Date().toISOString(), actor: actorId ?? 'system', action: 'subscription_fulfilment_held',
+            target: request.subscriptionId, before: { status: held.status }, after: { status: FULFILMENT_HELD, gymEligibility: fulfil.code, paymentRequestId: request.id, refundDue: true },
+          });
+          return;
+        }
+      }
       const sub = await subscriptions.findByIdAsync(request.subscriptionId);
       const memberSubs = sub ? await subscriptions.filterAsync(s => s.memberId === sub.memberId) : [];
       Object.assign(patch, paidPlanPatch(sub, memberSubs, new Date(), { scheduleRenewals: Boolean(scheduleRenewals()) }));
@@ -245,7 +269,8 @@ export function createAdminPaymentService({
   async function referenceUsedElsewhere(request, reference) {
     if (!secondApprover() || !reference || String(reference).startsWith('ADMIN_')) return false;
     const same = await paymentRequests.filterByColumnAsync('reference', reference);
-    return same.some(p => p.id !== request.id && p.status === 'approved');
+    // P5c gate (R-13): partner billing rows are checked by the database guard, not here.
+    return same.some(p => p.id !== request.id && p.status === 'approved' && !isPartnerBillingPayment(p));
   }
 
   /** Flag on: a provider's payment keeps the provider's transaction as its reference. */
