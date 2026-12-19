@@ -49,6 +49,18 @@ test('availability validation: scope, kind per scope, gym, no future dates, end 
   assert.equal(ok.ok, true); assert.equal(ok.value.gymId, 'g1'); assert.equal(ok.value.effect, 'eligible'); assert.equal(ok.value.reason, 'outage');
 });
 
+test('D-R26 first activation: the latest official record wins, else the first observed switch-on, else nobody can say', () => {
+  const on = [{ id: 'b', at: '2026-05-03T00:00Z' }, { id: 'a', at: '2026-05-01T00:00Z' }];
+  assert.equal(R.programmeActivation({}), null);
+  assert.deepEqual(R.programmeActivation({ platformOn: on }), { at: T('2026-05-01T00:00Z'), source: 'observed' });
+  const official = [{ id: 'x', at: '2026-04-01T00:00Z', data: { recordedAt: '2026-06-01T00:00Z' } }, { id: 'y', at: '2026-05-10T00:00Z', data: { recordedAt: '2026-06-02T00:00Z' } }];
+  const act = R.programmeActivation({ official, platformOn: on });
+  assert.deepEqual(act, { at: T('2026-05-10T00:00Z'), source: 'official' });
+  assert.equal(R.activationVerdict(act, T('2026-05-09T23:59Z')), 'before_activation');
+  assert.equal(R.activationVerdict(act, T('2026-05-10T00:00Z')), 'activated');
+  assert.equal(R.activationVerdict(null, T('2026-05-10T00:00Z')), 'uncertain');
+});
+
 // ── Eligibility (M3A) ─────────────────────────────────────────────────────────
 
 test('eligibility matrix: every reason, in its documented order', () => {
@@ -74,6 +86,7 @@ test('eligibility matrix: every reason, in its documented order', () => {
   assert.equal(why({ campaign: { ...base.campaign, status: 'paused', holdBy: 'admin' } }), 'administrative_restriction');
   assert.equal(why({ campaign: { ...base.campaign, status: 'paused', holdBy: 'system' } }), 'administrative_restriction');
   assert.equal(why({ accountRestricted: true }), 'administrative_restriction');
+  assert.equal(why({ participationRestricted: true }), 'administrative_restriction');
   assert.equal(why({ memberships: [] }), 'membership_required');
   assert.equal(why({ memberships: [{ type: 'direct_sub', homeGymId: 'other', status: 'active' }] }), 'membership_required');
   assert.equal(why({ memberships: [{ type: 'platform_pass', status: 'active' }] }), 'category_excluded');

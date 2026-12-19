@@ -42,17 +42,19 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
   }
 
   async function loadHistory(q, { gymId, campaignIds }) {
-    const [periods, enablementEvents, campaignEvents] = await Promise.all([
+    const [periods, enablementEvents, campaignEvents, official, platformOn] = await Promise.all([
       q('LoyaltyAvailabilityPeriod').where(b => b.where({ scope: 'programme' }).orWhere({ gymId })),
       q('LoyaltyEvent').where({ entityType: 'enablement', entityId: gymId }),
       campaignIds.length ? q('LoyaltyEvent').where({ entityType: 'campaign' }).whereIn('entityId', campaignIds) : [],
+      q('LoyaltyEvent').where({ entityType: 'availability', entityId: R.PROGRAMME_ACTIVATION_ID }),
+      q('LoyaltyEvent').where({ entityType: 'platform', toState: 'on' }).orderBy('at').limit(1),
     ]);
     const byCampaign = new Map();
     for (const e of campaignEvents.map(plain)) {
       if (!byCampaign.has(e.entityId)) byCampaign.set(e.entityId, []);
       byCampaign.get(e.entityId).push(e);
     }
-    return { periods: periods.map(plain), enablementEvents: enablementEvents.map(plain), campaignEvents: byCampaign };
+    return { activation: R.programmeActivation({ official: official.map(plain), platformOn: platformOn.map(plain) }), periods: periods.map(plain), enablementEvents: enablementEvents.map(plain), campaignEvents: byCampaign };
   }
 
   async function liveOf(q, enrolmentId) {
@@ -75,7 +77,14 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
     const change = R.completionChange({ live, required, completion });
     const reward = plain(await trx('LoyaltyReward').where({ enrolmentId: e.id }).forUpdate().first());
     const effects = {};
-    if (change === 'create') {
+    if ((change === 'create' || change === 'reinstate') && reward && reward.status !== 'reserved') {
+      // The card reached its target only after the member left (or was removed) and its reservation was released: there is
+      // nothing left to promise. Never a completion on a released reward; a person decides the claim.
+      await openItem(trx, { kind: 'completion_without_reservation', dedupeKey: `noreservation:${e.id}`, campaignId: c.id, gymId: c.gymId, checkinId: checkin.id, enrolmentId: e.id,
+        rewardId: reward.id, userId: e.userId, detail: { stamps: live, required, rewardStatus: reward.status, enrolmentStatus: e.status }, openedBy: SYSTEM, runId }, at);
+      counters.items += 1;
+      effects.item = 'completion_without_reservation';
+    } else if (change === 'create') {
       if (!reward) {
         await openItem(trx, { kind: 'processing_failure', dedupeKey: `noreward:${e.id}`, campaignId: c.id, gymId: c.gymId, enrolmentId: e.id, userId: e.userId,
           detail: { code: 'completion_without_reservation' }, openedBy: SYSTEM, runId }, at);
@@ -226,11 +235,14 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
         const reason = kinds.includes('programme_disabled') ? 'programme_disabled_at_visit' : 'gym_disabled_at_visit';
         return { checkinId, status, results: [{ action: null, reason, periodIds: availability.periodIds }] };
       }
-      if (availability.verdict === 'uncertain') {
+      // D-R26: never before the first activation; with no activation on record, a person decides.
+      const activation = R.activationVerdict(history.activation, visitAt);
+      if (activation === 'before_activation') return { checkinId, status, results: [{ action: null, reason: 'before_programme_activation' }] };
+      if (availability.verdict === 'uncertain' || activation === 'uncertain') {
         const first = enrolments[0];
         if (!dryRun) {
           await openItem(trx, { kind: 'uncertain_availability', dedupeKey: `uncertain:${checkinId}`, campaignId: first.campaignId, gymId: checkin.gymId, checkinId,
-            enrolmentId: first.id, userId: first.userId, detail: { periodIds: availability.periodIds }, openedBy: SYSTEM, runId }, at);
+            enrolmentId: first.id, userId: first.userId, detail: { periodIds: availability.periodIds, ...(activation === 'uncertain' ? { cause: 'programme_activation_not_recorded' } : {}) }, openedBy: SYSTEM, runId }, at);
           counters.items += 1;
         }
         return { checkinId, status, results: [{ campaignId: first.campaignId, action: null, reason: 'availability_uncertain', item: 'uncertain_availability' }] };

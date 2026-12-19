@@ -9,6 +9,7 @@ import { requireAuth } from '../src/auth/jwt.mjs';
 import { loyaltyEnrolmentService as svc } from '../src/bootstrap/services.mjs';
 import { requireLoyalty, requireLoyaltyEnrolment } from '../src/shared/feature-flags.mjs';
 import { chain, routeGuard } from '../src/shared/route-guard.mjs';
+import { createVendorLimiter, limitOrNull } from '../src/shared/vendor-rate-limit.mjs';
 
 const created = new Date().toISOString();
 const FLAG = '404 feature_disabled unless LOYALTY and LOYALTY_ENROLMENT are on.';
@@ -25,10 +26,14 @@ function send(res, out, okStatus = 200) {
   }
   return res.status(out?.idempotent ? 200 : okStatus).json(out);
 }
+// D-R27: joining and leaving share one allowance per member, so a join/leave loop is slowed down too.
+const loyaltyParticipationLimiter = createVendorLimiter({ perMinute: 10 });
+
 const route = (method, path, description, call, okStatus = 200, requestSample) => ({
   created, method, path, description: `Member: ${description} ${FLAG}`, ...(requestSample ? { requestSample } : {}),
   onGuard: guard(method),
   onRequest: async (req, res) => {
+    if (method === 'post' && limitOrNull(loyaltyParticipationLimiter, req.user.sub, res)) return undefined;
     try {
       const actor = { id: req.user.sub, role: 'member', requestId: requestIdOf(req) };
       return send(res, await call({ actor, userId: actor.id, params: req.params, body: req.body || {}, query: req.query || {} }), okStatus);

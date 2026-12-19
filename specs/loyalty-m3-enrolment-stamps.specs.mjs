@@ -19,7 +19,7 @@ import { createLoyaltyLifecycleService } from '../src/services/loyalty-lifecycle
 import { createLoyaltyEnrolmentService } from '../src/services/loyalty-enrolment-service.mjs';
 import { createLoyaltyStampService } from '../src/services/loyalty-stamp-service.mjs';
 import { createCheckinStatusService } from '../src/services/checkin-status-service.mjs';
-import { eatDay, eatDayBounds, LOYALTY_CONSENT_VERSION } from '../src/shared/loyalty-rules.mjs';
+import { eatDay, eatDayBounds, LOYALTY_CONSENT_VERSION, PROGRAMME_ACTIVATION_ID } from '../src/shared/loyalty-rules.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
 
 await ensureInit();
@@ -136,6 +136,10 @@ before(async () => {
   flagsOn();
   // Platform-history events have no gym; remember which existed so teardown removes only the ones this file's runs made.
   C.platformBefore = await db('LoyaltyEvent').where({ entityType: 'platform' }).pluck('id');
+  // D-R26: Rewards counts as first activated before every spec world (removed in teardown).
+  C.activationId = uid('lev');
+  await db('LoyaltyEvent').insert({ id: C.activationId, entityType: 'availability', entityId: PROGRAMME_ACTIVATION_ID, toState: 'activated', actorId: 'spec_admin', actorRole: 'admin', reason: 'spec',
+    data: JSON.stringify({ recordedAt: '2025-12-01T00:00:00Z' }), at: new Date('2025-12-01T00:00:00Z') });
   C.adminId = await user('admin', { portalUser: true, aclPermissions: ['loyalty'] });
   C.admin = { sub: C.adminId, userType: 'admin', portalUser: true, aclPermissions: ['loyalty'] };
   C.adminNoScope = { sub: await user('admin', { portalUser: true, aclPermissions: ['gyms'] }), userType: 'admin', portalUser: true, aclPermissions: ['gyms'] };
@@ -171,6 +175,7 @@ after(async () => {
     await trx('LoyaltyEnrolment').whereIn('campaignId', c).del();
     await trx('LoyaltyCampaignTerms').whereIn('campaignId', c).del();
     await trx('LoyaltyEvent').where({ entityType: 'platform' }).whereNotIn('id', C.platformBefore).del();
+    await trx('LoyaltyEvent').where({ entityId: PROGRAMME_ACTIVATION_ID }).del();
     await trx('LoyaltyEvent').whereIn('gymId', made.gyms).orWhereIn('entityId', made.periods).del();
     const ids = (await c).map(r => r.id);
     await trx('LoyaltyCampaign').whereIn('id', ids).del();
@@ -686,4 +691,129 @@ test('E5 a Loyalty failure never blocks a check-in or a status change: the hooks
   const services = fs.readFileSync(path.join(root, 'src/bootstrap/services.mjs'), 'utf8');
   assert.match(services, /Promise\.allSettled\(\[[\s\S]*loyaltyStampService\.onCheckin\(checkin\)/);
   assert.match(services, /onStatusChanged: change => loyaltyStampService\.onStatusChanged\(change\)/);
+});
+
+// ── Founder decisions D-R26..D-R30 ────────────────────────────────────────────
+
+test('D-R26: an intentional shutdown and the first activation are recorded with LOYALTY off; visits before the first activation never qualify', async () => {
+  const w = await world({ month: 8 });
+  const u = await member(w);
+  const e = await joined(w, u, day(w, 2, 8));
+  w.set(day(w, 10, 8));
+  const early = await visit(u, w.g, day(w, 3, 9)); const later = await visit(u, w.g, day(w, 5, 9)); const off = await visit(u, w.g, day(w, 6, 9));
+  // Everything Loyalty is off; only the independent control is on.
+  for (const f of LOYALTY_FLAGS) delete process.env[f];
+  const shutdown = { scope: 'programme', kind: 'programme_disabled', startedAt: day(w, 6, 0).toISOString(), endedAt: day(w, 6, 23).toISOString(), reason: 'Planned stop (synthetic)' };
+  assert.equal((await hit('POST', '/admin/loyalty/availability', C.admin, shutdown)).status, 404, 'off by default');
+  process.env.LOYALTY_AVAILABILITY_CONTROL = 'true';
+  assert.equal(loyaltyFlags().loyalty, false);
+  assert.equal((await hit('POST', '/admin/loyalty/availability', C.adminNoScope, shutdown)).status, 403);
+  const rec = await hit('POST', '/admin/loyalty/availability', C.admin, shutdown);
+  assert.equal(rec.status, 201, JSON.stringify(rec.body)); made.periods.push(rec.body.period.id);
+  assert.equal((await hit('GET', '/admin/loyalty/items', C.admin)).status, 404, 'the control opens nothing else');
+  assert.equal((await hit('POST', '/admin/loyalty/availability/activation', C.admin, { activatedAt: new Date(Date.now() + DAY).toISOString(), reason: 'future' })).status, 422);
+  const act = await hit('POST', '/admin/loyalty/availability/activation', C.admin, { activatedAt: day(w, 4, 0).toISOString(), reason: 'Official start (synthetic)' });
+  assert.equal(act.status, 201, JSON.stringify(act.body)); assert.equal(act.body.activation.source, 'official');
+  assert.ok(await db('AuditLog').where({ action: 'loyalty.programme_activation_recorded', actor: C.adminId }).first());
+  flagsOn();
+  assert.equal((await w.stamps.syncCheckin(early)).results[0].reason, 'before_programme_activation');
+  assert.equal((await w.stamps.syncCheckin(later)).results[0].action, 'earn', 'an unrecorded switch-off after activation is a processing interruption');
+  assert.equal((await w.stamps.syncCheckin(off)).results[0].reason, 'programme_disabled_at_visit');
+  assert.equal(await live(e.enrolmentId), 1);
+  // A correction is a new record (history is append-only); the latest applies. Put the spec baseline back for later tests.
+  assert.equal((await hit('POST', '/admin/loyalty/availability/activation', C.admin, { activatedAt: '2025-12-01T00:00:00Z', reason: 'Corrected date (synthetic)' })).status, 201);
+  assert.equal((await w.stamps.syncCheckin(early)).results[0].action, 'earn');
+});
+
+test('D-R27: rejoining is unlimited for a member who left, and impossible for one FitFlex removed or is investigating; join/leave requests are limited', async () => {
+  const w = await world({ month: 9 });
+  const u = await member(w); const actor = { id: u, role: 'member' };
+  for (let n = 1; n <= 4; n += 1) {
+    const e = await joined(w, u, day(w, 2 + n, 8));
+    assert.equal(e.periodNo, n); assert.equal(e.stamps, 0);
+    w.set(day(w, 2 + n, 10));
+    assert.ok((await w.enrol.withdraw({ actor, campaignId: w.c.id, body: { acknowledged: true } })).enrolment);
+  }
+  assert.equal((await db('LoyaltyEnrolment').where({ campaignId: w.c.id, userId: u })).length, 4);
+  const admin = { id: C.adminId, role: 'admin' };
+  for (const kind of ['administrative', 'suspected_fraud']) {
+    const id = await member(w);
+    const e = await joined(w, id);
+    await w.enrol.removeEnrolment({ actor: admin, enrolmentId: e.enrolmentId, body: { kind, reason: 'spec removal' } });
+    const again = await w.enrol.enrol({ actor: { id, role: 'member' }, campaignId: w.c.id, body: joinBody(w) });
+    assert.equal(again.error, 'administrative_restriction', kind);
+    assert.ok(!/fraud|investigat/i.test(JSON.stringify(again)), 'the member is not told about an investigation');
+  }
+  // An open investigation also blocks other campaigns.
+  const w2 = await world({ month: 9 });
+  const suspect = await member(w);
+  const se = await joined(w, suspect);
+  await w.enrol.removeEnrolment({ actor: admin, enrolmentId: se.enrolmentId, body: { kind: 'suspected_fraud', reason: 'spec removal' } });
+  await membership(suspect, w2.g, { from: day(w2, 1, 4), to: day(w2, 28, 4) });
+  assert.equal((await w2.enrol.eligibility({ userId: suspect, campaignId: w2.c.id })).eligibility, 'administrative_restriction');
+  const claims = { sub: u, userType: 'member' };
+  const codes = [];
+  for (let i = 0; i < 11; i += 1) codes.push((await hit('POST', `/me/loyalty/campaigns/${w.c.id}/withdraw`, claims, {})).status);
+  assert.deepEqual([...new Set(codes.slice(0, 10))], [422]); assert.equal(codes[10], 429);
+});
+
+test('D-R28: investigation targets are computed and steps recorded once; passing a target releases and resolves nothing', async () => {
+  const w = await world({ month: 10 });
+  const u = await member(w);
+  const e = await joined(w, u, day(w, 3, 8));
+  const admin = { id: C.adminId, role: 'admin' };
+  const { investigationItemId: id } = await w.enrol.removeEnrolment({ actor: admin, enrolmentId: e.enrolmentId, body: { kind: 'suspected_fraud', reason: 'Shared QR suspected' } });
+  const get = async () => (await w.enrol.listItems({ gymId: w.g, kind: 'fraud_investigation' })).items.find(i => i.id === id);
+  assert.deepEqual((await get()).investigation.overdue, { start: false, escalate: false, resolve: false, seniorReview: false });
+  w.set(day(w, 20, 8));
+  assert.deepEqual((await get()).investigation.overdue, { start: true, escalate: true, resolve: true, seniorReview: true });
+  assert.equal((await get()).status, 'open');
+  assert.equal((await db('LoyaltyReward').where({ enrolmentId: e.enrolmentId }).first()).status, 'reserved');
+  assert.equal((await w.enrol.recordItemStep({ actor: admin, itemId: id, body: { step: 'nope', reason: 'abc' } })).error, 'validation_failed');
+  const r = await w.enrol.recordItemStep({ actor: admin, itemId: id, body: { step: 'investigation_started', reason: 'Reviewing scans' } });
+  assert.equal(r.item.investigationStartedBy, C.adminId); assert.equal(r.item.investigation.overdue.start, false); assert.equal(r.item.status, 'open');
+  assert.equal((await w.enrol.recordItemStep({ actor: admin, itemId: id, body: { step: 'investigation_started', reason: 'again' } })).error, 'step_already_recorded');
+  await assert.rejects(db('LoyaltyReconcileItem').where({ id }).update({ investigationStartedAt: new Date() }), /never changes/);
+});
+
+test('D-R30: a closing campaign never takes a visit that belongs to the newer campaign; a delayed visit still goes to the old one', async () => {
+  const w = await world({ month: 10 });
+  const u = await member(w, { to: new Date('2026-11-20T00:00:00Z') });
+  const a = await joined(w, u, day(w, 2, 8));
+  process.env.LOYALTY_LIFECYCLE = 'true';
+  w.set(day(w, 28, 1));
+  await w.life.run();
+  let b = (await w.svc.createDraft({ actor: w.owner, gymId: w.g, body: draftBody({ startsAt: '2026-10-29', endsAt: '2026-11-15' }) })).campaign;
+  b = (await w.svc.submit({ actor: w.owner, gymId: w.g, campaignId: b.id, body: { version: b.version } })).campaign;
+  b = (await w.svc.approve({ actor: w.admin, campaignId: b.id, body: { version: b.version } })).campaign;
+  w.set(day(w, 29, 1));
+  await w.life.run();
+  assert.equal((await db('LoyaltyCampaign').where({ id: w.c.id }).first()).status, 'closing');
+  const bTerms = (await db('LoyaltyCampaignTerms').where({ campaignId: b.id, status: 'approved' }).first()).id;
+  w.set(day(w, 29, 8));
+  const eb = (await w.enrol.enrol({ actor: { id: u, role: 'member' }, campaignId: b.id, body: joinBody(w, { termsId: bTerms }) })).enrolment;
+  assert.ok(eb);
+  const delayed = await visit(u, w.g, day(w, 26, 9));  // old campaign, processed only now
+  const gap = await visit(u, w.g, day(w, 28, 9));      // between the two
+  const current = await visit(u, w.g, day(w, 30, 9));  // both enrolments are still active; only the new campaign is valid
+  w.set(day(w, 31, 8));
+  const one = async id => (await w.stamps.syncCheckin(id)).results.filter(r => r.action === 'earn').map(r => r.enrolmentId);
+  assert.deepEqual(await one(current), [eb.enrolmentId]);
+  assert.deepEqual(await one(delayed), [a.enrolmentId]);
+  assert.deepEqual(await one(gap), []);
+  assert.equal(await live(a.enrolmentId), 1); assert.equal(await live(eb.enrolmentId), 1);
+});
+
+test('a card that reaches its target only after the member left has no reservation: an item for a person, never a completion', async () => {
+  const w = await world({ month: 11, stampsRequired: 2 });
+  const u = await member(w);
+  const e = await joined(w, u, day(w, 2, 8));
+  w.set(day(w, 5, 8));
+  await w.stamps.syncCheckin(await visit(u, w.g, day(w, 3, 9)));
+  const late = await visit(u, w.g, day(w, 4, 9)); // not processed before the member leaves
+  await w.enrol.withdraw({ actor: { id: u, role: 'member' }, campaignId: w.c.id, body: { acknowledged: true } });
+  const r = await w.stamps.syncCheckin(late);
+  assert.equal(r.results[0].action, 'earn'); assert.equal(r.results[0].item, 'completion_without_reservation');
+  assert.equal(await db('LoyaltyCompletion').where({ enrolmentId: e.enrolmentId }).first(), undefined);
+  assert.equal((await db('LoyaltyReconcileItem').where({ enrolmentId: e.enrolmentId }).first()).kind, 'completion_without_reservation');
 });

@@ -977,12 +977,15 @@ export function directoryReverifyMonths() {
  *   LOYALTY_ENROLMENT          M3: member discovery, joining, withdrawal and stamp-card routes (/me/loyalty…), and the
  *                              admin availability and enrolment-removal routes. Needs LOYALTY. Off: those routes answer
  *                              404 feature_disabled; existing enrolments, stamps and reservations are untouched.
+ *   LOYALTY_AVAILABILITY_CONTROL  D-R26: the admin availability and first-activation records ONLY. Deliberately does NOT need
+ *                              LOYALTY, so an intentional shutdown can be recorded while the programme is switched off.
  * A category is usable by a campaign only when its env switch is on (where it has one) AND the admin's per-gym
  * enablement allows it AND the campaign's terms include it: a gym can narrow FitFlex's choice, never widen it, and no
  * client or partner setting can turn any of these on. Trainer attendance is never eligible in the MVP (D-R02).
  */
 export const LOYALTY_FLAGS = Object.freeze(['LOYALTY', 'LOYALTY_STAMPS', 'LOYALTY_REDEEM', 'LOYALTY_NOTIFICATIONS',
-  'LOYALTY_PLATFORM_MEMBERS', 'LOYALTY_SPONSORED_MEMBERS', 'LOYALTY_CAMPAIGNS', 'LOYALTY_LIFECYCLE', 'LOYALTY_ENROLMENT']);
+  'LOYALTY_PLATFORM_MEMBERS', 'LOYALTY_SPONSORED_MEMBERS', 'LOYALTY_CAMPAIGNS', 'LOYALTY_LIFECYCLE', 'LOYALTY_ENROLMENT',
+  'LOYALTY_AVAILABILITY_CONTROL']);
 export const loyaltyOn = () => on('LOYALTY');
 export const loyaltyStampsOn = () => loyaltyOn() && on('LOYALTY_STAMPS');
 export const loyaltyRedeemOn = () => loyaltyOn() && on('LOYALTY_REDEEM');
@@ -992,6 +995,7 @@ export const loyaltySponsoredMembersOn = () => loyaltyOn() && on('LOYALTY_SPONSO
 export const loyaltyCampaignsOn = () => loyaltyOn() && on('LOYALTY_CAMPAIGNS');
 export const loyaltyLifecycleOn = () => loyaltyOn() && on('LOYALTY_LIFECYCLE');
 export const loyaltyEnrolmentOn = () => loyaltyOn() && on('LOYALTY_ENROLMENT');
+export const loyaltyAvailabilityControlOn = () => on('LOYALTY_AVAILABILITY_CONTROL') || loyaltyEnrolmentOn();
 
 /** Every Loyalty switch as the server sees it now (what loyalty-rules takes as `env`). */
 export function loyaltyFlags() {
@@ -1005,6 +1009,12 @@ export function loyaltyFlags() {
 /** First guard on every Loyalty route: 404 feature_disabled while LOYALTY is off (before sign-in is checked). */
 export function requireLoyalty(_req, res, next) {
   if (!loyaltyOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/** Availability records (D-R26): reachable with LOYALTY off, given LOYALTY_AVAILABILITY_CONTROL. */
+export function requireLoyaltyAvailabilityControl(_req, res, next) {
+  if (!loyaltyAvailabilityControlOn()) return res.status(404).json({ error: 'feature_disabled' });
   next();
 }
 

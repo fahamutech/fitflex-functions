@@ -169,7 +169,7 @@ FitFlex records what happened in `LoyaltyAvailabilityPeriod` (admin routes below
 
 - A disqualifying period wins over an uncertain one, and an uncertain one wins over an eligible one. Voided periods are ignored. No period means available.
 - Campaign pauses, partner suspension (system hold), gym enablement and category restrictions already have their own history (LoyaltyEvent) and are judged at the visit too.
-- The processor being off (`LOYALTY_STAMPS`, or `LOYALTY` itself) is a processing pause, not a business decision. Visits are processed later, judged at the visit time. If FitFlex intends to switch the programme off for members, it records a `programme_disabled` period. **Founder decision needed:** confirm this reading. A `LOYALTY` switch-off without a recorded period is treated as technical, so members do not lose stamps.
+- The processor being off (`LOYALTY_STAMPS`, or `LOYALTY` itself) is a processing pause, not a business decision. Visits are processed later, judged at the visit time. If FitFlex intends to switch the programme off for members, it records a `programme_disabled` period. A `LOYALTY` switch-off without a recorded period is treated as technical, so members do not lose stamps (confirmed, D-R26; see §12).
 
 Admin routes (`LOYALTY` + `LOYALTY_ENROLMENT`, ACL `loyalty`):
 
@@ -215,12 +215,21 @@ All flags are checked in the backend. Turning any flag off never deletes or chan
 - `specs/loyalty-m3-rules-schema.specs.mjs`: 9 tests (rules, eligibility matrix, schema guards, rollback, FK isolation).
 - M1/M2 specs updated for the new flag key and the M3 migration ordering. All Loyalty specs pass (§ PR body for counts).
 
-## 12. Known limitations and decisions for the founder
+## 12. Founder decisions D-R26..D-R30 (2026-12-20)
 
-1. `LOYALTY` switched off without a recorded period is treated as a technical pause (§7). Please confirm.
-2. Fraud removal holds the reservation until an admin resolves the investigation. Inventory stays committed meanwhile.
-3. Reviews opened by a reversal are not auto-resolved when the stamp is restored.
-4. There is no limit on how many times a member may withdraw and rejoin. Each rejoin needs capacity and starts at 0. Please confirm, or set a limit.
-5. Members enrolled in two campaigns at one gym earn on the earliest-joined one first.
-6. The consent version is a draft pending Tanzanian counsel. All member copy (M5) needs native Swahili review.
-7. Recovery of visits missed while the processor was off is M4. Until M4 runs, such visits simply have no stamp yet.
+| Decision | How it works |
+|---|---|
+| **D-R26** shutdowns and first activation | Availability routes are reachable with `LOYALTY` off when `LOYALTY_AVAILABILITY_CONTROL` is on (new, off by default, opens nothing else). `POST /admin/loyalty/availability/activation` records the first official activation (audited; a correction is a new record, the latest applies). Visits before it get `before_programme_activation`. Without an official record, the first switch-on the lifecycle saw is used. With neither, the visit becomes an `uncertain_availability` item. An unrecorded switch-off after activation is a processing interruption. |
+| **D-R27** re-enrolment | Unlimited after a voluntary withdrawal. A member FitFlex removed from a campaign cannot rejoin that campaign. A member with an open fraud investigation cannot join any campaign. Both see only `administrative_restriction`. Joining and leaving share 10 requests a minute per member (per server). |
+| **D-R28** investigations | Targets (configurable in the service): start within 48 h, escalate after 3 days, resolve within 7 days, senior review after 14 days. `POST /admin/loyalty/items/:itemId/steps` records `investigation_started`, `escalated` and `senior_reviewed`, once each. The item list returns due dates and what is overdue. Passing a target changes nothing by itself. |
+| **D-R29** restored stamps and reviews | A reinstated visit restores its stamp. A reward under review stays there until an admin decides. `expiryAfterReview` keeps the remaining validity with a 7-day minimum; the resolving route comes with M6/M8. |
+| **D-R30** several campaigns | Validity at the visit is checked before joining order, so a closing campaign never takes a visit that belongs to the newer one, and a delayed visit still goes to the old one. Earliest enrolment is only the tie-breaker. |
+
+Also fixed: a card that reaches its target only after the member left (its reservation already released) opens a `completion_without_reservation` item instead of recording a completion with nothing behind it.
+
+## 13. Known limitations
+
+1. Letting a cleared member back into the same campaign after a removal has no route yet (M8).
+2. Request limits are kept in memory per server, like every other limiter in this backend.
+3. The consent version is a draft pending Tanzanian counsel. Member copy (M5) needs native Swahili review.
+4. Recovery of visits missed while the processor was off is M4.

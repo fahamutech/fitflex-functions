@@ -7,11 +7,14 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { loyaltyEnrolmentService as svc } from '../src/bootstrap/services.mjs';
-import { requireLoyalty, requireLoyaltyEnrolment } from '../src/shared/feature-flags.mjs';
+import { requireLoyalty, requireLoyaltyEnrolment, requireLoyaltyAvailabilityControl } from '../src/shared/feature-flags.mjs';
 import { chain, routeGuard } from '../src/shared/route-guard.mjs';
 
 const created = new Date().toISOString();
 const FLAG = '404 feature_disabled unless LOYALTY and LOYALTY_ENROLMENT are on.';
+// D-R26: availability is recorded independently of LOYALTY, so a shutdown can be recorded while the programme is off.
+const availabilityGuard = method => routeGuard(method, chain(requireLoyaltyAvailabilityControl, requireAuth('admin'), requireAcl('loyalty')));
+const AVAILABILITY_FLAG = '404 feature_disabled unless LOYALTY_AVAILABILITY_CONTROL is on (works with LOYALTY off), or LOYALTY and LOYALTY_ENROLMENT are on.';
 const guard = method => routeGuard(method, chain(requireLoyalty, requireLoyaltyEnrolment, requireAuth('admin'), requireAcl('loyalty')));
 const requestIdOf = req => {
   const h = req.headers?.['x-request-id'];
@@ -25,8 +28,8 @@ function send(res, out, okStatus = 200) {
   return res.status(okStatus).json(out);
 }
 const route = (method, path, description, call, okStatus = 200, requestSample) => ({
-  created, method, path, description: `Admin (\`loyalty\`): ${description} ${FLAG}`, ...(requestSample ? { requestSample } : {}),
-  onGuard: guard(method),
+  created, method, path, description: `Admin (\`loyalty\`): ${description} ${path.startsWith('/admin/loyalty/availability') ? AVAILABILITY_FLAG : FLAG}`, ...(requestSample ? { requestSample } : {}),
+  onGuard: (path.startsWith('/admin/loyalty/availability') ? availabilityGuard : guard)(method),
   onRequest: async (req, res) => {
     try {
       const actor = { id: req.user?.sub, role: 'admin', requestId: requestIdOf(req) };
@@ -39,7 +42,7 @@ const route = (method, path, description, call, okStatus = 200, requestSample) =
 });
 
 export const adminLoyaltyAvailability = route('get', '/admin/loyalty/availability',
-  'business availability history, newest first (?scope=programme|gym, ?gymId=, ?limit= ≤500) → { periods }.',
+  'business availability history, newest first (?scope=programme|gym, ?gymId=, ?limit= ≤500) and the first activation → { periods, activation: { at, source: official|observed } | null }.',
   ({ query }) => svc.listAvailability(query));
 
 export const adminLoyaltyAvailabilityRecord = route('post', '/admin/loyalty/availability',
@@ -54,6 +57,14 @@ export const adminLoyaltyAvailabilityClose = route('post', '/admin/loyalty/avail
 export const adminLoyaltyAvailabilityVoid = route('post', '/admin/loyalty/availability/:periodId/void',
   'mark a period as entered in error (kept in history; no longer counts). Body { reason } → { period }. 409 period_voided.',
   ({ actor, params, body }) => svc.voidAvailability({ actor, periodId: params.periodId, body }));
+
+export const adminLoyaltyProgrammeActivation = route('post', '/admin/loyalty/availability/activation',
+  'record when Rewards was officially activated for the first time. Body { activatedAt (not in the future), reason }. Visits before it never qualify. A correction is a new record; the latest record applies. 201 { activation }.',
+  ({ actor, body }) => svc.recordActivation({ actor, body }), 201);
+
+export const adminLoyaltyItemStep = route('post', '/admin/loyalty/items/:itemId/steps',
+  'record an investigation step, once each. Body { step: investigation_started | escalated | senior_reviewed, reason } → { item } with its targets and what is overdue. Never resolves the item or releases a reservation. 409 step_already_recorded | item_resolved.',
+  ({ actor, params, body }) => svc.recordItemStep({ actor, itemId: params.itemId, body }));
 
 export const adminLoyaltyEnrolmentRemove = route('post', '/admin/loyalty/enrolments/:enrolmentId/remove',
   'remove a member from a campaign. Body { kind: administrative | suspected_fraud, reason }. administrative releases the unused reservation (refused for a completed card: 409 card_completed); suspected_fraud keeps everything as evidence and opens a fraud_investigation item. Stamps and history are never deleted. → { enrolmentId, status, kind, reservationReleased, investigationItemId }.',

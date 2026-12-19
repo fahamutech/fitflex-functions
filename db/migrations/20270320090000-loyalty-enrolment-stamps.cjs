@@ -44,7 +44,8 @@ const KINDS = Object.keys(AVAILABILITY_KINDS);
 const COMPLETION_STATUSES = ['pending_issuance', 'revoked', 'issued'];
 const COMPLETION_MOVES = [['pending_issuance', 'revoked'], ['revoked', 'pending_issuance'], ['pending_issuance', 'issued']];
 const ITEM_KINDS = ['uncertain_availability', 'reaction_failed', 'reinstate_conflict', 'post_final_correction', 'redeemed_reward_reversal',
-  'inventory_mismatch', 'missing_stamp', 'fraud_investigation', 'stale_reconciliation', 'processing_failure'];
+  'inventory_mismatch', 'missing_stamp', 'fraud_investigation', 'stale_reconciliation', 'processing_failure',
+  'completion_without_reservation'];
 const ITEM_RESOLUTIONS = ['stamp_allocated', 'no_stamp', 'dismissed', 'member_claim_upheld', 'release_reservation', 'keep_reservation', 'corrected'];
 const REMOVAL_KINDS = ['administrative', 'suspected_fraud'];
 const VIA = ['realtime', 'reconcile', 'admin_replay'];
@@ -235,6 +236,8 @@ exports.up = async function up(knex) {
     t.text('openedBy').notNullable();
     t.text('runId');
     ts(t, 'openedAt', false).defaultTo(knex.fn.now());
+    // Investigation milestones (D-R28): facts for escalation targets and the M8 dashboards. Each is set once.
+    for (const step of ['investigationStarted', 'escalated', 'seniorReviewed']) { ts(t, `${step}At`); t.text(`${step}By`); }
     t.text('resolution');
     t.text('resolvedBy');
     ts(t, 'resolvedAt');
@@ -249,7 +252,9 @@ exports.up = async function up(knex) {
     ADD CONSTRAINT loyaltyreconcileitem_status_check CHECK (status IN ('open', 'resolved')),
     ADD CONSTRAINT loyaltyreconcileitem_resolution_check CHECK (resolution IS NULL OR resolution IN (${list(ITEM_RESOLUTIONS)})),
     ADD CONSTRAINT loyaltyreconcileitem_resolved_check CHECK ((status = 'resolved') = (resolution IS NOT NULL AND "resolvedBy" IS NOT NULL
-      AND "resolvedAt" IS NOT NULL AND length(btrim(coalesce("resolutionReason", ''))) >= 3))`);
+      AND "resolvedAt" IS NOT NULL AND length(btrim(coalesce("resolutionReason", ''))) >= 3)),
+    ADD CONSTRAINT loyaltyreconcileitem_steps_check CHECK (("investigationStartedAt" IS NULL) = ("investigationStartedBy" IS NULL)
+      AND ("escalatedAt" IS NULL) = ("escalatedBy" IS NULL) AND ("seniorReviewedAt" IS NULL) = ("seniorReviewedBy" IS NULL))`);
   await knex.raw(`CREATE UNIQUE INDEX loyaltyreconcileitem_one_open_uq ON "LoyaltyReconcileItem" ("dedupeKey") WHERE status = 'open'`);
   await knex.raw(`CREATE OR REPLACE FUNCTION loyalty_item_guard() RETURNS trigger AS $$
     BEGIN
@@ -259,9 +264,16 @@ exports.up = async function up(knex) {
         RETURN NEW;
       END IF;
       IF OLD.status = 'resolved' THEN RAISE EXCEPTION 'LoyaltyReconcileItem: a resolved item never changes' USING ERRCODE = 'P0001'; END IF;
-      IF (to_jsonb(NEW) - ARRAY['status', 'resolution', 'resolvedBy', 'resolvedAt', 'resolutionReason', 'updatedAt', 'userId'])
-         <> (to_jsonb(OLD) - ARRAY['status', 'resolution', 'resolvedBy', 'resolvedAt', 'resolutionReason', 'updatedAt', 'userId']) THEN
-        RAISE EXCEPTION 'LoyaltyReconcileItem: only resolving an item is allowed' USING ERRCODE = 'P0001';
+      IF (to_jsonb(NEW) - ARRAY['status', 'resolution', 'resolvedBy', 'resolvedAt', 'resolutionReason', 'updatedAt', 'userId',
+            'investigationStartedAt', 'investigationStartedBy', 'escalatedAt', 'escalatedBy', 'seniorReviewedAt', 'seniorReviewedBy'])
+         <> (to_jsonb(OLD) - ARRAY['status', 'resolution', 'resolvedBy', 'resolvedAt', 'resolutionReason', 'updatedAt', 'userId',
+            'investigationStartedAt', 'investigationStartedBy', 'escalatedAt', 'escalatedBy', 'seniorReviewedAt', 'seniorReviewedBy']) THEN
+        RAISE EXCEPTION 'LoyaltyReconcileItem: only resolving an item or recording an investigation step is allowed' USING ERRCODE = 'P0001';
+      END IF;
+      IF (OLD."investigationStartedAt" IS NOT NULL AND (NEW."investigationStartedAt", NEW."investigationStartedBy") IS DISTINCT FROM (OLD."investigationStartedAt", OLD."investigationStartedBy"))
+         OR (OLD."escalatedAt" IS NOT NULL AND (NEW."escalatedAt", NEW."escalatedBy") IS DISTINCT FROM (OLD."escalatedAt", OLD."escalatedBy"))
+         OR (OLD."seniorReviewedAt" IS NOT NULL AND (NEW."seniorReviewedAt", NEW."seniorReviewedBy") IS DISTINCT FROM (OLD."seniorReviewedAt", OLD."seniorReviewedBy")) THEN
+        RAISE EXCEPTION 'LoyaltyReconcileItem: a recorded investigation step never changes' USING ERRCODE = 'P0001';
       END IF;
       RETURN NEW;
     END;

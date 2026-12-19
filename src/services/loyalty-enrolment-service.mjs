@@ -21,7 +21,7 @@ const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const KEY_RE = /^[\w.:-]{8,100}$/;
 
-export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => new Date() }) {
+export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => new Date(), targets = R.INVESTIGATION_TARGETS }) {
   async function audit(q, { at, actor, action, target, before = null, after = null, reason = null }) {
     await q('AuditLog').insert({
       id: `aud_${randomUUID().slice(0, 12)}`, at, actor: actor.id, action, target,
@@ -38,7 +38,7 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
 
   // ── facts ─────────────────────────────────────────────────────────────────
   async function facts(q, { userId, c, at }) {
-    const [terms, enablement, periods, subs, user, open, rewards, completions] = await Promise.all([
+    const [terms, enablement, periods, subs, user, open, rewards, completions, removed, investigation] = await Promise.all([
       q('LoyaltyCampaignTerms').where({ campaignId: c.id, status: 'approved' }).first(),
       q('LoyaltyGymEnablement').where({ gymId: c.gymId }).first(),
       q('LoyaltyAvailabilityPeriod').where(b => b.where({ scope: 'programme' }).orWhere({ gymId: c.gymId })),
@@ -47,6 +47,8 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
       q('LoyaltyEnrolment').where({ campaignId: c.id, userId, status: 'active' }).first(),
       q('LoyaltyReward').where({ campaignId: c.id, userId }),
       q('LoyaltyCompletion').where({ campaignId: c.id, userId }),
+      q('LoyaltyEnrolment').where({ campaignId: c.id, userId, status: 'removed' }).first('id'),
+      q('LoyaltyReconcileItem').where({ userId, kind: 'fraud_investigation', status: 'open' }).first('id'),
     ]);
     const gate = await gymGate.check(c.gymId, GYM_PURPOSES.CHECKIN);
     const memberships = subs.map(s => ({ ...plain(s), status: effectiveSubscriptionStatus(s, at) }));
@@ -54,7 +56,7 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const env = flags();
     const verdict = R.memberEligibility({
       campaign: c, terms: plain(terms), enablement: plain(enablement), gymAllowed: Boolean(gate?.allowed), availability, now: at, memberships,
-      accountRestricted: user?.accountStatus === 'suspended', openEnrolment: plain(open), rewards: rewards.map(plain), completions: completions.map(plain), env,
+      accountRestricted: user?.accountStatus === 'suspended', participationRestricted: Boolean(removed || investigation), openEnrolment: plain(open), rewards: rewards.map(plain), completions: completions.map(plain), env,
     });
     return { terms: plain(terms), verdict, open: plain(open) };
   }
@@ -282,7 +284,32 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     let q = db('LoyaltyAvailabilityPeriod').orderBy('startedAt', 'desc').limit(Math.min(Number(limit) || 100, 500));
     if (scope) q = q.where({ scope });
     if (gymId) q = q.where({ gymId });
-    return { periods: (await q).map(plain) };
+    return { periods: (await q).map(plain), activation: await activation() };
+  }
+
+  async function activation() {
+    const [official, platformOn] = await Promise.all([
+      db('LoyaltyEvent').where({ entityType: 'availability', entityId: R.PROGRAMME_ACTIVATION_ID }),
+      db('LoyaltyEvent').where({ entityType: 'platform', toState: 'on' }).orderBy('at').limit(1)]);
+    return R.programmeActivation({ official: official.map(plain), platformOn: platformOn.map(plain) });
+  }
+
+  /** D-R26: record when Rewards was officially activated for the first time. History: a correction is a new record. */
+  async function recordActivation({ actor, body = {} }) {
+    const at = now();
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    const activatedAt = new Date(body.activatedAt ?? NaN);
+    const fields = [];
+    if (Number.isNaN(+activatedAt)) fields.push({ path: 'activatedAt', code: 'invalid' });
+    else if (+activatedAt > +at + 60_000) fields.push({ path: 'activatedAt', code: 'in_future' });
+    if (reason.length < 3 || reason.length > 500) fields.push({ path: 'reason', code: 'required' });
+    if (fields.length) return fail('validation_failed', 422, { fields });
+    const before = await activation();
+    await db.transaction(async (trx) => {
+      await event(trx, { at: activatedAt, actor, entityType: 'availability', entityId: R.PROGRAMME_ACTIVATION_ID, c: null, to: 'activated', reason, data: { recordedAt: at.toISOString() } });
+      await audit(trx, { at, actor, action: 'loyalty.programme_activation_recorded', target: R.PROGRAMME_ACTIVATION_ID, before, after: { activatedAt }, reason });
+    });
+    return { activation: await activation() };
   }
 
   async function recordAvailability({ actor, body = {} }) {
@@ -380,8 +407,31 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     if (campaignId) q = q.where({ campaignId });
     if (gymId) q = q.where({ gymId });
     const total = Number((await q.clone().count({ n: '*' }).first()).n);
-    const items = (await q.orderBy('openedAt', 'asc').limit(size).offset((p - 1) * size)).map(plain);
+    const items = (await q.orderBy('openedAt', 'asc').limit(size).offset((p - 1) * size)).map(plain)
+      .map(i => (i.kind === 'fraud_investigation' ? { ...i, investigation: R.investigationStatus(i, { now: now(), targets }) } : i));
     return { items, page: p, pageSize: size, total };
+  }
+
+  /** D-R28: record that an investigation started, was escalated, or had its senior review. Never resolves or releases. */
+  async function recordItemStep({ actor, itemId, body = {} }) {
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    const col = Object.hasOwn(R.INVESTIGATION_STEPS, body.step) ? R.INVESTIGATION_STEPS[body.step] : null;
+    const fields = [];
+    if (!col) fields.push({ path: 'step', code: 'invalid', allowed: Object.keys(R.INVESTIGATION_STEPS) });
+    if (reason.length < 3 || reason.length > 500) fields.push({ path: 'reason', code: 'required' });
+    if (fields.length) return fail('validation_failed', 422, { fields });
+    return db.transaction(async (trx) => {
+      const at = now();
+      const item = plain(await trx('LoyaltyReconcileItem').where({ id: itemId }).forUpdate().first());
+      if (!item) return fail('item_not_found', 404);
+      if (item.status !== 'open') return fail('item_resolved', 409);
+      if (item[`${col}At`]) return fail('step_already_recorded', 409, { at: item[`${col}At`] });
+      await trx('LoyaltyReconcileItem').where({ id: item.id }).update({ [`${col}At`]: at, [`${col}By`]: actor.id, updatedAt: at });
+      await event(trx, { at, actor, entityType: 'item', entityId: item.id, c: { id: item.campaignId, gymId: item.gymId }, from: 'open', to: body.step, reason, data: { kind: item.kind } });
+      await audit(trx, { at, actor, action: 'loyalty.item_step_recorded', target: item.id, after: { step: body.step }, reason });
+      const row = plain(await trx('LoyaltyReconcileItem').where({ id: item.id }).first());
+      return { item: { ...row, investigation: R.investigationStatus(row, { now: at, targets }) } };
+    });
   }
 
   const ITEM_RESOLUTIONS = Object.freeze({
@@ -420,6 +470,6 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
   return {
     discover, detail, eligibility, enrol, withdrawalPreview, withdraw, myCards, stampHistory,
     listAvailability, recordAvailability, closeAvailability: a => changeAvailability({ ...a, mode: 'close' }), voidAvailability: a => changeAvailability({ ...a, mode: 'void' }),
-    removeEnrolment, listItems, resolveItem,
+    recordActivation, removeEnrolment, listItems, recordItemStep, resolveItem,
   };
 }

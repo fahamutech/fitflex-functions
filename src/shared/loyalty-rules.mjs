@@ -718,6 +718,47 @@ export function availabilityAt(periods, { at, gymId }) {
   return { verdict: 'eligible', periodIds: pick('eligible') };
 }
 
+/** LoyaltyEvent (entityType 'availability') id under which the official first activation is recorded (D-R26). */
+export const PROGRAMME_ACTIVATION_ID = 'programme:activation';
+
+/**
+ * When Rewards was first officially activated. An admin's record wins (the latest recorded one); without one, the first
+ * time the lifecycle processor saw the programme on. → { at: Date, source: 'official' | 'observed' } | null (not established)
+ */
+export function programmeActivation({ official = [], platformOn = [] } = {}) {
+  const rec = official.slice().sort((a, b) => ms(b.data?.recordedAt ?? b.at) - ms(a.data?.recordedAt ?? a.at) || String(b.id).localeCompare(String(a.id)))[0];
+  if (rec) return { at: new Date(rec.at), source: 'official' };
+  const first = platformOn.slice().sort((a, b) => ms(a.at) - ms(b.at))[0];
+  return first ? { at: new Date(first.at), source: 'observed' } : null;
+}
+
+/** D-R26: before the first activation a visit never qualifies; with no activation on record nobody can say (review). */
+export function activationVerdict(activation, at) {
+  if (!activation) return 'uncertain';
+  return ms(at) < ms(activation.at) ? 'before_activation' : 'activated';
+}
+
+// ── Investigation targets (D-R28) ──────────────────────────────────────────────
+
+/** Operational targets for an open fraud investigation. Reminders only: passing one never releases or resolves anything. */
+export const INVESTIGATION_TARGETS = Object.freeze({ startWithinHours: 48, escalateAfterDays: 3, resolveWithinDays: 7, seniorReviewAfterDays: 14 });
+/** Investigation steps an admin records on an item → the column pair that holds them. */
+export const INVESTIGATION_STEPS = Object.freeze({ investigation_started: 'investigationStarted', escalated: 'escalated', senior_reviewed: 'seniorReviewed' });
+
+/** Due dates and what is overdue for one item. */
+export function investigationStatus(item, { now = new Date(), targets = INVESTIGATION_TARGETS } = {}) {
+  const t0 = ms(item.openedAt);
+  const due = {
+    start: new Date(t0 + targets.startWithinHours * 3_600_000), escalate: new Date(t0 + targets.escalateAfterDays * 86_400_000),
+    resolve: new Date(t0 + targets.resolveWithinDays * 86_400_000), seniorReview: new Date(t0 + targets.seniorReviewAfterDays * 86_400_000),
+  };
+  const open = item.status === 'open';
+  const late = (d, done) => open && !done && ms(now) >= ms(d);
+  return { due, overdue: {
+    start: late(due.start, item.investigationStartedAt), escalate: late(due.escalate, item.escalatedAt),
+    resolve: late(due.resolve, false), seniorReview: late(due.seniorReview, item.seniorReviewedAt) } };
+}
+
 /** Validate a new availability period. → { ok, value } | { ok: false, fields } */
 export function validateAvailability(body = {}, { now = new Date() } = {}) {
   const fields = [];
@@ -765,7 +806,8 @@ export function memberEligibility(f) {
   if (['closing', 'completed'].includes(c.status) || ms(now) >= ms(c.endsAt)) return out('campaign_expired');
   if (c.status === 'paused') return out(c.holdBy === 'owner' ? 'campaign_paused' : 'administrative_restriction');
   if (c.status !== 'active') return out('campaign_unavailable');
-  if (f.accountRestricted) return out('administrative_restriction');
+  // Also a member FitFlex removed from this campaign, or with an open fraud investigation (D-R27): no way back by rejoining.
+  if (f.accountRestricted || f.participationRestricted) return out('administrative_restriction');
   const here = (f.memberships || []).filter(s => s.homeGymId === c.gymId && s.type === 'direct_sub');
   if (!here.length) {
     const other = (f.memberships || []).some(s => s.status === 'active' && s.type !== 'direct_sub');
