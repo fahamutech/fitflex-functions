@@ -22,7 +22,9 @@ Spec: `specs/fbs-1-1-staff-revocation.specs.mjs`, 8 tests, isolated CI database,
 | **Ownership transfer** (gym moves from owner A's row to owner C's) | The old owner loses the gym at once. **GAP**: staff appointed by the old owner keep working at the gym for the new owner, who never confirmed them | Same (their memberships stay active) | **Must fix** (end or re-confirm staff on transfer) |
 | **Staff shared by two owners** | **Defects FBS11-D2 / D3**: one owner's edit replaces the shared staff member's gyms and ACL everywhere, and one owner's removal deletes the account for both | Same (row-level) | **Must fix** before multi-gym or chain pilots |
 
-## Recommended backward-compatible approach (not implemented; needs approval)
+> **Update 2026-12-17 (FBS-1.0b).** Items 2, 3 (option B1) and 4 below, and defects FBS10-D1, FBS10-D2 and FBS11-D1, are now implemented behind dormant flags (`STAFF_SESSION_REVOCATION`, `STRICT_GYM_SCOPE`). See [fbs-1-0b-hardening.md](fbs-1-0b-hardening.md). The table above still describes behaviour with the flags off, which is production today.
+
+## Recommended backward-compatible approach (as written for FBS-1.1)
 
 1. **Shadow first, then enforce for gym routes only.** FBS-1.0 already puts every gym operator route on the compatibility layer. Running `V2_ORG_AUTHZ=shadow` in a test environment and then in production shows where legacy and membership decisions differ. Once clean, `enforce` closes the stale-permission gap without touching tokens: staff keep their sessions, and only what they may do follows the membership. This is the D-FBS-10 path. It is the owner's call per environment.
 2. **Bump `sessionsValidAfter` on revocation** (removal, ACL reduction, ownership transfer). The field and the check already exist for PIN resets (B3a), so this works in legacy mode too and needs no new infrastructure. Cost: the staff member signs in again.

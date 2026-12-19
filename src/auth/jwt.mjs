@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { claimHoldsSession } from '../shared/credential-change.mjs';
+import { staffSessionRevocationOn } from '../shared/feature-flags.mjs';
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 const SECRET = process.env.JWT_SECRET || (IS_PROD ? null : 'fitflex-dev-secret-change-me');
@@ -114,6 +115,10 @@ function authGuard(roles, { allowPasswordChange }) {
     // Fail closed (admin-portal audit S1): a portal staff token whose account no longer
     // exists (deleted staff member) is over. Super-admin and other roles are unchanged.
     if (account?.missing && claims.userType === 'admin' && claims.portalUser === true) {
+      return res.status(401).json({ error: 'session_ended' });
+    }
+    // FBS-1.0b A: a gym staff token whose account an owner removed is over (dormant until STAFF_SESSION_REVOCATION).
+    if (account?.missing && claims.userType === 'gym_staff' && staffSessionRevocationOn()) {
       return res.status(401).json({ error: 'session_ended' });
     }
     // Sessions issued before the person reset or changed their PIN (or an

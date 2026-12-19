@@ -13,7 +13,27 @@ const gymIdsOf = row => (row?.gymIds || (row?.gymId ? [row.gymId] : []));
 
 // onOwnerRemoved(prior): after an admin deletes an owner row (partner DOB review L3: the Person's declared
 // date of birth and gender go once it has no personas left). Never fails the delete.
-export function createAdminOwnerService({ users, gyms, checkins, auditLog, gymService, gymPayoutOwner = null, onOwnerRemoved = async () => {} }) {
+// onOwnerChange({ gymIds, actorId, reason }) (FBS-1.0b B1): gyms that changed hands; their gym staff are taken off them
+// (a no-op unless STAFF_SESSION_REVOCATION is on).
+export function createAdminOwnerService({ users, gyms, checkins, auditLog, gymService, gymPayoutOwner = null, onOwnerRemoved = async () => {}, onOwnerChange = async () => {} }) {
+  /** Owners other than `exceptId` that hold `gymId` (as stored now). */
+  async function otherOwnersOf(gymId, exceptId) {
+    return (await users.filterByColumnAsync('userType', 'gym_operator')).filter(o => o.id !== exceptId && gymIdsOf(o).includes(gymId));
+  }
+  /**
+   * FBS-1.0b B1: a gym changed hands when an owner left it and another owner holds it afterwards, or when an owner
+   * gained a gym nobody else held. Its staff then worked for the previous ownership.
+   */
+  async function changedHands({ ownerId, left = [], gained = [], heldBefore = new Map() }) {
+    const out = [];
+    for (const g of left) if ((await otherOwnersOf(g, ownerId)).length) out.push(g);
+    for (const g of gained) if (!(heldBefore.get(g) || []).length) out.push(g);
+    return out;
+  }
+  async function reportChange(gymIds, actorId, reason) {
+    if (!gymIds.length) return;
+    try { await onOwnerChange({ gymIds, actorId, reason }); } catch (err) { console.warn('[admin-owner] staff unassignment failed:', err?.message); }
+  }
   /** Strip internal/sensitive fields from owner records for list responses. */
   function slimOwnerRow(row) {
     if (!row) return row;
@@ -77,6 +97,9 @@ export function createAdminOwnerService({ users, gyms, checkins, auditLog, gymSe
       if (!mayManageListings(actor)) return needsScope(DIRECTORY_MANAGE);
       if (gym.mergedIntoGymId || gym.archivedAt) return { error: gym.archivedAt ? 'listing_archived' : 'listing_merged', status: 409 };
     }
+    // FBS-1.0b B1: who held each newly given gym before this change (read before the save).
+    const heldBeforeGain = new Map();
+    for (const g of gymIds.filter(x => !held.includes(x))) heldBeforeGain.set(g, (await otherOwnersOf(g, id)).map(o => o.id));
     const row = {
       id,
       userType: 'gym_operator',
@@ -104,6 +127,8 @@ export function createAdminOwnerService({ users, gyms, checkins, auditLog, gymSe
     // the admin knows its payouts wait for a payout owner (GYM_PAYOUT_OWNER on).
     const leftGyms = gymIdsOf(prior).filter(g => !row.gymIds.includes(g));
     if (gymPayoutOwner && leftGyms.length) await gymPayoutOwner.clearForRemovedOwner({ ownerId: id, gymIds: leftGyms, actorId, reason: 'owner_removed_from_gym' });
+    const gainedGyms = row.gymIds.filter(g => !gymIdsOf(prior).includes(g));
+    await reportChange(await changedHands({ ownerId: id, left: leftGyms, gained: gainedGyms, heldBefore: heldBeforeGain }), actorId, 'owner_reassigned');
     const owner = hydrateGymOwner(row);
     const needing = gymPayoutOwner ? await gymPayoutOwner.gymsNeedingPayoutOwner(row.gymIds) : [];
     return { created: !prior, owner: needing.length ? { ...owner, payoutOwnerRequiredGymIds: needing } : owner };
@@ -124,6 +149,7 @@ export function createAdminOwnerService({ users, gyms, checkins, auditLog, gymSe
     });
     if (gymPayoutOwner) await gymPayoutOwner.clearForRemovedOwner({ ownerId: prior.id, gymIds: gymIdsOf(prior), actorId, reason: 'owner_deleted' });
     const removed = await users.removeAsync(u => u.id === prior.id);
+    await reportChange(await changedHands({ ownerId: prior.id, left: gymIdsOf(prior) }), actorId, 'owner_deleted');
     try { await onOwnerRemoved(prior); } catch (err) { console.warn('[admin-owner-delete] follow-up failed:', err?.message); }
     return { owner: removed };
   }

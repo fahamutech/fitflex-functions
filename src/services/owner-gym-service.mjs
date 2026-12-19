@@ -2,7 +2,7 @@
 // to the owner's own gym(s), invoices/earnings, trainer↔gym linking.
 import { initialPartnerState } from './gym-service.mjs';
 import { publicCheckin } from '../shared/checkin-status.mjs';
-import { gymCustomPassesOn } from '../shared/feature-flags.mjs';
+import { gymCustomPassesOn, strictGymScopeOn } from '../shared/feature-flags.mjs';
 import { randomUUID } from 'node:crypto';
 import { OPEN_GATE } from './partner-gate.mjs';
 import { hashPassword } from '../auth/password-credentials.mjs';
@@ -37,7 +37,10 @@ const OWNER_TRAINER_FIELDS = Object.freeze([
 // onGymRemoved(gymId): follow-ups once an owner deleted a gym (partner media purge, functions#277 review M2).
 export function createOwnerGymService({ gyms, users, trainers, invoices, auditLog, gymService, trainerService, partnerGate = OPEN_GATE, gymPayoutOwner = null, passLabels = null, onGymRemoved = async () => {},
   // The last owner left a gym (R-03): (gym, actorId) → void. Stops new sales and visits until FitFlex staff decide.
-  onLastOwnerLeft = null }) {
+  onLastOwnerLeft = null,
+  // FBS-1.0b B1: ({ gymIds, actorId, reason }) → the gym changed hands (another owner holds it after this owner left);
+  // its staff are taken off it (a no-op unless STAFF_SESSION_REVOCATION is on).
+  onOwnerChange = async () => {} }) {
   const lastOwnerLeft = onLastOwnerLeft || (async (gym) => {
     // The last owner left a trading gym: it stops taking new sales and visits until an admin decides (R-03). Paid
     // plans, visits, invoices and payouts are kept; the database flags it for owner review once it has no owner.
@@ -170,6 +173,8 @@ export function createOwnerGymService({ gyms, users, trainers, invoices, auditLo
 
   async function myEarnings({ owner, requestedGymId }) {
     const ownedGymIds = ownerGymIdsOf(owner);
+    // FBS-1.0b C (STRICT_GYM_SCOPE): a gym that is not the caller's is refused instead of replaced by all of theirs.
+    if (requestedGymId && !ownedGymIds.includes(requestedGymId) && strictGymScopeOn()) return { error: 'not_your_gym', status: 403 };
     const ids = requestedGymId && ownedGymIds.includes(requestedGymId) ? [requestedGymId] : ownedGymIds;
     const paid = await invoices.filterAsync(i => ids.includes(i.gymId) && i.status === 'paid');
     const totalPaid = paid.reduce((s, i) => s + (i.amount || 0), 0);
@@ -257,6 +262,9 @@ export function createOwnerGymService({ gyms, users, trainers, invoices, auditLo
     const others = (await users.filterByColumnAsync('userType', 'gym_operator'))
       .filter(o => o.id !== owner.id && ownerGymIdsOf(o).includes(gymId));
     const outcome = gym && !others.length ? 'removal_requested' : 'owner_unlinked';
+    if (others.length) {
+      try { await onOwnerChange({ gymIds: [gymId], actorId: actorOf(owner), reason: 'owner_left_gym' }); } catch (err) { console.warn('[owner-gym-remove] staff unassignment failed:', err?.message); }
+    }
     if (outcome === 'removal_requested') {
       await lastOwnerLeft(gym, actorOf(owner));
       try { await onGymRemoved(gymId); } catch (err) { console.warn('[owner-gym-remove] follow-up failed:', err?.message); }
@@ -338,6 +346,8 @@ export function createOwnerGymService({ gyms, users, trainers, invoices, auditLo
     const trainer = trainers.find(t => t.id === trainerId);
     if (!trainer) return { error: 'trainer_not_found', status: 404 };
     const tGymIds = trainer.gymIds || [];
+    // FBS-1.0b C (STRICT_GYM_SCOPE): a trainer at none of the caller's gyms is refused (it answered ok, changing nothing).
+    if (!tGymIds.some(id => ownerGymIds.includes(id)) && strictGymScopeOn()) return { error: 'trainer_not_at_your_gym', status: 403 };
     const remainingGymIds = tGymIds.filter(id => !ownerGymIds.includes(id));
     await trainers.updateAsync(t => t.id === trainer.id, { gymIds: remainingGymIds });
     return { ok: true };
@@ -345,6 +355,8 @@ export function createOwnerGymService({ gyms, users, trainers, invoices, auditLo
 
   function listTrainers({ owner, requestedGymId }) {
     const ownerGymIds = ownerGymIdsOf(owner);
+    // FBS-1.0b C (STRICT_GYM_SCOPE): as myEarnings.
+    if (requestedGymId && !ownerGymIds.includes(requestedGymId) && strictGymScopeOn()) return { error: 'not_your_gym', status: 403 };
     const scopeGymIds = requestedGymId && ownerGymIds.includes(requestedGymId) ? [requestedGymId] : ownerGymIds;
     return trainers.filter(t => (t.gymIds || []).some(id => scopeGymIds.includes(id))).map(trainerService.hydrateTrainer);
   }

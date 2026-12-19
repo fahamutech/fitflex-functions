@@ -2,6 +2,7 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { requireGymAccess, effectiveOperator } from '../src/auth/org-authz.mjs';
+import { strictGymScopeOn } from '../src/shared/feature-flags.mjs';
 import { operatorService, resolveRequestUser, checkinStatusService } from '../src/bootstrap/services.mjs';
 import { chain } from '../src/shared/route-guard.mjs';
 
@@ -105,7 +106,9 @@ export const operatorDashboard = {
   onRequest: async (req, res) => {
     const operator = await resolveRequestUser(req);
     // Amounts FitFlex pays are for the owner, or staff with the payments permission.
-    const { userType, aclPermissions } = req.user || {};
+    // FBS-1.0b C (STRICT_GYM_SCOPE): decided from the account as it is now, not the token (a removed `payments` used to
+    // keep showing settlement figures until the token expired).
+    const { userType, aclPermissions } = strictGymScopeOn() ? (operator || {}) : (req.user || {});
     const includeSettlement = userType === 'gym_operator' || (Array.isArray(aclPermissions) && aclPermissions.includes('payments'));
     const result = await operatorService.dashboard({ operator, query: req.query || {}, includeSettlement });
     if (result.error) return res.status(result.status).json({ error: result.error });
