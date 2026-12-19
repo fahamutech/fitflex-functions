@@ -152,7 +152,7 @@ A Loyalty failure never blocks or changes a check-in. The check-in is recorded b
   - A **redeemed** reward is kept as evidence. A `stamp_reversed_after_redemption` review and a `redeemed_reward_reversal` item are opened.
   - Reviews are never resolved automatically when a stamp is restored; an admin decides.
 - **Day claim (D-R25):** a reversal frees the member's day. If another visit stamped that day before the reinstatement, the restore is refused by the day-claim unique index. No duplicate stamp is written, and a `reinstate_conflict` item is opened.
-- **After finalisation:** a change to a finalised campaign never changes the ledger. It opens a `post_final_correction` item (an auditable exception and route for member claims).
+- **After finalisation:** no stamp is earned or restored on a finalised campaign. A disputed or voided visit is still reversed in the ledger, as evidence. Either way inventory never moves again, and it opens a `post_final_correction` item (an auditable exception and route for member claims).
 
 ## 7. Availability architecture (D-R23)
 

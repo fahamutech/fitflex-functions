@@ -979,13 +979,18 @@ export function directoryReverifyMonths() {
  *                              404 feature_disabled; existing enrolments, stamps and reservations are untouched.
  *   LOYALTY_AVAILABILITY_CONTROL  D-R26: the admin availability and first-activation records ONLY. Deliberately does NOT need
  *                              LOYALTY, so an intentional shutdown can be recorded while the programme is switched off.
+ *   LOYALTY_RECONCILIATION     M4: the reconciler (compares check-ins with the stamp ledger, repairs missed stamps and
+ *                              reversals, produces finalisation-ready runs) and its read-only admin views; the lifecycle
+ *                              reconciles closing campaigns before finalising. Needs LOYALTY and LOYALTY_STAMPS.
+ *   LOYALTY_ADMIN_REPLAY       M4: admin-started runs, previews and replays (campaign, gym, period). Needs
+ *                              LOYALTY_RECONCILIATION. Off: reads only.
  * A category is usable by a campaign only when its env switch is on (where it has one) AND the admin's per-gym
  * enablement allows it AND the campaign's terms include it: a gym can narrow FitFlex's choice, never widen it, and no
  * client or partner setting can turn any of these on. Trainer attendance is never eligible in the MVP (D-R02).
  */
 export const LOYALTY_FLAGS = Object.freeze(['LOYALTY', 'LOYALTY_STAMPS', 'LOYALTY_REDEEM', 'LOYALTY_NOTIFICATIONS',
   'LOYALTY_PLATFORM_MEMBERS', 'LOYALTY_SPONSORED_MEMBERS', 'LOYALTY_CAMPAIGNS', 'LOYALTY_LIFECYCLE', 'LOYALTY_ENROLMENT',
-  'LOYALTY_AVAILABILITY_CONTROL']);
+  'LOYALTY_AVAILABILITY_CONTROL', 'LOYALTY_RECONCILIATION', 'LOYALTY_ADMIN_REPLAY']);
 export const loyaltyOn = () => on('LOYALTY');
 export const loyaltyStampsOn = () => loyaltyOn() && on('LOYALTY_STAMPS');
 export const loyaltyRedeemOn = () => loyaltyOn() && on('LOYALTY_REDEEM');
@@ -996,6 +1001,8 @@ export const loyaltyCampaignsOn = () => loyaltyOn() && on('LOYALTY_CAMPAIGNS');
 export const loyaltyLifecycleOn = () => loyaltyOn() && on('LOYALTY_LIFECYCLE');
 export const loyaltyEnrolmentOn = () => loyaltyOn() && on('LOYALTY_ENROLMENT');
 export const loyaltyAvailabilityControlOn = () => on('LOYALTY_AVAILABILITY_CONTROL') || loyaltyEnrolmentOn();
+export const loyaltyReconciliationOn = () => loyaltyStampsOn() && on('LOYALTY_RECONCILIATION');
+export const loyaltyAdminReplayOn = () => loyaltyReconciliationOn() && on('LOYALTY_ADMIN_REPLAY');
 
 /** Every Loyalty switch as the server sees it now (what loyalty-rules takes as `env`). */
 export function loyaltyFlags() {
@@ -1003,6 +1010,7 @@ export function loyaltyFlags() {
     loyalty: loyaltyOn(), stamps: loyaltyStampsOn(), redeem: loyaltyRedeemOn(), notifications: loyaltyNotificationsOn(),
     platformMembers: loyaltyPlatformMembersOn(), sponsoredMembers: loyaltySponsoredMembersOn(),
     campaigns: loyaltyCampaignsOn(), lifecycle: loyaltyLifecycleOn(), enrolment: loyaltyEnrolmentOn(),
+    reconciliation: loyaltyReconciliationOn(), adminReplay: loyaltyAdminReplayOn(),
   };
 }
 
@@ -1021,6 +1029,18 @@ export function requireLoyaltyAvailabilityControl(_req, res, next) {
 /** M3 member and enrolment routes: 404 feature_disabled unless LOYALTY and LOYALTY_ENROLMENT are both on (before sign-in). */
 export function requireLoyaltyEnrolment(_req, res, next) {
   if (!loyaltyEnrolmentOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/** M4 reconciliation reads: 404 feature_disabled unless LOYALTY, LOYALTY_STAMPS and LOYALTY_RECONCILIATION are on. */
+export function requireLoyaltyReconciliation(_req, res, next) {
+  if (!loyaltyReconciliationOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/** M4 admin runs and replays: also need LOYALTY_ADMIN_REPLAY. */
+export function requireLoyaltyAdminReplay(_req, res, next) {
+  if (!loyaltyAdminReplayOn()) return res.status(404).json({ error: 'feature_disabled' });
   next();
 }
 
