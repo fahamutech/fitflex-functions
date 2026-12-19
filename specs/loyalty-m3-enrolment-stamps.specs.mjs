@@ -134,6 +134,8 @@ async function joined(w, userId, at) {
 
 before(async () => {
   flagsOn();
+  // Platform-history events have no gym; remember which existed so teardown removes only the ones this file's runs made.
+  C.platformBefore = await db('LoyaltyEvent').where({ entityType: 'platform' }).pluck('id');
   C.adminId = await user('admin', { portalUser: true, aclPermissions: ['loyalty'] });
   C.admin = { sub: C.adminId, userType: 'admin', portalUser: true, aclPermissions: ['loyalty'] };
   C.adminNoScope = { sub: await user('admin', { portalUser: true, aclPermissions: ['gyms'] }), userType: 'admin', portalUser: true, aclPermissions: ['gyms'] };
@@ -168,6 +170,7 @@ after(async () => {
     await trx('LoyaltyReward').whereIn('gymId', made.gyms).del();
     await trx('LoyaltyEnrolment').whereIn('campaignId', c).del();
     await trx('LoyaltyCampaignTerms').whereIn('campaignId', c).del();
+    await trx('LoyaltyEvent').where({ entityType: 'platform' }).whereNotIn('id', C.platformBefore).del();
     await trx('LoyaltyEvent').whereIn('gymId', made.gyms).orWhereIn('entityId', made.periods).del();
     const ids = (await c).map(r => r.id);
     await trx('LoyaltyCampaign').whereIn('id', ids).del();
