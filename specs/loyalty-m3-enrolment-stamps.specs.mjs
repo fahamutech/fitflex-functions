@@ -21,6 +21,7 @@ import { createLoyaltyStampService } from '../src/services/loyalty-stamp-service
 import { createCheckinStatusService } from '../src/services/checkin-status-service.mjs';
 import { eatDay, eatDayBounds, LOYALTY_CONSENT_VERSION, PROGRAMME_ACTIVATION_ID } from '../src/shared/loyalty-rules.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
+import { markRedeemed } from './support/loyalty-redeemed-fixture.mjs';
 
 await ensureInit();
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty M3 specs run only with FITFLEX_USE_CI_DB=1');
@@ -171,6 +172,7 @@ after(async () => {
     await trx('LoyaltyEnrolmentAttempt').whereIn('campaignId', c).del();
     await trx('LoyaltyStampDayClaim').whereIn('gymId', made.gyms).del();
     await trx('LoyaltyStampEntry').whereIn('gymId', made.gyms).del();
+    for (const t of ['LoyaltyRedemptionCorrection', 'LoyaltyRedemption', 'LoyaltyRedemptionValidation', 'LoyaltyRedemptionCredential']) await trx(t).whereIn('rewardId', trx('LoyaltyReward').whereIn('gymId', made.gyms).select('id')).del(); // M6a evidence
     await trx('LoyaltyReward').whereIn('gymId', made.gyms).del();
     await trx('LoyaltyEnrolment').whereIn('campaignId', c).del();
     await trx('LoyaltyCampaignTerms').whereIn('campaignId', c).del();
@@ -536,7 +538,7 @@ test('E3 D-R06: a reversal behind an issued reward puts it under review; behind 
   for (const [e, redeem] of [[ea, false], [eb, true]]) {
     await db('LoyaltyCompletion').where({ enrolmentId: e.enrolmentId }).update({ status: 'issued', issuedAt: w.clock(), version: 2 });
     await db('LoyaltyReward').where({ enrolmentId: e.enrolmentId }).update({ status: 'issued', issuedAt: w.clock(), expiresAt: new Date(+w.clock() + 30 * DAY) });
-    if (redeem) await db('LoyaltyReward').where({ enrolmentId: e.enrolmentId }).update({ status: 'redeemed', redeemedAt: w.clock(), redeemedBy: 'spec_staff' });
+    if (redeem) await markRedeemed(db, { enrolmentId: e.enrolmentId }, { at: w.clock() });
   }
   await setCheckin(av[1], 'disputed');
   await setCheckin(bv[1], 'voided');

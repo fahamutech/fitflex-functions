@@ -59,6 +59,9 @@ export const PORTAL_ACL_SCOPES = [
   // FitFlex Rewards (LOYALTY): which gyms may run loyalty programmes and with which member categories (M1); later the
   // campaign approval queue and review cases. Not `rewards`, which is the challenge-reward fulfilment queue.
   'loyalty',
+  // FitFlex Rewards M6 (F-M6-6): deciding redemption corrections and member disputes. Separate from `loyalty`, never granted
+  // automatically, and an admin linked to the issuing gym or who raised the correction cannot decide it.
+  'loyalty_redemption_admin',
 ];
 
 /** Shortest password accepted when an admin replaces the start password (Firebase's own floor is 6). */
