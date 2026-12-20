@@ -1,0 +1,18 @@
+# FitFlex Rewards (Loyalty) · M5 support for the member app
+
+Small additions the member screens need. Same flags as the other member routes (`LOYALTY` + `LOYALTY_ENROLMENT`, both off). No migration, no new flag, no write to a check-in or the stamp ledger.
+
+| Route | Purpose |
+|---|---|
+| `GET /me/loyalty/visits` | My check-ins of the last 90 days at gyms where I have a card, each with what it did |
+| `GET /me/loyalty/visits/:checkinId` | One visit and its card. The app polls this after a check-in |
+| `POST /me/loyalty/visits/:checkinId/report` | Ask FitFlex to check a missing stamp → `{ reference, status }` |
+
+- **Status:** `stamped`, `reversed`, `under_review`, `pending`, `not_counted` (with a member-safe reason). An unstamped visit is judged by the stamp processor's own dry run, so there is no second set of rules.
+- **A request** opens one `missing_stamp` item per visit in the existing queue (audited, 10 requests a minute shared with joining and leaving). It is refused for a visit that is stamped, not eligible, or under an hour old. An open request blocks finalisation until an admin resolves it, like every other item.
+- **Cards** now also carry `gymName`, reward and terms details, `campaignStartsAt` and `lastQualifyingVisitAt`.
+- **Privacy fix:** a card of a member FitFlex removed says `removed_by_fitflex`. It used to say `removed_suspected_fraud`.
+
+## Local demo for UAT
+
+`scripts/uat/rewards-demo.mjs <output.json>` seeds two gyms, two campaigns and four synthetic members through the real services. It refuses any database that is not an isolated `fitflex_ci_*` or `fitflex_uat_*` one. The output holds local test sessions; keep it out of git.

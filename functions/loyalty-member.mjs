@@ -6,7 +6,7 @@
 // no inventory figures, no other member's data. Answers carry codes; the app owns the English and Swahili copy.
 import '../src/bootstrap/init.mjs';
 import { requireAuth } from '../src/auth/jwt.mjs';
-import { loyaltyEnrolmentService as svc } from '../src/bootstrap/services.mjs';
+import { loyaltyEnrolmentService as svc, loyaltyVisitService as visits } from '../src/bootstrap/services.mjs';
 import { requireLoyalty, requireLoyaltyEnrolment } from '../src/shared/feature-flags.mjs';
 import { chain, routeGuard } from '../src/shared/route-guard.mjs';
 import { createVendorLimiter, limitOrNull } from '../src/shared/vendor-rate-limit.mjs';
@@ -71,9 +71,23 @@ export const memberLoyaltyWithdraw = route('post', '/me/loyalty/campaigns/:campa
   ({ actor, params, body }) => svc.withdraw({ actor, campaignId: params.campaignId, body }), 200, { acknowledged: true });
 
 export const memberLoyaltyCards = route('get', '/me/loyalty/cards',
-  'my stamp cards: active ones and completed ones waiting for their reward (?all=true: every participation, past included) → { cards: [{ enrolmentId, campaignId, name, rewardName, status, periodNo, stamps, stampsRequired, remaining, completed, reward }] }.',
+  'my stamp cards: active ones and completed ones waiting for their reward (?all=true: every participation, past included) → { cards: [{ enrolmentId, campaignId, name, rewardName, status, periodNo, stamps, stampsRequired, remaining, lastQualifyingVisitAt, completed, reward, gymName, reward and terms details }] }.',
   ({ userId, query }) => svc.myCards({ userId, all: query.all === 'true' }));
 
 export const memberLoyaltyCardStamps = route('get', '/me/loyalty/cards/:enrolmentId/stamps',
   'the stamp history of one of my cards → { enrolmentId, stamps: [{ type: earn|reverse|restore|adjust, delta, businessDate, visitAt, reason, recordedAt }] }. 404 card_not_found.',
   ({ userId, params }) => svc.stampHistory({ userId, enrolmentId: params.enrolmentId }));
+
+// ── M5 support: what my visits did, and asking FitFlex to check one ─────────
+
+export const memberLoyaltyVisits = route('get', '/me/loyalty/visits',
+  'my check-ins of the last 90 days at gyms where I have a stamp card (?gymId=, ?limit= ≤50), newest first → { visits: [{ checkinId, gymId, gymName, visitAt, businessDate, status: stamped|reversed|under_review|pending|not_counted, reason, reference, canReport }] }. reason (not_counted, reversed): day_already_counted, card_complete, not_joined_at_visit, campaign_not_running, programme_not_running, visit_type, visit_not_valid, not_eligible.',
+  ({ userId, query }) => visits.visits({ userId, gymId: query.gymId || null, limit: query.limit }));
+
+export const memberLoyaltyVisit = route('get', '/me/loyalty/visits/:checkinId',
+  'one of my check-ins → { visit, card } (card: the stamp card it belongs to, or null). Use it after a check-in: pending means the visit is recorded and its stamp is still being processed. 404 visit_not_found.',
+  ({ userId, params }) => visits.visit({ userId, checkinId: params.checkinId }));
+
+export const memberLoyaltyVisitReport = route('post', '/me/loyalty/visits/:checkinId/report',
+  'ask FitFlex to check a visit whose stamp is missing. No body → 201 { reference, status: under_review } (200 + idempotent for a repeat). Never creates a stamp or a check-in. 409 already_stamped | visit_not_eligible (+ reason) | visit_still_processing (the visit is under an hour old); 404 visit_not_found.',
+  ({ actor, params }) => visits.report({ actor, checkinId: params.checkinId }), 201);

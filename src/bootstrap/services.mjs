@@ -105,6 +105,7 @@ import { createLoyaltyLifecycleService } from '../services/loyalty-lifecycle-ser
 import { createLoyaltyStampService } from '../services/loyalty-stamp-service.mjs';
 import { createLoyaltyEnrolmentService } from '../services/loyalty-enrolment-service.mjs';
 import { createLoyaltyReconcileService } from '../services/loyalty-reconcile-service.mjs';
+import { createLoyaltyVisitService } from '../services/loyalty-visit-service.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
 import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
@@ -2068,3 +2069,5 @@ export const loyaltyEnrolmentService = createLoyaltyEnrolmentService({ db, gymGa
 // LOYALTY_RECONCILIATION; admin runs also LOYALTY_ADMIN_REPLAY). docs/loyalty-m4-reconciliation-recovery.md. Dormant;
 // NO job is registered (reconcileJobDefinition in the service module is prepared, unregistered).
 export const loyaltyReconcileService = createLoyaltyReconcileService({ db, stamps: loyaltyStampService, flags: loyaltyFlags });
+// M5 support: a member's own visits and missing-stamp requests (LOYALTY + LOYALTY_ENROLMENT). docs/loyalty-m5-member-support.md.
+export const loyaltyVisitService = createLoyaltyVisitService({ db, stamps: loyaltyStampService, cards: loyaltyEnrolmentService });
