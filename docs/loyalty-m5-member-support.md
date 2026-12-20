@@ -21,3 +21,10 @@ Small additions the member screens need. Same flags as the other member routes (
 ## Local demo for UAT
 
 `scripts/uat/rewards-demo.mjs <output.json>` seeds two gyms, two campaigns and four synthetic members through the real services. It refuses any database that is not an isolated `fitflex_ci_*` or `fitflex_uat_*` one. The output holds local test sessions; keep it out of git.
+
+## Refinements (2026-12-20)
+
+- **Cards** carry `gymImage` (the gym's first public photo, the one members already see on the gym page, only when under 200 KB) and, for a card in progress, `eligibility` (for example `membership_expired`). So the app no longer asks for the campaign again.
+  - Partner logos are **not** used: gyms uploaded them for their own home screen only, and member-facing use needs a founder decision.
+- **Visits** carry `reportableFrom` (one hour after the visit, while it is pending) and `request`, the member's latest request about it: `open` or `answered`, with an outcome of `stamp_added`, `claim_upheld`, `no_stamp` or `closed`. The reviewer's note is never sent.
+- **Paging:** cards and visits return `next`. Pass it back as `?cursor=` to get the next page, newest first, with no gaps or repeats. Cards default to 50 (at most 100); visits default to 30 (at most 50, within 90 days).

@@ -374,3 +374,55 @@ test('a removed member FitFlex later cleared stays out of that campaign (reinsta
   assert.equal(await why(w2), 'eligible'); assert.equal(await why(w), 'administrative_restriction');
   assert.equal((await db('LoyaltyReward').where({ enrolmentId: a.e }).first()).status, 'reserved', 'kept for the M8 decision');
 });
+
+// ── M5 refinements ─────────────────────────────────────────────────────────────
+
+test('refinements: cards carry the gym photo and what the member can do now; pages have no gaps or repeats', async () => {
+  const w = await world({ month: 7, inventoryTotal: 20 });
+  const small = 'data:image/webp;base64,' + 'A'.repeat(100);
+  await db('Gym').where({ id: w.g }).update({ thumbnails: [small] });
+  const u = await user('member');
+  await db('Subscription').insert({ id: uid('sub'), memberId: u, type: 'direct_sub', tier: 'standard', status: 'active', startedAt: day(w, 1, 4), cycleStartedAt: day(w, 1, 4), renewsAt: day(w, 6, 4), expiresAt: day(w, 6, 4), homeGymId: w.g, createdAt: day(w, 1, 4) });
+  w.set(day(w, 2, 8));
+  for (let n = 0; n < 5; n += 1) {
+    w.set(day(w, 2 + Math.floor(n / 2), 8 + n));
+    const r = await w.enrol.enrol({ actor: { id: u, role: 'member' }, campaignId: w.c.id, body: { termsId: w.termsId, acceptTerms: true, consentVersion: LOYALTY_CONSENT_VERSION, idempotencyKey: uid('join') } });
+    assert.ok(r.enrolment, JSON.stringify(r));
+    if (n < 4) await w.enrol.withdraw({ actor: { id: u, role: 'member' }, campaignId: w.c.id, body: { acknowledged: true } });
+  }
+  let page = await w.enrol.myCards({ userId: u, all: true, limit: 2 }); const seen = [...page.cards];
+  while (page.next) { page = await w.enrol.myCards({ userId: u, all: true, limit: 2, cursor: page.next }); seen.push(...page.cards); }
+  assert.equal(seen.length, 5); assert.equal(new Set(seen.map(c => c.enrolmentId)).size, 5);
+  const active = seen.find(c => c.status === 'active');
+  assert.equal(active.gymImage, small); assert.equal(active.eligibility, 'already_enrolled');
+  assert.equal(seen.find(c => c.status === 'left').eligibility, null, 'only cards in progress');
+  w.set(day(w, 10, 9));
+  assert.equal((await w.enrol.myCards({ userId: u })).cards[0].eligibility, 'membership_expired');
+  await db('Gym').where({ id: w.g }).update({ thumbnails: ['x'.repeat(300_000)] });
+  assert.equal((await w.enrol.myCards({ userId: u })).cards[0].gymImage, null, 'a heavy photo is not inlined');
+});
+
+test('refinements: report timing and the answer to a request are told in member terms', async () => {
+  const w = await world({ month: 8, stampsRequired: 5 });
+  const a = await joined(w, day(w, 2, 8));
+  const ids = [];
+  for (const d of [3, 4, 5, 6, 7]) ids.push(await visit(a.u, w.g, day(w, d, 9)));
+  w.set(day(w, 7, 9, 20));
+  const fresh = (await w.visits.visit({ userId: a.u, checkinId: ids[4] })).visit;
+  assert.equal(fresh.canReport, false); assert.equal(fresh.reportableFrom, new Date(+day(w, 7, 10)).toISOString());
+  let page = await w.visits.visits({ userId: a.u, limit: 2 }); const seen = [...page.visits];
+  while (page.next) { page = await w.visits.visits({ userId: a.u, limit: 2, cursor: page.next }); seen.push(...page.visits); }
+  assert.deepEqual(seen.map(v => v.checkinId), [...ids].reverse());
+  w.set(day(w, 9, 9));
+  const r1 = await w.visits.report({ actor: { id: a.u }, checkinId: ids[0] });
+  const r2 = await w.visits.report({ actor: { id: a.u }, checkinId: ids[1] });
+  assert.deepEqual((await w.visits.visit({ userId: a.u, checkinId: ids[0] })).visit.request, { reference: r1.reference, status: 'open', outcome: null,
+    requestedAt: (await db('LoyaltyReconcileItem').where({ id: r1.reference }).first()).openedAt.toISOString(), answeredAt: null });
+  await w.enrol.resolveItem({ actor: { id: C.adminId, role: 'admin' }, itemId: r2.reference, body: { resolution: 'no_stamp', reason: 'checked: the visit was a staff entry' } });
+  await w.stamps.syncCheckin(ids[0]);
+  const v0 = (await w.visits.visit({ userId: a.u, checkinId: ids[0] })).visit;
+  const v1 = (await w.visits.visit({ userId: a.u, checkinId: ids[1] })).visit;
+  assert.equal(v0.status, 'stamped'); assert.equal(v0.request.status, 'answered'); assert.equal(v0.request.outcome, 'stamp_added');
+  assert.equal(v1.request.outcome, 'no_stamp');
+  assert.ok(!JSON.stringify(v1).includes('staff entry'), "the reviewer's note stays internal");
+});

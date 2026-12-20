@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import * as R from '../shared/loyalty-rules.mjs';
 import { openItem } from './loyalty-items.mjs';
+import { decodeCursor, encodeCursor } from './loyalty-enrolment-service.mjs';
 
 const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
@@ -51,31 +52,47 @@ export function createLoyaltyVisitService({ db, stamps, cards, now = () => new D
     return { status: 'not_counted', reason: MEMBER_VISIT_REASON[first?.reason] || 'not_eligible', enrolmentId: first?.enrolmentId ?? null, reference: null };
   }
 
+  /** The member's latest request about this visit, in member terms (never the item kind or the reviewer's note). */
+  async function requestOf(userId, visitId) {
+    const r = plain(await db('LoyaltyReconcileItem').where({ checkinId: visitId, userId }).whereIn('kind', ['missing_stamp', 'post_final_correction'])
+      .whereRaw(`detail->>'source' = 'member_request'`).orderBy('openedAt', 'desc').first('id', 'status', 'resolution', 'openedAt', 'resolvedAt'));
+    if (!r) return null;
+    const outcome = r.status === 'open' ? null : ({ stamp_allocated: 'stamp_added', member_claim_upheld: 'claim_upheld', no_stamp: 'no_stamp' })[r.resolution] ?? 'closed';
+    return { reference: r.id, status: r.status === 'open' ? 'open' : 'answered', outcome, requestedAt: r.openedAt, answeredAt: r.resolvedAt ?? null };
+  }
+
   const overdue = visit => +now() - +new Date(visit.timestamp) >= REPORT_AFTER_MS;
   const view = (visit, o) => ({ checkinId: visit.id, gymId: visit.gymId, visitAt: visit.timestamp, businessDate: visit.businessDate || R.eatDay(visit.timestamp),
-    status: o.status, reason: o.reason, reference: o.reference, canReport: o.status === 'pending' && overdue(visit) });
+    status: o.status, reason: o.reason, reference: o.reference, canReport: o.status === 'pending' && overdue(visit),
+    // When a pending visit may be reported: stamps normally follow within seconds (one-hour grace).
+    reportableFrom: o.status === 'pending' ? new Date(+new Date(visit.timestamp) + REPORT_AFTER_MS).toISOString() : null });
 
   /** One visit and, when it belongs to a card, that card as it is now. */
   async function visit({ userId, checkinId }) {
     const v = await ownVisit(userId, checkinId);
     if (!v) return fail('visit_not_found', 404);
     const o = await outcome(userId, v);
-    return { visit: view(v, o), card: o.enrolmentId ? await cards.cardById({ userId, enrolmentId: o.enrolmentId }) : null };
+    return { visit: { ...view(v, o), request: await requestOf(userId, v.id) }, card: o.enrolmentId ? await cards.cardById({ userId, enrolmentId: o.enrolmentId }) : null };
   }
 
   /** My recent visits at gyms where I have a stamp card (or one gym), newest first. */
-  async function visits({ userId, gymId = null, limit = 30 }) {
+  async function visits({ userId, gymId = null, limit = 30, cursor = null }) {
     const since = new Date(+now() - VISIT_WINDOW_DAYS * 86_400_000);
     const gyms = await db('LoyaltyEnrolment as e').join('LoyaltyCampaign as c', 'c.id', 'e.campaignId').where('e.userId', userId).distinct('c.gymId').pluck('c.gymId');
     const ids = gymId ? gyms.filter(g => g === gymId) : gyms;
     if (!ids.length) return { visits: [] };
     const size = Math.min(Math.max(Number(limit) || 30, 1), 50);
+    const after = decodeCursor(cursor);
     const rows = (await db('Checkin').where({ memberId: userId }).whereIn('gymId', ids).where('timestamp', '>=', since)
-      .orderBy('timestamp', 'desc').limit(size).select('id', 'gymId', 'timestamp', 'businessDate', 'status')).map(plain);
+      .modify(q => { if (after) q.where(b => b.where('timestamp', '<', after.at).orWhere(w => w.where('timestamp', after.at).where('id', '<', after.id))); })
+      .orderBy([{ column: 'timestamp', order: 'desc' }, { column: 'id', order: 'desc' }]).limit(size + 1).select('id', 'gymId', 'timestamp', 'businessDate', 'status')).map(plain);
+    const more = rows.length > size;
+    rows.splice(size);
     const names = new Map((await db('Gym').whereIn('id', ids).select('id', 'name')).map(g => [g.id, g.name]));
     const out = [];
-    for (const v of rows) out.push({ ...view(v, await outcome(userId, v)), gymName: names.get(v.gymId) ?? null });
-    return { visits: out };
+    for (const v of rows) out.push({ ...view(v, await outcome(userId, v)), request: await requestOf(userId, v.id), gymName: names.get(v.gymId) ?? null });
+    const last = rows[rows.length - 1];
+    return { visits: out, next: more ? encodeCursor(last.timestamp, last.id) : null };
   }
 
   /** Ask FitFlex to check a visit that should have earned a stamp. Idempotent: one open request per visit. */
