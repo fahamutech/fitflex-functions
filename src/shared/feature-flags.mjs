@@ -977,6 +977,8 @@ export function directoryReverifyMonths() {
  *   LOYALTY_ENROLMENT          M3: member discovery, joining, withdrawal and stamp-card routes (/me/loyalty…), and the
  *                              admin availability and enrolment-removal routes. Needs LOYALTY. Off: those routes answer
  *                              404 feature_disabled; existing enrolments, stamps and reservations are untouched.
+ *   LOYALTY_WELCOME_CREDITS    M5B (D-R41): lets approved terms credit up to 3 recent qualifying visits when a member joins.
+ *                              Needs LOYALTY + LOYALTY_STAMPS. Off: terms may not set it and nothing is credited.
  *   LOYALTY_AVAILABILITY_CONTROL  D-R26: the admin availability and first-activation records ONLY. Deliberately does NOT need
  *                              LOYALTY, so an intentional shutdown can be recorded while the programme is switched off.
  *   LOYALTY_RECONCILIATION     M4: the reconciler (compares check-ins with the stamp ledger, repairs missed stamps and
@@ -990,7 +992,7 @@ export function directoryReverifyMonths() {
  */
 export const LOYALTY_FLAGS = Object.freeze(['LOYALTY', 'LOYALTY_STAMPS', 'LOYALTY_REDEEM', 'LOYALTY_NOTIFICATIONS',
   'LOYALTY_PLATFORM_MEMBERS', 'LOYALTY_SPONSORED_MEMBERS', 'LOYALTY_CAMPAIGNS', 'LOYALTY_LIFECYCLE', 'LOYALTY_ENROLMENT',
-  'LOYALTY_AVAILABILITY_CONTROL', 'LOYALTY_RECONCILIATION', 'LOYALTY_ADMIN_REPLAY']);
+  'LOYALTY_AVAILABILITY_CONTROL', 'LOYALTY_RECONCILIATION', 'LOYALTY_ADMIN_REPLAY', 'LOYALTY_WELCOME_CREDITS']);
 export const loyaltyOn = () => on('LOYALTY');
 export const loyaltyStampsOn = () => loyaltyOn() && on('LOYALTY_STAMPS');
 export const loyaltyRedeemOn = () => loyaltyOn() && on('LOYALTY_REDEEM');
@@ -1001,6 +1003,7 @@ export const loyaltyCampaignsOn = () => loyaltyOn() && on('LOYALTY_CAMPAIGNS');
 export const loyaltyLifecycleOn = () => loyaltyOn() && on('LOYALTY_LIFECYCLE');
 export const loyaltyEnrolmentOn = () => loyaltyOn() && on('LOYALTY_ENROLMENT');
 export const loyaltyAvailabilityControlOn = () => on('LOYALTY_AVAILABILITY_CONTROL') || loyaltyEnrolmentOn();
+export const loyaltyWelcomeCreditsOn = () => loyaltyStampsOn() && on('LOYALTY_WELCOME_CREDITS');
 export const loyaltyReconciliationOn = () => loyaltyStampsOn() && on('LOYALTY_RECONCILIATION');
 export const loyaltyAdminReplayOn = () => loyaltyReconciliationOn() && on('LOYALTY_ADMIN_REPLAY');
 
@@ -1010,7 +1013,7 @@ export function loyaltyFlags() {
     loyalty: loyaltyOn(), stamps: loyaltyStampsOn(), redeem: loyaltyRedeemOn(), notifications: loyaltyNotificationsOn(),
     platformMembers: loyaltyPlatformMembersOn(), sponsoredMembers: loyaltySponsoredMembersOn(),
     campaigns: loyaltyCampaignsOn(), lifecycle: loyaltyLifecycleOn(), enrolment: loyaltyEnrolmentOn(),
-    reconciliation: loyaltyReconciliationOn(), adminReplay: loyaltyAdminReplayOn(),
+    reconciliation: loyaltyReconciliationOn(), adminReplay: loyaltyAdminReplayOn(), welcomeCredits: loyaltyWelcomeCreditsOn(),
   };
 }
 

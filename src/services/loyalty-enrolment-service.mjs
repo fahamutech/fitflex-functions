@@ -20,6 +20,8 @@ import { newLoyaltyId as newId, openItem } from './loyalty-items.mjs';
 const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const KEY_RE = /^[\w.:-]{8,100}$/;
+/** Check-in subscription types that are FitFlex Pass visits (categoryOfCheckin → platform_pass). */
+const PASS_TYPES = Object.freeze(['platform_pass', 'roaming_topup']);
 /** The gym's own first public photo (already shown to every member on the gym page), when small enough to send inline. */
 const MAX_INLINE_PHOTO = 200_000;
 const gymPhoto = g => { const t = Array.isArray(g?.thumbnails) ? g.thumbnails[0] : null; return typeof t === 'string' && t.length <= MAX_INLINE_PHOTO ? t : null; };
@@ -66,14 +68,32 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
       q('LoyaltyReconcileItem').where({ userId, kind: 'fraud_investigation', status: 'open' }).first('id'),
     ]);
     const gate = await gymGate.check(c.gymId, GYM_PURPOSES.CHECKIN);
+    const pass = await passVisitsOf(q, { userId, gymId: c.gymId, terms: plain(terms), at });
     const memberships = subs.map(s => ({ ...plain(s), status: effectiveSubscriptionStatus(s, at) }));
     const availability = R.availabilityAt(periods.map(plain), { at, gymId: c.gymId }).verdict;
     const env = flags();
     const verdict = R.memberEligibility({
       campaign: c, terms: plain(terms), enablement: plain(enablement), gymAllowed: Boolean(gate?.allowed), availability, now: at, memberships,
-      accountRestricted: user?.accountStatus === 'suspended', participationRestricted: Boolean(removed || investigation), openEnrolment: plain(open), rewards: rewards.map(plain), completions: completions.map(plain), env,
+      accountRestricted: user?.accountStatus === 'suspended', participationRestricted: Boolean(removed || investigation), passVisits: pass.count, openEnrolment: plain(open), rewards: rewards.map(plain), completions: completions.map(plain), env,
     });
-    return { terms: plain(terms), verdict, open: plain(open) };
+    return { terms: plain(terms), verdict, open: plain(open), pass, memberships };
+  }
+
+  /**
+   * D-R37/D-R38: the member's recent verified FitFlex Pass visits at this gym: valid check-ins, made with a pass
+   * (platform_pass or roaming top-up), from a source the terms accept, within the terms' window. Counted per EAT day.
+   */
+  async function passVisitsOf(q, { userId, gymId, terms, at }) {
+    if (!terms) return { count: 0, checkinIds: [], lastVisitAt: null, windowDays: null };
+    const windowDays = Number(terms.passWindowDays ?? R.PASS_DEFAULTS.windowDays);
+    const since = new Date(+at - windowDays * 86_400_000);
+    const rows = await q('Checkin').where({ memberId: userId, gymId, status: 'valid' }).whereIn('subscriptionType', PASS_TYPES)
+      .whereIn('source', terms.qualifyingSources || R.VERIFIED_SOURCES).where('timestamp', '>=', since).where('timestamp', '<=', at)
+      .orderBy('timestamp', 'desc').limit(200).select('id', 'timestamp', 'businessDate');
+    const days = new Map();
+    for (const r of rows) { const d = r.businessDate || R.eatDay(r.timestamp); if (!days.has(d)) days.set(d, r); }
+    const picked = [...days.values()];
+    return { count: picked.length, checkinIds: picked.slice(0, 10).map(r => r.id), lastVisitAt: picked[0]?.timestamp ?? null, windowDays };
   }
 
   /** What a member may see of a campaign (no partner cost, no inventory figures). */
@@ -86,6 +106,8 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
         rewardDescription: terms.rewardDescription, rewardImageUrl: terms.rewardImageUrl ?? null, terms: terms.terms, stampsRequired: terms.stampsRequired,
         rewardValidityDays: terms.rewardValidityDays, maxStampsPerDay: terms.maxStampsPerDay, rewardsPerMember: terms.rewardsPerMember,
         qualifyingSources: terms.qualifyingSources, eligibleCategories: terms.eligibleCategories,
+        passVisitsRequired: terms.passVisitsRequired ?? R.PASS_DEFAULTS.visits, passWindowDays: terms.passWindowDays ?? R.PASS_DEFAULTS.windowDays,
+        welcomeCredits: terms.welcomeCredits ?? 0,
       } : null,
       consentVersion: R.LOYALTY_CONSENT_VERSION,
     };
@@ -103,7 +125,15 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const at = now();
     let gymIds;
     if (gymId) gymIds = [String(gymId)];
-    else gymIds = (await db('Subscription').where({ memberId: userId, type: 'direct_sub' }).whereNotNull('homeGymId').distinct('homeGymId')).map(r => r.homeGymId);
+    else {
+      // My gym memberships, and the gyms I visited with a FitFlex Pass in the longest window a campaign can use (D-R37).
+      const since = new Date(+at - Math.max(...R.PASS_WINDOWS) * 86_400_000);
+      const [direct, visited] = await Promise.all([
+        db('Subscription').where({ memberId: userId, type: 'direct_sub' }).whereNotNull('homeGymId').distinct('homeGymId').pluck('homeGymId'),
+        db('Checkin').where({ memberId: userId, status: 'valid' }).whereIn('subscriptionType', PASS_TYPES).where('timestamp', '>=', since).distinct('gymId').pluck('gymId'),
+      ]);
+      gymIds = [...new Set([...direct, ...visited])];
+    }
     if (!gymIds.length) return { campaigns: [] };
     const rows = (await db('LoyaltyCampaign').whereIn('gymId', gymIds).whereIn('status', ['active', 'paused']).where('endsAt', '>', at)
       .orderBy('startsAt', 'desc').limit(50)).map(plain);
@@ -185,16 +215,25 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
           return fail('terms_changed', 409, { termsId: f.terms.id, termsVersion: f.terms.version });
         }
         const previous = await trx('LoyaltyEnrolment').where({ campaignId: c.id, userId }).orderBy('periodNo', 'desc').first('id');
+        // Why this member could join (D-R42, D-R43): a direct membership here, else their recent pass visits.
+        const aud = R.audienceOf({ env: flags(), enablement: await trx('LoyaltyGymEnablement').where({ gymId: c.gymId }).first(), terms: f.terms });
+        const directSub = aud.direct ? f.memberships.find(m => m.type === 'direct_sub' && m.homeGymId === c.gymId && m.status === 'active') : null;
+        const joinedVia = directSub ? 'direct_membership' : 'pass_visits';
+        const joinEvidence = directSub ? { subscriptionId: directSub.id }
+          : { passVisits: f.pass.count, windowDays: f.pass.windowDays, required: f.terms.passVisitsRequired, checkinIds: f.pass.checkinIds, lastVisitAt: f.pass.lastVisitAt };
         const e = {
           id: newId('len'), campaignId: c.id, userId, termsId: f.terms.id, joinedAt: at, consentVersion: R.LOYALTY_CONSENT_VERSION,
           termsAcceptedAt: at, consentAcceptedAt: at, idempotencyKey: key, previousEnrolmentId: previous?.id ?? null, createdAt: at, updatedAt: at,
+          joinedVia, joinEvidence: JSON.stringify(joinEvidence),
         };
         await trx('LoyaltyEnrolment').insert(e);
         const rewardId = newId('lrw');
         await trx('LoyaltyReward').insert({ id: rewardId, campaignId: c.id, enrolmentId: e.id, userId, gymId: c.gymId, reservedAt: at, createdAt: at, updatedAt: at });
+        // D-R41: optional welcome credits for recent qualifying visits, never more than the approved number.
+        const credited = await welcomeCredits(trx, { c, e: { ...e, status: 'active' }, terms: f.terms, at });
         await trx('LoyaltyEnrolmentAttempt').insert({ id: newId('lea'), campaignId: c.id, userId, outcome: 'enrolled', enrolmentId: e.id, idempotencyKey: `${key}:enrolled`, at });
         await event(trx, { at, actor, entityType: 'enrolment', entityId: e.id, c, termsId: f.terms.id, to: 'active', reason: 'member joined',
-          data: { periodNo: null, consentVersion: e.consentVersion, rewardId, previousEnrolmentId: e.previousEnrolmentId } });
+          data: { periodNo: null, consentVersion: e.consentVersion, rewardId, previousEnrolmentId: e.previousEnrolmentId, joinedVia, welcomeCredits: credited.length } });
         await event(trx, { at, actor, entityType: 'reward', entityId: rewardId, c, to: 'reserved', reason: 'reservation on joining' });
         await audit(trx, { at, actor, action: 'loyalty.enrolment_joined', target: e.id, after: { campaignId: c.id, gymId: c.gymId, termsId: f.terms.id, rewardId } });
         const row = plain(await trx('LoyaltyEnrolment').where({ id: e.id }).first());
@@ -211,6 +250,42 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
       if (err?.code === '23514' && /committed_check/.test(text)) { await recordAttempt({ c, userId, outcome: 'capacity_full', reason: 'inventory', key }); return fail('campaign_full', 409, { eligibility: 'campaign_full' }); }
       throw err;
     }
+  }
+
+  /**
+   * D-R41 (flag LOYALTY_WELCOME_CREDITS, off): stamp up to `terms.welcomeCredits` of the member's own qualifying visits at
+   * this gym made earlier in the campaign, newest first. Each goes through the stamp rules as if the member had been
+   * enrolled since the campaign started (so only verified, eligible visits count, one a day), with the same ledger keys
+   * as any stamp: a visit is never credited twice, and a later dispute or void reverses it like any other stamp.
+   * It never completes a card (the terms keep credits below the target) and creates nothing outside Loyalty.
+   */
+  async function welcomeCredits(trx, { c, e, terms, at }) {
+    const n = Number(terms.welcomeCredits || 0);
+    if (!n || !flags().welcomeCredits) return [];
+    const visits = (await trx('Checkin').where({ memberId: e.userId, gymId: c.gymId, status: 'valid' })
+      .where('timestamp', '>=', c.startsAt).where('timestamp', '<', e.joinedAt).orderBy('timestamp', 'desc').limit(60)).map(plain);
+    const [campaignEvents, enablementEvents] = await Promise.all([
+      trx('LoyaltyEvent').where({ entityType: 'campaign', entityId: c.id }), trx('LoyaltyEvent').where({ entityType: 'enablement', entityId: c.gymId })]);
+    const asIfEnrolled = { ...e, joinedAt: c.startsAt };
+    const days = new Set();
+    const out = [];
+    for (const v of visits) {
+      if (out.length >= n) break;
+      const d = R.stampDecision({ checkin: { ...v, timestamp: new Date(v.timestamp) }, campaign: c, campaignEvents: campaignEvents.map(plain), terms,
+        enrolment: asIfEnrolled, enablementEvents: enablementEvents.map(plain), env: { ...flags(), loyalty: true, stamps: true }, liveEarnDays: days });
+      if (!d.ok) continue;
+      try {
+        await trx.transaction(q => q('LoyaltyStampEntry').insert({ id: newId('lse'), enrolmentId: e.id, campaignId: c.id, userId: e.userId, gymId: c.gymId,
+          termsId: e.termsId, entryType: 'earn', delta: 1, checkinId: v.id, businessDate: d.businessDate, category: d.category, checkinStatusSeen: 'valid',
+          actorId: 'system:loyalty-welcome', idempotencyKey: `earn:${c.id}:${v.id}`, occurredAt: new Date(v.timestamp), via: 'welcome_credit', createdAt: at }));
+      } catch (err) {
+        if (err?.code === '23505') continue; // already stamped on this campaign, or the day is taken: never twice
+        throw err;
+      }
+      days.add(d.businessDate);
+      out.push(v.id);
+    }
+    return out;
   }
 
   // ── member: withdrawal (D-R22) ────────────────────────────────────────────

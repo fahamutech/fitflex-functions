@@ -43,7 +43,7 @@ const route = (method, path, description, call, okStatus = 200, requestSample) =
     }
   },
 });
-const ELIGIBILITY = 'eligibility is one of programme_unavailable, gym_unavailable, campaign_unavailable, campaign_expired, campaign_paused, administrative_restriction, membership_required, membership_expired, category_excluded, already_enrolled, already_rewarded, campaign_full, eligible.';
+const ELIGIBILITY = 'eligibility is one of visits_required (not enough recent FitFlex Pass visits here: terms.passVisitsRequired within terms.passWindowDays), programme_unavailable, gym_unavailable, campaign_unavailable, campaign_expired, campaign_paused, administrative_restriction, membership_required, membership_expired, category_excluded, already_enrolled, already_rewarded, campaign_full, eligible.';
 
 export const memberLoyaltyCampaigns = route('get', '/me/loyalty/campaigns',
   `running campaigns at the gyms where I have a gym membership (or ?gymId=) → { campaigns: [{ id, gymId, gymName, status, startsAt, endsAt, full, terms, consentVersion, eligibility }] }. ${ELIGIBILITY}`,
@@ -85,7 +85,7 @@ export const memberLoyaltyVisits = route('get', '/me/loyalty/visits',
   ({ userId, query }) => visits.visits({ userId, gymId: query.gymId || null, limit: query.limit, cursor: query.cursor || null }));
 
 export const memberLoyaltyVisit = route('get', '/me/loyalty/visits/:checkinId',
-  'one of my check-ins → { visit, card } (card: the stamp card it belongs to, or null). Use it after a check-in: pending means the visit is recorded and its stamp is still being processed. 404 visit_not_found.',
+  'one of my check-ins → { visit, card, invitation } (invitation: { campaignId, gymName, rewardName } when I am not taking part there but could join now; never joins for me) (card: the stamp card it belongs to, or null). Use it after a check-in: pending means the visit is recorded and its stamp is still being processed. 404 visit_not_found.',
   ({ userId, params }) => visits.visit({ userId, checkinId: params.checkinId }));
 
 export const memberLoyaltyVisitReport = route('post', '/me/loyalty/visits/:checkinId/report',

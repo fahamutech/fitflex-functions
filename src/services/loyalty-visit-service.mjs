@@ -72,7 +72,14 @@ export function createLoyaltyVisitService({ db, stamps, cards, now = () => new D
     const v = await ownVisit(userId, checkinId);
     if (!v) return fail('visit_not_found', 404);
     const o = await outcome(userId, v);
-    return { visit: { ...view(v, o), request: await requestOf(userId, v.id) }, card: o.enrolmentId ? await cards.cardById({ userId, enrolmentId: o.enrolmentId }) : null };
+    // D-R37: a member who visited without taking part is invited to a campaign there they can join now. Never joined
+    // for them: the app shows the invitation, the member decides.
+    let invitation = null;
+    if (!o.enrolmentId && o.status === 'not_counted' && o.reason === 'not_joined_at_visit' && cards.discover) {
+      const offer = (await cards.discover({ userId, gymId: v.gymId })).campaigns.find(c => c.eligibility === 'eligible');
+      if (offer) invitation = { campaignId: offer.id, gymName: offer.gymName, rewardName: offer.terms?.rewardName ?? null };
+    }
+    return { invitation, visit: { ...view(v, o), request: await requestOf(userId, v.id) }, card: o.enrolmentId ? await cards.cardById({ userId, enrolmentId: o.enrolmentId }) : null };
   }
 
   /** My recent visits at gyms where I have a stamp card (or one gym), newest first. */

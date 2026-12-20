@@ -482,6 +482,18 @@ export function enrolmentActivity({ enrolments = [], firstStampAt = new Map(), l
 
 // ── Terms (FR-01, D-R13, D-R15) ──────────────────────────────────────────────
 
+/** M5B defaults (D-R38): one verified FitFlex Pass visit in the last 30 days. */
+export const PASS_DEFAULTS = Object.freeze({ visits: 1, windowDays: 30 });
+export const PASS_WINDOWS = Object.freeze([7, 14, 30, 60, 90]);
+/** D-R41 pilot ceiling for historical welcome credits. */
+export const WELCOME_MAX = 3;
+
+/** Which audiences a campaign actually admits now (D-R39): its categories within FitFlex's ceilings. */
+export function audienceOf({ env = {}, enablement, terms }) {
+  const cats = effectiveCategories({ env, allowedCategories: enablement?.allowedCategories || [], eligibleCategories: terms?.eligibleCategories || [] });
+  return { direct: cats.includes('direct'), pass: cats.includes('platform_pass') };
+}
+
 export const TERMS_LIMITS = Object.freeze({
   stampsRequired: [2, 50], rewardValidityDays: [1, 365], estimatedCostTzs: [0, 10_000_000], inventoryTotal: [1, 100_000],
   maxCampaignDays: 366, nameMax: 80, descriptionMax: 500, termsMax: 2000,
@@ -539,6 +551,16 @@ export function validateTerms(input, { env = {}, allowedCategories = ['direct'],
   if (!Array.isArray(sources) || !sources.length || sources.some(s => ![...VERIFIED_SOURCES, MANUAL_SOURCE].includes(s))) bad('qualifyingSources', 'invalid');
   else if (sources.includes(MANUAL_SOURCE) && !allowManual) bad('qualifyingSources', 'manual_not_allowed');
   else values.qualifyingSources = [...new Set(sources)];
+  // M5B (D-R37, D-R38, D-R41): who may join through recent FitFlex Pass visits, and optional welcome credits.
+  const passVisits = b.passVisitsRequired ?? PASS_DEFAULTS.visits;
+  if (!Number.isInteger(passVisits) || passVisits < 1 || passVisits > 10) bad('passVisitsRequired', 'out_of_range'); else values.passVisitsRequired = passVisits;
+  const passWindow = b.passWindowDays ?? PASS_DEFAULTS.windowDays;
+  if (!PASS_WINDOWS.includes(passWindow)) bad('passWindowDays', 'invalid'); else values.passWindowDays = passWindow;
+  const welcome = b.welcomeCredits ?? 0;
+  if (!Number.isInteger(welcome) || welcome < 0 || welcome > WELCOME_MAX) bad('welcomeCredits', 'out_of_range');
+  else if (welcome > 0 && !env.welcomeCredits) bad('welcomeCredits', 'not_allowed');
+  else if (Number.isInteger(b.stampsRequired) && welcome >= b.stampsRequired) bad('welcomeCredits', 'not_below_target');
+  else values.welcomeCredits = welcome;
   const cats = b.eligibleCategories ?? ['direct'];
   if (!Array.isArray(cats) || !cats.length || cats.some(c => !LOYALTY_CATEGORIES.includes(c))) bad('eligibleCategories', 'invalid');
   else if (cats.includes('trainer')) bad('eligibleCategories', 'trainer_excluded');
@@ -558,6 +580,7 @@ export function validateTerms(input, { env = {}, allowedCategories = ['direct'],
 
 /** Changes that need FitFlex to approve again (D-R13). Wording-only changes to name/description do not. */
 export const MATERIAL_TERMS_KEYS = Object.freeze(['stampsRequired', 'rewardValidityDays', 'eligibleCategories', 'qualifyingSources',
+  'passVisitsRequired', 'passWindowDays', 'welcomeCredits',
   'rewardName', 'rewardDescription', 'terms', 'rewardType', 'estimatedCostTzs', 'endsAt']);
 
 /**
@@ -584,6 +607,9 @@ export const CHANGE_POLICY = Object.freeze({
   terms: { via: 'revision', material: true },
   estimatedCostTzs: { via: 'revision', material: true },
   visibility: { via: 'revision', material: false },
+  passVisitsRequired: { via: 'revision', material: true },
+  passWindowDays: { via: 'revision', material: true },
+  welcomeCredits: { via: 'revision', material: true, note: 'needs LOYALTY_WELCOME_CREDITS; never retroactive for members already enrolled' },
   inventoryTotal: { via: 'direct', note: 'increase only; never below what is committed' },
   gymId: { via: 'never', note: 'one gym per campaign (D-R07)' },
 });
@@ -785,7 +811,7 @@ export function validateAvailability(body = {}, { now = new Date() } = {}) {
 export const LOYALTY_CONSENT_VERSION = 'loyalty-consent-draft-1';
 
 /** Every answer to "may I join this campaign now?", in the order they are checked. */
-export const MEMBER_ELIGIBILITY = Object.freeze(['programme_unavailable', 'gym_unavailable', 'campaign_unavailable', 'campaign_expired',
+export const MEMBER_ELIGIBILITY = Object.freeze(['visits_required', 'programme_unavailable', 'gym_unavailable', 'campaign_unavailable', 'campaign_expired',
   'campaign_paused', 'administrative_restriction', 'membership_required', 'membership_expired', 'category_excluded', 'already_enrolled',
   'already_rewarded', 'campaign_full', 'eligible']);
 
@@ -808,14 +834,23 @@ export function memberEligibility(f) {
   if (c.status !== 'active') return out('campaign_unavailable');
   // Also a member FitFlex removed from this campaign, or with an open fraud investigation (D-R27): no way back by rejoining.
   if (f.accountRestricted || f.participationRestricted) return out('administrative_restriction');
+  // D-R37: two independent ways in. A direct membership here (as before), or enough recent verified FitFlex Pass visits
+  // here (f.passVisits, counted by the caller from valid check-ins in the window). Neither grants access to the gym.
+  const aud = audienceOf({ env: f.env, enablement: f.enablement, terms: f.terms });
   const here = (f.memberships || []).filter(s => s.homeGymId === c.gymId && s.type === 'direct_sub');
-  if (!here.length) {
+  const directNow = here.some(s => s.status === 'active' && (!s.startedAt || ms(s.startedAt) <= ms(now)));
+  const need = Number(f.terms.passVisitsRequired ?? PASS_DEFAULTS.visits);
+  const visitsNow = Number(f.passVisits ?? 0) >= need;
+  if (!(aud.direct && directNow) && !(aud.pass && visitsNow)) {
+    if (!aud.direct && !aud.pass) return out('category_excluded');
+    // D-R38: someone who joined through their visits keeps taking part when those visits age out of the window.
+    if (f.openEnrolment && aud.pass) return out('already_enrolled');
+    if (aud.direct && here.length && !aud.pass) return out('membership_expired');
+    const passHolder = (f.memberships || []).some(s => s.type === 'platform_pass' || s.type === 'roaming_topup');
+    if (aud.pass && (Number(f.passVisits ?? 0) > 0 || passHolder || !aud.direct)) return out('visits_required');
     const other = (f.memberships || []).some(s => s.status === 'active' && s.type !== 'direct_sub');
     return out(other ? 'category_excluded' : 'membership_required');
   }
-  const allowed = effectiveCategories({ env: f.env, allowedCategories: f.enablement.allowedCategories || [], eligibleCategories: f.terms.eligibleCategories || [] });
-  if (!allowed.includes('direct')) return out('category_excluded');
-  if (!here.some(s => s.status === 'active' && (!s.startedAt || ms(s.startedAt) <= ms(now)))) return out('membership_expired');
   if (f.openEnrolment) return out('already_enrolled');
   // One reward per member per campaign (D-R08, D-R22): any reward ever issued, or a completed card still waiting.
   if ((f.rewards || []).some(r => r.issuedAt || ['issued', 'under_review', 'redeemed'].includes(r.status))) return out('already_rewarded');
@@ -829,6 +864,7 @@ export const ATTEMPT_OUTCOME_OF = Object.freeze({
   programme_unavailable: 'programme_unavailable', gym_unavailable: 'gym_unavailable', campaign_unavailable: 'campaign_not_open',
   campaign_expired: 'campaign_expired', campaign_paused: 'campaign_paused', administrative_restriction: 'administrative_restriction',
   membership_required: 'membership_required', membership_expired: 'membership_expired', category_excluded: 'category_excluded',
+  visits_required: 'membership_required',
   already_enrolled: 'already_enrolled', already_rewarded: 'already_rewarded', campaign_full: 'capacity_full', eligible: 'enrolled',
 });
 
