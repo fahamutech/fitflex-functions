@@ -102,6 +102,8 @@ import { loyaltyFlags } from '../shared/feature-flags.mjs';
 import { createLoyaltyEnablementService } from '../services/loyalty-enablement-service.mjs';
 import { createLoyaltyCampaignService } from '../services/loyalty-campaign-service.mjs';
 import { createLoyaltyLifecycleService } from '../services/loyalty-lifecycle-service.mjs';
+import { createLoyaltyStampService } from '../services/loyalty-stamp-service.mjs';
+import { createLoyaltyEnrolmentService } from '../services/loyalty-enrolment-service.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
 import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
@@ -854,6 +856,8 @@ export const checkInService = createCheckInService({
   // Independent reactions; none can block or fail another or the check-in (S3: web check-in security alert; B3: programme gym day).
   onCheckin: checkin => Promise.allSettled([
     partnerNotifier.gymCheckin(checkin), securityEventService.handleCheckin(checkin), programmeCheckins.recordCheckin(checkin),
+    // FitFlex Rewards stamp (M3; defined further down, runs only later). A no-op unless LOYALTY + LOYALTY_STAMPS; never throws.
+    loyaltyStampService.onCheckin(checkin),
   ]),
   // A sponsor's B2B benefit funds the visit first; the member's own pass is the fallback.
   b2bFunding: b2bConsumptionService,
@@ -877,6 +881,9 @@ export const checkinStatusService = createCheckinStatusService({
     // If the visit was already settled, raise what the gyms were overpaid.
     await settlementClawbackService.sweepQuietly({ checkinId: checkin.id, actorId });
   },
+  // FitFlex Rewards (M3): a disputed, flagged or voided visit reverses its stamp; a reinstated one restores it. A no-op
+  // unless LOYALTY + LOYALTY_STAMPS; never throws (defined further down, runs only later).
+  onStatusChanged: change => loyaltyStampService.onStatusChanged(change),
 });
 // Lifecycle events for gym automations. automationService is defined further
 // down; these only run later, and never throw.
@@ -2050,3 +2057,7 @@ export const uatSignInService = createUatSignInService({ db, signSession, invali
 // FitFlex Rewards M2 (dormant: routes behind LOYALTY + LOYALTY_CAMPAIGNS; processor behind LOYALTY_LIFECYCLE, no schedule).
 export const loyaltyCampaignService = createLoyaltyCampaignService({ db, gymGate, flags: loyaltyFlags });
 export const loyaltyLifecycleService = createLoyaltyLifecycleService({ db, gymGate, flags: loyaltyFlags });
+// FitFlex Rewards · M3: automatic stamps from verified check-ins (LOYALTY + LOYALTY_STAMPS) and member enrolment
+// (LOYALTY + LOYALTY_ENROLMENT). docs/loyalty-m3-enrolment-stamps.md. Both dormant.
+export const loyaltyStampService = createLoyaltyStampService({ db, flags: loyaltyFlags });
+export const loyaltyEnrolmentService = createLoyaltyEnrolmentService({ db, gymGate, flags: loyaltyFlags });

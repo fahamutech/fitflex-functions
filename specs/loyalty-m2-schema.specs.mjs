@@ -11,6 +11,7 @@ import { ensureInit } from '../functions/index.mjs';
 
 const require = createRequire(import.meta.url);
 const m2 = require('../db/migrations/20270317090000-loyalty-campaign-management.cjs');
+const m3 = require('../db/migrations/20270320090000-loyalty-enrolment-stamps.cjs');
 
 await ensureInit();
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty M2 schema specs run only with FITFLEX_USE_CI_DB=1');
@@ -292,15 +293,17 @@ test('migration: down fails closed while M2 data exists; down then up on empty t
   });
   await inRollback(async (trx) => {
     await trx.raw('SET LOCAL session_replication_role = replica');
-    for (const t of [...m2.TABLES.filter(x => x !== 'LoyaltyReconcileRun'), 'LoyaltyReconcileRun']) {
+    for (const t of [...m3.TABLES.filter(x => x !== 'LoyaltyReconcileRun'), 'LoyaltyReconcileRun']) {
       if (t === 'LoyaltyStampEntry') for (const type of ['restore', 'reverse']) await trx(t).where({ entryType: type }).del();
       await trx(t).del();
     }
     await trx.raw('SET LOCAL session_replication_role = origin');
+    await m3.down(trx); // M3 builds on M2, so it comes off first
     await m2.down(trx);
     for (const t of m2.NEW_TABLES) assert.equal(await trx.schema.hasTable(t), false, `${t} dropped`);
     assert.equal(await trx.schema.hasColumn('LoyaltyCampaign', 'holdKind'), false);
     await m2.up(trx);
+    await m3.up(trx);
     for (const t of m2.NEW_TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
   });
 });
