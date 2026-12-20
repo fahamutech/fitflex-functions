@@ -13,6 +13,7 @@ const migration = require('../db/migrations/20270309090000-loyalty-foundation.cj
 const m2migration = require('../db/migrations/20270317090000-loyalty-campaign-management.cjs');
 const m3migration = require('../db/migrations/20270320090000-loyalty-enrolment-stamps.cjs');
 const m4migration = require('../db/migrations/20270324090000-loyalty-reconciliation.cjs');
+const m5b = require('../db/migrations/20270327090000-loyalty-visit-eligibility.cjs');
 
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty schema specs run only with FITFLEX_USE_CI_DB=1');
 
@@ -118,6 +119,7 @@ test('migration: ten Loyalty tables; down drops them all when empty and up recre
       await trx(t).del();
     }
     await trx.raw('SET LOCAL session_replication_role = origin');
+    await m5b.down(trx); // M5B builds on the rest
     await m4migration.down(trx); // M4, M3 and M2 build on these tables, so they come off first
     await m3migration.down(trx);
     await m2migration.down(trx);
@@ -129,6 +131,7 @@ test('migration: ten Loyalty tables; down drops them all when empty and up recre
     await m2migration.up(trx);
     await m3migration.up(trx);
     await m4migration.up(trx);
+    await m5b.up(trx);
     for (const t of m3migration.TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
   });
   for (const t of migration.TABLES) assert.ok(await db.schema.hasTable(t), `${t} still there after the rollback`);

@@ -6,7 +6,7 @@
 // (recordedAt keeps when FitFlex recorded them), closed once, or voided once (entered in error); never deleted.
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
-import { loyaltyEnrolmentService as svc } from '../src/bootstrap/services.mjs';
+import { loyaltyEnrolmentService as svc, loyaltyAttributionService as attribution } from '../src/bootstrap/services.mjs';
 import { requireLoyalty, requireLoyaltyEnrolment, requireLoyaltyAvailabilityControl } from '../src/shared/feature-flags.mjs';
 import { chain, routeGuard } from '../src/shared/route-guard.mjs';
 
@@ -77,3 +77,7 @@ export const adminLoyaltyItems = route('get', '/admin/loyalty/items',
 export const adminLoyaltyItemResolve = route('post', '/admin/loyalty/items/:itemId/resolve',
   'resolve an item. Body { resolution, reason }. Never writes a stamp (the processor and reconciler do, after re-checking eligibility). fraud_investigation: release_reservation | keep_reservation | dismissed; others: stamp_allocated | no_stamp | dismissed | member_claim_upheld | corrected. → { item }. 409 item_resolved.',
   ({ actor, params, body }) => svc.resolveItem({ actor, itemId: params.itemId, body }));
+
+export const adminLoyaltyCampaignAttribution = route('get', '/admin/loyalty/campaigns/:campaignId/attribution',
+  'read-only aggregates for one campaign (D-R42, D-R43): participants by how they joined (direct membership / FitFlex Pass visits), visits in the ?window= (7, 14, 30, 60, 90; default 30) days before and after joining, conversion of pass visitors to direct members, completions by how they joined, the partner\'s estimated reward cost, and how many of the participants\' visits after joining the settlement engine recorded (count only; amounts stay in settlement). No names or contacts.',
+  ({ params, query }) => attribution.campaignReport({ campaignId: params.campaignId, windowDays: query.window }));

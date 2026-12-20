@@ -19,7 +19,8 @@ const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
 const newId = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
 const iso = v => (v == null ? null : new Date(v).toISOString());
 const TERMS_FIELDS = ['name', 'description', 'rewardName', 'rewardDescription', 'terms', 'rewardImageUrl', 'qualifyingSources',
-  'eligibleCategories', 'stampsRequired', 'rewardValidityDays', 'estimatedCostTzs', 'rewardType', 'visibility'];
+  'eligibleCategories', 'stampsRequired', 'rewardValidityDays', 'estimatedCostTzs', 'rewardType', 'visibility',
+  'passVisitsRequired', 'passWindowDays', 'welcomeCredits'];
 const OPEN_TERMS = ['draft', 'pending_approval'];
 const REVISABLE = ['scheduled', 'active', 'paused'];
 const INVENTORY_STATUSES = ['draft', 'pending_approval', 'scheduled', 'active', 'paused'];
@@ -51,6 +52,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     qualifyingSources: t.qualifyingSources, eligibleCategories: t.eligibleCategories, stampsRequired: t.stampsRequired,
     maxStampsPerDay: t.maxStampsPerDay, rewardsPerMember: t.rewardsPerMember, rewardValidityDays: t.rewardValidityDays,
     estimatedCostTzs: t.estimatedCostTzs, rewardType: t.rewardType, visibility: t.visibility, proposedEndsAt: iso(t.proposedEndsAt),
+    passVisitsRequired: t.passVisitsRequired, passWindowDays: t.passWindowDays, welcomeCredits: t.welcomeCredits,
     createdBy: t.createdBy, createdAt: iso(t.createdAt), submittedBy: t.submittedBy, submittedAt: iso(t.submittedAt),
     decidedBy: t.decidedBy, decidedAt: iso(t.decidedAt), decisionReason: t.decisionReason,
   } : null);
@@ -188,6 +190,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     rewardImageUrl: v.rewardImageUrl ?? null, qualifyingSources: v.qualifyingSources, eligibleCategories: v.eligibleCategories,
     stampsRequired: v.stampsRequired, rewardValidityDays: v.rewardValidityDays, estimatedCostTzs: v.estimatedCostTzs,
     rewardType: 'in_kind', visibility: v.visibility,
+    passVisitsRequired: v.passVisitsRequired, passWindowDays: v.passWindowDays, welcomeCredits: v.welcomeCredits,
   });
   const validate = (input, enablement, { isNew }) => R.validateTerms(input, {
     env: flags(), allowedCategories: enablement?.allowedCategories ?? [], allowManual: false, now: now(), isNew, limits,
