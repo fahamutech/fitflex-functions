@@ -22,7 +22,7 @@ Founder decisions D-R37 to D-R43 (2026-12-20). **Dormant:** pass visitors need F
   - neither: `membership_required` or `category_excluded`
   - when the platform or gym ceiling excludes pass visitors: `category_excluded`, whatever the partner set
 - **Already in:** a member who joined keeps their place and progress when their visits age out of the window (D-R38). Future stamps follow the visit's own category and the campaign's audience (D-R40).
-- **Welcome credits (D-R41).** At joining, up to `welcomeCredits` of the member's own earlier visits since the campaign started are credited, newest first. Each is judged by the normal stamp rules as if the member had been enrolled since the start.
+- **Welcome credits (D-R41, amended by D-R44/D-R45; see below).** At joining, up to `welcomeCredits` of the member's own earlier visits since the campaign started are credited, newest first. Each is judged by the normal stamp rules as if the member had been enrolled since the start.
   - Never twice: the same ledger keys and one stamp per day apply, and a visit credited in an earlier period isn't credited again.
   - Never completes a card.
   - Reversed like any other stamp.
@@ -50,3 +50,32 @@ Adds the three terms columns, `joinedVia` and `joinEvidence`, the `welcome_credi
 - Member-app screens for this are in the M5B app PR.
 - Partner screens to set the audience and window are M7.
 - Payout amounts per visit are not attributed (only counts).
+
+## Welcome credits: one time only (D-R44, 2026-12-21)
+- **When credits apply:** only at the member's **first** enrolment in a campaign (no earlier enrolment of any status). Every rejoin starts at zero, however often. Visits that weren't credited the first time can never be credited later.
+- **No retrospective credits:** credits are worked out only at the moment of joining. Switching `LOYALTY_WELCOME_CREDITS` on, or approving terms with credits, gives nothing to members already enrolled or to later rejoins.
+- **History stays:** stamps and enrolment history are never deleted. A credited visit disputed later is reversed by an appended entry. A membership change during an enrolment keeps progress (direct and pass stamps sit on one card). Administrative restoration is separate (M8).
+- **Concurrency:** simultaneous first enrolments make one enrolment, one reservation and one set of credits (tested).
+
+## Welcome credits: which visits (D-R45)
+A visit is credited only if it falls inside **all** of the following:
+- `passWindowDays` before joining, and the campaign's own dates (never before it started)
+- times the campaign was live (not paused or restricted) and the gym was enabled, from their event history
+- the programme's recorded availability: no `programme_disabled` or `gym_disabled` period
+- on or after the programme's official first activation
+- the campaign's categories and accepted verification sources, with valid status only (voided, disputed, flagged and hand-entered visits never count)
+- not already credited or stamped on this campaign (ledger keys)
+
+Platform switches are **not** forced on. The visit is judged on the history of its time, exactly as a live stamp is. When that history can't settle it (an `availability_unknown` period, or no activation on record), the visit is not credited and an `uncertain_availability` item is opened (`detail.purpose = welcome_credit`), following the M4 investigation policy. Credits are capped at three and at one below the target, so they never complete a card.
+
+## Reporting completeness (D-R46)
+The attribution report is the starting point. **Actual attributable payout exposure is an outstanding M8 requirement.** The report counts settlement visit rows but never computes amounts, and no payment or settlement calculation was changed.
+
+Kept for M8, never overwritten:
+- how and why each member joined (`joinedVia`, `joinEvidence` with the qualifying check-in IDs)
+- every stamp's category, source (`via`, including `welcome_credit`) and check-in
+- enrolment periods and rejoins
+- completion and reward history
+- the existing settlement visit rows, which M8 can join to check-ins to cost attributable visits
+
+From these M8 can derive actual attributable payout cost, incremental visits, direct-membership conversion, retention, campaign contribution and welcome-credit use.

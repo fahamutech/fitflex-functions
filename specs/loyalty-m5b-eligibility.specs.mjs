@@ -307,32 +307,137 @@ test('a pass visitor whose visits age out keeps taking part and keeps their stam
 
 // ── D-R41: welcome credits, off by default ────────────────────────────────────
 
-test('welcome credits: refused while the switch is off; when approved, up to N earlier qualifying visits, never twice, reversible', async () => {
+// ── D-R41 / D-R44: welcome credits are a one-time benefit ─────────────────────
+
+const credits = async e => (await db('LoyaltyStampEntry').where({ enrolmentId: e, via: 'welcome_credit' }).orderBy('occurredAt')).map(x => x.checkinId);
+const leave = (w, u) => w.enrol.withdraw({ actor: { id: u, role: 'member' }, campaignId: w.c.id, body: { acknowledged: true } });
+
+test('D-R44: the first enrolment gets up to N recent qualifying visits; leaving and rejoining always starts at zero', async () => {
   process.env.LOYALTY_WELCOME_CREDITS = 'true';
-  const w = await world({ month: 7, stampsRequired: 5, welcomeCredits: 2 });
-  delete process.env.LOYALTY_WELCOME_CREDITS;
+  try {
+    const w = await world({ month: 7, stampsRequired: 5, welcomeCredits: 2 });
+    const p = await person(w);
+    const before = await passVisit(w, p, 1);                   // before the campaign started: never credited
+    const v3 = await passVisit(w, p, 3); const v4 = await passVisit(w, p, 4); const v5 = await passVisit(w, p, 5);
+    await passVisit(w, p, 6, { status: 'disputed' }); await passVisit(w, p, 7, { source: 'owner_manual' });
+    const first = (await join(w, p, day(w, 8, 8))).enrolment.enrolmentId;
+    assert.deepEqual(await credits(first), [v4, v5], 'the two most recent qualifying visits');
+    assert.ok(!(await credits(first)).includes(before) && !(await credits(first)).includes(v3));
+    assert.equal(await db('LoyaltyCompletion').where({ enrolmentId: first }).first(), undefined, 'credits never complete a card');
+    const ev = await db('LoyaltyEvent').where({ entityType: 'enrolment', entityId: first }).first();
+    assert.equal(ev.data.welcomeCredits, 2, 'traceable on the enrolment event');
+    for (const d of [9, 10, 11]) {                             // repeated rejoining: always zero, v3 is never picked up
+      await leave(w, p);
+      const again = (await join(w, p, day(w, d, 8))).enrolment.enrolmentId;
+      assert.equal(await live(again), 0, `rejoin on day ${d} starts at zero`);
+    }
+    assert.equal((await db('LoyaltyStampEntry').where({ userId: p, via: 'welcome_credit' })).length, 2, 'no credit beyond the first enrolment');
+    // A credited visit disputed later is reversed like any stamp; the history stays.
+    await setCheckin(v5, 'disputed'); w.set(day(w, 12, 8)); await w.stamps.syncCheckin(v5);
+    assert.equal(await live(first), 1);
+    assert.equal((await db('LoyaltyStampEntry').where({ enrolmentId: first })).length, 3, 'earn, earn, reverse: nothing deleted');
+  } finally { delete process.env.LOYALTY_WELCOME_CREDITS; }
+});
+
+test('D-R44: switching credits on (or approving them later) never credits anyone retrospectively', async () => {
+  process.env.LOYALTY_WELCOME_CREDITS = 'true';          // FitFlex approves terms with credits...
+  const w = await world({ month: 8, stampsRequired: 5, welcomeCredits: 2 });
+  delete process.env.LOYALTY_WELCOME_CREDITS;             // ...but the switch is off when the member first joins
   const p = await person(w);
-  const before = await passVisit(w, p, 1, {});              // before the campaign started: never credited
-  const v3 = await passVisit(w, p, 3); const v4 = await passVisit(w, p, 4); const v5 = await passVisit(w, p, 5);
-  await passVisit(w, p, 6, { status: 'disputed' }); await passVisit(w, p, 7, { source: 'owner_manual' });
-  const off = await join(w, p, day(w, 8, 8));
-  assert.equal(await live(off.enrolment.enrolmentId), 0, 'switch off at joining: nothing credited (D-R05 stays the default)');
-  await w.enrol.withdraw({ actor: { id: p, role: 'member' }, campaignId: w.c.id, body: { acknowledged: true } });
+  await passVisit(w, p, 3); await passVisit(w, p, 4);
+  const first = (await join(w, p, day(w, 6, 8))).enrolment.enrolmentId;  // switch off at the first enrolment
+  assert.equal(await live(first), 0);
   process.env.LOYALTY_WELCOME_CREDITS = 'true';
-  const on = await join(w, p, day(w, 9, 8));
-  const e = on.enrolment.enrolmentId;
-  const credits = await db('LoyaltyStampEntry').where({ enrolmentId: e }).orderBy('occurredAt');
-  assert.deepEqual(credits.map(x => [x.checkinId, x.via]), [[v4, 'welcome_credit'], [v5, 'welcome_credit']], 'the two most recent qualifying visits');
-  assert.ok(!credits.some(x => x.checkinId === before || x.checkinId === v3));
-  assert.equal(await db('LoyaltyCompletion').where({ enrolmentId: e }).first(), undefined, 'credits never complete a card');
-  // Leave and rejoin: the same visits are never credited again.
-  await w.enrol.withdraw({ actor: { id: p, role: 'member' }, campaignId: w.c.id, body: { acknowledged: true } });
-  const third = await join(w, p, day(w, 10, 8));
-  assert.deepEqual((await db('LoyaltyStampEntry').where({ enrolmentId: third.enrolment.enrolmentId })).map(x => x.checkinId), [v3], 'only a visit not credited before');
-  // A credited visit disputed later is reversed like any stamp.
-  await setCheckin(v5, 'disputed'); w.set(day(w, 11, 8)); await w.stamps.syncCheckin(v5);
-  assert.equal(await live(e), 1);
-  delete process.env.LOYALTY_WELCOME_CREDITS;
+  try {
+    w.set(day(w, 7, 8)); await w.life.run();
+    assert.equal(await live(first), 0, 'the existing enrolment gains nothing when the switch comes on');
+    await leave(w, p);
+    const again = (await join(w, p, day(w, 8, 8))).enrolment.enrolmentId;
+    assert.equal(await live(again), 0, 'and a rejoin is not a first enrolment');
+  } finally { delete process.env.LOYALTY_WELCOME_CREDITS; }
+});
+
+test('D-R44: two simultaneous first enrolments make one enrolment and one set of credits', async () => {
+  process.env.LOYALTY_WELCOME_CREDITS = 'true';
+  try {
+    const w = await world({ month: 9, stampsRequired: 5, welcomeCredits: 2 });
+    const p = await person(w);
+    await passVisit(w, p, 3); await passVisit(w, p, 4); await passVisit(w, p, 5);
+    const r = await Promise.all([join(w, p, day(w, 6, 8)), join(w, p, day(w, 6, 8)), join(w, p, day(w, 6, 8))]);
+    assert.equal(r.filter(x => x.enrolment).length, 1, JSON.stringify(r.map(x => x.error)));
+    assert.equal((await db('LoyaltyEnrolment').where({ userId: p, campaignId: w.c.id })).length, 1);
+    assert.equal((await db('LoyaltyStampEntry').where({ userId: p, via: 'welcome_credit' })).length, 2);
+    assert.equal((await db('LoyaltyReward').where({ userId: p, campaignId: w.c.id })).length, 1);
+  } finally { delete process.env.LOYALTY_WELCOME_CREDITS; }
+});
+
+test('D-R44: credits earned as a pass visitor stay when the member takes a direct membership; later stamps add to them', async () => {
+  process.env.LOYALTY_WELCOME_CREDITS = 'true';
+  try {
+    const w = await world({ month: 10, stampsRequired: 5, welcomeCredits: 1 });
+    const p = await person(w);
+    const v = await passVisit(w, p, 3);
+    const e = (await join(w, p, day(w, 4, 8))).enrolment.enrolmentId;
+    assert.deepEqual(await credits(e), [v]);
+    await db('Subscription').insert({ id: uid('sub'), memberId: p, type: 'direct_sub', tier: 'standard', status: 'active', startedAt: day(w, 5, 4), cycleStartedAt: day(w, 5, 4), renewsAt: day(w, 28, 4), expiresAt: day(w, 28, 4), homeGymId: w.g, createdAt: day(w, 5, 4) });
+    w.set(day(w, 6, 12)); await w.stamps.syncCheckin(await visit(p, w.g, day(w, 6, 9)));
+    assert.equal(await live(e), 2);
+    const rows = await db('LoyaltyStampEntry').where({ enrolmentId: e }).orderBy('occurredAt');
+    assert.deepEqual(rows.map(x => x.category), ['platform_pass', 'direct'], 'one card across the change');
+    assert.equal(rows[0].via, 'welcome_credit'); assert.notEqual(rows[1].via, 'welcome_credit');
+  } finally { delete process.env.LOYALTY_WELCOME_CREDITS; }
+});
+
+// ── D-R45: only visits inside every applicable window ─────────────────────────
+
+test('D-R45: credits come only from visits inside the look-back window, the campaign, and times the programme, gym and campaign were running', async () => {
+  process.env.LOYALTY_WELCOME_CREDITS = 'true';
+  const periods = [];
+  try {
+    const w = await world({ month: 11, stampsRequired: 5, welcomeCredits: 3, pass: { passWindowDays: 14 } });
+    const p = await person(w);
+    const old = await passVisit(w, p, 3);                       // outside the 14-day window at joining on day 20
+    const shut = await passVisit(w, p, 8);                      // programme shut down that day
+    const gymOff = await passVisit(w, p, 10);                   // gym restricted that day
+    const paused = await passVisit(w, p, 12);                   // campaign paused that day
+    const unsure = await passVisit(w, p, 14);                   // availability unknown that day
+    const ok1 = await passVisit(w, p, 16); const ok2 = await passVisit(w, p, 18);
+    const period = async (scope, kind, d) => { const id = uid('lap'); periods.push(id);
+      await db('LoyaltyAvailabilityPeriod').insert({ id, scope, gymId: scope === 'gym' ? w.g : null, kind, effect: kind === 'availability_unknown' ? 'uncertain' : 'disqualify',
+        startedAt: day(w, d, 0), endedAt: day(w, d, 23), openedBy: 'spec', closedBy: 'spec', reason: 'spec (synthetic)' }); };
+    await period('programme', 'programme_disabled', 8);
+    await period('gym', 'gym_disabled', 10);
+    await period('gym', 'availability_unknown', 14);
+    for (const [to, d, h] of [['paused', 12, 0], ['active', 12, 23]])
+      await db('LoyaltyEvent').insert({ id: uid('lev'), entityType: 'campaign', entityId: w.c.id, gymId: w.g, fromState: to === 'paused' ? 'active' : 'paused', toState: to,
+        actorId: 'spec', actorRole: 'owner', reason: 'spec (synthetic)', at: day(w, d, h) });
+    const e = (await join(w, p, day(w, 20, 8))).enrolment.enrolmentId;
+    assert.deepEqual(await credits(e), [ok1, ok2], 'only the two visits inside every window');
+    for (const v of [old, shut, gymOff, paused, unsure]) assert.ok(!(await credits(e)).includes(v));
+    const item = await db('LoyaltyReconcileItem').where({ checkinId: unsure, kind: 'uncertain_availability' }).first();
+    assert.ok(item, 'an unknown period opens an investigation item, as for any stamp');
+    assert.equal(item.campaignId, w.c.id); assert.equal(item.detail.purpose, 'welcome_credit'); assert.equal(item.enrolmentId, e);
+  } finally {
+    delete process.env.LOYALTY_WELCOME_CREDITS;
+    await db.transaction(async trx => { await trx.raw('SET LOCAL session_replication_role = replica'); await trx('LoyaltyAvailabilityPeriod').whereIn('id', periods).del(); });
+  }
+});
+
+test('D-R45: no credit for a visit before the programme was officially activated', async () => {
+  process.env.LOYALTY_WELCOME_CREDITS = 'true';
+  const id = uid('lev');
+  try {
+    const w = await world({ month: 12, stampsRequired: 5, welcomeCredits: 3 });
+    const p = await person(w);
+    const early = await passVisit(w, p, 3); const later = await passVisit(w, p, 6);
+    await db('LoyaltyEvent').insert({ id, entityType: 'availability', entityId: PROGRAMME_ACTIVATION_ID, toState: 'activated', actorId: 'spec_admin', actorRole: 'admin', reason: 'spec',
+      data: JSON.stringify({ recordedAt: '2030-01-01T00:00:00Z' }), at: day(w, 5, 0) });
+    const e = (await join(w, p, day(w, 8, 8))).enrolment.enrolmentId;
+    assert.deepEqual(await credits(e), [later]); assert.ok(!(await credits(e)).includes(early));
+  } finally {
+    delete process.env.LOYALTY_WELCOME_CREDITS;
+    await db.transaction(async trx => { await trx.raw('SET LOCAL session_replication_role = replica'); await trx('LoyaltyEvent').where({ id }).del(); });
+  }
 });
 
 // ── D-R37: discovery and the invitation after a visit ─────────────────────────

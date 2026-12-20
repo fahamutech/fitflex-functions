@@ -230,7 +230,8 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
         const rewardId = newId('lrw');
         await trx('LoyaltyReward').insert({ id: rewardId, campaignId: c.id, enrolmentId: e.id, userId, gymId: c.gymId, reservedAt: at, createdAt: at, updatedAt: at });
         // D-R41: optional welcome credits for recent qualifying visits, never more than the approved number.
-        const credited = await welcomeCredits(trx, { c, e: { ...e, status: 'active' }, terms: f.terms, at });
+        // D-R44: only on the member's first enrolment in this campaign; rejoining always starts at zero.
+        const credited = previous ? [] : await welcomeCredits(trx, { c, e: { ...e, status: 'active' }, terms: f.terms, at });
         await trx('LoyaltyEnrolmentAttempt').insert({ id: newId('lea'), campaignId: c.id, userId, outcome: 'enrolled', enrolmentId: e.id, idempotencyKey: `${key}:enrolled`, at });
         await event(trx, { at, actor, entityType: 'enrolment', entityId: e.id, c, termsId: f.terms.id, to: 'active', reason: 'member joined',
           data: { periodNo: null, consentVersion: e.consentVersion, rewardId, previousEnrolmentId: e.previousEnrolmentId, joinedVia, welcomeCredits: credited.length } });
@@ -253,31 +254,59 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
   }
 
   /**
-   * D-R41 (flag LOYALTY_WELCOME_CREDITS, off): stamp up to `terms.welcomeCredits` of the member's own qualifying visits at
-   * this gym made earlier in the campaign, newest first. Each goes through the stamp rules as if the member had been
-   * enrolled since the campaign started (so only verified, eligible visits count, one a day), with the same ledger keys
-   * as any stamp: a visit is never credited twice, and a later dispute or void reverses it like any other stamp.
-   * It never completes a card (the terms keep credits below the target) and creates nothing outside Loyalty.
+   * D-R41/D-R44/D-R45 (flag LOYALTY_WELCOME_CREDITS, off). Runs once, at the member's FIRST enrolment in the campaign
+   * (the caller skips it on any rejoin), so leaving and rejoining can never turn old visits into credits. It stamps up to
+   * `terms.welcomeCredits` of the member's own visits, newest first, that fall inside ALL of:
+   *   - the approved look-back window (`passWindowDays` before joining) and the campaign's own dates;
+   *   - the campaign being live (not paused or restricted) and the gym enabled, per their event history (stampDecision);
+   *   - the programme's recorded availability (no shutdown or gym restriction period) and its first official activation;
+   *   - the campaign's categories and accepted verification sources (stampDecision), valid status only.
+   * Nothing is forced on: the visit is judged on the history that applied at the time. When that history cannot settle
+   * it (uncertain availability, no activation on record) the visit is not credited and an investigation item is opened,
+   * as for any stamp (M4 policy). Ledger keys are the normal ones, so a visit is never credited twice. Credits are capped
+   * one below the target, so they can never complete a card on their own.
    */
   async function welcomeCredits(trx, { c, e, terms, at }) {
-    const n = Number(terms.welcomeCredits || 0);
-    if (!n || !flags().welcomeCredits) return [];
+    const cap = Math.min(Number(terms.welcomeCredits || 0), R.WELCOME_MAX, Number(terms.stampsRequired) - 1);
+    if (cap <= 0 || !flags().welcomeCredits) return [];
+    const windowDays = Number(terms.passWindowDays || R.PASS_DEFAULTS.windowDays);
+    const from = new Date(Math.max(new Date(c.startsAt).getTime(), new Date(e.joinedAt).getTime() - windowDays * 86400000));
     const visits = (await trx('Checkin').where({ memberId: e.userId, gymId: c.gymId, status: 'valid' })
-      .where('timestamp', '>=', c.startsAt).where('timestamp', '<', e.joinedAt).orderBy('timestamp', 'desc').limit(60)).map(plain);
-    const [campaignEvents, enablementEvents] = await Promise.all([
-      trx('LoyaltyEvent').where({ entityType: 'campaign', entityId: c.id }), trx('LoyaltyEvent').where({ entityType: 'enablement', entityId: c.gymId })]);
+      .where('timestamp', '>=', from).where('timestamp', '<', e.joinedAt).where('timestamp', '<', c.endsAt)
+      .orderBy('timestamp', 'desc').limit(60)).map(plain);
+    if (!visits.length) return [];
+    const [campaignEvents, enablementEvents, periods, official, platformOn] = await Promise.all([
+      trx('LoyaltyEvent').where({ entityType: 'campaign', entityId: c.id }),
+      trx('LoyaltyEvent').where({ entityType: 'enablement', entityId: c.gymId }),
+      trx('LoyaltyAvailabilityPeriod').where(b => b.where({ scope: 'programme' }).orWhere({ gymId: c.gymId })),
+      trx('LoyaltyEvent').where({ entityType: 'availability', entityId: R.PROGRAMME_ACTIVATION_ID }),
+      trx('LoyaltyEvent').where({ entityType: 'platform', toState: 'on' }).orderBy('at').limit(1)]);
+    const activation = R.programmeActivation({ official: official.map(plain), platformOn: platformOn.map(plain) });
     const asIfEnrolled = { ...e, joinedAt: c.startsAt };
     const days = new Set();
     const out = [];
     for (const v of visits) {
-      if (out.length >= n) break;
-      const d = R.stampDecision({ checkin: { ...v, timestamp: new Date(v.timestamp) }, campaign: c, campaignEvents: campaignEvents.map(plain), terms,
+      if (out.length >= cap) break;
+      const visitAt = new Date(v.timestamp);
+      const availability = R.availabilityAt(periods.map(plain), { at: visitAt, gymId: c.gymId });
+      if (availability.verdict === 'disqualify') continue;            // shutdown or gym restriction at the time
+      const act = R.activationVerdict(activation, visitAt);
+      if (act === 'before_activation') continue;
+      // The same rules as a live stamp, judged on the history of the time; platform switches are not forced on here,
+      // they are answered by the availability periods above (as the stamp service does).
+      const d = R.stampDecision({ checkin: { ...v, timestamp: visitAt }, campaign: c, campaignEvents: campaignEvents.map(plain), terms,
         enrolment: asIfEnrolled, enablementEvents: enablementEvents.map(plain), env: { ...flags(), loyalty: true, stamps: true }, liveEarnDays: days });
       if (!d.ok) continue;
+      if (availability.verdict === 'uncertain' || act === 'uncertain') {
+        await openItem(trx, { kind: 'uncertain_availability', dedupeKey: `welcome:${e.id}:${v.id}`, campaignId: c.id, gymId: c.gymId, checkinId: v.id,
+          enrolmentId: e.id, userId: e.userId, detail: { purpose: 'welcome_credit', periodIds: availability.periodIds,
+            ...(act === 'uncertain' ? { cause: 'programme_activation_not_recorded' } : {}) }, openedBy: 'system:loyalty-welcome' }, at);
+        continue;                                                     // not credited unless a person decides otherwise
+      }
       try {
         await trx.transaction(q => q('LoyaltyStampEntry').insert({ id: newId('lse'), enrolmentId: e.id, campaignId: c.id, userId: e.userId, gymId: c.gymId,
           termsId: e.termsId, entryType: 'earn', delta: 1, checkinId: v.id, businessDate: d.businessDate, category: d.category, checkinStatusSeen: 'valid',
-          actorId: 'system:loyalty-welcome', idempotencyKey: `earn:${c.id}:${v.id}`, occurredAt: new Date(v.timestamp), via: 'welcome_credit', createdAt: at }));
+          actorId: 'system:loyalty-welcome', idempotencyKey: `earn:${c.id}:${v.id}`, occurredAt: visitAt, via: 'welcome_credit', createdAt: at }));
       } catch (err) {
         if (err?.code === '23505') continue; // already stamped on this campaign, or the day is taken: never twice
         throw err;
