@@ -44,8 +44,9 @@ export function createLoyaltyVisitService({ db, stamps, cards, now = () => new D
     if (again && results.some(x => x.reason === 'already_stamped')) return outcome(userId, visit, false);
     const earn = results.find(x => x.action === 'earn' || x.action === 'restore'); // restore: reinstated, not processed yet
     if (earn) return { status: 'pending', reason: null, enrolmentId: earn.enrolmentId, reference: null };
-    const uncertain = results.find(x => x.reason === 'availability_uncertain');
-    if (uncertain) return { status: 'pending', reason: null, enrolmentId: null, reference: null };
+    // Waiting for a person to establish what happened that day, or a qualifying visit found after its campaign closed.
+    const open = results.find(x => x.item === 'uncertain_availability' || x.item === 'post_final_correction');
+    if (open) return { status: 'pending', reason: null, enrolmentId: open.enrolmentId, reference: null };
     const first = results[0];
     return { status: 'not_counted', reason: MEMBER_VISIT_REASON[first?.reason] || 'not_eligible', enrolmentId: first?.enrolmentId ?? null, reference: null };
   }
@@ -87,12 +88,20 @@ export function createLoyaltyVisitService({ db, stamps, cards, now = () => new D
     if (!overdue(v)) return fail('visit_still_processing', 409);
     const at = now();
     return db.transaction(async (trx) => {
-      const e = o.enrolmentId ? await trx('LoyaltyEnrolment').where({ id: o.enrolmentId, userId: actor.id }).first('campaignId') : null;
-      const item = await openItem(trx, { kind: 'missing_stamp', dedupeKey: `member:${v.id}`, campaignId: e?.campaignId ?? null, gymId: v.gymId, checkinId: v.id,
-        enrolmentId: o.enrolmentId, userId: actor.id, detail: { source: 'member_request' }, openedBy: actor.id }, at);
+      // The same locks as the stamp processor, in the same order: this request cannot cross a stamp being written for the
+      // visit, nor slip between the finaliser's last check and its release (the finaliser holds the campaign row).
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`loyalty:checkin:${v.id}`]);
+      const e = await trx('LoyaltyEnrolment').where({ id: o.enrolmentId, userId: actor.id }).first('id', 'campaignId');
+      const c = await trx('LoyaltyCampaign').where({ id: e.campaignId }).forShare().first('id', 'status');
+      const entries = (await trx('LoyaltyStampEntry').where({ checkinId: v.id, userId: actor.id })).map(plain);
+      if (R.standingEntries(entries).length) return fail('already_stamped', 409, { reason: null });
+      // A finalised campaign's ledger and inventory stay closed: the claim becomes a correction for a person (D-R24).
+      const closed = R.FINAL_CAMPAIGN_STATUSES.includes(c.status);
+      const item = await openItem(trx, { kind: closed ? 'post_final_correction' : 'missing_stamp', dedupeKey: closed ? `postfinal:${c.id}:${v.id}` : `member:${v.id}`, campaignId: c.id,
+        gymId: v.gymId, checkinId: v.id, enrolmentId: e.id, userId: actor.id, detail: { source: 'member_request' }, openedBy: actor.id }, at);
       if (item.created) {
         await trx('AuditLog').insert({ id: `aud_${randomUUID().slice(0, 12)}`, at, actor: actor.id, action: 'loyalty.missing_stamp_requested', target: item.id, before: null,
-          after: JSON.stringify({ checkinId: v.id, gymId: v.gymId, role: 'member', requestId: actor.requestId ?? null }), reason: null });
+          after: JSON.stringify({ checkinId: v.id, gymId: v.gymId, campaignId: c.id, role: 'member', requestId: actor.requestId ?? null }), reason: null });
       }
       return { reference: item.id, status: 'under_review', ...(item.created ? {} : { idempotent: true }) };
     });

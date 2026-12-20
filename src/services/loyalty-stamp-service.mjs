@@ -132,6 +132,22 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
   }
 
   /**
+   * The visit has its stamp: an ordinary missing-stamp request about it is answered. Only that kind; an investigation,
+   * a review or any other item stays for a person (D-R28, D-R29).
+   */
+  async function answerRequest(trx, { checkinId, c, at, via, runId }) {
+    const rows = await trx('LoyaltyReconcileItem').where({ checkinId, kind: 'missing_stamp', status: 'open' }).forUpdate().select('id', 'campaignId');
+    for (const item of rows) {
+      const reason = 'the visit has its stamp';
+      await trx('LoyaltyReconcileItem').where({ id: item.id, status: 'open' })
+        .update({ status: 'resolved', resolution: 'stamp_allocated', resolvedBy: SYSTEM, resolvedAt: at, resolutionReason: reason, updatedAt: at });
+      await event(trx, { at, entityType: 'item', entityId: item.id, c: c ?? { id: item.campaignId }, from: 'open', to: 'resolved', reason, data: { kind: 'missing_stamp', resolution: 'stamp_allocated' }, via, runId });
+      await trx('AuditLog').insert({ id: newId('aud'), at, actor: SYSTEM, action: 'loyalty.item_resolved', target: item.id, before: JSON.stringify({ status: 'open', kind: 'missing_stamp' }),
+        after: JSON.stringify({ status: 'resolved', resolution: 'stamp_allocated', checkinId, via, runId }), reason });
+    }
+  }
+
+  /**
    * Bring the ledger in line with one check-in. → { checkinId, status, results: [{ campaignId, enrolmentId, action, reason }] }
    * opts: { via: 'realtime'|'reconcile'|'admin_replay', runId, dryRun } — dryRun decides and reports, writes nothing.
    */
@@ -187,6 +203,7 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
 
       // 2. Valid and a stamp already stands on some campaign: one visit, one stamp (D-R25). Nothing to do.
       const standingAnywhere = touched.filter(id => R.standingEntries(byCampaign(id)).length);
+      if (standingAnywhere.length && !dryRun) await answerRequest(trx, { checkinId, c: campaigns.get(standingAnywhere[0]), at, via, runId });
       if (standingAnywhere.length) return { checkinId, status, results: [{ campaignId: standingAnywhere[0], action: null, reason: 'already_stamped' }] };
 
       // 3. Valid, previously reversed: restore it on the campaign it was earned on (never earn a second one elsewhere).
@@ -224,6 +241,7 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
         }
         counters.restored += 1;
         const fx = await afterChange(trx, { e, c, terms, at, checkin, via, runId, direction: 'up' });
+        await answerRequest(trx, { checkinId, c, at, via, runId });
         return { checkinId, status, results: [{ campaignId, enrolmentId: e.id, action: 'restore', ...fx }] };
       }
 
@@ -239,15 +257,7 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
       // D-R26: never before the first activation; with no activation on record, a person decides.
       const activation = R.activationVerdict(history.activation, visitAt);
       if (activation === 'before_activation') return { checkinId, status, results: [{ action: null, reason: 'before_programme_activation' }] };
-      if (availability.verdict === 'uncertain' || activation === 'uncertain') {
-        const first = enrolments[0];
-        if (!dryRun) {
-          await openItem(trx, { kind: 'uncertain_availability', dedupeKey: `uncertain:${checkinId}`, campaignId: first.campaignId, gymId: checkin.gymId, checkinId,
-            enrolmentId: first.id, userId: first.userId, detail: { periodIds: availability.periodIds, ...(activation === 'uncertain' ? { cause: 'programme_activation_not_recorded' } : {}) }, openedBy: SYSTEM, runId }, at);
-          counters.items += 1;
-        }
-        return { checkinId, status, results: [{ campaignId: first.campaignId, action: null, reason: 'availability_uncertain', item: 'uncertain_availability' }] };
-      }
+      const uncertain = availability.verdict === 'uncertain' || activation === 'uncertain';
       const visitEnv = { ...env, loyalty: true, stamps: true };
       for (const row of enrolments) {
         const c = campaigns.get(row.campaignId);
@@ -261,6 +271,17 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
           enablementEvents: history.enablementEvents, env: visitEnv, liveEarnDays: R.liveEarnDaysOf(own),
         });
         if (!decision.ok) { results.push({ campaignId: c.id, enrolmentId: e.id, action: null, reason: decision.reason }); continue; }
+        if (uncertain) {
+          // Everything else about the visit qualifies on THIS campaign, so the question (and the block on finalising)
+          // belongs to it, not to whichever campaign the member happened to join first.
+          if (!dryRun) {
+            await openItem(trx, { kind: 'uncertain_availability', dedupeKey: `uncertain:${checkinId}`, campaignId: c.id, gymId: c.gymId, checkinId, enrolmentId: e.id, userId: e.userId,
+              detail: { periodIds: availability.periodIds, ...(activation === 'uncertain' ? { cause: 'programme_activation_not_recorded' } : {}) }, openedBy: SYSTEM, runId }, at);
+            counters.items += 1;
+          }
+          results.push({ campaignId: c.id, enrolmentId: e.id, action: null, reason: 'availability_uncertain', item: 'uncertain_availability' });
+          break;
+        }
         if (final(c)) {
           if (!dryRun) {
             await openItem(trx, { kind: 'post_final_correction', dedupeKey: `postfinal:${c.id}:${checkinId}`, campaignId: c.id, gymId: c.gymId, checkinId, enrolmentId: e.id,
@@ -285,6 +306,7 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
         }
         counters.earned += 1;
         const fx = await afterChange(trx, { e, c, terms, at, checkin, via, runId, direction: 'up' });
+        await answerRequest(trx, { checkinId, c, at, via, runId });
         results.push({ campaignId: c.id, enrolmentId: e.id, action: 'earn', ...fx });
         break;
       }

@@ -264,3 +264,113 @@ test('contract check: a reinstated visit not restored yet is pending and reporta
   assert.equal((await db('LoyaltyStampEntry').where({ checkinId: real })).length, 0, 'a dry run never writes');
   assert.equal((await w.stamps.syncCheckin(real)).skipped, 'processing_paused');
 });
+
+// ── A member's claim and finalisation (founder review of M5, Part A) ──────────
+
+async function closeNow(w, at) {
+  w.set(at);
+  delete process.env.LOYALTY_RECONCILIATION;
+  await w.life.run();
+  process.env.LOYALTY_RECONCILIATION = 'true';
+  assert.equal((await db('LoyaltyCampaign').where({ id: w.c.id }).first()).status, 'closing');
+}
+const admin = () => ({ id: C.adminId, role: 'admin' });
+const period = (w, kind, d) => w.enrol.recordAvailability({ actor: admin(), body: { scope: 'gym', gymId: w.g, kind, startedAt: day(w, d, 0).toISOString(), endedAt: day(w, d, 23).toISOString(), reason: 'spec (synthetic)' } });
+
+test('claim on an uncertain visit belongs to its campaign and blocks that campaign until a person resolves it', async () => {
+  const w = await world({ month: 1 });
+  const a = await joined(w, day(w, 2, 8));
+  const id = await visit(a.u, w.g, day(w, 6, 9));
+  w.set(day(w, 20, 9));
+  const p = await period(w, 'availability_unknown', 6);
+  const claim = await w.visits.report({ actor: { id: a.u }, checkinId: id });
+  assert.equal(claim.status, 'under_review');
+  const item = await db('LoyaltyReconcileItem').where({ id: claim.reference }).first();
+  assert.equal(item.campaignId, w.c.id, 'the claim names its campaign'); assert.equal(item.enrolmentId, a.e);
+  // FitFlex establishes the gym was shut on purpose: the visit does not count, but nobody has answered the member yet.
+  await w.enrol.voidAvailability({ actor: admin(), periodId: p.period.id, body: { reason: 'facts found' } });
+  await period(w, 'gym_disabled', 6);
+  await closeNow(w, new Date(+w.end + 60_000));
+  assert.equal((await w.life.run()).finalised.includes(w.c.id), false, 'an unanswered claim holds its campaign open');
+  assert.equal((await db('LoyaltyReward').where({ enrolmentId: a.e }).first()).status, 'reserved');
+  for (const i of await db('LoyaltyReconcileItem').where({ campaignId: w.c.id, status: 'open' })) {
+    await w.enrol.resolveItem({ actor: admin(), itemId: i.id, body: { resolution: 'no_stamp', reason: 'gym was closed that day' } });
+  }
+  assert.ok((await w.life.run()).finalised.includes(w.c.id), 'answered: the campaign can close');
+});
+
+test('a claim never holds up another campaign, and goes to the campaign the visit belongs to', async () => {
+  const w = await world({ month: 2 }); const other = await world({ month: 2 });
+  const a = await joined(w, day(w, 2, 8));
+  const id = await visit(a.u, w.g, day(w, 6, 9));
+  w.set(day(w, 8, 9));
+  await w.visits.report({ actor: { id: a.u }, checkinId: id });
+  await closeNow(other, new Date(+other.end + 60_000));
+  assert.ok((await other.life.run()).finalised.includes(other.c.id));
+});
+
+test('a stamp allocated later answers the ordinary request; a fraud investigation is never closed by it', async () => {
+  const w = await world({ month: 3, stampsRequired: 5 });
+  const a = await joined(w, day(w, 2, 8));
+  const id = await visit(a.u, w.g, day(w, 6, 9));
+  w.set(day(w, 7, 9));
+  const claim = await w.visits.report({ actor: { id: a.u }, checkinId: id });
+  const { investigationItemId } = await w.enrol.removeEnrolment({ actor: admin(), enrolmentId: a.e, body: { kind: 'suspected_fraud', reason: 'spec' } });
+  await w.rec.reconcileCampaign({ campaignId: w.c.id });
+  const item = await db('LoyaltyReconcileItem').where({ id: claim.reference }).first();
+  assert.equal(item.status, 'resolved'); assert.equal(item.resolution, 'stamp_allocated'); assert.match(item.resolvedBy, /^system:/);
+  assert.equal((await db('LoyaltyReconcileItem').where({ id: investigationItemId }).first()).status, 'open');
+  assert.ok(await db('LoyaltyEvent').where({ entityType: 'item', entityId: claim.reference, toState: 'resolved' }).first());
+});
+
+test('claiming, stamping and finalising at once: a claim waits for the finaliser and becomes a correction, never a lost request', async () => {
+  const w = await world({ month: 4 });
+  const a = await joined(w, day(w, 2, 8));
+  await closeNow(w, new Date(+w.end + 60_000));
+  const run = (await w.rec.reconcileCampaign({ campaignId: w.c.id })).run;
+  assert.equal(run.finalisable, true);
+  const late = await visit(a.u, w.g, day(w, 27, 20)); // written late, after the run
+  w.set(new Date(+w.clock() + 3 * 3_600_000));
+  // The finaliser holds the campaign row; the claim must not slip in between its check and its release.
+  let claim; let settled = false;
+  await db.transaction(async (trx) => {
+    await trx('LoyaltyCampaign').where({ id: w.c.id }).forUpdate().first();
+    claim = w.visits.report({ actor: { id: a.u }, checkinId: late }).then(r => { settled = true; return r; });
+    await new Promise(r => setTimeout(r, 400));
+    assert.equal(settled, false, 'waits for the campaign');
+    assert.equal((await db('LoyaltyReconcileItem').where({ checkinId: late })).length, 0);
+  });
+  const r = await claim;
+  assert.equal(r.status, 'under_review');
+  // Many at once: one stamp at most, one request at most, and never both left open.
+  await Promise.all([w.stamps.syncCheckin(late), w.visits.report({ actor: { id: a.u }, checkinId: late }), w.stamps.syncCheckin(late), w.life.run()]);
+  await w.stamps.syncCheckin(late);
+  assert.equal((await db('LoyaltyStampEntry').where({ checkinId: late, entryType: 'earn' })).length, 1);
+  assert.equal((await db('LoyaltyReconcileItem').where({ checkinId: late, kind: 'missing_stamp', status: 'open' })).length, 0);
+});
+
+test('a legitimate visit found after finalisation can still be claimed, as a correction', async () => {
+  const w = await world({ month: 5 });
+  const a = await joined(w, day(w, 2, 8));
+  await closeNow(w, new Date(+w.end + 60_000));
+  assert.ok((await w.life.run()).finalised.includes(w.c.id));
+  const late = await visit(a.u, w.g, day(w, 20, 9));
+  const v = (await w.visits.visit({ userId: a.u, checkinId: late })).visit;
+  assert.equal(v.status, 'pending'); assert.equal(v.canReport, true);
+  const r = await w.visits.report({ actor: { id: a.u }, checkinId: late });
+  assert.equal((await db('LoyaltyReconcileItem').where({ id: r.reference }).first()).kind, 'post_final_correction');
+  assert.equal(await live(a.e), 0, 'the closed ledger is unchanged');
+});
+
+test('a removed member FitFlex later cleared stays out of that campaign (reinstating is M8) but may join another', async () => {
+  const w = await world({ month: 6 }); const w2 = await world({ month: 6 });
+  const a = await joined(w, day(w, 2, 8));
+  const { investigationItemId } = await w.enrol.removeEnrolment({ actor: admin(), enrolmentId: a.e, body: { kind: 'suspected_fraud', reason: 'spec' } });
+  await db('Subscription').insert({ id: uid('sub'), memberId: a.u, type: 'direct_sub', tier: 'standard', status: 'active', startedAt: day(w2, 1, 4), cycleStartedAt: day(w2, 1, 4), renewsAt: day(w2, 28, 4), expiresAt: day(w2, 28, 4), homeGymId: w2.g, createdAt: day(w2, 1, 4) });
+  w2.set(day(w2, 5, 8));
+  const why = async x => (await x.enrol.eligibility({ userId: a.u, campaignId: x.c.id })).eligibility;
+  assert.equal(await why(w2), 'administrative_restriction', 'while the investigation is open');
+  await w.enrol.resolveItem({ actor: admin(), itemId: investigationItemId, body: { resolution: 'dismissed', reason: 'cleared' } });
+  assert.equal(await why(w2), 'eligible'); assert.equal(await why(w), 'administrative_restriction');
+  assert.equal((await db('LoyaltyReward').where({ enrolmentId: a.e }).first()).status, 'reserved', 'kept for the M8 decision');
+});
