@@ -78,6 +78,8 @@ export function maskName(name) {
 }
 
 export function createInvitationService({
+  // FBS-1.0b: puts a staff member released by a change of owner back to work; null when they are not released.
+  reinstateStaff = async () => null,
   db, users, trainers, notify = null, auditLog = null, ownerStaffAclScopes = [],
   activateDirectMembership = null, createPersona = null,
   vendorStaffRoles = [], vendorStaffPermissions = [], ensureVendor = null,
@@ -628,8 +630,12 @@ export function createInvitationService({
     if (existing) {
       // One staff persona carries one ACL for all its gyms in the legacy model,
       // so a second organisation can't grant its own permissions safely yet.
-      if (!(existing.gymIds || []).includes(inv.gymId)) return { error: 'already_staff_elsewhere', status: 409 };
-      return { personaId: existing.id };
+      if ((existing.gymIds || []).includes(inv.gymId)) return { personaId: existing.id };
+      // FBS-1.0b B1: left with no gym by a change of owner, so nobody else's permissions are widened.
+      const back = await reinstateStaff({
+        row: existing, gymIds: [inv.gymId], aclPermissions: inv.aclPermissions || [], actorId: user.id, via: 'invitation',
+      });
+      return back ? { personaId: back.id } : { error: 'already_staff_elsewhere', status: 409 };
     }
     const staffId = `usr_${randomUUID().slice(0, 8)}`;
     try {
