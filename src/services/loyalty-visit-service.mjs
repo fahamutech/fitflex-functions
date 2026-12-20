@@ -1,0 +1,111 @@
+// FitFlex Rewards (Loyalty) · M5 support — what one of MY visits did for my stamp cards, and asking FitFlex to check a
+// missing stamp. docs/loyalty-m5-member-support.md.
+//
+// Reads the member's own check-ins and ledger; the decision for an unstamped visit is the stamp processor's own dry run
+// (syncCheckin), so there is no second set of rules. Never writes a stamp or a check-in: a request only opens a
+// missing_stamp item in the existing reconciliation queue. Reasons are mapped to member-safe codes; holds, investigations
+// and item kinds are never shown.
+import { randomUUID } from 'node:crypto';
+import * as R from '../shared/loyalty-rules.mjs';
+import { openItem } from './loyalty-items.mjs';
+
+const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
+const fail = (error, status, extra = {}) => ({ error, status, ...extra });
+export const VISIT_WINDOW_DAYS = 90;
+/** A stamp normally follows its visit within seconds; only an older pending visit can be reported as missing. */
+export const REPORT_AFTER_MS = 60 * 60_000;
+
+/** Processor reason → what a member may be told. Anything unknown is 'not_eligible'. */
+export const MEMBER_VISIT_REASON = Object.freeze({
+  daily_cap: 'day_already_counted', day_already_claimed: 'day_already_counted', card_complete: 'card_complete', not_enrolled_at_visit: 'not_joined_at_visit',
+  campaign_not_active_at_visit: 'campaign_not_running', gym_restricted_at_visit: 'campaign_not_running', campaign_finalised: 'campaign_not_running',
+  programme_disabled_at_visit: 'programme_not_running', gym_disabled_at_visit: 'programme_not_running', before_programme_activation: 'programme_not_running',
+  gym_not_enabled_at_visit: 'programme_not_running', stamps_paused_at_visit: 'programme_not_running',
+  source_not_qualifying: 'visit_type', category_not_eligible: 'visit_type', category_unknown: 'visit_type', trainer_excluded: 'visit_type',
+});
+
+export function createLoyaltyVisitService({ db, stamps, cards, now = () => new Date() }) {
+  const ownVisit = async (userId, checkinId) => (typeof checkinId === 'string' && checkinId.length <= 100
+    ? plain(await db('Checkin').where({ id: checkinId, memberId: userId }).first('id', 'gymId', 'timestamp', 'businessDate', 'status')) : null);
+
+  /** → { status: stamped | reversed | under_review | pending | not_counted, reason, enrolmentId, reference } */
+  async function outcome(userId, visit, again = true) {
+    const entries = (await db('LoyaltyStampEntry').where({ checkinId: visit.id, userId })).map(plain);
+    const standing = R.standingEntries(entries)[0];
+    if (standing) return { status: 'stamped', reason: null, enrolmentId: standing.enrolmentId, reference: null };
+    const item = plain(await db('LoyaltyReconcileItem').where({ checkinId: visit.id, userId, status: 'open' }).orderBy('openedAt').first('id', 'enrolmentId'));
+    if (item) return { status: 'under_review', reason: null, enrolmentId: item.enrolmentId, reference: item.id };
+    const valid = (visit.status || 'valid') === 'valid';
+    if (entries.length && !valid) return { status: 'reversed', reason: 'visit_not_valid', enrolmentId: entries[0].enrolmentId, reference: null };
+    if (!valid) return { status: 'not_counted', reason: 'visit_not_valid', enrolmentId: null, reference: null };
+    const r = await stamps.syncCheckin(visit.id, { dryRun: true });
+    const results = r?.results || [];
+    // The dry run waits for a stamp being written at this moment and then finds it: read the ledger again.
+    if (again && results.some(x => x.reason === 'already_stamped')) return outcome(userId, visit, false);
+    const earn = results.find(x => x.action === 'earn' || x.action === 'restore'); // restore: reinstated, not processed yet
+    if (earn) return { status: 'pending', reason: null, enrolmentId: earn.enrolmentId, reference: null };
+    // Waiting for a person to establish what happened that day, or a qualifying visit found after its campaign closed.
+    const open = results.find(x => x.item === 'uncertain_availability' || x.item === 'post_final_correction');
+    if (open) return { status: 'pending', reason: null, enrolmentId: open.enrolmentId, reference: null };
+    const first = results[0];
+    return { status: 'not_counted', reason: MEMBER_VISIT_REASON[first?.reason] || 'not_eligible', enrolmentId: first?.enrolmentId ?? null, reference: null };
+  }
+
+  const overdue = visit => +now() - +new Date(visit.timestamp) >= REPORT_AFTER_MS;
+  const view = (visit, o) => ({ checkinId: visit.id, gymId: visit.gymId, visitAt: visit.timestamp, businessDate: visit.businessDate || R.eatDay(visit.timestamp),
+    status: o.status, reason: o.reason, reference: o.reference, canReport: o.status === 'pending' && overdue(visit) });
+
+  /** One visit and, when it belongs to a card, that card as it is now. */
+  async function visit({ userId, checkinId }) {
+    const v = await ownVisit(userId, checkinId);
+    if (!v) return fail('visit_not_found', 404);
+    const o = await outcome(userId, v);
+    return { visit: view(v, o), card: o.enrolmentId ? await cards.cardById({ userId, enrolmentId: o.enrolmentId }) : null };
+  }
+
+  /** My recent visits at gyms where I have a stamp card (or one gym), newest first. */
+  async function visits({ userId, gymId = null, limit = 30 }) {
+    const since = new Date(+now() - VISIT_WINDOW_DAYS * 86_400_000);
+    const gyms = await db('LoyaltyEnrolment as e').join('LoyaltyCampaign as c', 'c.id', 'e.campaignId').where('e.userId', userId).distinct('c.gymId').pluck('c.gymId');
+    const ids = gymId ? gyms.filter(g => g === gymId) : gyms;
+    if (!ids.length) return { visits: [] };
+    const size = Math.min(Math.max(Number(limit) || 30, 1), 50);
+    const rows = (await db('Checkin').where({ memberId: userId }).whereIn('gymId', ids).where('timestamp', '>=', since)
+      .orderBy('timestamp', 'desc').limit(size).select('id', 'gymId', 'timestamp', 'businessDate', 'status')).map(plain);
+    const names = new Map((await db('Gym').whereIn('id', ids).select('id', 'name')).map(g => [g.id, g.name]));
+    const out = [];
+    for (const v of rows) out.push({ ...view(v, await outcome(userId, v)), gymName: names.get(v.gymId) ?? null });
+    return { visits: out };
+  }
+
+  /** Ask FitFlex to check a visit that should have earned a stamp. Idempotent: one open request per visit. */
+  async function report({ actor, checkinId }) {
+    const v = await ownVisit(actor.id, checkinId);
+    if (!v) return fail('visit_not_found', 404);
+    const o = await outcome(actor.id, v);
+    if (o.status === 'under_review') return { reference: o.reference, status: 'under_review', idempotent: true };
+    if (o.status !== 'pending') return fail(o.status === 'stamped' ? 'already_stamped' : 'visit_not_eligible', 409, { reason: o.reason });
+    if (!overdue(v)) return fail('visit_still_processing', 409);
+    const at = now();
+    return db.transaction(async (trx) => {
+      // The same locks as the stamp processor, in the same order: this request cannot cross a stamp being written for the
+      // visit, nor slip between the finaliser's last check and its release (the finaliser holds the campaign row).
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`loyalty:checkin:${v.id}`]);
+      const e = await trx('LoyaltyEnrolment').where({ id: o.enrolmentId, userId: actor.id }).first('id', 'campaignId');
+      const c = await trx('LoyaltyCampaign').where({ id: e.campaignId }).forShare().first('id', 'status');
+      const entries = (await trx('LoyaltyStampEntry').where({ checkinId: v.id, userId: actor.id })).map(plain);
+      if (R.standingEntries(entries).length) return fail('already_stamped', 409, { reason: null });
+      // A finalised campaign's ledger and inventory stay closed: the claim becomes a correction for a person (D-R24).
+      const closed = R.FINAL_CAMPAIGN_STATUSES.includes(c.status);
+      const item = await openItem(trx, { kind: closed ? 'post_final_correction' : 'missing_stamp', dedupeKey: closed ? `postfinal:${c.id}:${v.id}` : `member:${v.id}`, campaignId: c.id,
+        gymId: v.gymId, checkinId: v.id, enrolmentId: e.id, userId: actor.id, detail: { source: 'member_request' }, openedBy: actor.id }, at);
+      if (item.created) {
+        await trx('AuditLog').insert({ id: `aud_${randomUUID().slice(0, 12)}`, at, actor: actor.id, action: 'loyalty.missing_stamp_requested', target: item.id, before: null,
+          after: JSON.stringify({ checkinId: v.id, gymId: v.gymId, campaignId: c.id, role: 'member', requestId: actor.requestId ?? null }), reason: null });
+      }
+      return { reference: item.id, status: 'under_review', ...(item.created ? {} : { idempotent: true }) };
+    });
+  }
+
+  return { visit, visits, report };
+}
