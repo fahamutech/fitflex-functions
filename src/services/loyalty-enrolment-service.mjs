@@ -21,6 +21,9 @@ const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const KEY_RE = /^[\w.:-]{8,100}$/;
 
+/** What a member is told about a correction; the processor's own reason (disputed, flagged, …) stays internal. */
+const MEMBER_STAMP_REASON = Object.freeze({ reverse: 'visit_not_valid', restore: 'visit_confirmed', adjust: 'corrected' });
+
 export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => new Date(), targets = R.INVESTIGATION_TARGETS }) {
   async function audit(q, { at, actor, action, target, before = null, after = null, reason = null }) {
     await q('AuditLog').insert({
@@ -95,16 +98,19 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const out = [];
     for (const c of rows) {
       const f = await facts(db, { userId, c, at });
-      if (!f.terms || f.terms.visibility === 'members_only' && !['membership_expired', 'eligible', 'already_enrolled', 'already_rewarded', 'campaign_full'].includes(f.verdict.reason)) continue;
+      if (!f.terms || hiddenFrom(f)) continue;
       out.push({ ...memberView(c, f.terms, names.get(c.gymId)), eligibility: f.verdict.reason });
     }
     return { campaigns: out };
   }
 
+  /** A members-only campaign is not shown to someone who was never a gym member here. */
+  const hiddenFrom = f => f.terms?.visibility === 'members_only' && !['membership_expired', 'eligible', 'already_enrolled', 'already_rewarded', 'campaign_full'].includes(f.verdict.reason);
+
   async function loadVisible(q, campaignId) {
     if (typeof campaignId !== 'string' || campaignId.length > 100) return fail('campaign_not_found', 404);
     const c = plain(await q('LoyaltyCampaign').where({ id: campaignId }).first());
-    if (!c || ['draft', 'pending_approval'].includes(c.status)) return fail('campaign_not_found', 404);
+    if (!c || ['draft', 'pending_approval', 'scheduled'].includes(c.status)) return fail('campaign_not_found', 404);
     return { campaign: c };
   }
 
@@ -115,6 +121,7 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const f = await facts(db, { userId, c, at: now() });
     const names = await gymNames(db, [c.gymId]);
     const mine = await myCards({ userId, campaignId: c.id });
+    if (!mine.cards.length && (!f.terms || hiddenFrom(f))) return fail('campaign_not_found', 404);
     return { campaign: { ...memberView(c, f.terms, names.get(c.gymId)), eligibility: f.verdict.reason }, cards: mine.cards };
   }
 
@@ -236,7 +243,7 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
         return { enrolment: await cardOf(trx, plain(await trx('LoyaltyEnrolment').where({ id: e.id }).first())), effect };
       });
     } catch (err) {
-      if (err?.code === 'P0001') return fail('invalid_transition', 409, { detail: String(err.message).slice(0, 200) });
+      if (err?.code === 'P0001') return fail('invalid_transition', 409);
       throw err;
     }
   }
@@ -288,7 +295,7 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     if (!e) return fail('card_not_found', 404);
     const rows = await db('LoyaltyStampEntry').where({ enrolmentId }).orderBy([{ column: 'createdAt', order: 'asc' }, { column: 'id', order: 'asc' }])
       .select('entryType', 'delta', 'businessDate', 'occurredAt', 'reason', 'createdAt');
-    return { enrolmentId, stamps: rows.map(r => ({ type: r.entryType, delta: r.delta, businessDate: r.businessDate, visitAt: r.entryType === 'earn' ? r.occurredAt : null, reason: r.reason ?? null, recordedAt: r.createdAt })) };
+    return { enrolmentId, stamps: rows.map(r => ({ type: r.entryType, delta: r.delta, businessDate: r.businessDate, visitAt: r.entryType === 'earn' ? r.occurredAt : null, reason: MEMBER_STAMP_REASON[r.entryType] ?? null, recordedAt: r.createdAt })) };
   }
 
   // ── admin: business availability (D-R23) ─────────────────────────────────

@@ -243,3 +243,24 @@ test('asked while the stamp is being written: says stamped, never "does not coun
   const r = await svc.visit({ userId: a.u, checkinId: id });
   assert.equal(r.visit.status, 'stamped'); assert.equal(r.card.stamps, 1);
 });
+
+test('contract check: a reinstated visit not restored yet is pending and reportable; with stamping off an ineligible visit is still explained', async () => {
+  const w = await world({ month: 8 });
+  const a = await joined(w, day(w, 2, 8));
+  const id = await visit(a.u, w.g, day(w, 3, 9));
+  w.set(day(w, 3, 12)); await w.stamps.syncCheckin(id);
+  await setCheckin(id, 'flagged'); w.set(day(w, 4, 9)); await w.stamps.syncCheckin(id);
+  assert.equal((await w.visits.visit({ userId: a.u, checkinId: id })).visit.status, 'reversed');
+  const log = await w.enrol.stampHistory({ userId: a.u, enrolmentId: a.e });
+  assert.deepEqual(log.stamps.map(s => s.reason), [null, 'visit_not_valid'], 'the internal reason stays internal');
+  await setCheckin(id, 'valid'); // the restore hook never ran
+  const r = await w.visits.visit({ userId: a.u, checkinId: id });
+  assert.equal(r.visit.status, 'pending'); assert.equal(r.visit.canReport, true); assert.equal(r.card.enrolmentId, a.e);
+  const manual = await visit(a.u, w.g, day(w, 5, 9), { source: 'owner_manual' });
+  const real = await visit(a.u, w.g, day(w, 6, 9));
+  delete process.env.LOYALTY_STAMPS;
+  assert.equal((await w.visits.visit({ userId: a.u, checkinId: manual })).visit.reason, 'visit_type', 'no false promise');
+  assert.equal((await w.visits.visit({ userId: a.u, checkinId: real })).visit.status, 'pending');
+  assert.equal((await db('LoyaltyStampEntry').where({ checkinId: real })).length, 0, 'a dry run never writes');
+  assert.equal((await w.stamps.syncCheckin(real)).skipped, 'processing_paused');
+});

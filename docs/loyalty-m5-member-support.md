@@ -9,6 +9,8 @@ Small additions the member screens need. Same flags as the other member routes (
 | `POST /me/loyalty/visits/:checkinId/report` | Ask FitFlex to check a missing stamp → `{ reference, status }` |
 
 - **Status:** `stamped`, `reversed`, `under_review`, `pending`, `not_counted` (with a member-safe reason). An unstamped visit is judged by the stamp processor's own dry run, so there is no second set of rules.
+- **Reinstated but not yet restored**, or stamp processing switched off: `pending`. Visits that could never count are still explained, so nothing is promised falsely.
+- **Internal reasons stay internal:** stamp history says `visit_not_valid`, `visit_confirmed` or `corrected`, never why a visit was disputed or flagged.
 - **A request** opens one `missing_stamp` item per visit in the existing queue (audited, 10 requests a minute shared with joining and leaving). It is refused for a visit that is stamped, not eligible, or under an hour old. An open request blocks finalisation until an admin resolves it, like every other item.
 - **Cards** now also carry `gymName`, reward and terms details, `campaignStartsAt` and `lastQualifyingVisitAt`.
 - **Privacy fix:** a card of a member FitFlex removed says `removed_by_fitflex`. It used to say `removed_suspected_fraud`.

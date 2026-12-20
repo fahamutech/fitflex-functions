@@ -137,7 +137,8 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
    */
   async function syncCheckin(checkinId, { via = 'realtime', runId = null, dryRun = false } = {}) {
     const env = flags();
-    if (!env.loyalty || !env.stamps) return { checkinId, skipped: 'processing_paused' };
+    // A dry run writes nothing, so it still answers while stamp processing is off (what will happen once it resumes).
+    if (!env.loyalty || (!env.stamps && !dryRun)) return { checkinId, skipped: 'processing_paused' };
     const at = now();
     const work = async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`loyalty:checkin:${checkinId}`]);

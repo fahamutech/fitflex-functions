@@ -35,20 +35,15 @@ export function createLoyaltyVisitService({ db, stamps, cards, now = () => new D
     if (standing) return { status: 'stamped', reason: null, enrolmentId: standing.enrolmentId, reference: null };
     const item = plain(await db('LoyaltyReconcileItem').where({ checkinId: visit.id, userId, status: 'open' }).orderBy('openedAt').first('id', 'enrolmentId'));
     if (item) return { status: 'under_review', reason: null, enrolmentId: item.enrolmentId, reference: item.id };
-    if (entries.length) return { status: 'reversed', reason: 'visit_not_valid', enrolmentId: entries[0].enrolmentId, reference: null };
-    if ((visit.status || 'valid') !== 'valid') return { status: 'not_counted', reason: 'visit_not_valid', enrolmentId: null, reference: null };
+    const valid = (visit.status || 'valid') === 'valid';
+    if (entries.length && !valid) return { status: 'reversed', reason: 'visit_not_valid', enrolmentId: entries[0].enrolmentId, reference: null };
+    if (!valid) return { status: 'not_counted', reason: 'visit_not_valid', enrolmentId: null, reference: null };
     const r = await stamps.syncCheckin(visit.id, { dryRun: true });
     const results = r?.results || [];
     // The dry run waits for a stamp being written at this moment and then finds it: read the ledger again.
     if (again && results.some(x => x.reason === 'already_stamped')) return outcome(userId, visit, false);
-    const earn = results.find(x => x.action === 'earn');
+    const earn = results.find(x => x.action === 'earn' || x.action === 'restore'); // restore: reinstated, not processed yet
     if (earn) return { status: 'pending', reason: null, enrolmentId: earn.enrolmentId, reference: null };
-    if (r?.skipped === 'processing_paused') {
-      const at = new Date(visit.timestamp);
-      const e = await db('LoyaltyEnrolment as e').join('LoyaltyCampaign as c', 'c.id', 'e.campaignId').where('e.userId', userId).where('c.gymId', visit.gymId)
-        .where('e.joinedAt', '<=', at).where(b => b.whereNull('e.endedAt').orWhere('e.endedAt', '>', at)).orderBy('e.joinedAt').first('e.id');
-      return e ? { status: 'pending', reason: null, enrolmentId: e.id, reference: null } : { status: 'not_counted', reason: 'not_joined_at_visit', enrolmentId: null, reference: null };
-    }
     const uncertain = results.find(x => x.reason === 'availability_uncertain');
     if (uncertain) return { status: 'pending', reason: null, enrolmentId: null, reference: null };
     const first = results[0];
