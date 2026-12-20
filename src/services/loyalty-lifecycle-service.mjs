@@ -26,7 +26,7 @@ const newId = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 16)
 const SYSTEM = { id: 'system:loyalty-lifecycle', role: 'system' };
 const BATCH = 500;
 
-export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => new Date() }) {
+export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => new Date(), reconciler = null }) {
   async function event(trx, { at, c, entityType = 'campaign', entityId, from, to, reason, data, runId, requestId }) {
     await trx('LoyaltyEvent').insert({
       id: newId('lev'), entityType, entityId: entityId ?? c?.id, gymId: c?.gymId ?? null, campaignId: c?.id ?? null, fromState: from ?? null,
@@ -152,13 +152,30 @@ export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => 
 
     // 5. finalise closing campaigns that have a covering reconciliation run.
     const closing = await db('LoyaltyCampaign').where({ status: 'closing' }).orderBy('attendanceCutoffAt').limit(BATCH).pluck('id');
+    out.reconciled = [];
     for (const id of closing) {
+      // M4: with LOYALTY_RECONCILIATION on, a closing campaign is reconciled first (late attendance and status changes
+      // are processed before anything is released). A run that cannot settle simply leaves the campaign waiting.
+      if (reconciler && env.reconciliation) {
+        try {
+          const r = await reconciler.reconcileCampaign({ campaignId: id, trigger: 'lifecycle' });
+          out.reconciled.push({ campaignId: id, runId: r.run?.id ?? null, finalisable: r.run?.finalisable ?? false, error: r.error ?? null });
+        } catch (err) {
+          out.reconciled.push({ campaignId: id, runId: null, finalisable: false, error: String(err?.message || err).slice(0, 200) });
+        }
+      }
       const done = await onCampaign(id, c => c.status === 'closing', async (c, trx) => {
         const runRow = plain(await trx('LoyaltyReconcileRun').where({ campaignId: c.id, status: 'finished', finalisable: true })
           .where('windowFrom', '<=', c.startsAt).where('windowTo', '>=', c.attendanceCutoffAt).where('startedAt', '>=', c.attendanceCutoffAt)
-          .orderBy('finishedAt', 'desc').first());
+          .orderBy([{ column: 'finishedAt', order: 'desc' }, { column: 'startedAt', order: 'desc' }, { column: 'id', order: 'desc' }]).first());
         const ready = R.finalisationReady({ campaign: c, run: runRow });
         if (!ready.ok) return { waiting: { campaignId: c.id, code: ready.error } };
+        // M4 (D-R24): the run must still be current, checked under the campaign lock right before release. Stamping
+        // takes this campaign's row FOR SHARE, so no stamp can land between this check and the release below; the
+        // database guard repeats the check on the status update.
+        const current = (await trx.raw('SELECT loyalty_campaign_fingerprint(?) AS f', [c.id])).rows[0].f;
+        if (runRow.dryRun || !runRow.sourceFingerprint || runRow.sourceFingerprint !== current) return { waiting: { campaignId: c.id, code: 'stale_reconciliation', runId: runRow.id } };
+        if (await trx('LoyaltyReconcileItem').where({ campaignId: c.id, status: 'open' }).first('id')) return { waiting: { campaignId: c.id, code: 'open_items' } };
         const final = c.endReason === 'cancelled' ? 'cancelled' : 'completed';
         const next = await step(c, trx, at, { status: final, finaliseRunId: runRow.id, finalisedAt: at });
         const reason = final === 'cancelled' ? 'campaign_cancelled' : 'campaign_ended';
@@ -182,6 +199,7 @@ export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => 
         requestId, data: JSON.stringify({
           closed: out.closed.length, activated: out.activated.length, restricted: out.restricted.length, unrestricted: out.unrestricted.length,
           finalised: out.finalised.length, awaitingReconciliation: out.awaitingReconciliation.length, notActivated: out.notActivated.length,
+          reconciled: out.reconciled.length,
         }), at,
       });
     });

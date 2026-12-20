@@ -104,6 +104,7 @@ import { createLoyaltyCampaignService } from '../services/loyalty-campaign-servi
 import { createLoyaltyLifecycleService } from '../services/loyalty-lifecycle-service.mjs';
 import { createLoyaltyStampService } from '../services/loyalty-stamp-service.mjs';
 import { createLoyaltyEnrolmentService } from '../services/loyalty-enrolment-service.mjs';
+import { createLoyaltyReconcileService } from '../services/loyalty-reconcile-service.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
 import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
@@ -2056,8 +2057,14 @@ export const loyaltyEnablementService = createLoyaltyEnablementService({ db, gym
 export const uatSignInService = createUatSignInService({ db, signSession, invalidateAccountStatus });
 // FitFlex Rewards M2 (dormant: routes behind LOYALTY + LOYALTY_CAMPAIGNS; processor behind LOYALTY_LIFECYCLE, no schedule).
 export const loyaltyCampaignService = createLoyaltyCampaignService({ db, gymGate, flags: loyaltyFlags });
-export const loyaltyLifecycleService = createLoyaltyLifecycleService({ db, gymGate, flags: loyaltyFlags });
+// M4: with LOYALTY_RECONCILIATION on, closing campaigns are reconciled before finalising (reconciler defined below; runs later).
+export const loyaltyLifecycleService = createLoyaltyLifecycleService({ db, gymGate, flags: loyaltyFlags,
+  reconciler: { reconcileCampaign: args => loyaltyReconcileService.reconcileCampaign(args) } });
 // FitFlex Rewards · M3: automatic stamps from verified check-ins (LOYALTY + LOYALTY_STAMPS) and member enrolment
 // (LOYALTY + LOYALTY_ENROLMENT). docs/loyalty-m3-enrolment-stamps.md. Both dormant.
 export const loyaltyStampService = createLoyaltyStampService({ db, flags: loyaltyFlags });
 export const loyaltyEnrolmentService = createLoyaltyEnrolmentService({ db, gymGate, flags: loyaltyFlags });
+// FitFlex Rewards · M4: reconciliation, replay, finalisation freshness and monitoring (LOYALTY + LOYALTY_STAMPS +
+// LOYALTY_RECONCILIATION; admin runs also LOYALTY_ADMIN_REPLAY). docs/loyalty-m4-reconciliation-recovery.md. Dormant;
+// NO job is registered (reconcileJobDefinition in the service module is prepared, unregistered).
+export const loyaltyReconcileService = createLoyaltyReconcileService({ db, stamps: loyaltyStampService, flags: loyaltyFlags });

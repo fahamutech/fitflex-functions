@@ -517,11 +517,11 @@ test('lifecycle: activation at the EAT start, end → closing, no finalisation w
   const untouched = async () => (await db('LoyaltyReward').whereIn('id', seeded.map(s => s.r))).map(r => r.status).sort();
   assert.deepEqual(await untouched(), ['issued', 'redeemed', 'reserved', 'under_review']);
   // A partial reconciliation run does not finalise.
-  await db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: c.id, trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: start, windowTo: new Date(+end - DAY), status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+end + DAY), finishedAt: new Date(+end + DAY + 1000) });
+  await db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: c.id, sourceFingerprint: db.raw('loyalty_campaign_fingerprint(?)', [c.id]), trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: start, windowTo: new Date(+end - DAY), status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+end + DAY), finishedAt: new Date(+end + DAY + 1000) });
   assert.ok((await life.run()).awaitingReconciliation.some(a => a.campaignId === c.id));
   assert.deepEqual(await untouched(), ['issued', 'redeemed', 'reserved', 'under_review']);
   // A covering run → finalised once; only the unused reservation is released; issued/under review/redeemed stay.
-  await db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: c.id, trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: start, windowTo: end, status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+end + DAY), finishedAt: new Date(+end + DAY + 2000) });
+  await db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: c.id, sourceFingerprint: db.raw('loyalty_campaign_fingerprint(?)', [c.id]), trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: start, windowTo: end, status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+end + DAY), finishedAt: new Date(+end + DAY + 2000) });
   const fin = await Promise.all([life.run(), life.run()]);
   assert.equal(fin.filter(r => r.finalised.includes(c.id)).length, 1, 'finalised exactly once');
   cur = await row(c.id);

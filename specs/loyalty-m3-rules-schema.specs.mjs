@@ -10,6 +10,7 @@ import { db } from '../src/infra/knex-store.mjs';
 
 const require = createRequire(import.meta.url);
 const m3 = require('../db/migrations/20270320090000-loyalty-enrolment-stamps.cjs');
+const m4 = require('../db/migrations/20270324090000-loyalty-reconciliation.cjs');
 const uid = p => `${p}_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
 const T = iso => new Date(iso);
 const ROLLBACK = new Error('rollback');
@@ -220,11 +221,13 @@ test('migration: down fails closed while M3 data exists; down then up on empty M
       await trx(t).del();
     }
     await trx.raw('SET LOCAL session_replication_role = origin');
+    await m4.down(trx); // M4 builds on M3, so it comes off first
     await m3.down(trx);
     for (const t of m3.NEW_TABLES) assert.equal(await trx.schema.hasTable(t), false, `${t} dropped`);
     assert.equal(await trx.schema.hasColumn('LoyaltyEnrolment', 'periodNo'), false);
     assert.equal(await trx.schema.hasColumn('LoyaltyStampEntry', 'via'), false);
     await m3.up(trx);
+    await m4.up(trx);
     for (const t of m3.NEW_TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
   });
   for (const t of m3.NEW_TABLES) assert.ok(await db.schema.hasTable(t), `${t} still there after the rollback`);

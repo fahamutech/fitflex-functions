@@ -462,7 +462,7 @@ test('E2 completion: the target is recorded once; the reservation is protected f
   process.env.LOYALTY_LIFECYCLE = 'true';
   w.set(new Date(+eatDayBounds(`2026-${w.mm}-27`).end + DAY));
   await w.life.run();
-  await db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: w.c.id, trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: w.c.startsAt, windowTo: eatDayBounds(`2026-${w.mm}-27`).end, status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+w.clock() + 1000), finishedAt: new Date(+w.clock() + 2000) });
+  await db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: w.c.id, sourceFingerprint: db.raw('loyalty_campaign_fingerprint(?)', [w.c.id]), trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: w.c.startsAt, windowTo: eatDayBounds(`2026-${w.mm}-27`).end, status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+w.clock() + 1000), finishedAt: new Date(+w.clock() + 2000) });
   w.set(new Date(+w.clock() + 5000));
   const fin = await w.life.run();
   assert.ok(fin.finalised.includes(w.c.id), JSON.stringify(fin));
