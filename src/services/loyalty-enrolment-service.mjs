@@ -20,6 +20,18 @@ import { newLoyaltyId as newId, openItem } from './loyalty-items.mjs';
 const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const KEY_RE = /^[\w.:-]{8,100}$/;
+/** The gym's own first public photo (already shown to every member on the gym page), when small enough to send inline. */
+const MAX_INLINE_PHOTO = 200_000;
+const gymPhoto = g => { const t = Array.isArray(g?.thumbnails) ? g.thumbnails[0] : null; return typeof t === 'string' && t.length <= MAX_INLINE_PHOTO ? t : null; };
+/** Keyset cursor "<ISO time>|<id>" for newest-first lists. */
+const encodeCursor = (at, id) => Buffer.from(`${new Date(at).toISOString()}|${id}`).toString('base64url');
+export function decodeCursor(c) {
+  if (typeof c !== 'string' || c.length > 200) return null;
+  const [t, id] = Buffer.from(c, 'base64url').toString('utf8').split('|');
+  const at = new Date(t);
+  return Number.isNaN(+at) || !id ? null : { at, id };
+}
+export { encodeCursor };
 
 /** What a member is told about a correction; the processor's own reason (disputed, flagged, …) stays internal. */
 const MEMBER_STAMP_REASON = Object.freeze({ reverse: 'visit_not_valid', restore: 'visit_confirmed', adjust: 'corrected' });
@@ -65,9 +77,9 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
   }
 
   /** What a member may see of a campaign (no partner cost, no inventory figures). */
-  function memberView(c, terms, gymName) {
+  function memberView(c, terms, gymName, gymImage = null) {
     return {
-      id: c.id, gymId: c.gymId, gymName: gymName ?? null, status: c.status, startsAt: c.startsAt, endsAt: c.endsAt,
+      id: c.id, gymId: c.gymId, gymName: gymName ?? null, gymImage, status: c.status, startsAt: c.startsAt, endsAt: c.endsAt,
       full: Number(c.committedCount) >= Number(c.inventoryTotal),
       terms: terms ? {
         id: terms.id, version: terms.version, name: terms.name, description: terms.description, rewardName: terms.rewardName,
@@ -79,6 +91,7 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     };
   }
   const gymNames = async (q, ids) => new Map((ids.length ? await q('Gym').whereIn('id', [...new Set(ids)]).select('id', 'name') : []).map(g => [g.id, g.name]));
+  const gymPhotos = async (q, ids) => new Map((ids.length ? await q('Gym').whereIn('id', [...new Set(ids)]).select('id', 'thumbnails') : []).map(g => [g.id, gymPhoto(g)]));
   async function liveOf(q, enrolmentId) {
     const r = await q('LoyaltyStampEntry').where({ enrolmentId }).sum({ n: 'delta' }).first();
     return Number(r?.n || 0);
@@ -95,11 +108,12 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const rows = (await db('LoyaltyCampaign').whereIn('gymId', gymIds).whereIn('status', ['active', 'paused']).where('endsAt', '>', at)
       .orderBy('startsAt', 'desc').limit(50)).map(plain);
     const names = await gymNames(db, rows.map(r => r.gymId));
+    const photos = await gymPhotos(db, rows.map(r => r.gymId));
     const out = [];
     for (const c of rows) {
       const f = await facts(db, { userId, c, at });
       if (!f.terms || hiddenFrom(f)) continue;
-      out.push({ ...memberView(c, f.terms, names.get(c.gymId)), eligibility: f.verdict.reason });
+      out.push({ ...memberView(c, f.terms, names.get(c.gymId), photos.get(c.gymId)), eligibility: f.verdict.reason });
     }
     return { campaigns: out };
   }
@@ -120,9 +134,10 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const c = got.campaign;
     const f = await facts(db, { userId, c, at: now() });
     const names = await gymNames(db, [c.gymId]);
+    const photos = await gymPhotos(db, [c.gymId]);
     const mine = await myCards({ userId, campaignId: c.id });
     if (!mine.cards.length && (!f.terms || hiddenFrom(f))) return fail('campaign_not_found', 404);
-    return { campaign: { ...memberView(c, f.terms, names.get(c.gymId)), eligibility: f.verdict.reason }, cards: mine.cards };
+    return { campaign: { ...memberView(c, f.terms, names.get(c.gymId), photos.get(c.gymId)), eligibility: f.verdict.reason }, cards: mine.cards };
   }
 
   async function eligibility({ userId, campaignId }) {
@@ -254,14 +269,16 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const [terms, reward, completion, c] = await Promise.all([
       q('LoyaltyCampaignTerms').where({ id: e.termsId }).first(), q('LoyaltyReward').where({ enrolmentId: e.id }).first(),
       q('LoyaltyCompletion').where({ enrolmentId: e.id }).first(), q('LoyaltyCampaign').where({ id: e.campaignId }).first()]);
-    const gym = c ? await q('Gym').where({ id: c.gymId }).first('name') : null;
+    const gym = c ? await q('Gym').where({ id: c.gymId }).first('name', 'thumbnails') : null;
+    // What the member could do now, for a card still in progress (e.g. membership_expired): saves the app a second call.
+    const eligibility = e.status === 'active' && c ? (await facts(q, { userId: e.userId, c: plain(c), at: now() })).verdict.reason : null;
     // The latest visit whose stamp still stands (a reversed visit is not a qualifying one).
     const last = R.standingEntries((await q('LoyaltyStampEntry').where({ enrolmentId: e.id })).map(plain)).map(x => x.checkinId).filter(Boolean);
     const lastEarn = last.length ? await q('LoyaltyStampEntry').where({ enrolmentId: e.id, entryType: 'earn' }).whereIn('checkinId', last).orderBy('occurredAt', 'desc').first('occurredAt') : null;
     const live = await liveOf(q, e.id);
     const required = Number(terms?.stampsRequired || 0);
     return {
-      enrolmentId: e.id, campaignId: e.campaignId, gymId: c?.gymId ?? null, gymName: gym?.name ?? null, campaignStatus: c?.status ?? null,
+      enrolmentId: e.id, campaignId: e.campaignId, gymId: c?.gymId ?? null, gymName: gym?.name ?? null, gymImage: gymPhoto(gym), eligibility, campaignStatus: c?.status ?? null,
       campaignStartsAt: c?.startsAt ?? null, campaignEndsAt: c?.endsAt ?? null,
       name: terms?.name ?? null, rewardName: terms?.rewardName ?? null, rewardDescription: terms?.rewardDescription ?? null, rewardImageUrl: terms?.rewardImageUrl ?? null,
       terms: terms?.terms ?? null, termsVersion: terms?.version ?? null, maxStampsPerDay: terms?.maxStampsPerDay ?? null, rewardValidityDays: terms?.rewardValidityDays ?? null,
@@ -273,16 +290,21 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     };
   }
 
-  async function myCards({ userId, campaignId = null, all = false }) {
+  async function myCards({ userId, campaignId = null, all = false, cursor = null, limit = 50 }) {
     let q = db('LoyaltyEnrolment').where({ userId });
     if (campaignId) q = q.where({ campaignId });
     if (!all && !campaignId) {
       q = q.where(b => b.where({ status: 'active' }).orWhereExists(db('LoyaltyCompletion as x').whereRaw('x."enrolmentId" = "LoyaltyEnrolment".id').where('x.status', 'pending_issuance')));
     }
-    const rows = (await q.orderBy('joinedAt', 'desc').limit(100)).map(plain);
+    const after = decodeCursor(cursor);
+    if (after) q = q.where(b => b.where('joinedAt', '<', after.at).orWhere(w => w.where('joinedAt', after.at).where('id', '<', after.id)));
+    const size = Math.min(Math.max(Number(limit) || 50, 1), 100);
+    const rows = (await q.orderBy([{ column: 'joinedAt', order: 'desc' }, { column: 'id', order: 'desc' }]).limit(size + 1)).map(plain);
+    const page = rows.slice(0, size);
     const cards = [];
-    for (const e of rows) cards.push(await cardOf(db, e));
-    return { cards };
+    for (const e of page) cards.push(await cardOf(db, e));
+    const last = page[page.length - 1];
+    return { cards, next: rows.length > size ? encodeCursor(last.joinedAt, last.id) : null };
   }
 
   async function cardById({ userId, enrolmentId }) {

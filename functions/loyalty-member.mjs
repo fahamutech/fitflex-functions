@@ -72,7 +72,7 @@ export const memberLoyaltyWithdraw = route('post', '/me/loyalty/campaigns/:campa
 
 export const memberLoyaltyCards = route('get', '/me/loyalty/cards',
   'my stamp cards: active ones and completed ones waiting for their reward (?all=true: every participation, past included) → { cards: [{ enrolmentId, campaignId, name, rewardName, status, periodNo, stamps, stampsRequired, remaining, lastQualifyingVisitAt, completed, reward, gymName, reward and terms details }] }.',
-  ({ userId, query }) => svc.myCards({ userId, all: query.all === 'true' }));
+  ({ userId, query }) => svc.myCards({ userId, all: query.all === 'true', cursor: query.cursor || null, limit: query.limit }));
 
 export const memberLoyaltyCardStamps = route('get', '/me/loyalty/cards/:enrolmentId/stamps',
   'the stamp history of one of my cards → { enrolmentId, stamps: [{ type: earn|reverse|restore|adjust, delta, businessDate, visitAt, reason, recordedAt }] }. 404 card_not_found.',
@@ -81,8 +81,8 @@ export const memberLoyaltyCardStamps = route('get', '/me/loyalty/cards/:enrolmen
 // ── M5 support: what my visits did, and asking FitFlex to check one ─────────
 
 export const memberLoyaltyVisits = route('get', '/me/loyalty/visits',
-  'my check-ins of the last 90 days at gyms where I have a stamp card (?gymId=, ?limit= ≤50), newest first → { visits: [{ checkinId, gymId, gymName, visitAt, businessDate, status: stamped|reversed|under_review|pending|not_counted, reason, reference, canReport }] }. reason (not_counted, reversed): day_already_counted, card_complete, not_joined_at_visit, campaign_not_running, programme_not_running, visit_type, visit_not_valid, not_eligible.',
-  ({ userId, query }) => visits.visits({ userId, gymId: query.gymId || null, limit: query.limit }));
+  'my check-ins of the last 90 days at gyms where I have a stamp card (?gymId=, ?limit= ≤50), newest first → { visits: [{ checkinId, gymId, gymName, visitAt, businessDate, status: stamped|reversed|under_review|pending|not_counted, reason, reference, canReport, reportableFrom, request: { reference, status: open|answered, outcome: stamp_added|claim_upheld|no_stamp|closed, requestedAt, answeredAt } | null }], next } (?cursor=). reason (not_counted, reversed): day_already_counted, card_complete, not_joined_at_visit, campaign_not_running, programme_not_running, visit_type, visit_not_valid, not_eligible.',
+  ({ userId, query }) => visits.visits({ userId, gymId: query.gymId || null, limit: query.limit, cursor: query.cursor || null }));
 
 export const memberLoyaltyVisit = route('get', '/me/loyalty/visits/:checkinId',
   'one of my check-ins → { visit, card } (card: the stamp card it belongs to, or null). Use it after a check-in: pending means the visit is recorded and its stamp is still being processed. 404 visit_not_found.',
