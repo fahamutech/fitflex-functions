@@ -68,6 +68,7 @@ async function gym(label, categories) {
 /** An approved, running campaign at `gymId` for `categories` (3 stamps). */
 async function campaign(gymId, owner, categories, reward, extra = {}) {
   const actor = { id: owner.id, role: 'owner', gymIds: [gymId] };
+  clock = daysAgo(65);
   let c = ok(await campaigns.createDraft({ actor, gymId, body: {
     name: { en: 'Visit 3 times', sw: 'Tembelea mara 3' }, description: { en: 'One stamp for each day you train with us.', sw: 'Muhuri mmoja kwa kila siku unayofanya mazoezi nasi.' },
     rewardName: reward, rewardDescription: { en: 'Collect it at reception.', sw: 'Ichukue mapokezi.' },
