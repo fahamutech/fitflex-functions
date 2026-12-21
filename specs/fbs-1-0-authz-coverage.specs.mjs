@@ -75,7 +75,7 @@ async function guardsOnly(route, claims) {
 
 // Feature switches whose routes answer 404 feature_disabled BEFORE any auth while off. They are turned on while a mode
 // runs so the probes reach the authorisation guards (otherwise a route could hide from the inventory behind its flag).
-const ROUTE_FLAGS = ['GYM_CUSTOM_PASSES', 'LOYALTY', 'LOYALTY_CAMPAIGNS'];
+const ROUTE_FLAGS = ['GYM_CUSTOM_PASSES', 'LOYALTY', 'LOYALTY_CAMPAIGNS', 'LOYALTY_REDEEM'];
 
 async function withMode(mode, fn) {
   const keys = ['IDENTITY_V2', 'V2_ORG_AUTHZ', ...ROUTE_FLAGS];

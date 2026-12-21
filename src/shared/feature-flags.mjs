@@ -986,13 +986,27 @@ export function directoryReverifyMonths() {
  *                              reconciles closing campaigns before finalising. Needs LOYALTY and LOYALTY_STAMPS.
  *   LOYALTY_ADMIN_REPLAY       M4: admin-started runs, previews and replays (campaign, gym, period). Needs
  *                              LOYALTY_RECONCILIATION. Off: reads only.
+ *   LOYALTY_ISSUANCE           M6a (D-R49): turns completed cards (LoyaltyCompletion pending_issuance) into issued rewards;
+ *                              validity starts at issuance. Needs LOYALTY. Off: completed cards wait, nothing is lost.
+ *                              Independent of LOYALTY_REDEEM: issued while redemption is off, a reward's validity is
+ *                              protected by a global redemption interruption (D-R17/D-R50).
+ *   LOYALTY_REDEEM             (above) M6a: member reward codes, partner validate/confirm, recent redemptions. Off: issued
+ *                              rewards keep their (protected) expiry; nothing is redeemed.
+ *   LOYALTY_REDEMPTION_CORRECTIONS  M6b: partner correction requests, member disputes and FitFlex decisions. Needs
+ *                              LOYALTY only (A3, 2026-12-21): a redemption interruption never stops reporting a past
+ *                              problem, reviewing a case or recording a decision. Restoring a reward never overrides the
+ *                              redemption switch: a restored reward is redeemable only while LOYALTY_REDEEM is on.
+ * Settings (platform-only, never partner-editable): LOYALTY_CODE_TTL_MINUTES (5), LOYALTY_CODE_MAX_ATTEMPTS (5),
+ * LOYALTY_CORRECTION_WINDOW_MINUTES (15). Secret: LOYALTY_CODE_HMAC_KEYS ("keyId:secret,…", each secret ≥ 32
+ * characters) with LOYALTY_CODE_KEY_ID naming the current key; owner-provisioned, checked at start (src/shared/loyalty-redemption-config.mjs).
  * A category is usable by a campaign only when its env switch is on (where it has one) AND the admin's per-gym
  * enablement allows it AND the campaign's terms include it: a gym can narrow FitFlex's choice, never widen it, and no
  * client or partner setting can turn any of these on. Trainer attendance is never eligible in the MVP (D-R02).
  */
 export const LOYALTY_FLAGS = Object.freeze(['LOYALTY', 'LOYALTY_STAMPS', 'LOYALTY_REDEEM', 'LOYALTY_NOTIFICATIONS',
   'LOYALTY_PLATFORM_MEMBERS', 'LOYALTY_SPONSORED_MEMBERS', 'LOYALTY_CAMPAIGNS', 'LOYALTY_LIFECYCLE', 'LOYALTY_ENROLMENT',
-  'LOYALTY_AVAILABILITY_CONTROL', 'LOYALTY_RECONCILIATION', 'LOYALTY_ADMIN_REPLAY', 'LOYALTY_WELCOME_CREDITS']);
+  'LOYALTY_AVAILABILITY_CONTROL', 'LOYALTY_RECONCILIATION', 'LOYALTY_ADMIN_REPLAY', 'LOYALTY_WELCOME_CREDITS',
+  'LOYALTY_ISSUANCE', 'LOYALTY_REDEMPTION_CORRECTIONS']);
 export const loyaltyOn = () => on('LOYALTY');
 export const loyaltyStampsOn = () => loyaltyOn() && on('LOYALTY_STAMPS');
 export const loyaltyRedeemOn = () => loyaltyOn() && on('LOYALTY_REDEEM');
@@ -1006,6 +1020,8 @@ export const loyaltyAvailabilityControlOn = () => on('LOYALTY_AVAILABILITY_CONTR
 export const loyaltyWelcomeCreditsOn = () => loyaltyStampsOn() && on('LOYALTY_WELCOME_CREDITS');
 export const loyaltyReconciliationOn = () => loyaltyStampsOn() && on('LOYALTY_RECONCILIATION');
 export const loyaltyAdminReplayOn = () => loyaltyReconciliationOn() && on('LOYALTY_ADMIN_REPLAY');
+export const loyaltyIssuanceOn = () => loyaltyOn() && on('LOYALTY_ISSUANCE');
+export const loyaltyRedemptionCorrectionsOn = () => loyaltyOn() && on('LOYALTY_REDEMPTION_CORRECTIONS');
 
 /** Every Loyalty switch as the server sees it now (what loyalty-rules takes as `env`). */
 export function loyaltyFlags() {
@@ -1014,6 +1030,7 @@ export function loyaltyFlags() {
     platformMembers: loyaltyPlatformMembersOn(), sponsoredMembers: loyaltySponsoredMembersOn(),
     campaigns: loyaltyCampaignsOn(), lifecycle: loyaltyLifecycleOn(), enrolment: loyaltyEnrolmentOn(),
     reconciliation: loyaltyReconciliationOn(), adminReplay: loyaltyAdminReplayOn(), welcomeCredits: loyaltyWelcomeCreditsOn(),
+    issuance: loyaltyIssuanceOn(), corrections: loyaltyRedemptionCorrectionsOn(),
   };
 }
 
@@ -1044,6 +1061,12 @@ export function requireLoyaltyReconciliation(_req, res, next) {
 /** M4 admin runs and replays: also need LOYALTY_ADMIN_REPLAY. */
 export function requireLoyaltyAdminReplay(_req, res, next) {
   if (!loyaltyAdminReplayOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/** M6a member codes and partner redemption routes: 404 feature_disabled unless LOYALTY and LOYALTY_REDEEM are on. */
+export function requireLoyaltyRedeem(_req, res, next) {
+  if (!loyaltyRedeemOn()) return res.status(404).json({ error: 'feature_disabled' });
   next();
 }
 

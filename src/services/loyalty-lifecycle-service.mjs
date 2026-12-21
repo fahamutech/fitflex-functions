@@ -81,7 +81,8 @@ export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => 
       if (last && !snapshot.redeem && !open && lastSnap?.redeem) {
         await trx('LoyaltyRedemptionInterruption').insert({ id: newId('lri'), scope: 'global', cause: 'redeem_switch_off', startedAt: at, openedBy: SYSTEM.id, reason: 'LOYALTY_REDEEM off' });
       } else if (snapshot.redeem && open) {
-        await trx('LoyaltyRedemptionInterruption').where({ id: open.id }).update({ endedAt: at, closedBy: SYSTEM.id, updatedAt: at });
+        // Never before it started (another server's clock may be slightly behind the opener's): see M6a doc, clock skew.
+        await trx('LoyaltyRedemptionInterruption').where({ id: open.id }).whereNull('endedAt').update({ endedAt: trx.raw('GREATEST(?::timestamptz, "startedAt")', [at]), closedBy: SYSTEM.id, updatedAt: at });
       }
       return true;
     });
@@ -141,7 +142,8 @@ export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => 
       } else if (row.status === 'paused' && ok.ok) {
         const done = await onCampaign(row.id, c => c.status === 'paused' && c.holdBy === 'system', async (c, trx) => {
           const next = await step(c, trx, at, { status: 'active', holdBy: null, holdKind: null, holdReason: null });
-          await trx('LoyaltyRedemptionInterruption').where({ scope: 'campaign', campaignId: c.id, cause: 'gym_restriction' }).whereNull('endedAt').update({ endedAt: at, closedBy: SYSTEM.id, updatedAt: at });
+          await trx('LoyaltyRedemptionInterruption').where({ scope: 'campaign', campaignId: c.id, cause: 'gym_restriction' }).whereNull('endedAt')
+            .update({ endedAt: trx.raw('GREATEST(?::timestamptz, "startedAt")', [at]), closedBy: SYSTEM.id, updatedAt: at }); // never before it started (clock skew)
           await event(trx, { at, c: next, from: 'paused', to: 'active', reason: 'gym eligible again', runId, requestId });
           await audit(trx, { at, c, action: 'loyalty.campaign_unrestricted', before: { status: 'paused' }, after: { status: 'active' }, runId });
           return row.id;

@@ -104,6 +104,8 @@ export const REWARD_MOVES = Object.freeze([
   ['issued', 'voided', ['admin']],
   ['under_review', 'issued', ['admin']],
   ['under_review', 'voided', ['admin']],
+  // M6a (D-R47): only an approved correction (FitFlex admin with loyalty_redemption_admin) restores a redeemed reward.
+  ['redeemed', 'issued', ['admin']],
 ]);
 export const REVIEW_MOVES = Object.freeze([['open', 'resolved', ['admin']]]);
 
@@ -921,3 +923,55 @@ export function ledgerActionFor({ checkinStatus, entries }) {
 
 /** Why a check-in's status change reverses its stamp (LoyaltyStampEntry.reason). */
 export const REVERSAL_REASON = Object.freeze({ disputed: 'checkin_disputed', flagged: 'checkin_flagged', voided: 'checkin_voided' });
+
+// ── Redemption (M6a: D-R31..D-R36, D-R47..D-R51, F-M6-1..F-M6-7) ───────────────
+
+/** Prefix of a reward QR token. Anything else (a membership or check-in QR) is refused as not_a_reward_code. */
+export const REWARD_TOKEN_PREFIX = 'ffr1.';
+/** Confirmation reference alphabet: no I or O (read aloud at the counter). */
+export const REFERENCE_ALPHABET = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+export const REFERENCE_PATTERN = /^FFR-[0-9A-HJ-NP-Z]{6}$/;
+/** FitFlex's own permission for redemption corrections and disputes (F-M6-6). Never granted automatically. */
+export const ADMIN_SCOPE_REDEMPTION = 'loyalty_redemption_admin';
+
+/** F-M6-3: staff see the first name and the last name's initial, nothing else about the member. */
+export function memberDisplayName(displayName) {
+  const parts = String(displayName ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  if (parts.length === 1) return parts[0];
+  return `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.`;
+}
+
+/** What the staff member typed or scanned. → { kind: 'token'|'code', value } | { error } */
+export function parseRedemptionInput(body) {
+  const token = typeof body?.token === 'string' ? body.token.trim() : '';
+  const code = typeof body?.code === 'string' ? body.code.replace(/\s+/g, '') : '';
+  if (token && code) return { error: 'one_of_token_or_code' };
+  if (token) return token.startsWith(REWARD_TOKEN_PREFIX) && token.length <= 200 ? { kind: 'token', value: token } : { error: 'not_a_reward_code' };
+  if (code) return /^\d{6}$/.test(code) ? { kind: 'code', value: code } : { error: 'invalid_code' };
+  return { error: 'token_or_code_required' };
+}
+
+/**
+ * The periods in which a reward could not be redeemed, for protectedExpiry (D-R50): redemption interruptions (global,
+ * the reward's gym, campaign or reward), administrative reviews of the reward, investigation items on its enrolment,
+ * and redemptions later corrected (from confirmation to correction). Overlaps merge in mergeInterruptions, so nothing
+ * counts twice. → { periods, held, paused }: held = an open review/item or under_review; paused = an open interruption.
+ */
+export function redemptionPeriods({ reward, interruptions = [], reviews = [], items = [], redemptions = [] }) {
+  const periods = [];
+  let paused = false;
+  let held = reward?.status === 'under_review';
+  for (const i of interruptions) { periods.push({ startedAt: i.startedAt, endedAt: i.endedAt ?? null }); if (i.endedAt == null) paused = true; }
+  for (const r of reviews) { periods.push({ startedAt: r.openedAt, endedAt: r.resolvedAt ?? null }); if (r.status === 'open') held = true; }
+  for (const it of items) { periods.push({ startedAt: it.openedAt, endedAt: it.resolvedAt ?? null }); if (it.status === 'open') held = true; }
+  for (const d of redemptions) if (d.status === 'corrected' && d.correctedAt) periods.push({ startedAt: d.confirmedAt, endedAt: d.correctedAt });
+  return { periods, held, paused };
+}
+
+/** A confirmation reference from random bytes (FFR-XXXXXX). */
+export function referenceFrom(bytes) {
+  let out = '';
+  for (let i = 0; i < 6; i += 1) out += REFERENCE_ALPHABET[bytes[i] % REFERENCE_ALPHABET.length];
+  return `FFR-${out}`;
+}

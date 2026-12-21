@@ -17,6 +17,7 @@ import { createLoyaltyCampaignService } from '../src/services/loyalty-campaign-s
 import { createLoyaltyLifecycleService } from '../src/services/loyalty-lifecycle-service.mjs';
 import { eatDayBounds } from '../src/shared/loyalty-rules.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
+import { markRedeemed } from './support/loyalty-redeemed-fixture.mjs';
 
 await ensureInit();
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty M2 specs run only with FITFLEX_USE_CI_DB=1');
@@ -87,7 +88,7 @@ async function seedRewards(campaignId, gymId, termsId, statuses, { joinedAt = ne
     if (s === 'released') await db('LoyaltyReward').where({ id: r }).update({ status: 'released', releasedAt: new Date(), releaseReason: 'member_left' });
     if (['issued', 'under_review', 'redeemed', 'expired', 'voided'].includes(s)) await issue();
     if (s === 'under_review') await db('LoyaltyReward').where({ id: r }).update({ status: 'under_review' });
-    if (s === 'redeemed') await db('LoyaltyReward').where({ id: r }).update({ status: 'redeemed', redeemedAt: new Date(), redeemedBy: 'spec_staff' });
+    if (s === 'redeemed') await markRedeemed(db, { id: r });
     if (s === 'expired') await db('LoyaltyReward').where({ id: r }).update({ status: 'expired' });
     if (s === 'voided') await db('LoyaltyReward').where({ id: r }).update({ status: 'voided', voidedBy: 'spec_admin', voidReason: 'spec' });
     ids.push({ r, e, u, s });
@@ -152,6 +153,7 @@ after(async () => {
     await trx('LoyaltyEnrolmentAttempt').whereIn('campaignId', c).del();
     await trx('LoyaltyStampDayClaim').whereIn('gymId', made.gyms).del();
     await trx('LoyaltyStampEntry').whereIn('gymId', made.gyms).del();
+    for (const t of ['LoyaltyRedemptionCorrection', 'LoyaltyRedemption', 'LoyaltyRedemptionValidation', 'LoyaltyRedemptionCredential']) await trx(t).whereIn('rewardId', trx('LoyaltyReward').whereIn('gymId', made.gyms).select('id')).del(); // M6a evidence
     await trx('LoyaltyReward').whereIn('gymId', made.gyms).del();
     await trx('LoyaltyEnrolment').whereIn('campaignId', c).del();
     await trx('LoyaltyCampaignTerms').whereIn('campaignId', c).del();

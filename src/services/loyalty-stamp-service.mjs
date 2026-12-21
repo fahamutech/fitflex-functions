@@ -27,7 +27,7 @@ const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
 const SYSTEM = 'system:loyalty-stamps';
 const isUnique = (err, name) => err?.code === '23505' && (!name || `${err.constraint || ''} ${err.message || ''}`.includes(name));
 
-export function createLoyaltyStampService({ db, flags, now = () => new Date(), log = console }) {
+export function createLoyaltyStampService({ db, flags, now = () => new Date(), log = console, afterCompletion = null }) {
   const counters = { processed: 0, earned: 0, reversed: 0, restored: 0, duplicates: 0, failures: 0, items: 0 };
 
   /** Run fn inside a savepoint; a unique violation named in `names` rolls back only the savepoint. → { ok, err } */
@@ -314,6 +314,11 @@ export function createLoyaltyStampService({ db, flags, now = () => new Date(), l
     };
     const out = await db.transaction(work);
     counters.processed += 1;
+    // M6a: after commit, hand completed cards to issuance (LOYALTY_ISSUANCE). Never affects the stamp or the check-in.
+    const done = (out?.results || []).filter(r => r.enrolmentId && (r.completion === 'created' || r.completion === 'reinstated')).map(r => r.enrolmentId);
+    if (done.length && afterCompletion && !dryRun) {
+      try { await afterCompletion(done); } catch (err) { log.warn?.('[loyalty] issuance hook failed; the issuance run retries it:', err?.message); }
+    }
     return out;
   }
 

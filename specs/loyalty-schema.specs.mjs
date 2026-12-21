@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { db } from '../src/infra/knex-store.mjs';
+import { markRedeemed } from './support/loyalty-redeemed-fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const migration = require('../db/migrations/20270309090000-loyalty-foundation.cjs');
@@ -14,6 +15,7 @@ const m2migration = require('../db/migrations/20270317090000-loyalty-campaign-ma
 const m3migration = require('../db/migrations/20270320090000-loyalty-enrolment-stamps.cjs');
 const m4migration = require('../db/migrations/20270324090000-loyalty-reconciliation.cjs');
 const m5b = require('../db/migrations/20270327090000-loyalty-visit-eligibility.cjs');
+const m6a = require('../db/migrations/20270404090000-loyalty-redemption.cjs');
 
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty schema specs run only with FITFLEX_USE_CI_DB=1');
 
@@ -88,6 +90,7 @@ async function teardown() {
     for (const type of ['restore', 'reverse']) await trx('LoyaltyStampEntry').whereIn('campaignId', c).where({ entryType: type }).del();
     await trx('LoyaltyStampEntry').whereIn('campaignId', c).del();
     await trx('LoyaltyRewardReview').whereIn('rewardId', trx('LoyaltyReward').whereIn('campaignId', c).select('id')).del();
+    for (const t of ['LoyaltyRedemptionCorrection', 'LoyaltyRedemption', 'LoyaltyRedemptionValidation', 'LoyaltyRedemptionCredential']) await trx(t).whereIn('rewardId', trx('LoyaltyReward').whereIn('campaignId', c).select('id')).del(); // M6a evidence
     await trx('LoyaltyReward').whereIn('campaignId', c).del();
     await trx('LoyaltyEnrolment').whereIn('campaignId', c).del();
     await trx('LoyaltyCampaignTerms').whereIn('campaignId', c).del();
@@ -114,11 +117,13 @@ test('migration: ten Loyalty tables; down drops them all when empty and up recre
   assert.equal(migration.TABLES.length, 10);
   await inRollback(async (trx) => {
     await trx.raw('SET LOCAL session_replication_role = replica');
+    for (const t of ['LoyaltyRedemptionCorrection', 'LoyaltyRedemption', 'LoyaltyRedemptionValidation', 'LoyaltyRedemptionCredential']) await trx(t).del(); // M6a's
     for (const t of m3migration.TABLES) { // children first (M3's, M2's, then M1's)
       if (t === 'LoyaltyStampEntry') for (const type of ['restore', 'reverse']) await trx(t).where({ entryType: type }).del();
       await trx(t).del();
     }
     await trx.raw('SET LOCAL session_replication_role = origin');
+    await m6a.down(trx); // M6a builds on the rest
     await m5b.down(trx); // M5B builds on the rest
     await m4migration.down(trx); // M4, M3 and M2 build on these tables, so they come off first
     await m3migration.down(trx);
@@ -132,6 +137,7 @@ test('migration: ten Loyalty tables; down drops them all when empty and up recre
     await m3migration.up(trx);
     await m4migration.up(trx);
     await m5b.up(trx);
+    await m6a.up(trx);
     for (const t of m3migration.TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
   });
   for (const t of migration.TABLES) assert.ok(await db.schema.hasTable(t), `${t} still there after the rollback`);
@@ -319,7 +325,7 @@ test('inventory: each reservation is counted; capacity full refuses the next; a 
   // Member 2 earns and redeems: still committed, forever.
   const now = Date.now();
   await db('LoyaltyReward').where({ id: people[1].r }).update({ status: 'issued', issuedAt: new Date(now), expiresAt: new Date(now + 30 * DAY) });
-  await db('LoyaltyReward').where({ id: people[1].r }).update({ status: 'redeemed', redeemedAt: new Date(), redeemedBy: 'spec_staff' });
+  await markRedeemed(db, { id: people[1].r });
   assert.equal(await committed(c), 2);
   await rejects(db('LoyaltyReward').where({ id: people[1].r }).update({ status: 'released', releasedAt: new Date() }), /redeemed → released is not allowed/);
   await rejects(db('LoyaltyReward').where({ id: people[1].r }).del(), /never deleted/);
@@ -436,6 +442,6 @@ test('financial isolation: no Loyalty table references or is referenced by a che
   const { people: [p] } = await world({ members: 1 });
   const now = Date.now();
   await db('LoyaltyReward').where({ id: p.r }).update({ status: 'issued', issuedAt: new Date(now), expiresAt: new Date(now + DAY) });
-  await db('LoyaltyReward').where({ id: p.r }).update({ status: 'redeemed', redeemedAt: new Date(), redeemedBy: 'spec_staff' });
+  await markRedeemed(db, { id: p.r });
   assert.deepEqual(await count(), beforeCounts);
 });

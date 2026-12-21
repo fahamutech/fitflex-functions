@@ -107,6 +107,8 @@ import { createLoyaltyEnrolmentService } from '../services/loyalty-enrolment-ser
 import { createLoyaltyReconcileService } from '../services/loyalty-reconcile-service.mjs';
 import { createLoyaltyVisitService } from '../services/loyalty-visit-service.mjs';
 import { createLoyaltyAttributionService } from '../services/loyalty-attribution-service.mjs';
+import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-service.mjs';
+import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
 import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
@@ -2064,7 +2066,9 @@ export const loyaltyLifecycleService = createLoyaltyLifecycleService({ db, gymGa
   reconciler: { reconcileCampaign: args => loyaltyReconcileService.reconcileCampaign(args) } });
 // FitFlex Rewards · M3: automatic stamps from verified check-ins (LOYALTY + LOYALTY_STAMPS) and member enrolment
 // (LOYALTY + LOYALTY_ENROLMENT). docs/loyalty-m3-enrolment-stamps.md. Both dormant.
-export const loyaltyStampService = createLoyaltyStampService({ db, flags: loyaltyFlags });
+// M6a: a card completed by a stamp is issued straight away when LOYALTY_ISSUANCE is on (the hook never throws).
+export const loyaltyStampService = createLoyaltyStampService({ db, flags: loyaltyFlags,
+  afterCompletion: ids => loyaltyRedemptionService.afterCompletion(ids) });
 export const loyaltyEnrolmentService = createLoyaltyEnrolmentService({ db, gymGate, flags: loyaltyFlags });
 // FitFlex Rewards · M4: reconciliation, replay, finalisation freshness and monitoring (LOYALTY + LOYALTY_STAMPS +
 // LOYALTY_RECONCILIATION; admin runs also LOYALTY_ADMIN_REPLAY). docs/loyalty-m4-reconciliation-recovery.md. Dormant;
@@ -2074,3 +2078,10 @@ export const loyaltyReconcileService = createLoyaltyReconcileService({ db, stamp
 export const loyaltyVisitService = createLoyaltyVisitService({ db, stamps: loyaltyStampService, cards: loyaltyEnrolmentService });
 // M5B: read-only attribution aggregates for one campaign (D-R42, D-R43).
 export const loyaltyAttributionService = createLoyaltyAttributionService({ db });
+// FitFlex Rewards · M6a: issuance (LOYALTY_ISSUANCE), member codes and partner redemption (LOYALTY_REDEEM), expiry and
+// interruption protection. docs/loyalty-m6a-issuance-redemption.md. Dormant; NO job is registered.
+export const loyaltyRedemptionService = createLoyaltyRedemptionService({ db, flags: loyaltyFlags });
+if (loyaltyFlags().redeem) reportRedemptionConfig();
+// A2: an environment change takes effect only through a restart, so recording the redemption switch at start captures
+// every flip when it becomes effective, even if no run happens for days (best effort; never blocks start-up).
+if (loyaltyFlags().loyalty && process.env.FITFLEX_SKIP_LOYALTY_START_RECORD !== '1') loyaltyRedemptionService.recordSwitchAtStart();
