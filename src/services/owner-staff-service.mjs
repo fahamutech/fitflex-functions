@@ -89,7 +89,13 @@ export function createOwnerStaffService({
     if (scopedGymIds.length === 0) return { error: 'must_assign_to_at_least_one_owned_gym', status: 400 };
 
     const existing = await users.findAsync(u => sameEmail(u.email, email) && u.userType === 'gym_staff');
-    if (existing) return { error: 'email_already_in_use', status: 409 };
+    if (existing) {
+      // FBS-1.0b B1: someone a change of owner left with no gym is added back on the account they already have. The
+      // password sent here is ignored: they sign in with their own PIN (an owner never sets an existing one this way).
+      const back = await reinstateReleased({ row: existing, gymIds: scopedGymIds, aclPermissions, displayName, actorId, via: 'owner_added' });
+      if (back) return { staff: { ...hydrateStaff(back), reinstated: true } };
+      return { error: 'email_already_in_use', status: 409 };
+    }
 
     let firebaseUid = null;
     // True only when this call set the Firebase password (the owner knows it).
@@ -263,6 +269,40 @@ export function createOwnerStaffService({
       unassigned.push(id);
     }
     return { unassigned };
+  }
+
+  /**
+   * Was this staff member left with no gym by a change of owner (unassignOnOwnerChange), and nothing else? Someone an
+   * owner had already suspended stays suspended: the last audit row says what they were before. False while the flag is off.
+   */
+  async function isReleased(row) {
+    if (!staffSessionRevocationOn() || !db || row?.userType !== 'gym_staff') return false;
+    if (row.accountStatus !== 'suspended' || (row.gymIds || []).length || row.gymId) return false;
+    const last = await db('AuditLog').where({ target: row.id, action: 'gym_staff_unassigned_on_transfer' }).orderBy('at', 'desc').first();
+    const json = v => (typeof v === 'string' ? JSON.parse(v) : v);
+    return Boolean(last) && (json(last.before)?.accountStatus || 'active') === 'active';
+  }
+
+  /**
+   * FBS-1.0b B1: put a released staff member to work again at `gymIds`, with only the permissions given now (the old
+   * owner's never come back). Returns the updated row, or null when they are not released or someone else added them
+   * first. Their PIN and the cut-off on old sessions are kept.
+   */
+  async function reinstateReleased({ row, gymIds, aclPermissions, displayName, actorId = null, via }) {
+    if (!gymIds?.length || !(await isReleased(row))) return null;
+    const patch = {
+      gymIds, gymId: gymIds[0], aclPermissions: aclPermissions || [], accountStatus: 'active',
+      ...(displayName ? { displayName } : {}), updatedAt: new Date().toISOString(),
+    };
+    // One conditional write, so two owners adding the same person at once cannot both win.
+    if (!(await users.updateByIdWhereAsync(row.id, { accountStatus: 'suspended', gymId: null }, patch))) return null;
+    // Through a hooked write as well, so the staff membership (Identity V2 I4) follows.
+    const updated = await users.updateByIdAsync(row.id, { updatedAt: new Date().toISOString() });
+    forgetSession(row.id);
+    await audit(actorId, 'gym_staff_reinstated', row.id,
+      { gymIds: row.gymIds || [], accountStatus: row.accountStatus, aclPermissions: row.aclPermissions || [] },
+      { gymIds, accountStatus: 'active', aclPermissions: aclPermissions || [], via });
+    return updated;
   }
 
   // ── B3a: start PIN reset and the forced change ──────────────────────────────
@@ -460,5 +500,5 @@ export function createOwnerStaffService({
     return { user: await users.findByIdAsync(user.id) };
   }
 
-  return { list, create, update, remove, resetPin, changeStartPin, unassignOnOwnerChange };
+  return { list, create, update, remove, resetPin, changeStartPin, unassignOnOwnerChange, reinstateReleased };
 }

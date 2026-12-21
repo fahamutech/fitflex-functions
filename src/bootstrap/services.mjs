@@ -1367,6 +1367,7 @@ export const b2bSponsorRefundService = createB2BSponsorRefundService({ db, refun
 // Identity V2 · I6: invitations (gym staff and trainers; no credentials set by organisations).
 export const invitationService = createInvitationService({
   db, users, trainers, auditLog, ownerStaffAclScopes: GYM_STAFF_ACL_SCOPES,
+  reinstateStaff: args => ownerStaffService.reinstateReleased(args),
   notify: (userId, message) => notificationService.notify(userId, message),
   activateDirectMembership: args => memberManagement.activateDirectMembership(args),
   gymSaleGate: async gymId => gymGate.check(await gymService.loadById(gymId), GYM_PURPOSES.DESK_SALE),
