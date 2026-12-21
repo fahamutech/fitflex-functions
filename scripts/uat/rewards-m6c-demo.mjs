@@ -14,30 +14,14 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
+import { openIsolatedDb, refuse, cleanupFrom } from './rewards-demo-common.mjs';
+
 const cleanup = process.argv[2] === '--cleanup';
 const out = cleanup ? process.argv[3] : process.argv[2];
-const refuse = why => { console.error(`refused: ${why}`); process.exit(1); };
 if (!out) refuse('usage: rewards-m6c-demo.mjs <output.json> | --cleanup <output.json>');
-if (process.env.NODE_ENV === 'production') refuse('NODE_ENV is production');
-if (process.env.FITFLEX_USE_CI_DB !== '1' || !process.env.DATABASE_URL_CI) refuse('set FITFLEX_USE_CI_DB=1 and DATABASE_URL_CI to an isolated local database');
-let host = '';
-try { host = new URL(process.env.DATABASE_URL_CI).hostname; } catch { refuse('DATABASE_URL_CI is not a URL'); }
-if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(host)) refuse('the database server must be on this machine (localhost)');
+if (cleanup) await cleanupFrom(out, 'm6c demo');
 const NEEDED = ['LOYALTY', 'LOYALTY_CAMPAIGNS', 'LOYALTY_ENROLMENT', 'LOYALTY_STAMPS', 'LOYALTY_ISSUANCE', 'LOYALTY_REDEEM', 'LOYALTY_REDEMPTION_CORRECTIONS'];
-const missing = NEEDED.filter(f => process.env[f] !== 'true');
-if (!cleanup && missing.length) refuse(`turn on ${missing.join(', ')} (local only)`);
-if (!cleanup && !process.env.LOYALTY_CODE_HMAC_KEYS) refuse('set LOYALTY_CODE_HMAC_KEYS to a throw-away local key (keyId:secret)');
-const { db } = await import('../../src/infra/knex-store.mjs');
-const name = (await db.raw('select current_database() as n')).rows[0].n;
-if (!/^fitflex_(ci|uat)_/.test(name)) { await db.destroy(); refuse(`database ${name} is not an isolated fitflex_ci_* / fitflex_uat_* one`); }
-if (cleanup) {
-  const seeded = JSON.parse(fs.readFileSync(out, 'utf8'));
-  if (seeded.database !== name) { await db.destroy(); refuse(`the output file was seeded in ${seeded.database}, not ${name}`); }
-  await removeDemo(seeded.made);
-  console.log(`m6c demo removed from ${name}: ${seeded.made.gyms.length} gyms, ${seeded.made.users.length} people.`);
-  await db.destroy();
-  process.exit(0);
-}
+const { db, name } = await openIsolatedDb({ needed: NEEDED, needKeys: true });
 const { sign } = await import('../../src/auth/jwt.mjs');
 const { gymGate } = await import('../../src/bootstrap/services.mjs');
 const { loyaltyFlags } = await import('../../src/shared/feature-flags.mjs');
@@ -181,40 +165,3 @@ for (const [key, m] of Object.entries(extra)) sessions[key] = session(m);
 fs.writeFileSync(out, JSON.stringify({ database: name, gyms: { main, second }, campaigns: { smoothie: c.id }, rewards, references: { older: olderRef }, sessions, made }, null, 2), { mode: 0o600 });
 console.log(`m6c/m6d demo ready in ${name}: 2 gyms, 1 campaign, ${5 + Object.keys(extra).length} members with rewards, owner, 5 staff, support and 3 decision-makers. Sessions written to the output file.`);
 process.exit(0);
-
-/**
- * Removes everything one seed run made (its gyms and people, and every Rewards row that hangs off them). Local
- * isolated database only (checked above): the append-only guards are bypassed inside this one transaction, exactly as
- * the specs' teardown does. The programme activation and platform rows are left: other runs may rely on them.
- */
-async function removeDemo({ gyms, users }) {
-  const has = t => db.schema.hasTable(t);
-  await db.transaction(async (trx) => {
-    await trx.raw('SET LOCAL session_replication_role = replica');
-    const c = trx('LoyaltyCampaign').whereIn('gymId', gyms).select('id');
-    const rw = trx('LoyaltyReward').whereIn('gymId', gyms).select('id');
-    const ks = trx('LoyaltyRedemptionCase').whereIn('rewardId', rw).select('id');
-    for (const t of ['LoyaltyRedemptionCaseAction', 'LoyaltyRedemptionCaseNote', 'LoyaltyRedemptionCaseSubmission']) await trx(t).whereIn('caseId', ks).del();
-    await trx('LoyaltyRedemptionCorrection').whereIn('rewardId', rw).del();
-    await trx('LoyaltyRedemptionCase').whereIn('rewardId', rw).del();
-    await trx('LoyaltyRedemption').whereIn('rewardId', rw).del();
-    if (await has('LoyaltyFulfilmentException')) await trx('LoyaltyFulfilmentException').whereIn('rewardId', rw).del(); // M6d
-    for (const t of ['LoyaltyRedemptionValidation', 'LoyaltyRedemptionCredential', 'LoyaltyRewardExpiryAdjustment', 'LoyaltyRewardReview']) await trx(t).whereIn('rewardId', rw).del();
-    await trx('LoyaltyRedemptionAttempt').whereIn('gymId', gyms).del();
-    await trx('LoyaltyRedemptionInterruption').whereIn('gymId', gyms).orWhereIn('campaignId', c).orWhereIn('rewardId', rw).del();
-    await trx('LoyaltyReconcileItem').whereIn('gymId', gyms).orWhereIn('userId', users).del();
-    for (const t of ['LoyaltyCompletion', 'LoyaltyStampDayClaim', 'LoyaltyStampEntry', 'LoyaltyReward']) await trx(t).whereIn('gymId', gyms).del();
-    for (const t of ['LoyaltyEnrolmentAttempt', 'LoyaltyEnrolment', 'LoyaltyCampaignTerms']) await trx(t).whereIn('campaignId', c).del();
-    await trx('LoyaltyEvent').whereIn('gymId', gyms).del();
-    const ids = (await c).map(r => r.id);
-    await trx('LoyaltyCampaign').whereIn('id', ids).update({ finaliseRunId: null, finalisedAt: null });
-    await trx('LoyaltyReconcileRun').whereIn('campaignId', ids).orWhereIn('gymId', gyms).del();
-    await trx('LoyaltyCampaign').whereIn('id', ids).del();
-    await trx('LoyaltyGymEnablement').whereIn('gymId', gyms).del();
-    await trx('Checkin').whereIn('gymId', gyms).orWhereIn('memberId', users).del();
-    await trx('Subscription').whereIn('memberId', users).del();
-    await trx('AuditLog').where('action', 'like', 'loyalty.%').whereIn('actor', users).del();
-    await trx('User').whereIn('id', users).del();
-    await trx('Gym').whereIn('id', gyms).del();
-  });
-}
