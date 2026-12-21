@@ -15,7 +15,7 @@
 //               was handed over; the M1 inventory trigger then frees its slot (F-M6-1).
 import { randomBytes, randomInt } from 'node:crypto';
 import * as R from '../shared/loyalty-rules.mjs';
-import { codeHasher, checkRedemptionConfig, redemptionSettings } from '../shared/loyalty-redemption-config.mjs';
+import { codeHasher, checkRedemptionConfig, redemptionSettings, fulfilmentSettings } from '../shared/loyalty-redemption-config.mjs';
 import { newLoyaltyId as newId } from './loyalty-items.mjs';
 
 const DAY_MS = 86_400_000;
@@ -29,6 +29,7 @@ const isUnique = (err, name) => err?.code === '23505' && (!name || String(err?.c
 
 export function createLoyaltyRedemptionService({ db, flags, now = () => new Date(), env = process.env, log = console, hooks = {} }) {
   const settings = () => redemptionSettings(env);
+  const fset = () => fulfilmentSettings(env);
 
   async function event(q, { at, entityType, entityId, gymId = null, campaignId = null, from = null, to, actor = null, reason = null, data = {} }) {
     await q('LoyaltyEvent').insert({
@@ -57,11 +58,19 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
       q('LoyaltyReconcileItem').where(b => b.where({ rewardId: reward.id }).orWhere({ enrolmentId: reward.enrolmentId })).select('status', 'openedAt', 'resolvedAt'),
       q('LoyaltyRedemption').where({ rewardId: reward.id }).select('status', 'confirmedAt', 'correctedAt'),
     ]);
-    const p = R.redemptionPeriods({ reward, interruptions, reviews, items, redemptions });
-    if (!reward.issuedAt) return { ...p, expiresAt: null, open: p.paused, applied: [], expired: false };
-    const out = R.protectedExpiry({ originalExpiresAt: reward.originalExpiresAt ?? reward.expiresAt, issuedAt: reward.issuedAt, interruptions: p.periods });
+    // D-R67: distinct unavailability incidents (first protectMax) set floors; an 'extension_limit' review protects beyond.
+    const fs = fset();
+    const [incidents, investigations] = await Promise.all([
+      q('LoyaltyFulfilmentException').where({ rewardId: reward.id }).whereNull('duplicateOf').orderBy('at').orderBy('id').select('id', 'at', 'validatedAt'),
+      q('LoyaltyFulfilmentSignal').where({ rewardId: reward.id, kind: 'extension_limit' }).select('openedAt', 'closedAt'),
+    ]);
+    const floors = incidents.slice(0, fs.protectMax).map(x => ({ id: x.id, at: x.at, validAt: x.validatedAt, days: fs.protectDays }));
+    const p = R.redemptionPeriods({ reward, interruptions, reviews, items, redemptions, investigations });
+    if (!reward.issuedAt) return { ...p, expiresAt: null, open: p.paused, applied: [], floorsApplied: [], expired: false, incidents: incidents.length };
+    const out = R.protectedExpiry({ originalExpiresAt: reward.originalExpiresAt ?? reward.expiresAt, issuedAt: reward.issuedAt, interruptions: p.periods, floors });
     const expired = !out.open && !p.held && !p.paused && +out.expiresAt <= +at;
-    return { ...p, expiresAt: out.expiresAt, open: out.open, applied: out.applied, expired };
+    return { ...p, expiresAt: out.expiresAt, open: out.open, applied: out.applied, floorsApplied: out.floorsApplied, expired, incidents: incidents.length,
+      investigating: investigations.some(v => v.closedAt == null) };
   }
 
   /**
@@ -317,14 +326,28 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     if (reward.status === 'issued' && state === 'paused') unavailable = redeemOn ? 'redemption_paused' : 'redemption_temporarily_unavailable';
     else if (reward.status === 'issued' && state === 'being_checked') unavailable = 'reward_held';
     // D-R62: the gym could not hand the reward over recently; the reward is untouched and still valid.
+    // D-R68: the notice is a display window; the incident itself stays (history) until redeemed or resolved by FitFlex.
+    const incidents = (await q('LoyaltyFulfilmentException as x').leftJoin('LoyaltyFulfilmentResolution as r', 'r.exceptionId', 'x.id')
+      .leftJoin('Gym as g', 'g.id', 'x.gymId').where('x.rewardId', reward.id).whereNull('x.duplicateOf').orderBy('x.at', 'desc').limit(20)
+      .select('x.id', 'x.at', 'x.reason', 'x.gymId', 'g.name as gymName', 'r.resolution', 'r.at as resolvedAt'))
+      .map(x => ({ at: iso(x.at), reason: x.reason, gym: { id: x.gymId, name: x.gymName ?? null }, resolved: x.resolution != null,
+        resolution: x.resolution ?? null, resolvedAt: iso(x.resolvedAt) }));
     let fulfilmentIssue = null;
-    if (reward.status === 'issued') {
-      const since = new Date(+at - R.FULFILMENT_NOTICE_HOURS * 3_600_000);
-      const x = await q('LoyaltyFulfilmentException').where({ rewardId: reward.id }).where('at', '>', since).orderBy('at', 'desc').first('at', 'reason');
-      if (x) fulfilmentIssue = { at: iso(x.at), reason: x.reason };
+    if (reward.status === 'issued' && incidents.length && !incidents[0].resolved && +new Date(incidents[0].at) > +at - fset().noticeHours * 3_600_000) {
+      const told = await q('LoyaltyEvent').where({ entityType: 'reward', entityId: reward.id, reason: 'member_reported_unavailable' })
+        .where('at', '>=', new Date(incidents[0].at)).orderBy('at', 'desc').first('at');
+      fulfilmentIssue = { at: incidents[0].at, reason: incidents[0].reason, gym: incidents[0].gym, protectedUntil: iso(p.expiresAt),
+        underReview: Boolean(p.investigating), memberReportedAt: iso(told?.at) };
     }
+    // The member can tell FitFlex while the latest incident is unresolved (after the notice window too).
+    const openIncident = reward.status === 'issued' && incidents.length && !incidents[0].resolved;
+    const lastFloor = (p.floorsApplied || []).filter(f => !f.longer).at(-1);
     return {
       fulfilmentIssue,
+      fulfilmentHistory: incidents,
+      canReportUnavailable: Boolean(openIncident),
+      // D-R67: the expiry was moved later because the gym could not hand the reward over; the original is kept.
+      expiryAdjustment: lastFloor ? { reason: 'reward_unavailable_at_gym', originalExpiresAt: iso(reward.originalExpiresAt ?? null), incidentAt: iso(lastFloor.at) } : null,
       id: reward.id, campaignId: reward.campaignId, gym: gym ? { id: gym.id, name: gym.name } : { id: reward.gymId, name: null },
       rewardName: snap.rewardName ?? null, rewardDescription: snap.rewardDescription ?? null, rewardImageUrl: snap.rewardImageUrl ?? null,
       status: reward.status, state, issuedAt: iso(reward.issuedAt), expiresAt: iso(p.expiresAt ?? reward.expiresAt), expiryProtected: p.open || p.applied.length > 0,
@@ -572,6 +595,12 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
         await trx('LoyaltyRedemptionCredential').where({ id: cred.id, status: 'active' }).update({ status: 'consumed', endedAt: at, updatedAt: at });
         await trx('LoyaltyRedemptionValidation').where({ id: validationId }).update({ consumedAt: at });
         await attempt(trx, { rewardId: reward.id, gymId, staffId: who.id, outcome: 'redeemed', idempotencyKey: `confirm:${key}`, at });
+        // D-R68: the reward was physically given, so its outstanding unavailability incidents are resolved.
+        const outstanding = await trx('LoyaltyFulfilmentException as x').leftJoin('LoyaltyFulfilmentResolution as r', 'r.exceptionId', 'x.id')
+          .where('x.rewardId', reward.id).whereNull('x.duplicateOf').whereNull('r.id').select('x.id');
+        for (const o of outstanding) {
+          await trx('LoyaltyFulfilmentResolution').insert({ id: newId('lfr'), exceptionId: o.id, resolution: 'redeemed', resolvedBy: who.id, redemptionId: d.id, at });
+        }
         const c = { gymId, campaignId: reward.campaignId };
         await event(trx, { at, entityType: 'reward', entityId: reward.id, ...c, from: 'issued', to: 'redeemed', actor: { ...actor, id: who.id, role: who.role }, reason: 'reward given',
           data: { reference: d.reference, redemptionId: d.id } });
@@ -667,25 +696,242 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
       if (out) return out;
       const view = x => ({ exception: { id: x.id, reason: x.reason, at: iso(x.at) }, ...endedView({ ...v, endedAt: v.endedAt ?? at, endReason: v.endReason ?? 'reward_unavailable' }) });
       const mine = plain(await trx('LoyaltyFulfilmentException').where({ validationId: v.id }).first());
-      if (mine) return { ...view(mine), idempotent: true };
+      if (mine) return { ...view(mine), idempotent: true, ...(mine.duplicateOf ? { alreadyReported: true } : {}) };
       if (v.endedAt) return fail('validation_ended', 409, { endReason: v.endReason });
-      const since = new Date(+at - R.FULFILMENT_NOTICE_HOURS * 3_600_000);
-      const recent = plain(await trx('LoyaltyFulfilmentException').where({ rewardId: v.rewardId, gymId }).where('at', '>', since).orderBy('at', 'desc').first());
+      const fs = fset();
+      // D-R68: one distinct incident per reward and gym in a rolling window; later reports are kept, linked to it.
+      const since = new Date(+at - fs.duplicateHours * 3_600_000);
+      const recent = plain(await trx('LoyaltyFulfilmentException').where({ rewardId: v.rewardId, gymId }).whereNull('duplicateOf')
+        .where('at', '>', since).orderBy('at', 'desc').first());
       await trx('LoyaltyRedemptionValidation').where({ id: v.id }).whereNull('endedAt').whereNull('consumedAt')
         .update({ endedAt: at, endReason: 'reward_unavailable', endedBy: who.id });
-      if (recent) {
-        await attempt(trx, { rewardId: v.rewardId, gymId, staffId: who.id, outcome: 'unavailable', at });
-        return { ...view(recent), idempotent: true, alreadyReported: true };
-      }
-      const reward = plain(await trx('LoyaltyReward').where({ id: v.rewardId }).first());
+      const reward = plain(await trx('LoyaltyReward').where({ id: v.rewardId }).forUpdate().first());
       const row = { id: newId('lfx'), validationId: v.id, rewardId: v.rewardId, campaignId: reward.campaignId, gymId, reportedBy: who.id, reportedRole: who.role,
-        reason, note: note || null, validatedAt: v.validatedAt, at };
+        reason, note: note || null, validatedAt: v.validatedAt, at, duplicateOf: recent?.id ?? null };
       await trx('LoyaltyFulfilmentException').insert(row);
       await attempt(trx, { rewardId: v.rewardId, gymId, staffId: who.id, outcome: 'unavailable', at });
+      if (recent) {
+        // Audited, but no second incident, no second expiry adjustment and no second notice.
+        await audit(trx, { at, actor: { id: who.id }, action: 'loyalty.reward_unavailable_repeat', target: v.rewardId, before: null,
+          after: { duplicateOf: recent.id, reason, gymId, role: who.role, validationId: v.id, requestId: actor.requestId ?? null } });
+        return { ...view(recent), idempotent: true, alreadyReported: true };
+      }
       await audit(trx, { at, actor: { id: who.id }, action: 'loyalty.reward_unavailable_at_counter', target: v.rewardId, before: { status: reward.status },
         after: { status: reward.status, reason, gymId, role: who.role, validationId: v.id, requestId: actor.requestId ?? null } });
-      return view(row);
+      await event(trx, { at, entityType: 'reward', entityId: reward.id, gymId, campaignId: reward.campaignId, from: reward.status, to: reward.status,
+        actor: { ...actor, id: who.id, role: who.role }, reason: 'reward_unavailable_at_counter', data: { exceptionId: row.id, reason } });
+      const protectedExpiry = await protectAfterIncident(trx, { reward, row, at });
+      const signals = await evaluateSignals(trx, { reward, gymId, at, fs });
+      await notice(trx, { at, kind: 'reward_unavailable', reward, data: { exceptionId: row.id, gymId, expiresAt: protectedExpiry.expiresAt } });
+      return { ...view(row), protectedExpiry, signals };
     });
+  }
+
+  /**
+   * D-R67/D-R68: the member tells FitFlex the reward is still not available after the gym reported it. One report per
+   * open incident; it raises a high-priority reward investigation. Nothing about the reward changes here.
+   */
+  async function memberReportUnavailable({ actor, rewardId, body = {} }) {
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    if (note.length > 500) return fail('validation_failed', 422, { fields: { note: 'at most 500 characters' } });
+    return db.transaction(async (trx) => {
+      const at = now();
+      const reward = plain(await trx('LoyaltyReward').where({ id: rewardId, userId: actor.id }).forUpdate().first());
+      if (!reward) return fail('reward_not_found', 404);
+      if (reward.status !== 'issued') return fail('no_open_incident', 409);
+      const x = plain(await trx('LoyaltyFulfilmentException as x').leftJoin('LoyaltyFulfilmentResolution as r', 'r.exceptionId', 'x.id')
+        .where('x.rewardId', reward.id).whereNull('x.duplicateOf').orderBy('x.at', 'desc').first('x.id', 'x.at', 'x.gymId', 'r.id as resolutionId'));
+      if (!x || x.resolutionId) return fail('no_open_incident', 409);
+      const told = await trx('LoyaltyEvent').where({ entityType: 'reward', entityId: reward.id, reason: 'member_reported_unavailable' }).where('at', '>=', x.at).first('at');
+      if (told) return { report: { rewardId: reward.id, incidentAt: iso(x.at), reportedAt: iso(told.at) }, alreadyReported: true };
+      await event(trx, { at, entityType: 'reward', entityId: reward.id, gymId: x.gymId, campaignId: reward.campaignId, from: reward.status, to: reward.status,
+        actor: { ...actor, role: 'member' }, reason: 'member_reported_unavailable', data: { exceptionId: x.id, ...(note ? { note } : {}) } });
+      await audit(trx, { at, actor, action: 'loyalty.member_reported_unavailable', target: reward.id, after: { exceptionId: x.id } });
+      const distinct = Number((await trx('LoyaltyFulfilmentException').where({ rewardId: reward.id }).whereNull('duplicateOf').count('* as n').first()).n);
+      await openSignal(trx, { kind: 'reward_investigation', subjectKey: `reward:${reward.id}`, gymId: x.gymId, campaignId: reward.campaignId, rewardId: reward.id,
+        count: distinct, threshold: { memberReported: true }, windowFrom: reward.issuedAt, windowTo: at, priority: 'high', at });
+      return { report: { rewardId: reward.id, incidentAt: iso(x.at), reportedAt: iso(at) } };
+    });
+  }
+
+  /**
+   * D-R67: protectedExpiry = max(currentEffectiveExpiry, incident + protectDays), applied through protection() so holds,
+   * interruptions and earlier adjustments count in time order. Never shortens; never revives; one adjustment per incident
+   * (basisKey incident:<id>). Past protectMax a reward-scoped 'extension_limit' review opens instead, which keeps the reward
+   * from expiring until FitFlex closes it.
+   */
+  async function protectAfterIncident(trx, { reward, row, at }) {
+    const fs = fset();
+    const distinct = Number((await trx('LoyaltyFulfilmentException').where({ rewardId: reward.id }).whereNull('duplicateOf').count('* as n').first()).n);
+    if (distinct > fs.protectMax) {
+      await openSignal(trx, { kind: 'extension_limit', subjectKey: `reward:${reward.id}`, gymId: row.gymId, campaignId: reward.campaignId, rewardId: reward.id,
+        count: distinct, threshold: { protectMax: fs.protectMax }, windowFrom: reward.issuedAt, windowTo: at, priority: 'high', at });
+    }
+    const p = await protection(trx, reward, at);
+    const before = new Date(reward.expiresAt);
+    const adjusted = +p.expiresAt > +before;
+    if (adjusted) {
+      const ins = await trx.raw(`INSERT INTO "LoyaltyRewardExpiryAdjustment" (id, "rewardId", "previousExpiresAt", "newExpiresAt", basis, "basisKey", "actorId", reason, at)
+        VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?) ON CONFLICT ("rewardId", "basisKey") DO NOTHING RETURNING id`,
+      [newId('lre'), reward.id, before, p.expiresAt, JSON.stringify({ incidentId: row.id, incidentAt: iso(row.at), protectDays: fs.protectDays,
+        originalExpiresAt: iso(reward.originalExpiresAt), rule: 'max(currentEffectiveExpiry, incident + protectDays)' }), `incident:${row.id}`,
+      row.reportedBy, 'reward unavailable at the gym: validity protected (D-R67)', at]);
+      if (ins.rows?.length) {
+        await trx('LoyaltyReward').where({ id: reward.id }).update({ expiresAt: p.expiresAt, version: reward.version + 1, updatedAt: at });
+        await event(trx, { at, entityType: 'reward', entityId: reward.id, gymId: row.gymId, campaignId: reward.campaignId, from: reward.status, to: reward.status,
+          reason: 'expiry_protected_after_unavailable', data: { exceptionId: row.id, previousExpiresAt: iso(before), expiresAt: iso(p.expiresAt) } });
+      }
+    }
+    return { previousExpiresAt: iso(before), expiresAt: iso(p.expiresAt), originalExpiresAt: iso(reward.originalExpiresAt), adjusted,
+      underReview: distinct > fs.protectMax, open: p.open };
+  }
+
+  async function openSignal(trx, s) {
+    const existing = plain(await trx('LoyaltyFulfilmentSignal').where({ kind: s.kind, subjectKey: s.subjectKey, status: 'open' }).forUpdate().first());
+    if (existing) {
+      await trx('LoyaltyFulfilmentSignal').where({ id: existing.id }).update({ count: s.count, attempts: s.attempts ?? null, windowTo: s.windowTo, updatedAt: s.at });
+      return { id: existing.id, kind: s.kind, opened: false };
+    }
+    const id = newId('lfs');
+    await trx('LoyaltyFulfilmentSignal').insert({ id, kind: s.kind, subjectKey: s.subjectKey, gymId: s.gymId ?? null, campaignId: s.campaignId ?? null,
+      rewardId: s.rewardId ?? null, count: s.count, attempts: s.attempts ?? null, threshold: JSON.stringify(s.threshold), windowFrom: s.windowFrom, windowTo: s.windowTo,
+      priority: s.priority ?? 'normal', status: 'open', openedAt: s.at, updatedAt: s.at });
+    await audit(trx, { at: s.at, actor: null, action: 'loyalty.fulfilment_signal_opened', target: id, after: { kind: s.kind, subjectKey: s.subjectKey, count: s.count } });
+    return { id, kind: s.kind, opened: true };
+  }
+
+  /** D-R69 pilot thresholds. Signals are information for FitFlex operations: nothing is penalised or switched off. */
+  async function evaluateSignals(trx, { reward, gymId, at, fs }) {
+    const out = [];
+    const distinct = (q, days) => {
+      let b = trx('LoyaltyFulfilmentException').whereNull('duplicateOf').where(q);
+      if (days) b = b.where('at', '>', new Date(+at - days * DAY_MS));
+      return b.count('* as n').first().then(r => Number(r.n));
+    };
+    const ops = await distinct({ gymId }, fs.gymOpsDays);
+    if (ops >= fs.gymOpsCount) out.push(await openSignal(trx, { kind: 'gym_operations_review', subjectKey: `gym:${gymId}`, gymId, count: ops,
+      threshold: { count: fs.gymOpsCount, days: fs.gymOpsDays }, windowFrom: new Date(+at - fs.gymOpsDays * DAY_MS), windowTo: at, at }));
+    const perf = await distinct({ gymId }, fs.gymPerfDays);
+    if (perf >= fs.gymPerfCount) out.push(await openSignal(trx, { kind: 'gym_performance_review', subjectKey: `gym:${gymId}`, gymId, count: perf,
+      threshold: { count: fs.gymPerfCount, days: fs.gymPerfDays }, windowFrom: new Date(+at - fs.gymPerfDays * DAY_MS), windowTo: at, at }));
+    const same = await distinct({ rewardId: reward.id });
+    if (same >= fs.rewardInvestigateCount) out.push(await openSignal(trx, { kind: 'reward_investigation', subjectKey: `reward:${reward.id}`, gymId,
+      campaignId: reward.campaignId, rewardId: reward.id, count: same, threshold: { count: fs.rewardInvestigateCount }, windowFrom: reward.issuedAt, windowTo: at,
+      priority: 'high', at }));
+    const c = await campaignRate(trx, { campaignId: reward.campaignId, at, days: fs.campaignDays });
+    if (c.attempts >= fs.campaignMinAttempts && c.incidents * 100 > fs.campaignRatePct * c.attempts) {
+      out.push(await openSignal(trx, { kind: 'campaign_unavailability', subjectKey: `campaign:${reward.campaignId}`, campaignId: reward.campaignId,
+        count: c.incidents, attempts: c.attempts, threshold: { ratePct: fs.campaignRatePct, minAttempts: fs.campaignMinAttempts, days: fs.campaignDays },
+        windowFrom: new Date(+at - fs.campaignDays * DAY_MS), windowTo: at, at }));
+    }
+    return out;
+  }
+
+  /** Qualifying fulfilment attempts = effective-or-corrected confirmations + distinct unavailability incidents in the window. */
+  async function campaignRate(q, { campaignId, at, days }) {
+    const from = new Date(+at - days * DAY_MS);
+    const [r, x] = await Promise.all([
+      q('LoyaltyRedemption').where({ campaignId }).where('confirmedAt', '>', from).count('* as n').first(),
+      q('LoyaltyFulfilmentException').where({ campaignId }).whereNull('duplicateOf').where('at', '>', from).count('* as n').first(),
+    ]);
+    const incidents = Number(x.n);
+    return { incidents, redeemed: Number(r.n), attempts: incidents + Number(r.n) };
+  }
+
+  // ── Admin: fulfilment incidents, signals and indicators (D-R68/D-R69; dashboards are M8) ────────────────
+  async function adminIncidents({ query = {} }) {
+    const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 200);
+    let b = db('LoyaltyFulfilmentException as x').leftJoin('LoyaltyFulfilmentResolution as r', 'r.exceptionId', 'x.id');
+    if (query.gymId) b = b.where('x.gymId', String(query.gymId));
+    if (query.campaignId) b = b.where('x.campaignId', String(query.campaignId));
+    if (query.rewardId) b = b.where('x.rewardId', String(query.rewardId));
+    if (query.status === 'open') b = b.whereNull('r.id').whereNull('x.duplicateOf');
+    else if (query.status === 'resolved') b = b.whereNotNull('r.id');
+    else if (query.status === 'duplicate') b = b.whereNotNull('x.duplicateOf');
+    const rows = await b.orderBy('x.at', 'desc').limit(limit).select('x.*', 'r.resolution', 'r.resolvedBy', 'r.at as resolvedAt', 'r.note as resolutionNote');
+    return { incidents: rows.map(x => ({ id: x.id, rewardId: x.rewardId, campaignId: x.campaignId, gymId: x.gymId, reason: x.reason, note: x.note,
+      reportedBy: x.reportedBy, reportedRole: x.reportedRole, at: iso(x.at), validatedAt: iso(x.validatedAt), duplicateOf: x.duplicateOf ?? null,
+      status: x.duplicateOf ? 'duplicate' : x.resolution ? 'resolved' : 'open', resolution: x.resolution ?? null, resolvedBy: x.resolvedBy ?? null,
+      resolvedAt: iso(x.resolvedAt), resolutionNote: x.resolutionNote ?? null })) };
+  }
+
+  async function resolveIncident({ actor, incidentId, body = {} }) {
+    const resolution = body.resolution;
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    if (!['admin_resolved', 'admin_dismissed'].includes(resolution)) return fail('validation_failed', 422, { fields: { resolution: 'admin_resolved or admin_dismissed' } });
+    if (note.length < 3 || note.length > 500) return fail('validation_failed', 422, { fields: { note: '3–500 characters' } });
+    return db.transaction(async (trx) => {
+      const at = now();
+      const x = plain(await trx('LoyaltyFulfilmentException').where({ id: incidentId }).forUpdate().first());
+      if (!x) return fail('not_found', 404);
+      if (x.duplicateOf) return fail('duplicate_incident', 409, { duplicateOf: x.duplicateOf });
+      const done = plain(await trx('LoyaltyFulfilmentResolution').where({ exceptionId: x.id }).first());
+      if (done) return { incident: { id: x.id, status: 'resolved', resolution: done.resolution, resolvedAt: iso(done.at) }, idempotent: true };
+      await trx('LoyaltyFulfilmentResolution').insert({ id: newId('lfr'), exceptionId: x.id, resolution, resolvedBy: actor.id, note, at });
+      await audit(trx, { at, actor, action: 'loyalty.fulfilment_incident_resolved', target: x.id, before: { status: 'open' }, after: { resolution }, reason: note });
+      return { incident: { id: x.id, status: 'resolved', resolution, resolvedAt: iso(at) } };
+    });
+  }
+
+  async function adminSignals({ query = {} }) {
+    let b = db('LoyaltyFulfilmentSignal');
+    if (query.status === 'open' || query.status === 'closed') b = b.where({ status: query.status });
+    if (query.kind) b = b.where({ kind: String(query.kind) });
+    if (query.gymId) b = b.where({ gymId: String(query.gymId) });
+    const rows = (await b.orderByRaw(`CASE WHEN priority = 'high' THEN 0 ELSE 1 END`).orderBy('openedAt', 'desc').limit(200)).map(plain);
+    return { signals: rows.map(x => ({ ...x, threshold: typeof x.threshold === 'string' ? JSON.parse(x.threshold) : x.threshold,
+      windowFrom: iso(x.windowFrom), windowTo: iso(x.windowTo), openedAt: iso(x.openedAt), updatedAt: iso(x.updatedAt), closedAt: iso(x.closedAt) })) };
+  }
+
+  /** Closing an 'extension_limit' review ends its protection period: the time it was open is given back (≥ 7 days, D-R50). */
+  async function closeSignal({ actor, signalId, body = {} }) {
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    if (note.length < 3 || note.length > 500) return fail('validation_failed', 422, { fields: { note: '3–500 characters' } });
+    return db.transaction(async (trx) => {
+      const at = now();
+      const g = plain(await trx('LoyaltyFulfilmentSignal').where({ id: signalId }).forUpdate().first());
+      if (!g) return fail('not_found', 404);
+      if (g.status === 'closed') return { signal: { id: g.id, status: 'closed', closedAt: iso(g.closedAt) }, idempotent: true };
+      await trx('LoyaltyFulfilmentSignal').where({ id: g.id }).update({ status: 'closed', closedAt: at, closedBy: actor.id, closeNote: note, updatedAt: at });
+      await audit(trx, { at, actor, action: 'loyalty.fulfilment_signal_closed', target: g.id, before: { status: 'open' }, after: { status: 'closed', kind: g.kind }, reason: note });
+      let expiresAt = null;
+      if (g.kind === 'extension_limit' && g.rewardId) {
+        const reward = plain(await trx('LoyaltyReward').where({ id: g.rewardId }).forUpdate().first());
+        if (reward?.status === 'issued') {
+          const p = await protection(trx, reward, at);
+          expiresAt = iso(p.expiresAt);
+          if (!p.open && +p.expiresAt !== +new Date(reward.expiresAt)) {
+            await trx('LoyaltyRewardExpiryAdjustment').insert({ id: newId('lre'), rewardId: reward.id, previousExpiresAt: reward.expiresAt, newExpiresAt: p.expiresAt,
+              basis: JSON.stringify({ signalId: g.id, openedAt: iso(g.openedAt), closedAt: iso(at) }), basisKey: `signal:${g.id}`, actorId: actor.id,
+              reason: 'fulfilment review closed: protected time given back (D-R67)', at });
+            await trx('LoyaltyReward').where({ id: reward.id }).update({ expiresAt: p.expiresAt, version: reward.version + 1, updatedAt: at });
+          }
+        }
+      }
+      return { signal: { id: g.id, status: 'closed', closedAt: iso(at), kind: g.kind }, ...(expiresAt ? { rewardExpiresAt: expiresAt } : {}) };
+    });
+  }
+
+  /** Monitoring indicators for one gym or campaign (numbers only; M8 builds the dashboard). */
+  async function indicators({ query = {} }) {
+    const at = now();
+    const fs = fset();
+    const out = { at: iso(at), settings: fs };
+    if (query.gymId) {
+      const gymId = String(query.gymId);
+      const n = async days => Number((await db('LoyaltyFulfilmentException').where({ gymId }).whereNull('duplicateOf').where('at', '>', new Date(+at - days * DAY_MS)).count('* as n').first()).n);
+      const open = Number((await db('LoyaltyFulfilmentException as x').leftJoin('LoyaltyFulfilmentResolution as r', 'r.exceptionId', 'x.id')
+        .where('x.gymId', gymId).whereNull('x.duplicateOf').whereNull('r.id').count('* as n').first()).n);
+      const byReason = await db('LoyaltyFulfilmentException').where({ gymId }).whereNull('duplicateOf').where('at', '>', new Date(+at - fs.gymPerfDays * DAY_MS))
+        .groupBy('reason').select('reason').count('* as n');
+      out.gym = { gymId, incidents7d: await n(fs.gymOpsDays), incidents30d: await n(fs.gymPerfDays), openIncidents: open,
+        byReason: Object.fromEntries(byReason.map(r => [r.reason, Number(r.n)])) };
+    }
+    if (query.campaignId) {
+      const c = await campaignRate(db, { campaignId: String(query.campaignId), at, days: fs.campaignDays });
+      out.campaign = { campaignId: String(query.campaignId), ...c, ratePct: c.attempts ? Math.round((c.incidents * 1000) / c.attempts) / 10 : null };
+    }
+    return out;
   }
 
   // ── Expiry (D-R50, F-M6-1) ─────────────────────────────────────────────────
@@ -722,10 +968,11 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
       if (reward.status !== 'issued') { out.skipped.push({ rewardId: id, reason: `reward_${reward.status}` }); return; }
       const p = await protection(trx, reward, at);
       if (+p.expiresAt !== +new Date(reward.expiresAt)) {
-        const basisKey = `periods:${R.interruptionBasisKey(p.applied)}`;
+        const basisKey = R.expiryBasisKey(p.applied, p.floorsApplied);
         await trx.raw(`INSERT INTO "LoyaltyRewardExpiryAdjustment" (id, "rewardId", "previousExpiresAt", "newExpiresAt", basis, "basisKey", "actorId", reason, at)
           VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?) ON CONFLICT ("rewardId", "basisKey") DO NOTHING`,
-        [newId('lre'), id, reward.expiresAt, p.expiresAt, JSON.stringify(p.applied.map(a => ({ from: iso(a.from), to: iso(a.to), remainingMs: a.remainingMs }))), basisKey,
+        [newId('lre'), id, reward.expiresAt, p.expiresAt, JSON.stringify([...p.applied.map(a => ({ from: iso(a.from), to: iso(a.to), remainingMs: a.remainingMs })),
+          ...(p.floorsApplied || []).filter(f => !f.longer).map(f => ({ incidentId: f.id, incidentAt: iso(f.at), floor: iso(f.newExpiresAt) }))]), basisKey,
           actor?.id ?? SYSTEM, 'redemption unavailable: validity protected (D-R50)', at]);
         await trx('LoyaltyReward').where({ id }).update({ expiresAt: p.expiresAt, version: reward.version + 1, updatedAt: at });
         out.extended.push({ rewardId: id, from: iso(reward.expiresAt), to: iso(p.expiresAt) });
@@ -821,6 +1068,7 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
   }
 
   return { issueEnrolment, issuePending, afterCompletion, myRewards, myReward, createCredential, validate, confirm, recent, cancelValidation, reportUnavailable, runExpiry,
+    adminIncidents, resolveIncident, adminSignals, closeSignal, indicators, memberReportUnavailable,
     applyApprovedCorrection, restoreInTx, adminHistory, adminList, recordSwitchAtStart, recordInterruption, closeInterruption, listInterruptions,
     protection: (reward, at = now()) => protection(db, reward, at) };
 }

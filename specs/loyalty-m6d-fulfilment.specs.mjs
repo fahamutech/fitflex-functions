@@ -82,7 +82,7 @@ const flagsOn = (list = ALL_ON) => { for (const f of LOYALTY_FLAGS) delete proce
 const off = f => { delete process.env[f]; };
 
 /** A synthetic campaign in `month` of 2025 with every service on one fake clock. */
-async function world({ month, stampsRequired = 3, inventoryTotal = 20, hook = false, welcomeCredits = 0 }) {
+async function world({ month, stampsRequired = 3, inventoryTotal = 20, hook = false, welcomeCredits = 0, validityDays = 30 }) {
   const g = await gym();
   const owner = { id: await user('gym_operator', { gymIds: [g] }), role: 'owner', gymIds: [g] };
   const staff = await user('gym_staff', { gymIds: [g], aclPermissions: ['loyalty_redeem'] });
@@ -98,7 +98,7 @@ async function world({ month, stampsRequired = 3, inventoryTotal = 20, hook = fa
   const life = createLoyaltyLifecycleService({ db, gymGate, flags: loyaltyFlags, now: clock });
   let c = (await svc.createDraft({ actor: owner, gymId: g, body: {
     name: bi('Visit 3 times'), description: bi('A stamp per visit'), rewardName: bi('Gym towel'), rewardDescription: bi('One towel'), terms: bi('One reward per member.'),
-    stampsRequired, rewardValidityDays: 30, inventoryTotal, estimatedCostTzs: 15000, startsAt: `2025-${mm}-02`, endsAt: `2025-${mm}-27`, welcomeCredits } })).campaign;
+    stampsRequired, rewardValidityDays: validityDays, inventoryTotal, estimatedCostTzs: 15000, startsAt: `2025-${mm}-02`, endsAt: `2025-${mm}-27`, welcomeCredits } })).campaign;
   c = (await svc.submit({ actor: owner, gymId: g, campaignId: c.id, body: { version: c.version } })).campaign;
   c = (await svc.approve({ actor: { id: C.adminId, role: 'admin' }, campaignId: c.id, body: { version: c.version } })).campaign;
   now = new Date(+R.eatDayBounds(`2025-${mm}-02`).start + 60_000);
@@ -193,6 +193,9 @@ after(async () => {
     const rw = trx('LoyaltyReward').whereIn('gymId', made.gyms).select('id');
     await trx('LoyaltyRedemptionCorrection').whereIn('rewardId', rw).del();
     await trx('LoyaltyRedemption').whereIn('rewardId', rw).del();
+    await trx('LoyaltyFulfilmentResolution').whereIn('exceptionId', trx('LoyaltyFulfilmentException').whereIn('rewardId', rw).select('id')).del();
+    await trx('LoyaltyFulfilmentSignal').whereIn('gymId', made.gyms).orWhereIn('rewardId', rw).orWhereIn('campaignId', c).del();
+    await trx('LoyaltyFulfilmentException').whereIn('rewardId', rw).whereNotNull('duplicateOf').del();
     await trx('LoyaltyFulfilmentException').whereIn('rewardId', rw).del();
     await trx('LoyaltyRedemptionValidation').whereIn('rewardId', rw).del();
     await trx('LoyaltyRedemptionCredential').whereIn('rewardId', rw).del();
@@ -280,8 +283,13 @@ test('D-R62 unavailable: reward, code and inventory untouched; one incident per 
   const v2 = await validated(w, w.staff2, { code: cred.code });
   const r3 = await w.red.reportUnavailable({ actor: asPerson(w.staff2), gymId: w.g, validationId: v2.id, body: { reason: 'item_damaged' } });
   assert.equal(r3.alreadyReported, true);
-  assert.equal(Number((await db('LoyaltyFulfilmentException').where({ rewardId }).count({ n: '*' }))[0].n), 1);
-  const x = await db('LoyaltyFulfilmentException').where({ rewardId }).first();
+  // D-R68: the repeat is kept as evidence, linked to the first; it is not a second incident.
+  assert.equal(Number((await db('LoyaltyFulfilmentException').where({ rewardId }).whereNull('duplicateOf').count({ n: '*' }))[0].n), 1);
+  const dup = await db('LoyaltyFulfilmentException').where({ rewardId }).whereNotNull('duplicateOf').first();
+  assert.equal(dup.duplicateOf, r1.exception.id);
+  assert.equal(dup.reason, 'item_damaged');
+  assert.equal(dup.reportedBy, w.staff2);
+  const x = await db('LoyaltyFulfilmentException').where({ rewardId }).whereNull('duplicateOf').first();
   assert.equal(x.reportedBy, w.staff);
   assert.equal(x.reportedRole, 'staff');
   // Member sees a safe notice; the reward stays redeemable.
@@ -289,14 +297,25 @@ test('D-R62 unavailable: reward, code and inventory untouched; one incident per 
   assert.equal(mine.fulfilmentIssue.reason, 'out_of_stock');
   assert.equal(mine.redemption.available, true);
   assert.equal(JSON.stringify(mine).includes('Blender'), false, 'the internal note is never shown to the member');
-  // After the window the notice is gone.
+  assert.equal(mine.fulfilmentHistory.length, 1, 'the duplicate is not a second history entry');
+  // After the window the notice is gone, but the incident stays in the history and stays open (D-R68).
   w.add(25 * 3_600_000);
-  assert.equal((await w.red.myReward({ actor: asMember(u), rewardId })).reward.fulfilmentIssue, null);
+  const later = (await w.red.myReward({ actor: asMember(u), rewardId })).reward;
+  assert.equal(later.fulfilmentIssue, null);
+  assert.equal(later.fulfilmentHistory.length, 1);
+  assert.equal(later.fulfilmentHistory[0].resolved, false);
   // The exception row is append-only.
   await assert.rejects(db('LoyaltyFulfilmentException').where({ rewardId }).update({ reason: 'other' }));
   // A consumed validation cannot be reported unavailable.
   const v3 = await validated(w, w.staff, { code: (await codeFor(w, u, rewardId)).code });
   await confirmAs(w, w.staff, v3.id);
+  // D-R68: giving the reward resolves its outstanding incident.
+  const res = await db('LoyaltyFulfilmentResolution').where({ exceptionId: r1.exception.id }).first();
+  assert.equal(res.resolution, 'redeemed');
+  assert.ok(res.redemptionId);
+  const gone = (await w.red.myReward({ actor: asMember(u), rewardId })).reward;
+  assert.equal(gone.fulfilmentHistory[0].resolved, true);
+  assert.equal(gone.fulfilmentIssue, null);
   assert.equal((await w.red.reportUnavailable({ actor: asPerson(w.staff), gymId: w.g, validationId: v3.id, body: { reason: 'out_of_stock' } })).error, 'already_redeemed');
   assert.equal((await w.red.cancelValidation({ actor: asPerson(w.staff), gymId: w.g, validationId: v3.id })).error, 'already_redeemed');
 });
@@ -383,6 +402,163 @@ test('HTTP: routes, history paging and filter, history readable while LOYALTY_RE
   flagsOn();
   assert.equal((await hit('GET', P(w.g), staffClaims(other.staff, other.g))).status, 403);
   assert.equal((await hit('GET', P(w.g), staffClaims(w.manager, w.g, ['loyalty_manage']))).status, 403);
+});
+
+// ── D-R67 / D-R68 / D-R69 (M6d closure) ────────────────────────────────────
+const report = (w, staffId, validationId, reason = 'out_of_stock') => w.red.reportUnavailable({ actor: asPerson(staffId), gymId: w.g, validationId, body: { reason } });
+async function unavailableOnce(w, u, rewardId, staffId = w.staff) {
+  const v = await validated(w, staffId, { code: (await codeFor(w, u, rewardId)).code });
+  const r = await report(w, staffId, v.id);
+  assert.ok(r.exception, JSON.stringify(r));
+  return r;
+}
+
+test('rules: incident floors join interruptions in time order; never shorten, never revive', () => {
+  const D = t => new Date(t);
+  const base = { originalExpiresAt: D('2027-01-10T00:00:00Z'), issuedAt: D('2027-01-01T00:00:00Z') };
+  assert.equal(+R.protectedExpiry({ ...base, floors: [{ at: '2027-01-08T00:00:00Z', days: 7 }] }).expiresAt, +D('2027-01-15T00:00:00Z'));
+  // A longer validity is kept.
+  const long = R.protectedExpiry({ ...base, floors: [{ at: '2027-01-02T00:00:00Z', days: 7 }] });
+  assert.equal(+long.expiresAt, +base.originalExpiresAt);
+  assert.equal(long.floorsApplied[0].longer, true);
+  // Checked after it had expired: no revival.
+  assert.equal(+R.protectedExpiry({ ...base, floors: [{ at: '2027-01-11T00:00:00Z', validAt: '2027-01-10T00:00:01Z', days: 7 }] }).expiresAt, +base.originalExpiresAt);
+  // An interruption before the incident is counted first (remaining 2 days → max(4 Jan+…)), then the floor.
+  const both = R.protectedExpiry({ ...base, interruptions: [{ startedAt: '2027-01-08T00:00:00Z', endedAt: '2027-01-09T00:00:00Z' }],
+    floors: [{ at: '2027-01-12T00:00:00Z', days: 7 }] });
+  assert.equal(+both.expiresAt, +D('2027-01-19T00:00:00Z'), JSON.stringify(both));
+  // Without floors the basis key is unchanged (existing adjustments stay idempotent).
+  assert.equal(R.expiryBasisKey([], []), 'periods:none');
+  assert.match(R.expiryBasisKey([], both.floorsApplied), /floors:/);
+});
+
+test('D-R67 protected expiry: max(current, incident + 7 days); original kept; one adjustment per incident; limit opens a review that stops expiry', async () => {
+  const w = await world({ month: 8, validityDays: 3 });
+  const { u, rewardId } = await ready(w);
+  const issued = await reward(rewardId);
+  const original = new Date(issued.originalExpiresAt);
+  // Two days before it ends the gym cannot hand it over.
+  w.set(new Date(+original - 2 * DAY));
+  const r1 = await unavailableOnce(w, u, rewardId);
+  const at1 = +w.now();
+  assert.equal(r1.protectedExpiry.adjusted, true);
+  assert.equal(+new Date(r1.protectedExpiry.expiresAt), at1 + 7 * DAY);
+  const after1 = await reward(rewardId);
+  assert.equal(+new Date(after1.expiresAt), at1 + 7 * DAY);
+  assert.equal(+new Date(after1.originalExpiresAt), +original, 'the original expiry is preserved');
+  const adj = await db('LoyaltyRewardExpiryAdjustment').where({ rewardId, basisKey: `incident:${r1.exception.id}` });
+  assert.equal(adj.length, 1);
+  assert.equal(adj[0].basis.rule, 'max(currentEffectiveExpiry, incident + protectDays)');
+  // A duplicate within 24 h: no second adjustment.
+  w.add(2 * 3_600_000);
+  const dup = await unavailableOnce(w, u, rewardId, w.staff2);
+  assert.equal(dup.alreadyReported, true);
+  assert.equal(Number((await db('LoyaltyRewardExpiryAdjustment').where({ rewardId }).count({ n: '*' }))[0].n), 1);
+  // Member: notice, protected date, original date, member-safe.
+  const mine = (await w.red.myReward({ actor: asMember(u), rewardId })).reward;
+  assert.equal(+new Date(mine.expiresAt), at1 + 7 * DAY);
+  assert.equal(mine.expiryAdjustment.reason, 'reward_unavailable_at_gym');
+  assert.equal(+new Date(mine.expiryAdjustment.originalExpiresAt), +original);
+  assert.equal(+new Date(mine.fulfilmentIssue.protectedUntil), at1 + 7 * DAY);
+  // Second distinct incident (next day, still inside protection): new floor, and a prioritised investigation (D-R69).
+  w.set(at1 + 6 * DAY);
+  const r2 = await unavailableOnce(w, u, rewardId);
+  const at2 = +w.now();
+  assert.equal(+new Date((await reward(rewardId)).expiresAt), at2 + 7 * DAY);
+  const inv = await db('LoyaltyFulfilmentSignal').where({ rewardId, kind: 'reward_investigation', status: 'open' }).first();
+  assert.ok(inv, 'two incidents on one reward open a reward investigation');
+  assert.equal(inv.priority, 'high');
+  assert.ok(r2.signals.some(x => x.kind === 'reward_investigation'));
+  // Third distinct incident: past the automatic limit (2) → extension_limit review; the reward cannot expire while it is open.
+  w.set(at2 + 6 * DAY);
+  const r3 = await unavailableOnce(w, u, rewardId);
+  assert.equal(r3.protectedExpiry.underReview, true);
+  const lim = await db('LoyaltyFulfilmentSignal').where({ rewardId, kind: 'extension_limit', status: 'open' }).first();
+  assert.ok(lim);
+  w.set(at2 + 60 * DAY);
+  const run = await w.red.runExpiry({ actor: { id: C.adminId, role: 'admin' } });
+  assert.equal(run.expired.some(x => x.rewardId === rewardId), false, 'never silently lost while FitFlex reviews it');
+  assert.equal((await reward(rewardId)).status, 'issued');
+  const held = (await w.red.myReward({ actor: asMember(u), rewardId })).reward;
+  assert.notEqual(held.state, 'expired');
+  // FitFlex closes the review: the time it was open is given back (at least 7 days from closing).
+  const closed = await w.red.closeSignal({ actor: { id: C.adminId, role: 'admin' }, signalId: lim.id, body: { note: 'Reviewed with the gym (synthetic)' } });
+  assert.equal(closed.signal.status, 'closed');
+  assert.ok(+new Date(closed.rewardExpiresAt) >= +w.now() + 7 * DAY - 1000, JSON.stringify(closed));
+  // The member tells FitFlex it is still not sorted: once per open incident, over HTTP too.
+  const told = await hit('POST', `/me/loyalty/rewards/${rewardId}/fulfilment-report`, { sub: u, userType: 'member' }, { note: 'Still not available (synthetic)' });
+  assert.equal(told.status, 200, JSON.stringify(told.body));
+  assert.ok(told.body.report.reportedAt);
+  assert.equal((await w.red.memberReportUnavailable({ actor: asMember(u), rewardId })).alreadyReported, true);
+  assert.equal((await hit('POST', `/me/loyalty/rewards/${rewardId}/fulfilment-report`, { sub: await user('member'), userType: 'member' })).status, 404);
+  // Inventory: one reward, nothing extra committed, no redemption.
+  assert.equal(Number((await db('LoyaltyReward').where({ enrolmentId: issued.enrolmentId }).count({ n: '*' }))[0].n), 1);
+  assert.equal(Number((await db('LoyaltyRedemption').where({ rewardId }).count({ n: '*' }))[0].n), 0);
+});
+
+test('D-R67 an early incident keeps a longer validity unchanged', async () => {
+  const w = await world({ month: 9 });
+  const { u, rewardId } = await ready(w);
+  const before = new Date((await reward(rewardId)).expiresAt);
+  const r = await unavailableOnce(w, u, rewardId);
+  assert.equal(r.protectedExpiry.adjusted, false);
+  assert.equal(+new Date((await reward(rewardId)).expiresAt), +before);
+  assert.equal(Number((await db('LoyaltyRewardExpiryAdjustment').where({ rewardId }).count({ n: '*' }))[0].n), 0);
+  assert.equal((await w.red.myReward({ actor: asMember(u), rewardId })).reward.expiryAdjustment, null);
+});
+
+test('D-R69 thresholds: gym operations review at 3 incidents in 7 days; campaign rate; admin resolve; nothing penalised', async () => {
+  process.env.LOYALTY_FULFIL_CAMPAIGN_MIN_ATTEMPTS = '3';
+  try {
+    const w = await world({ month: 10 });
+    const people = [];
+    for (let i = 0; i < 3; i += 1) people.push(await ready(w, { from: 4 }));
+    w.set(day(w, 10));
+    const results = [];
+    for (const m of people) { results.push(await unavailableOnce(w, m.u, m.rewardId)); w.add(MIN); }
+    const ops = await db('LoyaltyFulfilmentSignal').where({ gymId: w.g, kind: 'gym_operations_review', status: 'open' }).first();
+    assert.ok(ops, 'three distinct incidents at one gym in 7 days');
+    assert.equal(ops.count, 3);
+    // 3 incidents, 0 redemptions → 100 % of 3 attempts ≥ 10 %.
+    assert.ok(await db('LoyaltyFulfilmentSignal').where({ campaignId: w.c.id, kind: 'campaign_unavailability', status: 'open' }).first());
+    // Only one open signal per kind and subject.
+    const extra = await ready(w, { from: 4 });
+    w.set(day(w, 10, 12));
+    await unavailableOnce(w, extra.u, extra.rewardId);
+    assert.equal(Number((await db('LoyaltyFulfilmentSignal').where({ gymId: w.g, kind: 'gym_operations_review' }).count({ n: '*' }))[0].n), 1);
+    assert.equal((await db('LoyaltyFulfilmentSignal').where({ id: ops.id }).first()).count, 4);
+    // Nothing penalised: the campaign is still active and the rewards still redeemable.
+    assert.equal((await db('LoyaltyCampaign').where({ id: w.c.id }).first()).status, 'active');
+    const v = await validated(w, w.staff, { code: (await codeFor(w, people[0].u, people[0].rewardId)).code });
+    assert.equal((await confirmAs(w, w.staff, v.id)).redemption.status, 'effective');
+    // Admin resolves another incident; repeating is idempotent; a duplicate cannot be resolved.
+    const ad = { id: C.adminId, role: 'admin' };
+    assert.equal((await w.red.resolveIncident({ actor: ad, incidentId: results[1].exception.id, body: { resolution: 'x', note: 'abc' } })).error, 'validation_failed');
+    const ok = await w.red.resolveIncident({ actor: ad, incidentId: results[1].exception.id, body: { resolution: 'admin_resolved', note: 'Restocked (synthetic)' } });
+    assert.equal(ok.incident.status, 'resolved');
+    assert.equal((await w.red.resolveIncident({ actor: ad, incidentId: results[1].exception.id, body: { resolution: 'admin_dismissed', note: 'again' } })).idempotent, true);
+    const ind = await w.red.indicators({ query: { gymId: w.g, campaignId: w.c.id } });
+    assert.equal(ind.gym.incidents7d, 4);
+    assert.equal(ind.gym.openIncidents, 2, 'one redeemed, one resolved by FitFlex');
+    assert.equal(ind.campaign.redeemed, 1);
+    assert.equal(ind.campaign.attempts, 5);
+    assert.equal(ind.settings.protectDays, 7);
+  } finally { delete process.env.LOYALTY_FULFIL_CAMPAIGN_MIN_ATTEMPTS; }
+});
+
+test('HTTP: admin fulfilment routes need the loyalty admin scope', async () => {
+  const w = await world({ month: 11 });
+  const { u, rewardId } = await ready(w);
+  const r = await unavailableOnce(w, u, rewardId);
+  const list = await hit('GET', `/admin/loyalty/fulfilment/incidents?gymId=${w.g}&status=open`, C.admin);
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  assert.equal(list.body.incidents[0].id, r.exception.id);
+  assert.equal((await hit('GET', '/admin/loyalty/fulfilment/signals?status=open', C.admin)).status, 200);
+  assert.equal((await hit('GET', `/admin/loyalty/fulfilment/indicators?gymId=${w.g}`, C.admin)).body.gym.openIncidents, 1); // windows use the real clock here
+  const res = await hit('POST', `/admin/loyalty/fulfilment/incidents/${r.exception.id}/resolve`, C.admin, { resolution: 'admin_dismissed', note: 'Test incident (synthetic)' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal((await hit('GET', '/admin/loyalty/fulfilment/incidents', staffClaims(w.staff, w.g))).status, 403);
+  assert.equal((await hit('GET', '/admin/loyalty/fulfilment/signals', { sub: C.adminId, userType: 'admin', portalUser: true, aclPermissions: ['users'] })).status, 403);
 });
 
 test('migration: down refuses while fulfilment evidence exists', async () => {
