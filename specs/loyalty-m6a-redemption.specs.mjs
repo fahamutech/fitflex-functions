@@ -158,6 +158,7 @@ before(async () => {
   process.env.LOYALTY_CODE_HMAC_KEYS = TEST_KEYS;
   C.platformBefore = await db('LoyaltyEvent').where({ entityType: 'platform' }).pluck('id');
   C.globalBefore = await db('LoyaltyRedemptionInterruption').where({ scope: 'global' }).pluck('id');
+  C.switchBefore = await db('LoyaltyEvent').where({ entityType: 'redeem_switch' }).pluck('id');
   await db('LoyaltyEvent').insert({ id: uid('lev'), entityType: 'availability', entityId: R.PROGRAMME_ACTIVATION_ID, toState: 'activated', actorId: 'spec_admin', actorRole: 'admin', reason: 'spec',
     data: JSON.stringify({ recordedAt: '2024-01-01T00:00:00Z' }), at: new Date('2024-01-01T00:00:00Z') });
   C.adminId = await user('admin', { portalUser: true, aclPermissions: ['loyalty'] });
@@ -204,6 +205,8 @@ after(async () => {
     await trx('LoyaltyEnrolment').whereIn('campaignId', c).del();
     await trx('LoyaltyCampaignTerms').whereIn('campaignId', c).del();
     await trx('LoyaltyEvent').where({ entityType: 'platform' }).whereNotIn('id', C.platformBefore).del();
+    await trx('LoyaltyEvent').where({ entityType: 'redeem_switch' }).whereNotIn('id', C.switchBefore).del();
+    await trx('LoyaltyProcessorCursor').del();
     await trx('LoyaltyEvent').where({ entityId: R.PROGRAMME_ACTIVATION_ID }).del();
     await trx('LoyaltyEvent').whereIn('gymId', made.gyms).del();
     const ids = (await c).map(r => r.id);
@@ -257,9 +260,12 @@ test('D-R49: four independent switches, all off by default', () => {
   process.env.LOYALTY = 'true'; process.env.LOYALTY_ISSUANCE = 'true';
   assert.equal(loyaltyFlags().issuance, true); assert.equal(loyaltyFlags().redeem, false);
   process.env.LOYALTY_REDEMPTION_CORRECTIONS = 'true';
-  assert.equal(loyaltyFlags().corrections, false, 'corrections need LOYALTY_REDEEM');
+  assert.equal(loyaltyFlags().corrections, true, 'A3: corrections need LOYALTY only, not LOYALTY_REDEEM');
   process.env.LOYALTY_REDEEM = 'true';
   assert.equal(loyaltyFlags().corrections, true);
+  delete process.env.LOYALTY;
+  assert.equal(loyaltyFlags().corrections, false, 'corrections still need LOYALTY');
+  process.env.LOYALTY = 'true';
   off('LOYALTY_ISSUANCE');
   assert.equal(loyaltyFlags().redeem, true, 'redemption does not need issuance');
 });
@@ -725,6 +731,210 @@ test('financial isolation: issuance, codes, validation, confirmation, expiry and
   assert.deepEqual(await money(), before1);
 });
 
+// ── A1: batches never starve; A2: interruptions between runs; A3/A4: corrections and history while redemption is off ──
+
+/** n synthetic completed cards in w's campaign, completed one second apart from `from`. Bulk inserts (synthetic only). */
+async function bulkCards(w, n, from) {
+  const users = Array.from({ length: n }, (_, i) => ({ id: uid('usr_blk'), userType: 'member', displayName: `Bulk Spec${i} Kweka`, accountStatus: 'active', updatedAt: new Date() }));
+  await db.batchInsert('User', users, 250);
+  made.users.push(...users.map(x => x.id));
+  const rows = users.map((x, i) => ({ u: x.id, e: uid('len_blk'), r: uid('lrw_blk'), at: new Date(+new Date(from) + i * 1000) }));
+  await db.batchInsert('LoyaltyEnrolment', rows.map(x => ({ id: x.e, campaignId: w.c.id, userId: x.u, termsId: w.termsId, status: 'active', joinedAt: x.at,
+    consentVersion: R.LOYALTY_CONSENT_VERSION, periodNo: 1 })), 250);
+  await db.batchInsert('LoyaltyReward', rows.map(x => ({ id: x.r, campaignId: w.c.id, enrolmentId: x.e, userId: x.u, gymId: w.g, status: 'reserved' })), 250);
+  await db.batchInsert('LoyaltyCompletion', rows.map(x => ({ enrolmentId: x.e, campaignId: w.c.id, rewardId: x.r, userId: x.u, gymId: w.g, termsId: w.termsId,
+    stampsRequired: 3, stampsAtCompletion: 3, status: 'pending_issuance', completedAt: x.at, qualifyingVisitAt: x.at })), 250);
+  return rows;
+}
+/** Open an administrative review on each reward (holds issuance and expiry). */
+async function holdAll(rows, at) {
+  await db.batchInsert('LoyaltyRewardReview', rows.map(x => ({ id: uid('lrr_blk'), rewardId: x.r, kind: 'admin_opened', status: 'open', openedBy: 'spec_admin',
+    openReason: 'spec hold (synthetic)', openedAt: at, deadlineAt: new Date(+at + 365 * DAY) })), 250);
+}
+const ours = (list, rows, field = 'rewardId') => { const set = new Set(rows.map(x => x.r)); return list.filter(x => set.has(typeof x === 'string' ? x : x[field])); };
+const transitions = async (id, from, to) => Number((await db('LoyaltyEvent').where({ entityType: 'reward', entityId: id, fromState: from, toState: to }).count({ n: '*' }))[0].n);
+
+test('A1 issuance: >500 waiting with the oldest 500 held — later cards are still issued; resumes after an interrupted run; repeated and concurrent runs issue once; failures are isolated', async () => {
+  const w = await world({ month: 2, inventoryTotal: 700 });
+  await db('LoyaltyProcessorCursor').where({ processor: 'issuance' }).del();
+  const old = await bulkCards(w, 500, '2019-01-01T00:00:00Z');
+  await holdAll(old, new Date('2019-01-01T00:00:00Z'));
+  const later = await bulkCards(w, 20, '2019-06-01T00:00:00Z');
+  w.set(day(w, 20));
+  // What the single 500-row batch did: every row examined is held. The cursor now remembers where the run stopped.
+  const first = await w.red.issuePending({ limit: 500, maxRecords: 500 });
+  assert.equal(ours(first.issued, later).length, 0);
+  assert.equal(ours(first.held, old).length, 500, 'the 500 oldest stay held');
+  assert.equal(first.complete, false);
+  assert.ok((await db('LoyaltyProcessorCursor').where({ processor: 'issuance' }).first()).position, 'position saved durably');
+  // The next run (e.g. after a crash or deploy) continues from there: the later cards are issued while the old ones stay held.
+  const second = await w.red.issuePending({ limit: 500, maxRecords: 100 });
+  assert.equal(ours(second.issued, later).length, 20, JSON.stringify(second.counts));
+  assert.ok(second.counts.examined <= 100, 'the budget is respected; the pass then wraps round to the front');
+  // A full default run: everything examined, nothing issued twice, the held ones counted as held.
+  const third = await w.red.issuePending();
+  assert.equal(ours(third.issued, later).length, 0, 'repeated run issues nothing twice');
+  assert.equal(ours(third.held, old).length, 500);
+  assert.equal(third.complete, true);
+  assert.ok(third.counts.examined >= 500 && third.counts.held >= 500 && third.counts.failed === 0, JSON.stringify(third.counts));
+  for (const k of ['examined', 'issued', 'held', 'skipped', 'failed']) assert.equal(typeof third.counts[k], 'number', k);
+  // Concurrent runs over 40 new cards: each issued exactly once.
+  const more = await bulkCards(w, 40, '2019-09-01T00:00:00Z');
+  const [a, b] = await Promise.all([w.red.issuePending({ limit: 7 }), w.red.issuePending({ limit: 11 })]);
+  assert.equal(ours(a.issued, more).length + ours(b.issued, more).length, 40, 'concurrent runs share the work');
+  for (const x of more) {
+    assert.equal((await reward(x.r)).status, 'issued');
+    assert.equal(await transitions(x.r, 'reserved', 'issued'), 1, 'one issue transition per reward');
+  }
+  // A failure on one card is counted and the run carries on; the next run issues it.
+  const flaky = await bulkCards(w, 3, '2019-10-01T00:00:00Z');
+  const red = createLoyaltyRedemptionService({ db, flags: loyaltyFlags, now: w.clock, log: silent, hooks: { beforeIssue: id => { if (id === flaky[1].e) throw new Error('boom'); } } });
+  const f = await red.issuePending();
+  assert.deepEqual(f.failed.filter(x => flaky.some(y => y.e === x.enrolmentId)).map(x => x.enrolmentId), [flaky[1].e]);
+  assert.equal(ours(f.issued, flaky).length, 2);
+  assert.equal((await w.red.issuePending()).issued.filter(id => id === flaky[1].r).length, 1);
+  assert.equal(await committed(w), 563, 'inventory: one committed slot per card, never two');
+});
+
+test('A1 expiry: >500 due with the oldest 500 protected — later rewards still expire; resumes after an interrupted run; repeated and concurrent runs expire once', async () => {
+  const w = await world({ month: 3, inventoryTotal: 700 });
+  await db('LoyaltyProcessorCursor').where({ processor: 'expiry' }).del();
+  const issue = async (rows) => {
+    for (const x of rows) {
+      await db('LoyaltyReward').where({ id: x.r }).update({ status: 'issued', issuedAt: new Date(+x.at - 30 * DAY), expiresAt: x.at, originalExpiresAt: x.at });
+      await db('LoyaltyCompletion').where({ enrolmentId: x.e }).update({ status: 'issued', issuedAt: new Date(+x.at - 30 * DAY) });
+    }
+  };
+  const old = await bulkCards(w, 500, '2018-01-01T00:00:00Z');
+  await issue(old);
+  await holdAll(old, new Date('2017-12-15T00:00:00Z'));
+  const later = await bulkCards(w, 20, '2018-06-01T00:00:00Z');
+  await issue(later);
+  w.set(day(w, 20));
+  const first = await w.red.runExpiry({ limit: 500, maxRecords: 500 });
+  assert.equal(ours(first.expired, later).length, 0);
+  assert.equal(ours(first.protected, old).length, 500, 'older held rewards stay protected');
+  assert.equal(first.complete, false);
+  const second = await w.red.runExpiry({ limit: 500, maxRecords: 100 });
+  assert.equal(ours(second.expired, later).length, 20, JSON.stringify(second.counts));
+  const third = await w.red.runExpiry();
+  assert.equal(ours(third.expired, [...old, ...later]).length, 0, 'repeated run expires nothing twice; protected ones stay');
+  assert.ok(third.complete && third.counts.held >= 500 && third.counts.failed === 0, JSON.stringify(third.counts));
+  for (const k of ['examined', 'expired', 'extended', 'protected', 'held', 'paused', 'skipped', 'failed']) assert.equal(typeof third.counts[k], 'number', k);
+  for (const x of old.slice(0, 3)) assert.equal((await reward(x.r)).status, 'issued');
+  const more = await bulkCards(w, 30, '2018-09-01T00:00:00Z');
+  await issue(more);
+  const before = await committed(w);
+  const [a, b] = await Promise.all([w.red.runExpiry({ limit: 4 }), w.red.runExpiry({ limit: 9 })]);
+  assert.equal(ours(a.expired, more).length + ours(b.expired, more).length, 30);
+  assert.equal(await committed(w), before - 30, 'each expired reward frees exactly one slot');
+  for (const x of more) assert.equal(await transitions(x.r, 'issued', 'expired'), 1);
+  // A failure on one reward is counted and the run carries on.
+  const flaky = await bulkCards(w, 3, '2018-10-01T00:00:00Z');
+  await issue(flaky);
+  const red = createLoyaltyRedemptionService({ db, flags: loyaltyFlags, now: w.clock, log: silent, hooks: { beforeExpire: id => { if (id === flaky[0].r) throw new Error('boom'); } } });
+  const f = await red.runExpiry();
+  assert.deepEqual(f.failed.filter(x => flaky.some(y => y.r === x.rewardId)).map(x => x.rewardId), [flaky[0].r]);
+  assert.equal(ours(f.expired, flaky).length, 2);
+  assert.equal(ours((await w.red.runExpiry()).expired, flaky).length, 1, 'retried by the next run');
+});
+
+test('A2: a redemption outage entirely between runs is recorded when the server starts and protects the reward (≥ 7 days after it returns)', async () => {
+  const w = await world({ month: 4 });
+  const { rewardId } = await ready(w);
+  const r0 = await reward(rewardId);
+  const monday = new Date(+new Date(r0.expiresAt) - 2 * DAY);
+  const thursday = new Date(+new Date(r0.expiresAt) + 1 * DAY);
+  // Monday: LOYALTY_REDEEM is switched off; the server restarts with the new environment. No job runs.
+  w.set(monday); off('LOYALTY_REDEEM');
+  await w.red.recordSwitchAtStart();
+  // Thursday: switched back on; the server restarts. The reward would have expired on Wednesday.
+  w.set(thursday); process.env.LOYALTY_REDEEM = 'true';
+  await w.red.recordSwitchAtStart();
+  const gap = await db('LoyaltyRedemptionInterruption').where({ scope: 'global', cause: 'redeem_switch_off' }).where('startedAt', monday).first();
+  assert.ok(gap && +new Date(gap.endedAt) === +thursday, 'the outage is a closed period from Monday to Thursday');
+  const sw = await db('LoyaltyEvent').where({ entityType: 'redeem_switch' }).where('at', '>=', monday).orderBy('at').pluck('toState');
+  assert.deepEqual(sw.slice(-2), ['off', 'on'], 'each flip recorded with its source');
+  const run = await w.red.runExpiry();
+  assert.equal(run.expired.filter(x => x.rewardId === rewardId).length, 0, 'not expired on Thursday');
+  const r1 = await reward(rewardId);
+  assert.equal(r1.status, 'issued');
+  assert.equal(+new Date(r1.expiresAt), +thursday + 7 * DAY, 'two days were left on Monday → the 7-day minimum after Thursday');
+  await w.red.runExpiry();
+  assert.equal(Number((await db('LoyaltyRewardExpiryAdjustment').where({ rewardId }).count({ n: '*' }))[0].n), 1, 'idempotent adjustment');
+  // Recording at start never throws, even when the database is unavailable.
+  const broken = createLoyaltyRedemptionService({ db: { transaction: async () => { throw new Error('db down'); } }, flags: loyaltyFlags, now: w.clock, log: silent });
+  assert.equal(await broken.recordSwitchAtStart(), null);
+});
+
+test('A2: FitFlex records a past interruption directly — backdated and overlapping records protect once; an already-expired reward stays expired; HTTP route', async () => {
+  const w = await world({ month: 5 });
+  const b = await ready(w);            // issued first: already expired before anyone records the outage
+  const a = await ready(w, { from: 8 }); // issued four days later: still issued when the record is made
+  const aExp = new Date((await reward(a.rewardId)).expiresAt);
+  const start = new Date(+aExp - 3 * DAY);
+  const end = new Date(+aExp + 2 * DAY);
+  assert.ok(+new Date((await reward(b.rewardId)).expiresAt) < +start);
+  w.set(+start + DAY / 2);
+  await w.red.runExpiry();
+  assert.equal((await reward(b.rewardId)).status, 'expired');
+  w.set(+end + DAY);
+  const adminActor = { id: C.adminId, role: 'admin' };
+  const bad = await w.red.recordInterruption({ actor: adminActor, body: { scope: 'campaign', campaignId: w.c.id, startedAt: end, endedAt: start, reason: 'x' } });
+  assert.equal(bad.status, 422);
+  const rec = await w.red.recordInterruption({ actor: adminActor, body: { scope: 'campaign', campaignId: w.c.id, startedAt: start, endedAt: end, reason: 'Redemption switched off for maintenance (spec)' } });
+  assert.ok(rec.interruption?.endedAt, JSON.stringify(rec));
+  const overlap = await w.red.recordInterruption({ actor: adminActor, body: { scope: 'gym', gymId: w.g, startedAt: +start + DAY, endedAt: +end - DAY, reason: 'Gym outage inside the same period (spec)' } });
+  assert.ok(overlap.interruption);
+  await w.red.runExpiry();
+  const r1 = await reward(a.rewardId);
+  assert.equal(r1.status, 'issued');
+  assert.equal(+new Date(r1.expiresAt), +end + 7 * DAY, '3 days left when it started → 7-day minimum after it ended; the overlap counts once');
+  assert.equal((await reward(b.rewardId)).status, 'expired', 'expired before the record: not brought back');
+  await w.red.runExpiry();
+  assert.equal(Number((await db('LoyaltyRewardExpiryAdjustment').where({ rewardId: a.rewardId }).count({ n: '*' }))[0].n), 1);
+  assert.ok(await db('AuditLog').where({ action: 'loyalty.redemption_interruption_recorded', target: rec.interruption.id }).first());
+  // HTTP: admin with `loyalty`, available while LOYALTY_REDEEM is off; an open record can be closed once.
+  off('LOYALTY_REDEEM');
+  const open = await hit('post', '/admin/loyalty/redemption-interruptions', C.admin, { scope: 'gym', gymId: w.g, startedAt: new Date(Date.now() - DAY).toISOString(), reason: 'Open outage (spec)' });
+  assert.equal(open.status, 201, JSON.stringify(open.body));
+  assert.equal((await hit('post', '/admin/loyalty/redemption-interruptions', C.admin, { scope: 'gym', gymId: w.g, startedAt: new Date(Date.now() - DAY).toISOString(), reason: 'Again (spec)' })).status, 409);
+  const closed = await hit('post', `/admin/loyalty/redemption-interruptions/${open.body.interruption.id}/close`, C.admin, { reason: 'Back (spec)' });
+  assert.equal(closed.status, 200, JSON.stringify(closed.body));
+  assert.equal((await hit('post', `/admin/loyalty/redemption-interruptions/${open.body.interruption.id}/close`, C.admin, { reason: 'Back (spec)' })).status, 409);
+  assert.equal((await hit('get', '/admin/loyalty/redemption-interruptions?gymId=' + w.g, C.admin)).body.interruptions.length >= 2, true);
+  assert.equal((await hit('post', '/admin/loyalty/redemption-interruptions', { sub: a.u, userType: 'member' }, {})).status, 403);
+});
+
+test('A3/A4: during a redemption interruption members still read their rewards; codes, validation and confirmation stay refused', async () => {
+  const w = await world({ month: 6 });
+  const { u, rewardId } = await ready(w);
+  const done = await ready(w, { from: 8 });
+  const cred = await codeFor(w, done.u, done.rewardId);
+  const v = await validated(w, w.staff, { code: cred.code });
+  assert.ok((await confirmAs(w, w.staff, v.id)).redemption);
+  off('LOYALTY_REDEEM');
+  const tok = { sub: u, userType: 'member' };
+  const list = await hit('get', '/me/loyalty/rewards', tok);
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  assert.ok(list.body.rewards.some(x => x.id === rewardId), 'listed over HTTP while redemption is off');
+  const mine = (await w.red.myRewards({ actor: asMember(u) })).rewards.find(x => x.id === rewardId);
+  assert.equal(mine.state, 'paused');
+  assert.deepEqual(mine.redemption, { available: false, unavailableReason: 'redemption_temporarily_unavailable' });
+  const one = await hit('get', `/me/loyalty/rewards/${done.rewardId}`, { sub: done.u, userType: 'member' });
+  assert.equal(one.status, 200);
+  assert.equal(one.body.reward.status, 'redeemed');
+  assert.match(one.body.reward.reference, /^FFR-/, 'redeemed history and reference stay visible');
+  assert.equal((await hit('post', `/me/loyalty/rewards/${rewardId}/code`, tok, {})).status, 404);
+  assert.equal((await hit('post', `/owner/loyalty/gyms/${w.g}/redemptions/validate`, { sub: w.staff, userType: 'gym_staff', gymIds: [w.g], aclPermissions: ['loyalty_redeem'] }, { code: '123456' })).status, 404);
+  assert.equal((await hit('post', `/owner/loyalty/gyms/${w.g}/redemptions/confirm`, { sub: w.staff, userType: 'gym_staff', gymIds: [w.g], aclPermissions: ['loyalty_redeem'] }, {})).status, 404);
+  process.env.LOYALTY_REDEEM = 'true';
+  const back = (await w.red.myReward({ actor: asMember(u), rewardId })).reward;
+  assert.deepEqual([back.state, back.redemption.available], ['issued', true]);
+  delete process.env.LOYALTY;
+  assert.equal((await hit('get', '/me/loyalty/rewards', tok)).status, 404, 'still needs LOYALTY');
+});
+
 test('migration: down fails closed while M6a data exists; on empty tables it rolls back and re-applies (rolled back)', async () => {
   const ROLLBACK = new Error('rollback');
   const inRollback = async fn => { try { await db.transaction(async (trx) => { await fn(trx); throw ROLLBACK; }); } catch (e) { if (e !== ROLLBACK) throw e; } };
@@ -733,7 +943,7 @@ test('migration: down fails closed while M6a data exists; on empty tables it rol
     await trx.raw('SET LOCAL session_replication_role = replica');
     for (const t of ['LoyaltyRedemptionCorrection', 'LoyaltyRedemption', 'LoyaltyRedemptionValidation', 'LoyaltyRedemptionCredential']) await trx(t).del();
     await trx('LoyaltyRedemptionAttempt').whereNotIn('outcome', ['redeemed', 'wrong_gym', 'expired_code', 'expired_reward', 'already_redeemed', 'under_review', 'not_issued', 'not_found', 'rate_limited', 'disabled']).del();
-    await trx('LoyaltyEvent').whereIn('entityType', ['redemption', 'credential', 'correction']).del();
+    await trx('LoyaltyEvent').whereIn('entityType', ['redemption', 'credential', 'correction', 'redeem_switch']).del();
     await trx('LoyaltyReward').where({ status: 'redeemed' }).update({ status: 'issued', redeemedAt: null, redeemedBy: null });
     await trx.raw('SET LOCAL session_replication_role = origin');
     await m6a.down(trx);

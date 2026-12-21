@@ -27,7 +27,7 @@ const iso = v => (v == null ? null : new Date(v).toISOString());
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const isUnique = (err, name) => err?.code === '23505' && (!name || String(err?.constraint ?? err?.message ?? '').includes(name));
 
-export function createLoyaltyRedemptionService({ db, flags, now = () => new Date(), env = process.env, log = console }) {
+export function createLoyaltyRedemptionService({ db, flags, now = () => new Date(), env = process.env, log = console, hooks = {} }) {
   const settings = () => redemptionSettings(env);
 
   async function event(q, { at, entityType, entityId, gymId = null, campaignId = null, from = null, to, actor = null, reason = null, data = {} }) {
@@ -64,18 +64,155 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     return { ...p, expiresAt: out.expiresAt, open: out.open, applied: out.applied, expired };
   }
 
-  /** While LOYALTY_REDEEM is off, keep one open global interruption so issued rewards cannot lose time (D-R49/D-R50). */
-  async function syncRedeemSwitch(q, at) {
-    const env_ = flags();
+  /**
+   * A2 — the redemption switch as an authoritative record (D-R49/D-R50). While LOYALTY_REDEEM is off one global
+   * interruption stays open, so issued rewards cannot lose time. The switch is read and recorded:
+   *   - when the server starts (src/bootstrap/services.mjs): an environment change only takes effect through a restart or
+   *     redeploy, so every flip is seen at the moment it becomes effective, even if no job runs for days;
+   *   - by every issuance, expiry and lifecycle run, and when a reward is issued.
+   * Each observed change is also written as a `redeem_switch` event (on/off, source). One advisory lock serialises
+   * concurrent observers. FitFlex can also record a past interruption directly (recordInterruption below).
+   */
+  async function recordRedeemSwitch(q, at, source = 'run') {
+    const on = Boolean(flags().redeem);
+    await q.raw('SELECT pg_advisory_xact_lock(hashtext(?))', ['loyalty:redeem_switch']);
     const open = await q('LoyaltyRedemptionInterruption').where({ scope: 'global', cause: 'redeem_switch_off' }).whereNull('endedAt').first('id');
-    if (!env_.redeem && !open) {
-      try {
-        await q('LoyaltyRedemptionInterruption').insert({ id: newId('lri'), scope: 'global', cause: 'redeem_switch_off', startedAt: at, openedBy: SYSTEM, reason: 'LOYALTY_REDEEM off' });
-      } catch (err) { if (!isUnique(err)) throw err; }
-    } else if (env_.redeem && open) {
+    const last = await q('LoyaltyEvent').where({ entityType: 'redeem_switch', entityId: 'LOYALTY_REDEEM' }).orderBy([{ column: 'at', order: 'desc' }, { column: 'id', order: 'desc' }]).first('toState');
+    let changed = false;
+    if (!on && !open) {
+      // ON CONFLICT DO NOTHING: the lifecycle run may have opened the same period a moment earlier.
+      const r = await q.raw(`INSERT INTO "LoyaltyRedemptionInterruption" (id, scope, cause, "startedAt", "openedBy", reason) VALUES (?, 'global', 'redeem_switch_off', ?, ?, ?) ON CONFLICT DO NOTHING`,
+        [newId('lri'), at, SYSTEM, `LOYALTY_REDEEM off (seen at ${source})`]);
+      changed = (r.rowCount ?? 0) > 0;
+    } else if (on && open) {
       await q('LoyaltyRedemptionInterruption').where({ id: open.id }).whereNull('endedAt').update({ endedAt: at, closedBy: SYSTEM, updatedAt: at });
+      changed = true;
+    }
+    const state = on ? 'on' : 'off';
+    if (changed || last?.toState !== state) {
+      await event(q, { at, entityType: 'redeem_switch', entityId: 'LOYALTY_REDEEM', from: last?.toState ?? null, to: state, reason: `observed at ${source}`,
+        data: { source, interruption: changed ? (on ? 'closed' : 'opened') : 'unchanged' } });
+    }
+    return { on, changed };
+  }
+
+  /** Server start: record the switch as it is now. Never throws (start-up must not fail because of Rewards). */
+  async function recordSwitchAtStart() {
+    try {
+      return await db.transaction(trx => recordRedeemSwitch(trx, now(), 'startup'));
+    } catch (err) {
+      log.warn?.('[loyalty] could not record the redemption switch at start; the next run records it:', err?.message);
+      return null;
     }
   }
+
+  /**
+   * A2 — FitFlex records an intentional redemption interruption directly (global, one gym or one campaign), including one
+   * that already happened (backdated start and end). It protects rewards that are still issued when the next expiry run
+   * reads it; a reward already expired by an earlier run is not brought back (D-R50).
+   */
+  async function recordInterruption({ actor, body = {} }) {
+    const at = now();
+    const scope = body.scope;
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    const startedAt = new Date(body.startedAt ?? NaN);
+    const endedAt = body.endedAt == null || body.endedAt === '' ? null : new Date(body.endedAt);
+    const fields = [];
+    if (!['global', 'gym', 'campaign'].includes(scope)) fields.push({ path: 'scope', code: 'invalid' });
+    if (scope === 'gym' && (typeof body.gymId !== 'string' || !body.gymId)) fields.push({ path: 'gymId', code: 'required' });
+    if (scope === 'campaign' && (typeof body.campaignId !== 'string' || !body.campaignId)) fields.push({ path: 'campaignId', code: 'required' });
+    if (Number.isNaN(+startedAt)) fields.push({ path: 'startedAt', code: 'invalid' });
+    else if (+startedAt > +at + 60_000) fields.push({ path: 'startedAt', code: 'in_future' });
+    if (endedAt && (Number.isNaN(+endedAt) || +endedAt <= +startedAt || +endedAt > +at + 60_000)) fields.push({ path: 'endedAt', code: 'invalid' });
+    if (reason.length < 3 || reason.length > 500) fields.push({ path: 'reason', code: 'required' });
+    if (fields.length) return fail('validation_failed', 422, { fields });
+    let gymId = null; let campaignId = null;
+    if (scope === 'gym') { if (!(await db('Gym').where({ id: body.gymId }).first('id'))) return fail('gym_not_found', 404); gymId = body.gymId; }
+    if (scope === 'campaign') {
+      const c = await db('LoyaltyCampaign').where({ id: body.campaignId }).first('id', 'gymId');
+      if (!c) return fail('campaign_not_found', 404);
+      campaignId = c.id; gymId = c.gymId;
+    }
+    try {
+      return await db.transaction(async (trx) => {
+        const row = { id: newId('lri'), scope, gymId, campaignId, cause: 'admin', startedAt, endedAt, openedBy: actor.id, closedBy: endedAt ? actor.id : null, reason, createdAt: at, updatedAt: at };
+        await trx('LoyaltyRedemptionInterruption').insert(row);
+        await event(trx, { at, entityType: 'interruption', entityId: row.id, gymId, campaignId, to: endedAt ? 'closed' : 'open', actor, reason,
+          data: { scope, startedAt: startedAt.toISOString(), endedAt: iso(endedAt), backdated: +startedAt < +at - 60_000 } });
+        await audit(trx, { at, actor, action: 'loyalty.redemption_interruption_recorded', target: row.id, after: { scope, gymId, campaignId, startedAt, endedAt }, reason });
+        return { interruption: plain(await trx('LoyaltyRedemptionInterruption').where({ id: row.id }).first()) };
+      });
+    } catch (err) {
+      if (isUnique(err)) return fail('interruption_already_open', 409);
+      throw err;
+    }
+  }
+
+  async function closeInterruption({ actor, interruptionId, body = {} }) {
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (reason.length < 3 || reason.length > 500) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: 'required' }] });
+    return db.transaction(async (trx) => {
+      const at = now();
+      const i = plain(await trx('LoyaltyRedemptionInterruption').where({ id: interruptionId }).forUpdate().first());
+      if (!i || i.cause !== 'admin') return fail('interruption_not_found', 404);
+      if (i.endedAt) return fail('interruption_closed', 409);
+      const endedAt = body.endedAt ? new Date(body.endedAt) : at;
+      if (Number.isNaN(+endedAt) || +endedAt <= +new Date(i.startedAt) || +endedAt > +at + 60_000) return fail('validation_failed', 422, { fields: [{ path: 'endedAt', code: 'invalid' }] });
+      await trx('LoyaltyRedemptionInterruption').where({ id: i.id }).whereNull('endedAt').update({ endedAt, closedBy: actor.id, updatedAt: at });
+      await event(trx, { at, entityType: 'interruption', entityId: i.id, gymId: i.gymId, campaignId: i.campaignId, from: 'open', to: 'closed', actor, reason });
+      await audit(trx, { at, actor, action: 'loyalty.redemption_interruption_closed', target: i.id, before: { endedAt: null }, after: { endedAt }, reason });
+      return { interruption: plain(await trx('LoyaltyRedemptionInterruption').where({ id: i.id }).first()) };
+    });
+  }
+
+  async function listInterruptions({ query = {} }) {
+    const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 100, 1), 500);
+    let q = db('LoyaltyRedemptionInterruption').orderBy('startedAt', 'desc').limit(limit);
+    if (query.open === 'true') q = q.whereNull('endedAt');
+    if (typeof query.gymId === 'string' && query.gymId) q = q.where({ gymId: query.gymId });
+    return { interruptions: (await q).map(plain) };
+  }
+
+  // ── A1: keyset walk with a durable cursor ───────────────────────────────────
+  // Pages through every candidate in a stable order ((time, id) keyset). The position after each page is saved in
+  // LoyaltyProcessorCursor, so a run stopped by its record budget, a crash or a deploy continues where it stopped, and the
+  // next pass wraps round to the start. Held or protected rows therefore never block the rows behind them.
+  const cmpKey = (a, b) => (ms(a[0]) - ms(b[0])) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+  async function saveCursor(processor, position, runId, at, passStartedAt = undefined) {
+    const row = { processor, position: position == null ? null : JSON.stringify(position), runId, updatedAt: at, ...(passStartedAt !== undefined ? { passStartedAt } : {}) };
+    await db('LoyaltyProcessorCursor').insert(row).onConflict('processor').merge();
+  }
+  async function walk({ processor, runId, at, pageSize, maxRecords, page, handle }) {
+    const saved = await db('LoyaltyProcessorCursor').where({ processor }).first('position');
+    const start = Array.isArray(saved?.position) ? saved.position : null;
+    let after = start; let wrapped = false; let examined = 0; let complete = false; let budgetHit = false;
+    if (!start) await saveCursor(processor, null, runId, at, at);
+    for (;;) {
+      const rows = await page(after, pageSize);
+      if (!rows.length) {
+        if (start && !wrapped) { wrapped = true; after = null; continue; }
+        complete = true; break;
+      }
+      let stop = false;
+      for (const row of rows) {
+        const key = row.key;
+        if (wrapped && start && cmpKey(key, start) > 0) { complete = true; stop = true; break; }
+        await handle(row);
+        examined += 1;
+        after = key;
+        if (examined >= maxRecords) { budgetHit = true; stop = true; break; }
+      }
+      await saveCursor(processor, complete ? null : after, runId, at);
+      if (stop) break;
+    }
+    if (complete) await saveCursor(processor, null, runId, at);
+    return { examined, complete: complete && !budgetHit, cursor: complete ? null : after };
+  }
+  const keysetPage = (base, timeCol, idCol, select) => async (after, size) => {
+    let q = base().orderBy([{ column: timeCol }, { column: idCol }]).limit(size).select(...select);
+    if (after) q = q.whereRaw(`("${timeCol}", "${idCol}") > (?::timestamptz, ?)`, [after[0], after[1]]);
+    return (await q).map(r => ({ ...r, key: [iso(r[timeCol]), r[idCol]] }));
+  };
 
   // ── Issuance (D-R35) ───────────────────────────────────────────────────────
   async function holdsFor(q, completion, reward) {
@@ -102,7 +239,7 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
       const terms = plain(await trx('LoyaltyCampaignTerms').where({ id: completion.termsId }).first());
       if (!terms) return { enrolmentId, skipped: 'terms_missing' };
       // Issued while redemption is unavailable: the interruption opens now, so the validity clock is protected (D-R49).
-      await syncRedeemSwitch(trx, at);
+      await recordRedeemSwitch(trx, at, 'issuance');
       const expiresAt = new Date(+at + Number(terms.rewardValidityDays) * DAY_MS);
       const snapshot = {
         termsId: terms.id, termsVersion: terms.version, campaignName: terms.name, rewardName: terms.rewardName,
@@ -123,15 +260,30 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     });
   }
 
-  /** Process every completed card waiting for its reward (oldest first), including cards completed before M6. */
-  async function issuePending({ actor = null, runId = newId('lis'), limit = 500 } = {}) {
+  /**
+   * Process every completed card waiting for its reward (oldest first), including cards completed before M6 (A1). Walks
+   * all of them in pages of `limit` with a durable cursor; at most `maxRecords` per run, the next run continues.
+   * Each card is its own transaction; a failure is counted and the run moves on.
+   */
+  async function issuePending({ actor = null, runId = newId('lis'), limit = 500, maxRecords = 5000 } = {}) {
     if (!flags().issuance) return fail('issuance_disabled', 409);
-    const waiting = await db('LoyaltyCompletion').where({ status: 'pending_issuance' }).orderBy('completedAt').limit(limit).pluck('enrolmentId');
-    const out = { runId, issued: [], held: [], skipped: [] };
-    for (const id of waiting) {
-      const r = await issueEnrolment(id, { actor, runId });
-      if (r.issued) out.issued.push(r.rewardId); else if (r.held) out.held.push({ rewardId: r.rewardId, reason: r.held }); else out.skipped.push({ enrolmentId: id, reason: r.skipped });
-    }
+    const at = now();
+    await db.transaction(trx => recordRedeemSwitch(trx, at, 'issuance_run'));
+    const out = { runId, issued: [], held: [], skipped: [], failed: [] };
+    const page = keysetPage(() => db('LoyaltyCompletion').where({ status: 'pending_issuance' }), 'completedAt', 'enrolmentId', ['enrolmentId', 'completedAt']);
+    const w = await walk({ processor: 'issuance', runId, at, pageSize: limit, maxRecords, page, handle: async ({ enrolmentId: id }) => {
+      try {
+        await hooks.beforeIssue?.(id);
+        const r = await issueEnrolment(id, { actor, runId });
+        if (r.issued) out.issued.push(r.rewardId); else if (r.held) out.held.push({ rewardId: r.rewardId, reason: r.held }); else out.skipped.push({ enrolmentId: id, reason: r.skipped });
+      } catch (err) {
+        if (err?.fatal) throw err;
+        log.warn?.('[loyalty] issuance failed for one card; it is retried next run:', err?.message);
+        out.failed.push({ enrolmentId: id, error: 'issuance_failed' });
+      }
+    } });
+    out.counts = { examined: w.examined, issued: out.issued.length, held: out.held.length, skipped: out.skipped.length, failed: out.failed.length };
+    out.complete = w.complete;
     return out;
   }
 
@@ -152,15 +304,21 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     const gym = await q('Gym').where({ id: reward.gymId }).first('id', 'name');
     const history = (await q('LoyaltyRedemption').where({ rewardId: reward.id }).orderBy('confirmedAt'))
       .map(d => ({ reference: d.reference, confirmedAt: iso(d.confirmedAt), status: d.status, correctedAt: iso(d.correctedAt) }));
+    const redeemOn = Boolean(flags().redeem);
     let state = reward.status;
     if (reward.status === 'issued' && p.expired) state = 'expired';
     else if (reward.status === 'issued' && p.held) state = 'being_checked';
-    else if (reward.status === 'issued' && p.paused) state = 'paused';
+    else if (reward.status === 'issued' && (p.paused || !redeemOn)) state = 'paused';
+    // A4: read-only history stays visible while redemption is off; only codes, validation and confirmation stop.
+    let unavailable = null;
+    if (reward.status === 'issued' && state === 'paused') unavailable = redeemOn ? 'redemption_paused' : 'redemption_temporarily_unavailable';
+    else if (reward.status === 'issued' && state === 'being_checked') unavailable = 'reward_held';
     return {
       id: reward.id, campaignId: reward.campaignId, gym: gym ? { id: gym.id, name: gym.name } : { id: reward.gymId, name: null },
       rewardName: snap.rewardName ?? null, rewardDescription: snap.rewardDescription ?? null, rewardImageUrl: snap.rewardImageUrl ?? null,
       status: reward.status, state, issuedAt: iso(reward.issuedAt), expiresAt: iso(p.expiresAt ?? reward.expiresAt), expiryProtected: p.open || p.applied.length > 0,
       redeemedAt: iso(reward.redeemedAt), reference: history.find(h => h.status === 'effective')?.reference ?? null, history,
+      redemption: { available: reward.status === 'issued' && state === 'issued' && redeemOn, unavailableReason: unavailable },
     };
   }
 
@@ -439,38 +597,57 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
   }
 
   // ── Expiry (D-R50, F-M6-1) ─────────────────────────────────────────────────
-  async function runExpiry({ actor = null, runId = newId('lex'), limit = 500 } = {}) {
+  /**
+   * Extend protected expiries and expire rewards whose validity truly ended (D-R50, F-M6-1). Walks every due reward in
+   * (expiresAt, id) order with a durable cursor (A1): held, paused or still-protected rewards stay due but never block the
+   * ones behind them. Each reward is its own transaction; a failure is counted and the run moves on.
+   */
+  async function runExpiry({ actor = null, runId = newId('lex'), limit = 500, maxRecords = 5000 } = {}) {
     if (!flags().loyalty) return fail('loyalty_disabled', 409);
     const at = now();
-    await db.transaction(trx => syncRedeemSwitch(trx, at));
-    const out = { runId, at: at.toISOString(), extended: [], expired: [], protected: [] };
-    const due = await db('LoyaltyReward').where({ status: 'issued' }).where('expiresAt', '<=', at).orderBy('expiresAt').limit(limit).pluck('id');
-    for (const id of due) {
-      await db.transaction(async (trx) => {
-        const reward = plain(await trx('LoyaltyReward').where({ id }).forUpdate().first());
-        if (reward.status !== 'issued') return;
-        const p = await protection(trx, reward, at);
-        if (+p.expiresAt !== +new Date(reward.expiresAt)) {
-          const basisKey = `periods:${R.interruptionBasisKey(p.applied)}`;
-          await trx.raw(`INSERT INTO "LoyaltyRewardExpiryAdjustment" (id, "rewardId", "previousExpiresAt", "newExpiresAt", basis, "basisKey", "actorId", reason, at)
-            VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?) ON CONFLICT ("rewardId", "basisKey") DO NOTHING`,
-          [newId('lre'), id, reward.expiresAt, p.expiresAt, JSON.stringify(p.applied.map(a => ({ from: iso(a.from), to: iso(a.to), remainingMs: a.remainingMs }))), basisKey,
-            actor?.id ?? SYSTEM, 'redemption unavailable: validity protected (D-R50)', at]);
-          await trx('LoyaltyReward').where({ id }).update({ expiresAt: p.expiresAt, version: reward.version + 1, updatedAt: at });
-          out.extended.push({ rewardId: id, from: iso(reward.expiresAt), to: iso(p.expiresAt) });
-          reward.version += 1;
-        }
-        if (!p.expired) { out.protected.push({ rewardId: id, open: p.open, held: p.held, paused: p.paused }); return; }
-        await trx('LoyaltyRedemptionCredential').where({ rewardId: id, status: 'active' }).update({ status: 'expired', endedAt: at, updatedAt: at });
-        await trx('LoyaltyReward').where({ id, status: 'issued' }).update({ status: 'expired', version: reward.version + 1, updatedAt: at });
-        const c = await trx('LoyaltyCampaign').where({ id: reward.campaignId }).first('status');
-        await event(trx, { at, entityType: 'reward', entityId: id, gymId: reward.gymId, campaignId: reward.campaignId, from: 'issued', to: 'expired', actor, reason: 'validity ended',
-          data: { expiresAt: iso(p.expiresAt), runId, inventory: 'released', campaignStatus: c?.status ?? null } });
-        await notice(trx, { at, kind: 'reward_expired', reward: { ...reward, status: 'expired' } });
-        out.expired.push({ rewardId: id, campaignId: reward.campaignId });
-      });
-    }
+    await db.transaction(trx => recordRedeemSwitch(trx, at, 'expiry_run'));
+    const out = { runId, at: at.toISOString(), extended: [], expired: [], protected: [], skipped: [], failed: [] };
+    const page = keysetPage(() => db('LoyaltyReward').where({ status: 'issued' }).where('expiresAt', '<=', at), 'expiresAt', 'id', ['id', 'expiresAt']);
+    const w = await walk({ processor: 'expiry', runId, at, pageSize: limit, maxRecords, page, handle: async ({ id }) => {
+      try {
+        await hooks.beforeExpire?.(id);
+        await expireOne(id, { at, actor, runId, out });
+      } catch (err) {
+        if (err?.fatal) throw err;
+        log.warn?.('[loyalty] expiry failed for one reward; it is retried next run:', err?.message);
+        out.failed.push({ rewardId: id, error: 'expiry_failed' });
+      }
+    } });
+    out.counts = { examined: w.examined, expired: out.expired.length, extended: out.extended.length, protected: out.protected.length,
+      held: out.protected.filter(x => x.held).length, paused: out.protected.filter(x => x.paused || x.open).length, skipped: out.skipped.length, failed: out.failed.length };
+    out.complete = w.complete;
     return out;
+  }
+
+  async function expireOne(id, { at, actor, runId, out }) {
+    await db.transaction(async (trx) => {
+      const reward = plain(await trx('LoyaltyReward').where({ id }).forUpdate().first());
+      if (reward.status !== 'issued') { out.skipped.push({ rewardId: id, reason: `reward_${reward.status}` }); return; }
+      const p = await protection(trx, reward, at);
+      if (+p.expiresAt !== +new Date(reward.expiresAt)) {
+        const basisKey = `periods:${R.interruptionBasisKey(p.applied)}`;
+        await trx.raw(`INSERT INTO "LoyaltyRewardExpiryAdjustment" (id, "rewardId", "previousExpiresAt", "newExpiresAt", basis, "basisKey", "actorId", reason, at)
+          VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?) ON CONFLICT ("rewardId", "basisKey") DO NOTHING`,
+        [newId('lre'), id, reward.expiresAt, p.expiresAt, JSON.stringify(p.applied.map(a => ({ from: iso(a.from), to: iso(a.to), remainingMs: a.remainingMs }))), basisKey,
+          actor?.id ?? SYSTEM, 'redemption unavailable: validity protected (D-R50)', at]);
+        await trx('LoyaltyReward').where({ id }).update({ expiresAt: p.expiresAt, version: reward.version + 1, updatedAt: at });
+        out.extended.push({ rewardId: id, from: iso(reward.expiresAt), to: iso(p.expiresAt) });
+        reward.version += 1;
+      }
+      if (!p.expired) { out.protected.push({ rewardId: id, open: p.open, held: p.held, paused: p.paused }); return; }
+      await trx('LoyaltyRedemptionCredential').where({ rewardId: id, status: 'active' }).update({ status: 'expired', endedAt: at, updatedAt: at });
+      await trx('LoyaltyReward').where({ id, status: 'issued' }).update({ status: 'expired', version: reward.version + 1, updatedAt: at });
+      const c = await trx('LoyaltyCampaign').where({ id: reward.campaignId }).first('status');
+      await event(trx, { at, entityType: 'reward', entityId: id, gymId: reward.gymId, campaignId: reward.campaignId, from: 'issued', to: 'expired', actor, reason: 'validity ended',
+        data: { expiresAt: iso(p.expiresAt), runId, inventory: 'released', campaignStatus: c?.status ?? null } });
+      await notice(trx, { at, kind: 'reward_expired', reward: { ...reward, status: 'expired' } });
+      out.expired.push({ rewardId: id, campaignId: reward.campaignId });
+    });
   }
 
   // ── M6b readiness: applying a correction FitFlex approved (no route in M6a) ─
@@ -538,5 +715,6 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
   }
 
   return { issueEnrolment, issuePending, afterCompletion, myRewards, myReward, createCredential, validate, confirm, recent, runExpiry,
-    applyApprovedCorrection, adminHistory, adminList, protection: (reward, at = now()) => protection(db, reward, at) };
+    applyApprovedCorrection, adminHistory, adminList, recordSwitchAtStart, recordInterruption, closeInterruption, listInterruptions,
+    protection: (reward, at = now()) => protection(db, reward, at) };
 }

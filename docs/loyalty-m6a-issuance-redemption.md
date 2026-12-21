@@ -94,8 +94,8 @@ name/description/approved image, validity, issuing gym, status. Never photo, pho
 | Switch | Needs | Off means |
 |---|---|---|
 | `LOYALTY_ISSUANCE` | LOYALTY | completed cards wait (`pending_issuance`); nothing is lost; issuance later starts validity then |
-| `LOYALTY_REDEEM` | LOYALTY | member/partner routes 404; issued rewards keep their protected expiry; nothing redeemed |
-| `LOYALTY_REDEMPTION_CORRECTIONS` | LOYALTY_REDEEM | M6b; nothing reads it in M6a |
+| `LOYALTY_REDEEM` | LOYALTY | member code creation and partner routes 404; the member's reward history stays readable (A4) with `redemption.unavailableReason = redemption_temporarily_unavailable`; issued rewards keep their protected expiry; nothing redeemed |
+| `LOYALTY_REDEMPTION_CORRECTIONS` | LOYALTY (A3) | M6b case intake and decisions; not blocked by a redemption interruption. A restored reward is still redeemable only while `LOYALTY_REDEEM` is on |
 | `LOYALTY_NOTIFICATIONS` | LOYALTY | M9 delivery; M6a only writes `notification_prepared` events (`delivered: false`), never SMS |
 
 **Issuance on, redemption off.** Rewards are issued and their validity starts, but the first issuance (and every expiry
@@ -179,6 +179,35 @@ stamp processor gains only an after-commit hook that cannot affect the stamp or 
 issuing gym; corrected redemption kept as evidence; reward back to `issued` on the same row and slot; validity recomputed
 with the redeemed span protected; adjustment keyed `correction:<id>`. Proven by the spec: issued → redeemed → requested →
 approved → restored → redeemed again, two redemption rows (`corrected`, `effective`), one slot throughout.
+
+## 12a. Review amendments (founder review of a4c7c0d, 2026-12-21)
+
+**A1 — batches never starve.** `issuePending()` and `runExpiry()` no longer stop at the first 500 rows. Both walk every
+candidate in a stable keyset order — completions by (`completedAt`, `enrolmentId`), due rewards by (`expiresAt`, `id`) —
+in pages of `limit` (500), up to `maxRecords` (5000) per run. The position after each page is saved in
+`LoyaltyProcessorCursor` (one row per processor), so a run stopped by its budget, a crash or a deploy continues where it
+stopped, and the next pass wraps round to the start. Held, paused or protected rows keep their place but never block the
+rows behind them. Each record is still its own transaction with row locks and status-guarded updates (idempotent under
+retries and concurrent runs; inventory moves only through the M1 trigger). A failure on one record is counted
+(`failed`) and the run carries on; the next run retries it. Runs return `counts` { examined, issued | expired, extended,
+protected, held, paused, skipped, failed } and `complete`.
+
+**A2 — interruptions between runs.** The redemption switch is recorded authoritatively, not only by background runs:
+- at server start (`recordSwitchAtStart`, `src/bootstrap/services.mjs`): an environment change only takes effect through
+  a restart or redeploy, so each flip is recorded at the moment it becomes effective even if no job runs for days;
+- by every issuance, expiry and lifecycle run and every issuance;
+- each observed change is a `redeem_switch` event (`off`/`on`, source); one advisory lock serialises observers.
+FitFlex can also record an intentional interruption directly, including a past one (`POST
+/admin/loyalty/redemption-interruptions`, scope global | gym | campaign, backdated start/end, reason; audited; close
+route). Overlapping periods merge (counted once), the 7-day minimum applies, adjustments are idempotent (`basisKey`),
+rewards issued during an interruption keep their full validity, open investigations still hold, and a reward that had
+already expired before a record is made is not brought back (D-R50). Example: off Monday, on Thursday, no run between,
+reward due Wednesday → closed period Monday–Thursday, reward valid until Thursday + 7 days.
+*Operational requirement:* switching `LOYALTY` itself off while rewards are outstanding stops all Loyalty writes; record
+that outage with the admin route before the next expiry run.
+
+**A3** — `LOYALTY_REDEMPTION_CORRECTIONS` needs `LOYALTY` only. **A4** — `GET /me/loyalty/rewards[/:id]` need `LOYALTY`
+only; code creation, validation and confirmation still need `LOYALTY_REDEEM`.
 
 ## 13. Known limits
 

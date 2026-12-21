@@ -7,6 +7,8 @@
 //   NEW LoyaltyRedemption            evidence of a fulfilment; never deleted; at most ONE effective row per reward (D-R47),
 //                                    so a reward restored by an approved correction can be redeemed again.
 //   NEW LoyaltyRedemptionCorrection  schema for M6b: partner requests / disputes decided by FitFlex (D-R34, F-M6-5).
+//   NEW LoyaltyProcessorCursor       where the issuance and expiry runs continue from, so held or protected rows at the
+//                                    front of the queue can never starve later ones (keyset pages; one row per processor).
 //   LoyaltyReward graph gains redeemed → issued, allowed ONLY while an approved, not yet applied correction exists.
 //   Wider lists: attempt outcomes, review kinds, event entities.
 //
@@ -23,10 +25,12 @@ const OUTCOMES = [...OLD_OUTCOMES, 'validated', 'invalid_code', 'not_a_reward_co
 const OLD_REVIEW_KINDS = ['stamp_reversed_before_redemption', 'stamp_reversed_after_redemption', 'admin_opened'];
 const REVIEW_KINDS = [...OLD_REVIEW_KINDS, 'member_redemption_dispute', 'redemption_correction'];
 const OLD_ENTITIES = ['enablement', 'campaign', 'terms', 'enrolment', 'reward', 'review', 'interruption', 'platform', 'lifecycle', 'availability', 'completion', 'item'];
-const ENTITIES = [...OLD_ENTITIES, 'redemption', 'credential', 'correction'];
+const ENTITIES = [...OLD_ENTITIES, 'redemption', 'credential', 'correction', 'redeem_switch'];
 const OLD_REWARD_MOVES = M1.GRAPHS.REWARD_MOVES;
 const REWARD_MOVES = [...OLD_REWARD_MOVES, ['redeemed', 'issued']];
 const NEW_TABLES = ['LoyaltyRedemptionCorrection', 'LoyaltyRedemption', 'LoyaltyRedemptionValidation', 'LoyaltyRedemptionCredential'];
+// Operational position only (no history): dropped on rollback without blocking it.
+const CURSOR_TABLE = 'LoyaltyProcessorCursor';
 
 const list = values => values.map(v => `'${v}'`).join(', ');
 const pairs = moves => moves.map(([a, b]) => `('${a}','${b}')`).join(', ');
@@ -230,6 +234,17 @@ exports.up = async function up(knex) {
   await knex.raw(`CREATE CONSTRAINT TRIGGER loyaltyreward_effective_check AFTER UPDATE OF status ON "LoyaltyReward"
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status IN ('redeemed') OR OLD.status = 'redeemed') EXECUTE FUNCTION loyalty_reward_effective_check()`);
 
+  // A1: one row per processor ('issuance', 'expiry'): the keyset position after the last record examined, or null when
+  // the last pass reached the end. Recovery after an interrupted run starts from the last saved position.
+  await knex.schema.createTable(CURSOR_TABLE, (t) => {
+    t.text('processor').primary();
+    t.jsonb('position');
+    t.text('runId');
+    ts(t, 'passStartedAt');
+    ts(t, 'updatedAt', false).defaultTo(knex.fn.now());
+  });
+  await knex.raw(`ALTER TABLE "${CURSOR_TABLE}" ADD CONSTRAINT loyaltycursor_processor_check CHECK (processor IN ('issuance', 'expiry'))`);
+
   await knex.raw(`ALTER TABLE "LoyaltyRedemptionAttempt" DROP CONSTRAINT loyaltyredemptionattempt_outcome_check,
     ADD CONSTRAINT loyaltyredemptionattempt_outcome_check CHECK (outcome IN (${list(OUTCOMES)}))`);
   await knex.raw(`ALTER TABLE "LoyaltyRewardReview" DROP CONSTRAINT loyaltyrewardreview_kind_check,
@@ -260,6 +275,7 @@ exports.down = async function down(knex) {
   await knex.raw('DROP TRIGGER IF EXISTS loyaltyreward_restore_guard ON "LoyaltyReward"');
   await knex.raw('DROP FUNCTION IF EXISTS loyalty_reward_restore_guard()');
   await rewardGraph(knex, OLD_REWARD_MOVES);
+  await knex.schema.dropTableIfExists(CURSOR_TABLE);
   for (const t of NEW_TABLES) await knex.schema.dropTable(t);
   for (const f of ['loyalty_correction_guard', 'loyalty_redemption_guard', 'loyalty_credential_guard']) await knex.raw(`DROP FUNCTION IF EXISTS ${f}()`);
 };

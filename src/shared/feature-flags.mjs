@@ -992,8 +992,10 @@ export function directoryReverifyMonths() {
  *                              protected by a global redemption interruption (D-R17/D-R50).
  *   LOYALTY_REDEEM             (above) M6a: member reward codes, partner validate/confirm, recent redemptions. Off: issued
  *                              rewards keep their (protected) expiry; nothing is redeemed.
- *   LOYALTY_REDEMPTION_CORRECTIONS  M6b: partner correction requests and FitFlex decisions. Needs LOYALTY_REDEEM. M6a
- *                              only prepares the schema; no route reads this yet.
+ *   LOYALTY_REDEMPTION_CORRECTIONS  M6b: partner correction requests, member disputes and FitFlex decisions. Needs
+ *                              LOYALTY only (A3, 2026-12-21): a redemption interruption never stops reporting a past
+ *                              problem, reviewing a case or recording a decision. Restoring a reward never overrides the
+ *                              redemption switch: a restored reward is redeemable only while LOYALTY_REDEEM is on.
  * Settings (platform-only, never partner-editable): LOYALTY_CODE_TTL_MINUTES (5), LOYALTY_CODE_MAX_ATTEMPTS (5),
  * LOYALTY_CORRECTION_WINDOW_MINUTES (15). Secret: LOYALTY_CODE_HMAC_KEYS ("keyId:secret,…", each secret ≥ 32
  * characters) with LOYALTY_CODE_KEY_ID naming the current key; owner-provisioned, checked at start (src/shared/loyalty-redemption-config.mjs).
@@ -1019,7 +1021,7 @@ export const loyaltyWelcomeCreditsOn = () => loyaltyStampsOn() && on('LOYALTY_WE
 export const loyaltyReconciliationOn = () => loyaltyStampsOn() && on('LOYALTY_RECONCILIATION');
 export const loyaltyAdminReplayOn = () => loyaltyReconciliationOn() && on('LOYALTY_ADMIN_REPLAY');
 export const loyaltyIssuanceOn = () => loyaltyOn() && on('LOYALTY_ISSUANCE');
-export const loyaltyRedemptionCorrectionsOn = () => loyaltyRedeemOn() && on('LOYALTY_REDEMPTION_CORRECTIONS');
+export const loyaltyRedemptionCorrectionsOn = () => loyaltyOn() && on('LOYALTY_REDEMPTION_CORRECTIONS');
 
 /** Every Loyalty switch as the server sees it now (what loyalty-rules takes as `env`). */
 export function loyaltyFlags() {

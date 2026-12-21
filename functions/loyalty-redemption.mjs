@@ -1,8 +1,9 @@
 // FitFlex Rewards (internal name Loyalty) · M6a — member reward codes, partner validation/confirmation and FitFlex admin
 // operations (docs/loyalty-m6a-issuance-redemption.md §4).
 //
-// Dormant. Member and partner routes need LOYALTY + LOYALTY_REDEEM; the issuance run needs LOYALTY_ISSUANCE; otherwise
-// 404 feature_disabled before sign-in. Members act on their own rewards only (another member's reward answers 404).
+// Dormant. Member code creation and partner routes need LOYALTY + LOYALTY_REDEEM; the member's read-only reward history
+// needs LOYALTY only (A4: it stays visible during a redemption interruption); the issuance run needs LOYALTY_ISSUANCE;
+// otherwise 404 feature_disabled before sign-in. Members act on their own rewards only (another member's reward answers 404).
 // Partner routes: the gym's owner, or staff with `loyalty_redeem` at that gym (`loyalty_manage` alone is not enough).
 // Admin routes: ACL `loyalty`. Answers carry codes; the app and portal own the English and Swahili copy.
 import '../src/bootstrap/init.mjs';
@@ -17,6 +18,7 @@ import { createVendorLimiter, limitOrNull } from '../src/shared/vendor-rate-limi
 const created = new Date().toISOString();
 // One composed function per route (never a literal array: the BFast runtime of 2026-12-10 500s on array guards).
 const memberGuard = method => routeGuard(method, chain(requireLoyalty, requireLoyaltyRedeem, requireAuth('member')));
+const memberReadGuard = method => routeGuard(method, chain(requireLoyalty, requireAuth('member')));
 const partnerGuard = (method, label) => routeGuard(method, chain(requireLoyalty, requireLoyaltyRedeem, requireAuth('gym_operator', 'gym_staff'),
   requireGymAccess(STAFF_SCOPE_REDEEM, label)));
 const adminGuard = method => routeGuard(method, chain(requireLoyalty, requireAuth('admin'), requireAcl('loyalty')));
@@ -59,13 +61,13 @@ const P = '/owner/loyalty/gyms/:gymId/redemptions';
 
 export const memberLoyaltyRewards = {
   created, method: 'get', path: '/me/loyalty/rewards',
-  description: `Member: my issued, redeemed, expired and voided rewards with state (ready | being_checked | paused | expired …), protected expiry and FFR references (newest first). ${MEMBER}`,
-  onGuard: memberGuard('get'), onRequest: handle('rewards', null, req => svc.myRewards({ actor: member(req) })),
+  description: 'Member: my issued, redeemed, expired and voided rewards with state (issued | being_checked | paused | expired …), protected expiry, FFR references and redemption { available, unavailableReason: redemption_temporarily_unavailable | redemption_paused | reward_held } (newest first). Read-only; stays available while LOYALTY_REDEEM is off. 404 feature_disabled unless LOYALTY is on.',
+  onGuard: memberReadGuard('get'), onRequest: handle('rewards', null, req => svc.myRewards({ actor: member(req) })),
 };
 export const memberLoyaltyReward = {
   created, method: 'get', path: '/me/loyalty/rewards/:rewardId',
-  description: `Member: one of my rewards. 404 reward_not_found. ${MEMBER}`,
-  onGuard: memberGuard('get'), onRequest: handle('reward', null, req => svc.myReward({ actor: member(req), rewardId: req.params.rewardId })),
+  description: 'Member: one of my rewards (same shape as the list). 404 reward_not_found. Read-only; stays available while LOYALTY_REDEEM is off. 404 feature_disabled unless LOYALTY is on.',
+  onGuard: memberReadGuard('get'), onRequest: handle('reward', null, req => svc.myReward({ actor: member(req), rewardId: req.params.rewardId })),
 };
 export const memberLoyaltyRewardCode = {
   created, method: 'post', path: '/me/loyalty/rewards/:rewardId/code',
@@ -111,4 +113,22 @@ export const adminLoyaltyRewardHistory = {
   created, method: 'get', path: '/admin/loyalty/rewards/:rewardId/redemption-history',
   description: 'Admin (`loyalty`): the evidence for one reward: credentials (no secrets), validations, redemptions, corrections, expiry adjustments, attempts, events and current protection. 404 reward_not_found. 404 feature_disabled unless LOYALTY is on.',
   onGuard: adminGuard('get'), onRequest: handle('admin-history', null, req => svc.adminHistory({ rewardId: req.params.rewardId })),
+};
+
+// A2: FitFlex records an intentional redemption interruption directly, including one that already happened.
+export const adminLoyaltyRedemptionInterruptions = {
+  created, method: 'get', path: '/admin/loyalty/redemption-interruptions',
+  description: 'Admin (`loyalty`): redemption interruptions, newest first (?open=true, ?gymId, ?limit ≤ 500): switch-off periods, campaign holds, gym restrictions and records made here. 404 feature_disabled unless LOYALTY is on.',
+  onGuard: adminGuard('get'), onRequest: handle('interruptions', null, req => svc.listInterruptions({ query: req.query || {} })),
+};
+export const adminLoyaltyRedemptionInterruptionRecord = {
+  created, method: 'post', path: '/admin/loyalty/redemption-interruptions',
+  requestSample: { scope: 'global', startedAt: '2027-01-04T06:00:00Z', endedAt: '2027-01-07T06:00:00Z', reason: 'Redemption switched off for maintenance' },
+  description: 'Admin (`loyalty`): record an intentional redemption interruption (scope global | gym + gymId | campaign + campaignId), backdated if it already happened (endedAt optional = still open). Rewards still issued keep their validity (D-R50, ≥ 7 days after it ends); a reward already expired is not brought back. 422 validation_failed, 404 gym_not_found | campaign_not_found, 409 interruption_already_open. 404 feature_disabled unless LOYALTY is on.',
+  onGuard: adminGuard('post'), onRequest: handle('interruption-record', null, req => svc.recordInterruption({ actor: admin(req), body: req.body || {} }), 201),
+};
+export const adminLoyaltyRedemptionInterruptionClose = {
+  created, method: 'post', path: '/admin/loyalty/redemption-interruptions/:interruptionId/close', requestSample: { reason: 'Maintenance finished' },
+  description: 'Admin (`loyalty`): close an interruption recorded here (body { reason, endedAt? }). 404 interruption_not_found, 409 interruption_closed. 404 feature_disabled unless LOYALTY is on.',
+  onGuard: adminGuard('post'), onRequest: handle('interruption-close', null, req => svc.closeInterruption({ actor: admin(req), interruptionId: req.params.interruptionId, body: req.body || {} })),
 };

@@ -2082,3 +2082,6 @@ export const loyaltyAttributionService = createLoyaltyAttributionService({ db })
 // interruption protection. docs/loyalty-m6a-issuance-redemption.md. Dormant; NO job is registered.
 export const loyaltyRedemptionService = createLoyaltyRedemptionService({ db, flags: loyaltyFlags });
 if (loyaltyFlags().redeem) reportRedemptionConfig();
+// A2: an environment change takes effect only through a restart, so recording the redemption switch at start captures
+// every flip when it becomes effective, even if no run happens for days (best effort; never blocks start-up).
+if (loyaltyFlags().loyalty && process.env.FITFLEX_SKIP_LOYALTY_START_RECORD !== '1') loyaltyRedemptionService.recordSwitchAtStart();
