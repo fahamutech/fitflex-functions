@@ -21,6 +21,8 @@ const memberGuard = method => routeGuard(method, chain(requireLoyalty, requireLo
 const memberReadGuard = method => routeGuard(method, chain(requireLoyalty, requireAuth('member')));
 const partnerGuard = (method, label) => routeGuard(method, chain(requireLoyalty, requireLoyaltyRedeem, requireAuth('gym_operator', 'gym_staff'),
   requireGymAccess(STAFF_SCOPE_REDEEM, label)));
+// M6d: the gym's read-only redemption history stays available while LOYALTY_REDEEM is off (like the member's, A4).
+const partnerReadGuard = (method, label) => routeGuard(method, chain(requireLoyalty, requireAuth('gym_operator', 'gym_staff'), requireGymAccess(STAFF_SCOPE_REDEEM, label)));
 const adminGuard = method => routeGuard(method, chain(requireLoyalty, requireAuth('admin'), requireAcl('loyalty')));
 function requireLoyaltyIssuance(_req, res, next) {
   if (!loyaltyIssuanceOn()) return res.status(404).json({ error: 'feature_disabled' });
@@ -87,10 +89,22 @@ export const ownerLoyaltyRedemptionConfirm = {
   onGuard: partnerGuard('post', `POST ${P}/confirm`),
   onRequest: handle('confirm', counterLimiter, req => svc.confirm({ actor: partner(req), gymId: req.params.gymId, body: req.body || {} }), 201),
 };
+export const ownerLoyaltyValidationCancel = {
+  created, method: 'post', path: `${P}/validations/:validationId/cancel`,
+  description: `Partner (M6d, D-R62): cancel a validation without giving the reward. Nothing is consumed; the member's code keeps working until its own end; the validation can no longer be confirmed. Safe to retry (200 the same answer with idempotent: true). → { validation: { id, endedAt, endReason: cancelled } }. 404 validation_not_found, 409 already_redeemed, 403 not_allowed. ${PARTNER}`,
+  onGuard: partnerGuard('post', `POST ${P}/validations/:validationId/cancel`),
+  onRequest: handle('cancel', counterLimiter, req => svc.cancelValidation({ actor: partner(req), gymId: req.params.gymId, validationId: req.params.validationId })),
+};
+export const ownerLoyaltyValidationUnavailable = {
+  created, method: 'post', path: `${P}/validations/:validationId/unavailable`, requestSample: { reason: 'out_of_stock', note: 'Smoothie machine broken' },
+  description: `Partner (M6d, D-R62): the reward is not physically available. Ends the validation and records one fulfilment exception (reason out_of_stock | item_damaged | service_unavailable | staff_unavailable | other; note ≤ 500, required for other). The reward stays issued and valid, the code is not consumed, inventory is untouched; nothing is compensated or replaced. One record per validation, and a repeat for the same reward at this gym within 24 h returns the first (idempotent: true, alreadyReported: true). → 201 { exception: { id, reason, at }, validation: { id, endedAt, endReason: reward_unavailable } }. 422 validation_failed, 404 validation_not_found, 409 already_redeemed | validation_ended, 403 not_allowed. ${PARTNER}`,
+  onGuard: partnerGuard('post', `POST ${P}/validations/:validationId/unavailable`),
+  onRequest: handle('unavailable', counterLimiter, req => svc.reportUnavailable({ actor: partner(req), gymId: req.params.gymId, validationId: req.params.validationId, body: req.body || {} }), 201),
+};
 export const ownerLoyaltyRedemptions = {
   created, method: 'get', path: P,
-  description: `Partner: recent rewards given at this gym (newest first, ?limit ≤ 100): reference, time, reward, member first name + initial, who gave it, status. ${PARTNER}`,
-  onGuard: partnerGuard('get', `GET ${P}`),
+  description: `Partner: rewards given at this gym (newest first; ?limit ≤ 100, ?status effective | corrected, ?before = the previous page's nextBefore): reference, time, reward, member first name + initial, who gave it, status, correction window. → { redemptions, nextBefore }. Read-only: stays available while LOYALTY_REDEEM is off (404 feature_disabled unless LOYALTY is on). Gym owner, or staff with \`loyalty_redeem\` at this gym (403 otherwise).`,
+  onGuard: partnerReadGuard('get', `GET ${P}`),
   onRequest: handle('recent', null, req => svc.recent({ actor: partner(req), gymId: req.params.gymId, query: req.query || {} })),
 };
 

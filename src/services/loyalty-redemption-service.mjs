@@ -316,7 +316,15 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     let unavailable = null;
     if (reward.status === 'issued' && state === 'paused') unavailable = redeemOn ? 'redemption_paused' : 'redemption_temporarily_unavailable';
     else if (reward.status === 'issued' && state === 'being_checked') unavailable = 'reward_held';
+    // D-R62: the gym could not hand the reward over recently; the reward is untouched and still valid.
+    let fulfilmentIssue = null;
+    if (reward.status === 'issued') {
+      const since = new Date(+at - R.FULFILMENT_NOTICE_HOURS * 3_600_000);
+      const x = await q('LoyaltyFulfilmentException').where({ rewardId: reward.id }).where('at', '>', since).orderBy('at', 'desc').first('at', 'reason');
+      if (x) fulfilmentIssue = { at: iso(x.at), reason: x.reason };
+    }
     return {
+      fulfilmentIssue,
       id: reward.id, campaignId: reward.campaignId, gym: gym ? { id: gym.id, name: gym.name } : { id: reward.gymId, name: null },
       rewardName: snap.rewardName ?? null, rewardDescription: snap.rewardDescription ?? null, rewardImageUrl: snap.rewardImageUrl ?? null,
       status: reward.status, state, issuedAt: iso(reward.issuedAt), expiresAt: iso(p.expiresAt ?? reward.expiresAt), expiryProtected: p.open || p.applied.length > 0,
@@ -479,7 +487,8 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     const gym = await q('Gym').where({ id: reward.gymId }).first('name');
     return {
       reward: { id: reward.id, name: snap.rewardName ?? null, description: snap.rewardDescription ?? null, imageUrl: snap.rewardImageUrl ?? null,
-        validUntil: iso(p?.expiresAt ?? reward.expiresAt), issuingGym: gym?.name ?? null, status: reward.status, campaignName: snap.campaignName ?? null },
+        validUntil: iso(p?.expiresAt ?? reward.expiresAt), issuingGym: gym?.name ?? null, issuingGymId: reward.gymId, status: reward.status, campaignName: snap.campaignName ?? null,
+        conditions: snap.terms ?? null },
       member: { displayName: R.memberDisplayName(member?.displayName) },
     };
   }
@@ -524,6 +533,7 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
           await attempt(trx, { rewardId: v.rewardId, gymId, staffId: actor.id, outcome: 'not_allowed', at });
           return fail('not_allowed', 403);
         }
+        if (v.endedAt) return fail('validation_ended', 409, { endReason: v.endReason });
         if (+new Date(v.expiresAt) <= +at) { await attempt(trx, { rewardId: v.rewardId, gymId, staffId: who.id, outcome: 'validation_expired', at }); return fail('validation_expired', 409); }
         const reward = plain(await trx('LoyaltyReward').where({ id: v.rewardId }).forUpdate().first());
         const cred = plain(await trx('LoyaltyRedemptionCredential').where({ id: v.credentialId }).forUpdate().first());
@@ -587,16 +597,95 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     const who = await operator(db, actor.id, gymId);
     if (!who) return fail('not_allowed', 403);
     const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100);
-    const rows = (await db('LoyaltyRedemption as d').leftJoin('User as u', 'u.id', 'd.userId').leftJoin('User as s', 's.id', 'd.confirmedBy')
-      .where('d.gymId', gymId).orderBy('d.confirmedAt', 'desc').limit(limit)
+    // Keyset paging (M6d): ?before=<confirmedAt ISO>|<reference> from the previous page's nextBefore.
+    let base = db('LoyaltyRedemption as d').leftJoin('User as u', 'u.id', 'd.userId').leftJoin('User as s', 's.id', 'd.confirmedBy').where('d.gymId', gymId);
+    const [bAt, bRef] = typeof query.before === 'string' ? query.before.split('|') : [];
+    if (bAt && bRef && !Number.isNaN(Date.parse(bAt))) {
+      base = base.where(w => w.where('d.confirmedAt', '<', new Date(bAt)).orWhere(x => x.where('d.confirmedAt', '=', new Date(bAt)).where('d.reference', '<', bRef)));
+    }
+    if (query.status === 'effective' || query.status === 'corrected') base = base.where('d.status', query.status);
+    const rows = (await base.orderBy([{ column: 'd.confirmedAt', order: 'desc' }, { column: 'd.reference', order: 'desc' }]).limit(limit + 1)
       .select('d.reference', 'd.confirmedAt', 'd.status', 'd.correctedAt', 'd.confirmedRole', 'd.rewardSnapshot', 'd.correctionWindowEndsAt', 'u.displayName as member', 's.displayName as staff')).map(plain);
+    const more = rows.length > limit;
+    if (more) rows.pop();
+    const last = rows[rows.length - 1];
     return {
+      nextBefore: more && last ? `${iso(last.confirmedAt)}|${last.reference}` : null,
       redemptions: rows.map(r => {
         const snap = typeof r.rewardSnapshot === 'string' ? JSON.parse(r.rewardSnapshot) : (r.rewardSnapshot ?? {});
         return { reference: r.reference, confirmedAt: iso(r.confirmedAt), status: r.status, correctedAt: iso(r.correctedAt), rewardName: snap.rewardName ?? null,
           member: R.memberDisplayName(r.member), confirmedBy: R.memberDisplayName(r.staff), confirmedRole: r.confirmedRole, correctionWindowEndsAt: iso(r.correctionWindowEndsAt) };
       }),
     };
+  }
+
+  // ── Counter outcomes without a handover (D-R62) ───────────────────────────
+  /** Loads a validation of this gym for ending; the answer for an ended or consumed one is stable (safe to retry). */
+  async function endable(trx, { actor, gymId, validationId }) {
+    const who = await operator(trx, actor.id, gymId);
+    if (!who) return { out: fail('not_allowed', 403) };
+    const v = plain(await trx('LoyaltyRedemptionValidation').where({ id: validationId }).forUpdate().first());
+    if (!v || v.gymId !== gymId) return { out: fail('validation_not_found', 404) };
+    if (v.consumedAt) {
+      const reward = plain(await trx('LoyaltyReward').where({ id: v.rewardId }).first());
+      return { out: fail('already_redeemed', 409, await redeemedSummary(trx, reward)) };
+    }
+    return { who, v };
+  }
+
+  const endedView = v => ({ validation: { id: v.id, endedAt: iso(v.endedAt), endReason: v.endReason } });
+
+  /** Staff cancel a validation: nothing is given, nothing is consumed; the member's code works until its own end. */
+  async function cancelValidation({ actor, gymId, validationId }) {
+    return db.transaction(async (trx) => {
+      const at = now();
+      const { out, who, v } = await endable(trx, { actor, gymId, validationId });
+      if (out) return out;
+      if (v.endedAt) return { ...endedView(v), idempotent: true };
+      await trx('LoyaltyRedemptionValidation').where({ id: v.id }).whereNull('endedAt').whereNull('consumedAt')
+        .update({ endedAt: at, endReason: 'cancelled', endedBy: who.id });
+      await attempt(trx, { rewardId: v.rewardId, gymId, staffId: who.id, outcome: 'cancelled', at });
+      return endedView({ ...v, endedAt: at, endReason: 'cancelled' });
+    });
+  }
+
+  /**
+   * D-R62: the reward is not physically available. Ends the validation and records one fulfilment exception (structured
+   * reason, who, role). The reward stays issued, the code is not consumed, inventory is untouched, nothing is compensated.
+   * One exception per validation; a second report for the same reward at the same gym within the notice window returns the
+   * first one instead of recording another incident.
+   */
+  async function reportUnavailable({ actor, gymId, validationId, body }) {
+    const reason = typeof body?.reason === 'string' ? body.reason : '';
+    const note = typeof body?.note === 'string' ? body.note.trim() : '';
+    if (!R.FULFILMENT_REASONS.includes(reason)) return fail('validation_failed', 422, { fields: { reason: `one of ${R.FULFILMENT_REASONS.join(', ')}` } });
+    if (note.length > 500) return fail('validation_failed', 422, { fields: { note: 'at most 500 characters' } });
+    if (reason === 'other' && note.length < 3) return fail('validation_failed', 422, { fields: { note: 'required for other (3–500 characters)' } });
+    return db.transaction(async (trx) => {
+      const at = now();
+      const { out, who, v } = await endable(trx, { actor, gymId, validationId });
+      if (out) return out;
+      const view = x => ({ exception: { id: x.id, reason: x.reason, at: iso(x.at) }, ...endedView({ ...v, endedAt: v.endedAt ?? at, endReason: v.endReason ?? 'reward_unavailable' }) });
+      const mine = plain(await trx('LoyaltyFulfilmentException').where({ validationId: v.id }).first());
+      if (mine) return { ...view(mine), idempotent: true };
+      if (v.endedAt) return fail('validation_ended', 409, { endReason: v.endReason });
+      const since = new Date(+at - R.FULFILMENT_NOTICE_HOURS * 3_600_000);
+      const recent = plain(await trx('LoyaltyFulfilmentException').where({ rewardId: v.rewardId, gymId }).where('at', '>', since).orderBy('at', 'desc').first());
+      await trx('LoyaltyRedemptionValidation').where({ id: v.id }).whereNull('endedAt').whereNull('consumedAt')
+        .update({ endedAt: at, endReason: 'reward_unavailable', endedBy: who.id });
+      if (recent) {
+        await attempt(trx, { rewardId: v.rewardId, gymId, staffId: who.id, outcome: 'unavailable', at });
+        return { ...view(recent), idempotent: true, alreadyReported: true };
+      }
+      const reward = plain(await trx('LoyaltyReward').where({ id: v.rewardId }).first());
+      const row = { id: newId('lfx'), validationId: v.id, rewardId: v.rewardId, campaignId: reward.campaignId, gymId, reportedBy: who.id, reportedRole: who.role,
+        reason, note: note || null, validatedAt: v.validatedAt, at };
+      await trx('LoyaltyFulfilmentException').insert(row);
+      await attempt(trx, { rewardId: v.rewardId, gymId, staffId: who.id, outcome: 'unavailable', at });
+      await audit(trx, { at, actor: { id: who.id }, action: 'loyalty.reward_unavailable_at_counter', target: v.rewardId, before: { status: reward.status },
+        after: { status: reward.status, reason, gymId, role: who.role, validationId: v.id, requestId: actor.requestId ?? null } });
+      return view(row);
+    });
   }
 
   // ── Expiry (D-R50, F-M6-1) ─────────────────────────────────────────────────
@@ -731,7 +820,7 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     return { redemptions: (await q).map(plain) };
   }
 
-  return { issueEnrolment, issuePending, afterCompletion, myRewards, myReward, createCredential, validate, confirm, recent, runExpiry,
+  return { issueEnrolment, issuePending, afterCompletion, myRewards, myReward, createCredential, validate, confirm, recent, cancelValidation, reportUnavailable, runExpiry,
     applyApprovedCorrection, restoreInTx, adminHistory, adminList, recordSwitchAtStart, recordInterruption, closeInterruption, listInterruptions,
     protection: (reward, at = now()) => protection(db, reward, at) };
 }

@@ -708,6 +708,10 @@ export function eatMonthBounds(month) {
 
 /** Gym staff ACL scopes Loyalty adds (owner-staff-service GYM_STAFF_ACL_SCOPES). */
 export const STAFF_SCOPE_REDEEM = 'loyalty_redeem';
+/** D-R62: why a validated reward could not be handed over at the counter. */
+export const FULFILMENT_REASONS = Object.freeze(['out_of_stock', 'item_damaged', 'service_unavailable', 'staff_unavailable', 'other']);
+/** D-R62: how long the member sees "the gym could not hand it over" after the last such report. */
+export const FULFILMENT_NOTICE_HOURS = 24;
 export const STAFF_SCOPE_MANAGE = 'loyalty_manage';
 
 /** A gym-side user's Loyalty role: owner, manager (loyalty_manage), staff (loyalty_redeem), or null. */
