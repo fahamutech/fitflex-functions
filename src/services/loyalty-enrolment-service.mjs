@@ -76,7 +76,7 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
       campaign: c, terms: plain(terms), enablement: plain(enablement), gymAllowed: Boolean(gate?.allowed), availability, now: at, memberships,
       accountRestricted: user?.accountStatus === 'suspended', participationRestricted: Boolean(removed || investigation), passVisits: pass.count, openEnrolment: plain(open), rewards: rewards.map(plain), completions: completions.map(plain), env,
     });
-    return { terms: plain(terms), verdict, open: plain(open), pass, memberships };
+    return { terms: plain(terms), enablement: plain(enablement), verdict, open: plain(open), pass, memberships };
   }
 
   /**
@@ -375,14 +375,18 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
       q('LoyaltyCompletion').where({ enrolmentId: e.id }).first(), q('LoyaltyCampaign').where({ id: e.campaignId }).first()]);
     const gym = c ? await q('Gym').where({ id: c.gymId }).first('name', 'thumbnails') : null;
     // What the member could do now, for a card still in progress (e.g. membership_expired): saves the app a second call.
-    const eligibility = e.status === 'active' && c ? (await facts(q, { userId: e.userId, c: plain(c), at: now() })).verdict.reason : null;
+    const f = e.status === 'active' && c ? await facts(q, { userId: e.userId, c: plain(c), at: now() }) : null;
+    const eligibility = f ? f.verdict.reason : null;
+    // O-1: a card still in progress whose FitFlex Pass has ended says so (stamps and rewards kept; redemption unaffected).
+    const done = completion?.status === 'pending_issuance' || completion?.status === 'issued';
+    const membershipNotice = f && f.terms && !done ? R.membershipNoticeOf({ env: flags(), enablement: f.enablement, terms: f.terms, campaign: plain(c), memberships: f.memberships, now: now() }) : null;
     // The latest visit whose stamp still stands (a reversed visit is not a qualifying one).
     const last = R.standingEntries((await q('LoyaltyStampEntry').where({ enrolmentId: e.id })).map(plain)).map(x => x.checkinId).filter(Boolean);
     const lastEarn = last.length ? await q('LoyaltyStampEntry').where({ enrolmentId: e.id, entryType: 'earn' }).whereIn('checkinId', last).orderBy('occurredAt', 'desc').first('occurredAt') : null;
     const live = await liveOf(q, e.id);
     const required = Number(terms?.stampsRequired || 0);
     return {
-      enrolmentId: e.id, campaignId: e.campaignId, gymId: c?.gymId ?? null, gymName: gym?.name ?? null, gymImage: gymPhoto(gym), eligibility, campaignStatus: c?.status ?? null,
+      enrolmentId: e.id, campaignId: e.campaignId, gymId: c?.gymId ?? null, gymName: gym?.name ?? null, gymImage: gymPhoto(gym), eligibility, membershipNotice, campaignStatus: c?.status ?? null,
       campaignStartsAt: c?.startsAt ?? null, campaignEndsAt: c?.endsAt ?? null,
       name: terms?.name ?? null, rewardName: terms?.rewardName ?? null, rewardDescription: terms?.rewardDescription ?? null, rewardImageUrl: terms?.rewardImageUrl ?? null,
       terms: terms?.terms ?? null, termsVersion: terms?.version ?? null, maxStampsPerDay: terms?.maxStampsPerDay ?? null, rewardValidityDays: terms?.rewardValidityDays ?? null,

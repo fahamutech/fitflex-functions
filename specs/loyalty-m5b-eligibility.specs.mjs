@@ -19,7 +19,7 @@ import { createLoyaltyStampService } from '../src/services/loyalty-stamp-service
 import { createLoyaltyReconcileService } from '../src/services/loyalty-reconcile-service.mjs';
 import { createLoyaltyVisitService } from '../src/services/loyalty-visit-service.mjs';
 import { createLoyaltyAttributionService } from '../src/services/loyalty-attribution-service.mjs';
-import { eatDay, eatDayBounds, LOYALTY_CONSENT_VERSION, PROGRAMME_ACTIVATION_ID } from '../src/shared/loyalty-rules.mjs';
+import { eatDay, eatDayBounds, LOYALTY_CONSENT_VERSION, PROGRAMME_ACTIVATION_ID, membershipNoticeOf } from '../src/shared/loyalty-rules.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
 
 await ensureInit();
@@ -303,6 +303,59 @@ test('a pass visitor whose visits age out keeps taking part and keeps their stam
   assert.equal((await w.enrol.myCards({ userId: p })).cards[0].stamps, 1);
   assert.equal((await w.enrol.myCards({ userId: p })).cards[0].eligibility, 'already_enrolled');
   void r;
+});
+
+// ── O-1: the card says when the FitFlex Pass has ended ────────────────────────
+
+test('O-1 rule: pass_ended only for a Pass-taking campaign, a past Pass, nothing active that counts here', () => {
+  const env = { platformMembers: true };
+  const enablement = { allowedCategories: ['direct', 'platform_pass'] };
+  const campaign = { gymId: 'g1' };
+  const now = new Date('2025-06-20T06:00:00Z');
+  const pass = (status, extra = {}) => ({ type: 'platform_pass', status, startedAt: '2025-06-01T00:00:00Z', ...extra });
+  const direct = (status, homeGymId = 'g1') => ({ type: 'direct_sub', status, homeGymId, startedAt: '2025-06-01T00:00:00Z' });
+  const both = { eligibleCategories: ['direct', 'platform_pass'] };
+  const n = (terms, memberships, e = env) => membershipNoticeOf({ env: e, enablement, terms, campaign, memberships, now });
+  assert.equal(n(both, [pass('expired')]), 'pass_ended');
+  assert.equal(n(both, [{ type: 'roaming_topup', status: 'expired' }]), 'pass_ended', 'a top-up counts as a Pass');
+  assert.equal(n(both, [pass('expired'), pass('active')]), null, 'renewed');
+  assert.equal(n(both, [pass('expired'), pass('active', { startedAt: '2025-07-01T00:00:00Z' })]), 'pass_ended', 'a Pass that starts later does not count yet');
+  assert.equal(n(both, [pass('expired'), direct('active')]), null, 'a direct membership here still earns stamps');
+  assert.equal(n(both, [pass('expired'), direct('active', 'g2')]), 'pass_ended', 'a direct membership elsewhere does not');
+  assert.equal(n({ eligibleCategories: ['platform_pass'] }, [pass('expired'), direct('active')]), 'pass_ended', 'Pass-only campaign: the direct membership does not count');
+  assert.equal(n({ eligibleCategories: ['direct'] }, [pass('expired')]), null, 'direct-only: eligibility already says membership_expired');
+  assert.equal(n(both, [direct('expired')]), null, 'never held a Pass');
+  assert.equal(n(both, []), null);
+  assert.equal(n(both, [pass('expired')], {}), null, 'FitFlex Pass members switched off for the programme');
+});
+
+test('O-1: a Pass visitor whose Pass ends sees pass_ended on the card; stamps are kept; renewing clears it; a completed card and its reward are untouched', async () => {
+  const w = await world({ month: 6, stampsRequired: 2 });
+  const p = await person(w, { passFrom: day(w, 1, 4), passTo: day(w, 12, 4) });
+  await passVisit(w, p, 2);
+  await join(w, p, day(w, 3, 8));
+  w.set(day(w, 3, 12)); await w.stamps.syncCheckin(await passVisit(w, p, 3));
+  w.set(day(w, 5, 8));
+  let card = (await w.enrol.myCards({ userId: p })).cards[0];
+  assert.equal(card.membershipNotice, null, 'Pass active');
+  w.set(day(w, 14, 8));
+  card = (await w.enrol.myCards({ userId: p })).cards[0];
+  assert.equal(card.membershipNotice, 'pass_ended');
+  assert.equal(card.stamps, 1, 'progress kept');
+  assert.equal(card.eligibility, 'already_enrolled', 'still taking part');
+  await db('Subscription').insert({ id: uid('sub'), memberId: p, type: 'platform_pass', tier: 'pro', status: 'active', startedAt: day(w, 14, 9), cycleStartedAt: day(w, 14, 9), renewsAt: day(w, 27, 4), expiresAt: day(w, 27, 4), createdAt: day(w, 14, 9) });
+  w.set(day(w, 14, 10));
+  assert.equal((await w.enrol.myCards({ userId: p })).cards[0].membershipNotice, null, 'renewed');
+  // A member who completed the card while the Pass was active: the completed card never shows the notice.
+  const q = await person(w, { passFrom: day(w, 1, 4), passTo: day(w, 12, 4) });
+  await passVisit(w, q, 2);
+  await join(w, q, day(w, 3, 8));
+  w.set(day(w, 3, 12)); await w.stamps.syncCheckin(await passVisit(w, q, 3));
+  w.set(day(w, 4, 12)); await w.stamps.syncCheckin(await passVisit(w, q, 4));
+  w.set(day(w, 14, 8));
+  const done = (await w.enrol.myCards({ userId: q, all: true })).cards[0];
+  assert.equal(done.completed, true);
+  assert.equal(done.membershipNotice, null, 'nothing more to collect');
 });
 
 // ── D-R41: welcome credits, off by default ────────────────────────────────────

@@ -496,6 +496,24 @@ export function audienceOf({ env = {}, enablement, terms }) {
   return { direct: cats.includes('direct'), pass: cats.includes('platform_pass') };
 }
 
+/**
+ * O-1 — what the card should tell a member taking part whose FitFlex Pass has ended. Pure.
+ * 'pass_ended' when the campaign takes FitFlex Pass members, the member held a FitFlex Pass (or top-up) at some point, none
+ * is active now, and they have no active direct membership here that this campaign also takes. New visits then cannot
+ * earn stamps (a stamp is judged at the visit, D-R21), but progress and any earned reward are kept and redemption is not
+ * affected. Otherwise null (a direct-only card already says membership_expired through its eligibility).
+ * memberships: the member's subscriptions with their effective status, as the eligibility facts load them.
+ */
+export function membershipNoticeOf({ env = {}, enablement, terms, campaign, memberships = [], now = new Date() }) {
+  const aud = audienceOf({ env, enablement, terms });
+  if (!aud.pass) return null;
+  const started = s => !s.startedAt || ms(s.startedAt) <= ms(now);
+  const isPass = s => s.type === 'platform_pass' || s.type === 'roaming_topup';
+  if (memberships.some(s => isPass(s) && s.status === 'active' && started(s))) return null;
+  if (aud.direct && memberships.some(s => s.type === 'direct_sub' && s.homeGymId === campaign?.gymId && s.status === 'active' && started(s))) return null;
+  return memberships.some(isPass) ? 'pass_ended' : null;
+}
+
 export const TERMS_LIMITS = Object.freeze({
   stampsRequired: [2, 50], rewardValidityDays: [1, 365], estimatedCostTzs: [0, 10_000_000], inventoryTotal: [1, 100_000],
   maxCampaignDays: 366, nameMax: 80, descriptionMax: 500, termsMax: 2000,

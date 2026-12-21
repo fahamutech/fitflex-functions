@@ -79,3 +79,22 @@ Kept for M8, never overwritten:
 - the existing settlement visit rows, which M8 can join to check-ins to cost attributable visits
 
 From these M8 can derive actual attributable payout cost, incremental visits, direct-membership conversion, retention, campaign contribution and welcome-credit use.
+
+## O-1: the card says when the FitFlex Pass has ended (2026-12-21)
+
+Every stamp card still in progress now carries `membershipNotice` in `GET /me/loyalty/cards` (and on each card wherever
+cards are returned). It is `'pass_ended'` when all of these hold:
+- the campaign takes FitFlex Pass members;
+- the member held a FitFlex Pass or top-up at some point;
+- none is active now;
+- they have no active direct membership at this gym that the campaign also takes.
+
+Otherwise it is `null`. A direct-only card keeps saying `membership_expired` through `eligibility`, as before.
+
+- What does not change:
+  - Progress is kept.
+  - Earned and issued rewards, and their redemption, are unaffected; the field is information only, and no route reads it.
+  - Eligibility verdicts, stamping and check-in are unchanged.
+- A completed card never shows it.
+- The rule is `membershipNoticeOf` in `src/shared/loyalty-rules.mjs` (pure).
+- The response shape is additive: older apps ignore the field.
