@@ -879,6 +879,17 @@ test('A2: a server whose clock is slightly behind closes the outage at its start
   assert.equal(out.issued, true, JSON.stringify(out));
   const gap = await db('LoyaltyRedemptionInterruption').where({ scope: 'global', cause: 'redeem_switch_off' }).where('startedAt', opened).first();
   assert.equal(+new Date(gap.endedAt), +opened, 'ends where it began, never before');
+  // The lifecycle run closes the same period the same way when it is the one that sees the switch back on.
+  const reopened = day(w, 22);
+  w.set(reopened); off('LOYALTY_REDEEM'); process.env.LOYALTY_LIFECYCLE = 'true';
+  await w.red.recordSwitchAtStart();
+  await w.life.run(); // the lifecycle sees the switch off
+  w.set(+reopened - MIN); process.env.LOYALTY_REDEEM = 'true';
+  const life = await w.life.run(); // …and back on, on a server one minute behind
+  off('LOYALTY_LIFECYCLE');
+  assert.ok(!life.error, JSON.stringify(life));
+  const gap2 = await db('LoyaltyRedemptionInterruption').where({ scope: 'global', cause: 'redeem_switch_off' }).where('startedAt', reopened).first();
+  assert.equal(+new Date(gap2.endedAt), +reopened);
 });
 
 test('A2: FitFlex records a past interruption directly — backdated and overlapping records protect once; an already-expired reward stays expired; HTTP route', async () => {

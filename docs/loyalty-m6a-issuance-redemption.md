@@ -211,8 +211,9 @@ only; code creation, validation and confirmation still need `LOYALTY_REDEEM`.
 
 **Clock skew (found by the M6b portal e2e, 2026-12-21).** Closing the global `redeem_switch_off` period runs inside
 issuance. A server whose clock is slightly behind the one that opened it used to break issuance on the period's
-`endedAt ≥ startedAt` check. It now ends the period at `GREATEST(now, startedAt)`. Regression test: "A2: a server whose clock
-is slightly behind…".
+`endedAt ≥ startedAt` check. It now ends the period at `GREATEST(now, startedAt)`. The same applies to the two older automatic closes that had
+the same weakness: the lifecycle run (global switch and gym restriction) and lifting a campaign hold. Regression test:
+"A2: a server whose clock is slightly behind…" (fails without the fix for both issuance and the lifecycle run).
 
 ## 13. Known limits
 

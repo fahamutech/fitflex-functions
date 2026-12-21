@@ -659,7 +659,8 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       if (ready.error) return ready;
       const next = await bump(trx, c, { status: 'active', holdBy: null, holdKind: null, holdReason: null }, at);
       for (const i of await trx('LoyaltyRedemptionInterruption').where({ scope: 'campaign', campaignId: c.id, cause: 'campaign_hold' }).whereNull('endedAt').select('id')) {
-        await trx('LoyaltyRedemptionInterruption').where({ id: i.id }).update({ endedAt: at, closedBy: actor.id, updatedAt: at });
+        await trx('LoyaltyRedemptionInterruption').where({ id: i.id }).whereNull('endedAt')
+          .update({ endedAt: trx.raw('GREATEST(?::timestamptz, "startedAt")', [at]), closedBy: actor.id, updatedAt: at }); // never before it started (clock skew)
         await record(trx, { actor, at, entityType: 'interruption', entityId: i.id, campaign: next, fromState: 'open', toState: 'closed', reason: r.value });
       }
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: 'paused', toState: 'active', reason: r.value,
