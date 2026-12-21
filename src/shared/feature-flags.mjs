@@ -1070,6 +1070,12 @@ export function requireLoyaltyRedeem(_req, res, next) {
   next();
 }
 
+/** M6b redemption cases (A3): 404 feature_disabled unless LOYALTY and LOYALTY_REDEMPTION_CORRECTIONS are on. Not LOYALTY_REDEEM. */
+export function requireLoyaltyRedemptionCorrections(_req, res, next) {
+  if (!loyaltyRedemptionCorrectionsOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
 /** M2 campaign routes: 404 feature_disabled unless LOYALTY and LOYALTY_CAMPAIGNS are both on (before sign-in). */
 export function requireLoyaltyCampaigns(_req, res, next) {
   if (!loyaltyCampaignsOn()) return res.status(404).json({ error: 'feature_disabled' });

@@ -671,25 +671,39 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
       const reward = plain(await trx('LoyaltyReward').where({ id: k.rewardId }).forUpdate().first());
       if ((actor.gymIds || []).includes(reward.gymId)) return fail('separation_of_duties', 403);
       if (d.status !== 'effective' || reward.status !== 'redeemed') return fail('nothing_to_restore', 409);
-      await trx('LoyaltyRedemption').where({ id: d.id }).update({ status: 'corrected', correctedAt: at, correctionId: k.id, updatedAt: at });
-      await trx('LoyaltyReward').where({ id: reward.id, status: 'redeemed' })
-        .update({ status: 'issued', redeemedAt: null, redeemedBy: null, version: reward.version + 1, updatedAt: at });
-      const restored = { ...reward, status: 'issued' };
-      const p = await protection(trx, restored, at);
-      if (+p.expiresAt !== +new Date(reward.expiresAt)) {
-        await trx('LoyaltyRewardExpiryAdjustment').insert({ id: newId('lre'), rewardId: reward.id, previousExpiresAt: reward.expiresAt, newExpiresAt: p.expiresAt,
-          basis: JSON.stringify({ correctionId: k.id, periods: p.applied.map(a => ({ from: iso(a.from), to: iso(a.to) })) }), basisKey: `correction:${k.id}`,
-          actorId: actor.id, reason: 'redemption corrected: validity restored (D-R47/D-R50)', at });
-        await trx('LoyaltyReward').where({ id: reward.id }).update({ expiresAt: p.expiresAt, updatedAt: at });
-      }
-      await trx('LoyaltyRedemptionCorrection').where({ id: k.id, status: 'approved' }).update({ status: 'applied', appliedAt: at, updatedAt: at });
-      await event(trx, { at, entityType: 'correction', entityId: k.id, gymId: reward.gymId, campaignId: reward.campaignId, from: 'approved', to: 'applied', actor: { ...actor, role: 'admin' },
-        reason: k.reason, data: { redemptionId: d.id, reference: d.reference, rewardId: reward.id } });
-      await event(trx, { at, entityType: 'reward', entityId: reward.id, gymId: reward.gymId, campaignId: reward.campaignId, from: 'redeemed', to: 'issued', actor: { ...actor, role: 'admin' },
-        reason: 'correction applied', data: { correctionId: k.id, expiresAt: iso(p.expiresAt) } });
-      await audit(trx, { at, actor, action: 'loyalty.redemption_corrected', target: reward.id, before: { status: 'redeemed', reference: d.reference }, after: { status: 'issued', correctionId: k.id }, reason: k.decisionReason });
-      return { reward: { id: reward.id, status: 'issued', expiresAt: iso(p.expiresAt) }, correction: { id: k.id, status: 'applied' } };
+      const out = await restoreInTx(trx, { correction: k, redemption: d, reward, actor, at });
+      return { reward: { id: reward.id, status: 'issued', expiresAt: out.expiresAt }, correction: { id: k.id, status: 'applied' } };
     });
+  }
+
+  /**
+   * The restore itself, inside the caller's transaction (M6a applyApprovedCorrection and the M6b case decision, D-R53).
+   * The caller has locked the correction, redemption and reward and checked them. Same reward row → same inventory slot;
+   * the old credential stays consumed; the time between confirmation and correction is protected (≥ 7 days, D-R50).
+   */
+  async function restoreInTx(trx, { correction: k, redemption: d, reward, actor, at }) {
+    await trx('LoyaltyRedemption').where({ id: d.id, status: 'effective' }).update({ status: 'corrected', correctedAt: at, correctionId: k.id, updatedAt: at });
+    const n = await trx('LoyaltyReward').where({ id: reward.id, status: 'redeemed' })
+      .update({ status: 'issued', redeemedAt: null, redeemedBy: null, version: reward.version + 1, updatedAt: at });
+    if (!n) throw Object.assign(new Error('reward changed during restore'), { code: 'restore_conflict' });
+    const restored = { ...reward, status: 'issued' };
+    const p = await protection(trx, restored, at);
+    const adjusted = +p.expiresAt !== +new Date(reward.expiresAt);
+    if (adjusted) {
+      await trx('LoyaltyRewardExpiryAdjustment').insert({ id: newId('lre'), rewardId: reward.id, previousExpiresAt: reward.expiresAt, newExpiresAt: p.expiresAt,
+        basis: JSON.stringify({ correctionId: k.id, periods: p.applied.map(a => ({ from: iso(a.from), to: iso(a.to) })) }), basisKey: `correction:${k.id}`,
+        actorId: actor.id, reason: 'redemption corrected: validity restored (D-R47/D-R50)', at });
+      await trx('LoyaltyReward').where({ id: reward.id }).update({ expiresAt: p.expiresAt, updatedAt: at });
+    }
+    await trx('LoyaltyRedemptionCorrection').where({ id: k.id, status: 'approved' }).update({ status: 'applied', appliedAt: at, updatedAt: at });
+    await event(trx, { at, entityType: 'correction', entityId: k.id, gymId: reward.gymId, campaignId: reward.campaignId, from: 'approved', to: 'applied', actor: { ...actor, role: 'admin' },
+      reason: k.reason, data: { redemptionId: d.id, reference: d.reference, rewardId: reward.id, caseId: k.caseId ?? null } });
+    await event(trx, { at, entityType: 'reward', entityId: reward.id, gymId: reward.gymId, campaignId: reward.campaignId, from: 'redeemed', to: 'issued', actor: { ...actor, role: 'admin' },
+      reason: 'correction applied', data: { correctionId: k.id, expiresAt: iso(p.expiresAt) } });
+    await audit(trx, { at, actor, action: 'loyalty.redemption_corrected', target: reward.id, before: { status: 'redeemed', reference: d.reference, expiresAt: iso(reward.expiresAt) },
+      after: { status: 'issued', correctionId: k.id, caseId: k.caseId ?? null, expiresAt: iso(p.expiresAt) }, reason: k.decisionReason });
+    await notice(trx, { at, kind: 'reward_restored', reward: restored, data: { reference: d.reference, expiresAt: iso(p.expiresAt) } });
+    return { expiresAt: iso(p.expiresAt), previousExpiresAt: iso(reward.expiresAt), adjusted, periods: p.applied.map(a => ({ from: iso(a.from), to: iso(a.to) })), paused: p.paused, held: p.held };
   }
 
   // ── Admin: operations and evidence ─────────────────────────────────────────
@@ -718,6 +732,6 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
   }
 
   return { issueEnrolment, issuePending, afterCompletion, myRewards, myReward, createCredential, validate, confirm, recent, runExpiry,
-    applyApprovedCorrection, adminHistory, adminList, recordSwitchAtStart, recordInterruption, closeInterruption, listInterruptions,
+    applyApprovedCorrection, restoreInTx, adminHistory, adminList, recordSwitchAtStart, recordInterruption, closeInterruption, listInterruptions,
     protection: (reward, at = now()) => protection(db, reward, at) };
 }

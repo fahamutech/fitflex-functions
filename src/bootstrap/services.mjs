@@ -108,6 +108,7 @@ import { createLoyaltyReconcileService } from '../services/loyalty-reconcile-ser
 import { createLoyaltyVisitService } from '../services/loyalty-visit-service.mjs';
 import { createLoyaltyAttributionService } from '../services/loyalty-attribution-service.mjs';
 import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-service.mjs';
+import { createLoyaltyRedemptionCaseService } from '../services/loyalty-redemption-case-service.mjs';
 import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
 import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
@@ -2085,3 +2086,6 @@ if (loyaltyFlags().redeem) reportRedemptionConfig();
 // A2: an environment change takes effect only through a restart, so recording the redemption switch at start captures
 // every flip when it becomes effective, even if no run happens for days (best effort; never blocks start-up).
 if (loyaltyFlags().loyalty && process.env.FITFLEX_SKIP_LOYALTY_START_RECORD !== '1') loyaltyRedemptionService.recordSwitchAtStart();
+// FitFlex Rewards · M6b: partner correction requests, member disputes, FitFlex case decisions and appeals
+// (LOYALTY_REDEMPTION_CORRECTIONS). docs/loyalty-m6b-redemption-cases.md. Dormant; NO job is registered.
+export const loyaltyRedemptionCaseService = createLoyaltyRedemptionCaseService({ db, flags: loyaltyFlags, redemption: loyaltyRedemptionService });
