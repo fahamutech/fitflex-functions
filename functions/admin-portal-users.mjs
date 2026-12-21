@@ -57,7 +57,7 @@ export const adminDeletePortalUser = {
   description: 'Admin: remove a portal staff user. Cannot delete the last admin.',
   onGuard: chain(requireAuth('admin'), requireAcl('users')),
   onRequest: async (req, res) => {
-    const result = await portalUserService.remove({ id: req.params.id, requesterId: req.user.sub, actorId: req.user?.sub });
+    const result = await portalUserService.remove({ id: req.params.id, requesterId: req.user.sub, actorId: req.user?.sub, actor: actorOf(req) });
     if (result.error) return res.status(result.status).json({ error: result.error, message: result.message });
     res.json({ ok: true });
   }

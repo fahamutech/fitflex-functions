@@ -8,7 +8,9 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { adminUpdatePortalUser, adminCreatePortalUser } from '../functions/admin-portal-users.mjs';
+import { adminUpdatePortalUser, adminCreatePortalUser, adminDeletePortalUser } from '../functions/admin-portal-users.mjs';
+import { GYM_STAFF_ACL_SCOPES } from '../src/services/owner-staff-service.mjs';
+import { requireAcl } from '../src/auth/jwt.mjs';
 import { users, auditLog } from '../src/bootstrap/services.mjs';
 import { db } from '../src/infra/knex-store.mjs';
 import { createPortalUserService } from '../src/services/portal-user-service.mjs';
@@ -341,4 +343,99 @@ test('R-01 a super-admin may grant partner checker scopes; other approval scopes
   const other = await createService().create({ email: `${uniq('new')}@example.com`, password: 'pw-123456', aclPermissions: ['refunds_approve'], actor: { id: staff.id, portalUser: true, aclPermissions: staff.aclPermissions } });
   assert.ok(!other.error, 'refunds_approve is unchanged pending an owner decision (R-01 platform-wide)');
   made.push(other.user.id);
+});
+
+
+// ── FitFlex Rewards M6b A1: deciding reward cases is granted AND taken away by a super-admin only ─────────────
+const DECIDE = 'loyalty_redemption_admin';
+async function del(callerClaims, targetId) {
+  const out = res();
+  await adminDeletePortalUser.onRequest({ params: { id: targetId }, user: callerClaims }, out);
+  return out;
+}
+
+test('A1 an ordinary admin with users cannot grant the reward-case decision scope (create or update)', async () => {
+  const staff = await adminRow({ aclPermissions: ['users', 'loyalty'] });
+  const other = await adminRow({ aclPermissions: ['loyalty'] });
+  const add = await put(claimsOf(staff), other.id, { aclPermissions: ['loyalty', DECIDE] });
+  assert.equal(add.statusCode, 403); assert.equal(add.body.error, 'checker_scope_super_admin_only');
+  assert.match(add.body.message, /reward cases/);
+  assert.deepEqual((await reload(other.id)).aclPermissions, ['loyalty']);
+  const made1 = await createService().create({ email: `${uniq('new')}@example.com`, password: 'pw-123456', aclPermissions: [DECIDE], actor: { id: staff.id, portalUser: true, aclPermissions: staff.aclPermissions } });
+  assert.equal(made1.error, 'checker_scope_super_admin_only');
+});
+
+test('A1 holding the decision scope never lets an admin pass it on (create or update)', async () => {
+  const holder = await adminRow({ aclPermissions: ['users', 'loyalty', DECIDE] });
+  const other = await adminRow({ aclPermissions: ['loyalty'] });
+  const add = await put(claimsOf(holder), other.id, { aclPermissions: ['loyalty', DECIDE] });
+  assert.equal(add.statusCode, 403); assert.equal(add.body.error, 'checker_scope_super_admin_only');
+  const made1 = await createService().create({ email: `${uniq('new')}@example.com`, password: 'pw-123456', aclPermissions: ['loyalty', DECIDE], actor: { id: holder.id, portalUser: true, aclPermissions: holder.aclPermissions } });
+  assert.equal(made1.error, 'checker_scope_super_admin_only');
+  assert.equal((await refusals(holder.id, 'portal_user_update_refused')).length, 1, 'refusal audited');
+});
+
+test('A1 a super-admin may grant and revoke the decision scope; the change ends the old session', async () => {
+  const sup = await adminRow({ portalUser: false });
+  const other = await adminRow({ aclPermissions: ['loyalty'] });
+  const add = await put(claimsOf(sup), other.id, { aclPermissions: ['loyalty', DECIDE] });
+  assert.equal(add.statusCode, 200, JSON.stringify(add.body));
+  assert.deepEqual((await reload(other.id)).aclPermissions, ['loyalty', DECIDE]);
+  assert.ok((await reload(other.id)).sessionsValidAfter, 'existing sessions end');
+  const drop = await put(claimsOf(sup), other.id, { aclPermissions: ['loyalty'] });
+  assert.equal(drop.statusCode, 200);
+  assert.deepEqual((await reload(other.id)).aclPermissions, ['loyalty']);
+  const made1 = await createService().create({ email: `${uniq('new')}@example.com`, password: 'pw-123456', aclPermissions: ['loyalty', DECIDE], actor: { id: sup.id, portalUser: false } });
+  assert.ok(!made1.error, JSON.stringify(made1)); made.push(made1.user.id);
+});
+
+test('A1 revoking is restricted too: staff cannot remove the scope or delete its holder, even holding users and the scope', async () => {
+  const staff = await adminRow({ aclPermissions: ['users', 'loyalty', DECIDE] });
+  const holder = await adminRow({ aclPermissions: ['loyalty', DECIDE] });
+  const drop = await put(claimsOf(staff), holder.id, { aclPermissions: ['loyalty'] });
+  assert.equal(drop.statusCode, 403); assert.equal(drop.body.error, 'scope_revoke_super_admin_only');
+  assert.deepEqual((await reload(holder.id)).aclPermissions, ['loyalty', DECIDE]);
+  const gone = await del(claimsOf(staff), holder.id);
+  assert.equal(gone.statusCode, 403); assert.equal(gone.body.error, 'scope_revoke_super_admin_only');
+  assert.ok(await reload(holder.id), 'holder still exists');
+  assert.equal((await refusals(staff.id, 'portal_user_delete_refused')).length, 1, 'refusal audited');
+  // A super-admin may delete the holder; staff may still delete an account without the scope (unchanged rule).
+  const plain = await adminRow({ aclPermissions: ['loyalty'] });
+  assert.equal((await del(claimsOf(staff), plain.id)).statusCode, 200);
+  const sup = await adminRow({ portalUser: false });
+  assert.equal((await del(claimsOf(sup), holder.id)).statusCode, 200);
+  assert.equal(await reload(holder.id), null);
+});
+
+test('A1 nobody grants the decision scope to themselves, not even a super-admin', async () => {
+  const sup = await adminRow({ portalUser: false });
+  const self = await put(claimsOf(sup), sup.id, { aclPermissions: [DECIDE] });
+  assert.equal(self.statusCode, 403); assert.equal(self.body.error, 'cannot_change_own_access');
+  const staff = await adminRow({ aclPermissions: ['users', 'loyalty'] });
+  const self2 = await put(claimsOf(staff), staff.id, { aclPermissions: ['users', 'loyalty', DECIDE] });
+  assert.equal(self2.statusCode, 403); assert.equal(self2.body.error, 'cannot_change_own_access');
+  assert.ok(!GYM_STAFF_ACL_SCOPES.includes(DECIDE), 'a gym owner can never hand it to gym staff');
+});
+
+test('A1 compatibility: existing holders keep it; staff still manage unrelated scopes, suspend, and the partner checker rule is unchanged', async () => {
+  const staff = await adminRow({ aclPermissions: ['users', 'loyalty', 'payments'] });
+  const holder = await adminRow({ aclPermissions: ['loyalty', DECIDE, 'payments'] });
+  // Unrelated scope changes on a holder are fine as long as the decision scope stays.
+  const keep = await put(claimsOf(staff), holder.id, { aclPermissions: ['loyalty', DECIDE] });
+  assert.equal(keep.statusCode, 200, JSON.stringify(keep.body));
+  assert.deepEqual((await reload(holder.id)).aclPermissions, ['loyalty', DECIDE]);
+  const sus = await put(claimsOf(staff), holder.id, { accountStatus: 'suspended' });
+  assert.equal(sus.statusCode, 200, 'suspension stays open to staff as a security action');
+  const other = await adminRow({ aclPermissions: [] });
+  assert.equal((await put(claimsOf(staff), other.id, { aclPermissions: ['payments'] })).statusCode, 200);
+  assert.equal((await put(claimsOf(staff), other.id, { aclPermissions: ['partner_finance_approve'] })).body.error, 'checker_scope_super_admin_only');
+});
+
+test('A1 super-admin standing alone passes the route guard but carries no decision scope', async () => {
+  const sup = await adminRow({ portalUser: false });
+  assert.ok(!(await reload(sup.id)).aclPermissions.includes(DECIDE));
+  let passed = false;
+  const out = res();
+  await requireAcl(DECIDE)({ user: claimsOf(sup) }, out, () => { passed = true; });
+  assert.equal(passed, true, 'route guards let a super-admin in; the reward-case decision itself re-reads the stored scope (M6b decider)');
 });
