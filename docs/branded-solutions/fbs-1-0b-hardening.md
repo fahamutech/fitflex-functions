@@ -36,7 +36,21 @@ Every `gym_staff` row at that gym is then:
 - signed out (A);
 - audited as `gym_staff_unassigned_on_transfer`.
 
-The new owner adds back the people they want from the Staff screen.
+The new owner adds back the people they want. Until 2026-12-20 this did not work: adding the email answered 409
+`email_already_in_use`, and accepting an invitation answered 409 `already_staff_elsewhere`. Fixed behind the same flag:
+
+| Way back | Result |
+|---|---|
+| `POST /owner/staff` with the same email | The existing account works again at the gyms given, with only the permissions given now. The row carries `reinstated: true`. The PIN in the request is ignored; the staff member signs in with their own |
+| Staff invitation (`V2_INVITES`), accepted by the same Person | The same, with the invitation's permissions |
+
+Both are audited as `gym_staff_reinstated`. Sessions from before the change of owner stay ended. It applies only to an
+account left with no gym by a change of owner that was active before it. Still refused, as before:
+- someone an owner had suspended before the gym changed hands (no screen or route lifts that today);
+- someone who still works at another owner's gym, because one account has one permission list (per-gym permissions: FBS-1.4).
+
+A released person whose only profile is the staff one cannot sign in to accept an invitation (`account_suspended`). They
+first sign up as a member with the same account. Sign-in itself is not changed here.
 
 Limits:
 - The last owner leaving a gym does not unassign staff. That gym is already suspended pending admin review (R-03), and a later new owner triggers B1.
