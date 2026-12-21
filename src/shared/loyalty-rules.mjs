@@ -510,8 +510,16 @@ export function membershipNoticeOf({ env = {}, enablement, terms, campaign, memb
   const started = s => !s.startedAt || ms(s.startedAt) <= ms(now);
   const isPass = s => s.type === 'platform_pass' || s.type === 'roaming_topup';
   if (memberships.some(s => isPass(s) && s.status === 'active' && started(s))) return null;
-  if (aud.direct && memberships.some(s => s.type === 'direct_sub' && s.homeGymId === campaign?.gymId && s.status === 'active' && started(s))) return null;
-  return memberships.some(isPass) ? 'pass_ended' : null;
+  if (!memberships.some(isPass)) return null;
+  // A3 (founder, 2026-12-21): four situations, never implying a membership counts where only Pass visits do.
+  //  pass_ended_pass_only          only visits with an active Pass count for this card
+  //  pass_ended                    a Pass or a membership at this gym counts; the member has neither now
+  //  pass_ended_membership_counts  the member's active membership at this gym keeps counting
+  //  pass_ended_reward_kept        (set by the card, not here) a completed card's issued reward stays valid
+  // Earned rewards at the gym are also counted on an in-progress card (`heldRewards`): an ended Pass never affects them.
+  if (!aud.direct) return 'pass_ended_pass_only';
+  if (memberships.some(s => s.type === 'direct_sub' && s.homeGymId === campaign?.gymId && s.status === 'active' && started(s))) return 'pass_ended_membership_counts';
+  return 'pass_ended';
 }
 
 export const TERMS_LIMITS = Object.freeze({

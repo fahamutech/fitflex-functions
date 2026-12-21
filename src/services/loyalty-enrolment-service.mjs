@@ -379,14 +379,19 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const eligibility = f ? f.verdict.reason : null;
     // O-1: a card still in progress whose FitFlex Pass has ended says so (stamps and rewards kept; redemption unaffected).
     const done = completion?.status === 'pending_issuance' || completion?.status === 'issued';
-    const membershipNotice = f && f.terms && !done ? R.membershipNoticeOf({ env: flags(), enablement: f.enablement, terms: f.terms, campaign: plain(c), memberships: f.memberships, now: now() }) : null;
+    const passNotice = f && f.terms ? R.membershipNoticeOf({ env: flags(), enablement: f.enablement, terms: f.terms, campaign: plain(c), memberships: f.memberships, now: now() }) : null;
+    // A3: a completed card only speaks up to reassure: its issued reward stays valid after the Pass ended.
+    const membershipNotice = !done ? passNotice : (passNotice && reward?.status === 'issued' ? 'pass_ended_reward_kept' : null);
+    // A3: rewards already earned at this gym and still to use. Said alongside the notice: an ended Pass never cancels them.
+    const heldRewards = membershipNotice
+      ? Number((await q('LoyaltyReward').where({ userId: e.userId, gymId: c.gymId, status: 'issued' }).where(b => b.whereNull('expiresAt').orWhere('expiresAt', '>', now())).count({ n: '*' }).first()).n) : 0;
     // The latest visit whose stamp still stands (a reversed visit is not a qualifying one).
     const last = R.standingEntries((await q('LoyaltyStampEntry').where({ enrolmentId: e.id })).map(plain)).map(x => x.checkinId).filter(Boolean);
     const lastEarn = last.length ? await q('LoyaltyStampEntry').where({ enrolmentId: e.id, entryType: 'earn' }).whereIn('checkinId', last).orderBy('occurredAt', 'desc').first('occurredAt') : null;
     const live = await liveOf(q, e.id);
     const required = Number(terms?.stampsRequired || 0);
     return {
-      enrolmentId: e.id, campaignId: e.campaignId, gymId: c?.gymId ?? null, gymName: gym?.name ?? null, gymImage: gymPhoto(gym), eligibility, membershipNotice, campaignStatus: c?.status ?? null,
+      enrolmentId: e.id, campaignId: e.campaignId, gymId: c?.gymId ?? null, gymName: gym?.name ?? null, gymImage: gymPhoto(gym), eligibility, membershipNotice, heldRewards, campaignStatus: c?.status ?? null,
       campaignStartsAt: c?.startsAt ?? null, campaignEndsAt: c?.endsAt ?? null,
       name: terms?.name ?? null, rewardName: terms?.rewardName ?? null, rewardDescription: terms?.rewardDescription ?? null, rewardImageUrl: terms?.rewardImageUrl ?? null,
       terms: terms?.terms ?? null, termsVersion: terms?.version ?? null, maxStampsPerDay: terms?.maxStampsPerDay ?? null, rewardValidityDays: terms?.rewardValidityDays ?? null,

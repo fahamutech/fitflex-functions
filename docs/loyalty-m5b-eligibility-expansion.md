@@ -98,3 +98,16 @@ Otherwise it is `null`. A direct-only card keeps saying `membership_expired` thr
 - A completed card never shows it.
 - The rule is `membershipNoticeOf` in `src/shared/loyalty-rules.mjs` (pure).
 - The response shape is additive: older apps ignore the field.
+
+### A3 amendment (founder, 2026-12-21): what the notice says
+`membershipNotice` now names the situation. The app words each one so that it never implies a direct membership counts where only Pass visits qualify, and never suggests an ended Pass affects earned rewards.
+
+| Value | When | Meaning for the member |
+|---|---|---|
+| `pass_ended_pass_only` | The campaign counts Pass visits only | Only visits with an active FitFlex Pass add stamps. Renew to continue. Stamps are kept. |
+| `pass_ended` | Combined campaign; no active Pass and no active membership at this gym | Visits count again with an active Pass or a membership at this gym. Stamps are kept. |
+| `pass_ended_membership_counts` | Combined campaign; an active membership at this gym | Visits with that membership keep adding stamps. |
+| `pass_ended_reward_kept` | A completed card whose reward is issued | The reward stays valid until its own expiry and can still be redeemed. |
+
+- An in-progress card with a notice also carries `heldRewards`: the member's issued, unexpired rewards at this gym. The app adds "rewards you have already earned stay valid".
+- A completed card whose reward is still being prepared shows no notice.
