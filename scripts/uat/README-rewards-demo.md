@@ -51,6 +51,31 @@ The script is safe to run again on the same database. Each run adds its own gyms
 
 The output file also includes `gyms.main`, `gyms.second`, `campaigns.smoothie`, `rewards.<key>` and `made` (the list used by cleanup).
 
+## M5B audiences and welcome credits (`rewards-m5b-demo.mjs`)
+
+Run it after `rewards-m6c-demo.mjs`, in the same database, with `LOYALTY_PLATFORM_MEMBERS=true` and `LOYALTY_WELCOME_CREDITS=true` added for this process:
+
+```bash
+node scripts/uat/rewards-m5b-demo.mjs /path/outside/the/repo/rewards-demo.json /path/outside/the/repo/rewards-m5b.json
+node scripts/uat/rewards-m5b-demo.mjs --cleanup /path/outside/the/repo/rewards-m5b.json
+```
+
+It adds three demo gyms, each with one 3-stamp campaign: combined (direct + FitFlex Pass, 2 welcome credits), direct-only and Pass-only. It also adds these members:
+
+| Session | Who | Used for |
+|---|---|---|
+| `passNew` | active Pass, recent visits to all three gyms, not joined | Pass visitor discovery; direct-only shown but not joinable |
+| `passExpired` | Pass ended 2 days ago, visited 5 days ago | still offered inside the look-back window |
+| `directM` | direct member at the direct-only gym, also visits the Pass-only studio | sees direct-only; Pass-only not joinable |
+| `creditsOff` | 2 qualifying Pass visits, not joined | join with `LOYALTY_WELCOME_CREDITS` off → 0 of 3 |
+| `credits` | 2 qualifying Pass visits, not joined | first join with welcome credits on → 2 of 3 |
+| `rejoin` | joined with 2 welcome credits | leave and rejoin → 0 of 3 |
+| `moved` | joined on a Pass, then took a direct membership | progress kept (2 of 3) |
+| `outside` | visits 35–45 days ago plus one 3 days ago | only the in-window visit is credited (1 of 3) |
+| `owner3` | owner of the three gyms | |
+
+The shared checks and cleanup live in `rewards-demo-common.mjs` and are used by both seeds.
+
 ## Clean up
 
 ```bash
