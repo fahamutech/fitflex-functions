@@ -27,6 +27,35 @@ export function redemptionSettings(env = process.env) {
   };
 }
 
+/**
+ * D-R67/D-R68/D-R69 fulfilment settings (pilot defaults; never partner-editable). Out-of-range values fall back.
+ *   protectDays       an unavailability incident keeps the reward valid for at least this many days after it (D-R67: 7)
+ *   protectMax        automatic protections per reward; a further distinct incident opens an 'extension_limit' review
+ *                     that stops the reward expiring until FitFlex closes it (never silently lost)
+ *   duplicateHours    one distinct incident per reward and gym in this rolling window (D-R68: 24)
+ *   noticeHours       how long the member's prominent notice shows (display only; the incident stays open)
+ *   gymOps*           D-R69: N distinct incidents at one gym within D days → operations review
+ *   rewardInvestigate D-R69: N confirmed incidents on one reward → prioritised investigation
+ *   gymPerf*          D-R69: N distinct incidents at one gym within D days → partner performance review
+ *   campaign*         D-R69: unavailability above P % with at least A qualifying attempts in D days → campaign review
+ */
+export function fulfilmentSettings(env = process.env) {
+  return {
+    protectDays: int(env.LOYALTY_UNAVAILABLE_PROTECT_DAYS, 7, 1, 30),
+    protectMax: int(env.LOYALTY_UNAVAILABLE_PROTECT_MAX, 2, 0, 10),
+    duplicateHours: int(env.LOYALTY_UNAVAILABLE_DUPLICATE_HOURS, 24, 1, 168),
+    noticeHours: int(env.LOYALTY_UNAVAILABLE_NOTICE_HOURS, 24, 1, 168),
+    gymOpsCount: int(env.LOYALTY_FULFIL_GYM_OPS_COUNT, 3, 2, 100),
+    gymOpsDays: int(env.LOYALTY_FULFIL_GYM_OPS_DAYS, 7, 1, 90),
+    rewardInvestigateCount: int(env.LOYALTY_FULFIL_REWARD_COUNT, 2, 2, 20),
+    gymPerfCount: int(env.LOYALTY_FULFIL_GYM_PERF_COUNT, 5, 2, 500),
+    gymPerfDays: int(env.LOYALTY_FULFIL_GYM_PERF_DAYS, 30, 1, 365),
+    campaignRatePct: int(env.LOYALTY_FULFIL_CAMPAIGN_RATE_PCT, 10, 1, 100),
+    campaignMinAttempts: int(env.LOYALTY_FULFIL_CAMPAIGN_MIN_ATTEMPTS, 20, 1, 10000),
+    campaignDays: int(env.LOYALTY_FULFIL_CAMPAIGN_DAYS, 30, 1, 365),
+  };
+}
+
 /** Parse the key list. → { keys: Map<id, secret>, currentId, problems: [code] } (problems never include a secret). */
 export function parseCodeKeys(env = process.env) {
   const problems = [];

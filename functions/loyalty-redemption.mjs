@@ -21,6 +21,8 @@ const memberGuard = method => routeGuard(method, chain(requireLoyalty, requireLo
 const memberReadGuard = method => routeGuard(method, chain(requireLoyalty, requireAuth('member')));
 const partnerGuard = (method, label) => routeGuard(method, chain(requireLoyalty, requireLoyaltyRedeem, requireAuth('gym_operator', 'gym_staff'),
   requireGymAccess(STAFF_SCOPE_REDEEM, label)));
+// M6d: the gym's read-only redemption history stays available while LOYALTY_REDEEM is off (like the member's, A4).
+const partnerReadGuard = (method, label) => routeGuard(method, chain(requireLoyalty, requireAuth('gym_operator', 'gym_staff'), requireGymAccess(STAFF_SCOPE_REDEEM, label)));
 const adminGuard = method => routeGuard(method, chain(requireLoyalty, requireAuth('admin'), requireAcl('loyalty')));
 function requireLoyaltyIssuance(_req, res, next) {
   if (!loyaltyIssuanceOn()) return res.status(404).json({ error: 'feature_disabled' });
@@ -87,10 +89,22 @@ export const ownerLoyaltyRedemptionConfirm = {
   onGuard: partnerGuard('post', `POST ${P}/confirm`),
   onRequest: handle('confirm', counterLimiter, req => svc.confirm({ actor: partner(req), gymId: req.params.gymId, body: req.body || {} }), 201),
 };
+export const ownerLoyaltyValidationCancel = {
+  created, method: 'post', path: `${P}/validations/:validationId/cancel`,
+  description: `Partner (M6d, D-R62): cancel a validation without giving the reward. Nothing is consumed; the member's code keeps working until its own end; the validation can no longer be confirmed. Safe to retry (200 the same answer with idempotent: true). → { validation: { id, endedAt, endReason: cancelled } }. 404 validation_not_found, 409 already_redeemed, 403 not_allowed. ${PARTNER}`,
+  onGuard: partnerGuard('post', `POST ${P}/validations/:validationId/cancel`),
+  onRequest: handle('cancel', counterLimiter, req => svc.cancelValidation({ actor: partner(req), gymId: req.params.gymId, validationId: req.params.validationId })),
+};
+export const ownerLoyaltyValidationUnavailable = {
+  created, method: 'post', path: `${P}/validations/:validationId/unavailable`, requestSample: { reason: 'out_of_stock', note: 'Smoothie machine broken' },
+  description: `Partner (M6d, D-R62): the reward is not physically available. Ends the validation and records one fulfilment exception (reason out_of_stock | item_damaged | service_unavailable | staff_unavailable | other; note ≤ 500, required for other). The reward stays issued and valid, the code is not consumed, inventory is untouched; nothing is compensated or replaced. One record per validation, and a repeat for the same reward at this gym within 24 h returns the first (idempotent: true, alreadyReported: true). → 201 { exception: { id, reason, at }, validation: { id, endedAt, endReason: reward_unavailable } }. 422 validation_failed, 404 validation_not_found, 409 already_redeemed | validation_ended, 403 not_allowed. ${PARTNER}`,
+  onGuard: partnerGuard('post', `POST ${P}/validations/:validationId/unavailable`),
+  onRequest: handle('unavailable', counterLimiter, req => svc.reportUnavailable({ actor: partner(req), gymId: req.params.gymId, validationId: req.params.validationId, body: req.body || {} }), 201),
+};
 export const ownerLoyaltyRedemptions = {
   created, method: 'get', path: P,
-  description: `Partner: recent rewards given at this gym (newest first, ?limit ≤ 100): reference, time, reward, member first name + initial, who gave it, status. ${PARTNER}`,
-  onGuard: partnerGuard('get', `GET ${P}`),
+  description: `Partner: rewards given at this gym (newest first; ?limit ≤ 100, ?status effective | corrected, ?before = the previous page's nextBefore): reference, time, reward, member first name + initial, who gave it, status, correction window. → { redemptions, nextBefore }. Read-only: stays available while LOYALTY_REDEEM is off (404 feature_disabled unless LOYALTY is on). Gym owner, or staff with \`loyalty_redeem\` at this gym (403 otherwise).`,
+  onGuard: partnerReadGuard('get', `GET ${P}`),
   onRequest: handle('recent', null, req => svc.recent({ actor: partner(req), gymId: req.params.gymId, query: req.query || {} })),
 };
 
@@ -131,4 +145,37 @@ export const adminLoyaltyRedemptionInterruptionClose = {
   created, method: 'post', path: '/admin/loyalty/redemption-interruptions/:interruptionId/close', requestSample: { reason: 'Maintenance finished' },
   description: 'Admin (`loyalty`): close an interruption recorded here (body { reason, endedAt? }). 404 interruption_not_found, 409 interruption_closed. 404 feature_disabled unless LOYALTY is on.',
   onGuard: adminGuard('post'), onRequest: handle('interruption-close', null, req => svc.closeInterruption({ actor: admin(req), interruptionId: req.params.interruptionId, body: req.body || {} })),
+};
+
+// D-R68/D-R69 (M6d closure): fulfilment incidents and monitoring signals for FitFlex operations. Read and resolve only;
+// nothing here penalises a gym or stops a campaign, and dashboards are M8.
+export const adminLoyaltyFulfilmentIncidents = {
+  created, method: 'get', path: '/admin/loyalty/fulfilment/incidents',
+  description: 'Admin (`loyalty`): reward-unavailable incidents, newest first (?gymId, ?campaignId, ?rewardId, ?status open|resolved|duplicate, ?limit ≤ 200). Duplicates (same reward and gym within 24 h) are listed with duplicateOf. 404 feature_disabled unless LOYALTY is on.',
+  onGuard: adminGuard('get'), onRequest: handle('fulfilment-incidents', null, req => svc.adminIncidents({ query: req.query || {} })),
+};
+export const adminLoyaltyFulfilmentIncidentResolve = {
+  created, method: 'post', path: '/admin/loyalty/fulfilment/incidents/:incidentId/resolve', requestSample: { resolution: 'admin_resolved', note: 'Gym restocked; member told' },
+  description: 'Admin (`loyalty`): resolve an open incident (resolution admin_resolved | admin_dismissed, note 3–500). Append-only; repeating returns the first resolution. Incidents are also resolved automatically when the reward is later given. 404 not_found, 409 duplicate_incident, 422 validation_failed.',
+  onGuard: adminGuard('post'), onRequest: handle('fulfilment-resolve', null, req => svc.resolveIncident({ actor: admin(req), incidentId: req.params.incidentId, body: req.body || {} })),
+};
+export const adminLoyaltyFulfilmentSignals = {
+  created, method: 'get', path: '/admin/loyalty/fulfilment/signals',
+  description: 'Admin (`loyalty`): monitoring signals (?status open|closed, ?kind, ?gymId): gym_operations_review, reward_investigation (high), gym_performance_review, campaign_unavailability, extension_limit (high). High priority first.',
+  onGuard: adminGuard('get'), onRequest: handle('fulfilment-signals', null, req => svc.adminSignals({ query: req.query || {} })),
+};
+export const adminLoyaltyFulfilmentSignalClose = {
+  created, method: 'post', path: '/admin/loyalty/fulfilment/signals/:signalId/close', requestSample: { note: 'Reviewed with the gym' },
+  description: 'Admin (`loyalty`): close a signal after review (note 3–500). Closing an extension_limit review ends its protection period and gives the time back (≥ 7 days). 404 not_found, 422 validation_failed.',
+  onGuard: adminGuard('post'), onRequest: handle('fulfilment-signal-close', null, req => svc.closeSignal({ actor: admin(req), signalId: req.params.signalId, body: req.body || {} })),
+};
+export const adminLoyaltyFulfilmentIndicators = {
+  created, method: 'get', path: '/admin/loyalty/fulfilment/indicators',
+  description: 'Admin (`loyalty`): fulfilment indicators for ?gymId (distinct incidents 7 d / 30 d, open incidents, by reason) and/or ?campaignId (incidents, confirmations, qualifying attempts, rate %), plus the active thresholds.',
+  onGuard: adminGuard('get'), onRequest: handle('fulfilment-indicators', null, req => svc.indicators({ query: req.query || {} })),
+};
+export const memberLoyaltyRewardUnavailableReport = {
+  created, method: 'post', path: '/me/loyalty/rewards/:rewardId/fulfilment-report', requestSample: { note: 'Asked again today, still not available' },
+  description: 'Member: tell FitFlex a reward the gym could not hand over is still not sorted (D-R67/D-R68). One report per open incident (repeat → alreadyReported); raises a high-priority reward investigation. Optional note ≤ 500. Works while redemption is switched off. 404 reward_not_found, 409 no_open_incident, 422 validation_failed. 404 feature_disabled unless LOYALTY is on.',
+  onGuard: memberReadGuard('post'), onRequest: handle('fulfilment-report', null, req => svc.memberReportUnavailable({ actor: member(req), rewardId: req.params.rewardId, body: req.body || {} })),
 };

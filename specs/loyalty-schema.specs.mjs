@@ -17,6 +17,7 @@ const m4migration = require('../db/migrations/20270324090000-loyalty-reconciliat
 const m5b = require('../db/migrations/20270327090000-loyalty-visit-eligibility.cjs');
 const m6a = require('../db/migrations/20270404090000-loyalty-redemption.cjs');
 const m6b = require('../db/migrations/20270411090000-loyalty-redemption-cases.cjs');
+const m6d = require('../db/migrations/20270418090000-loyalty-fulfilment-exceptions.cjs');
 
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty schema specs run only with FITFLEX_USE_CI_DB=1');
 
@@ -122,12 +123,14 @@ test('migration: ten Loyalty tables; down drops them all when empty and up recre
     await trx('LoyaltyRedemptionCase').whereNotNull('appealOfCaseId').del();
     await trx('LoyaltyRedemptionCorrection').update({ caseId: null });
     await trx('LoyaltyRedemptionCase').del();
+    await trx('LoyaltyFulfilmentException').del(); // M6d's
     for (const t of ['LoyaltyRedemptionCorrection', 'LoyaltyRedemption', 'LoyaltyRedemptionValidation', 'LoyaltyRedemptionCredential']) await trx(t).del(); // M6a's
     for (const t of m3migration.TABLES) { // children first (M3's, M2's, then M1's)
       if (t === 'LoyaltyStampEntry') for (const type of ['restore', 'reverse']) await trx(t).where({ entryType: type }).del();
       await trx(t).del();
     }
     await trx.raw('SET LOCAL session_replication_role = origin');
+    await m6d.down(trx); // M6d builds on M6a
     await m6b.down(trx); // M6b builds on M6a
     await m6a.down(trx); // M6a builds on the rest
     await m5b.down(trx); // M5B builds on the rest
@@ -145,6 +148,7 @@ test('migration: ten Loyalty tables; down drops them all when empty and up recre
     await m5b.up(trx);
     await m6a.up(trx);
     await m6b.up(trx);
+    await m6d.up(trx);
     for (const t of m3migration.TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
   });
   for (const t of migration.TABLES) assert.ok(await db.schema.hasTable(t), `${t} still there after the rollback`);

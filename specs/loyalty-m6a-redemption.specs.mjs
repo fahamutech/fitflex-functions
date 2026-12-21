@@ -32,6 +32,7 @@ const express = createRequire(path.join(root, 'package.json'))('express');
 const m6a = createRequire(import.meta.url)('../db/migrations/20270404090000-loyalty-redemption.cjs');
 // M6b builds on these tables: its migration is rolled back first and re-applied after (inside the same rolled-back transaction).
 const m6b = createRequire(import.meta.url)('../db/migrations/20270411090000-loyalty-redemption-cases.cjs');
+const m6d = createRequire(import.meta.url)('../db/migrations/20270418090000-loyalty-fulfilment-exceptions.cjs');
 const uid = p => `${p}_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
 const DAY = 86_400_000;
 const MIN = 60_000;
@@ -973,16 +974,19 @@ test('migration: down fails closed while M6a data exists; on empty tables it rol
     await trx('LoyaltyRedemptionCase').where({ kind: 'appeal' }).del();
     await trx('LoyaltyRedemptionCase').del();
     await trx('LoyaltyEvent').where({ entityType: 'case' }).del();
+    await trx('LoyaltyFulfilmentException').del();
     for (const t of ['LoyaltyRedemptionCorrection', 'LoyaltyRedemption', 'LoyaltyRedemptionValidation', 'LoyaltyRedemptionCredential']) await trx(t).del();
     await trx('LoyaltyRedemptionAttempt').whereNotIn('outcome', ['redeemed', 'wrong_gym', 'expired_code', 'expired_reward', 'already_redeemed', 'under_review', 'not_issued', 'not_found', 'rate_limited', 'disabled']).del();
     await trx('LoyaltyEvent').whereIn('entityType', ['redemption', 'credential', 'correction', 'redeem_switch']).del();
     await trx('LoyaltyReward').where({ status: 'redeemed' }).update({ status: 'issued', redeemedAt: null, redeemedBy: null });
     await trx.raw('SET LOCAL session_replication_role = origin');
+    await m6d.down(trx);
     await m6b.down(trx);
     await m6a.down(trx);
     assert.equal(await trx.schema.hasTable('LoyaltyRedemption'), false);
     await m6a.up(trx);
     assert.equal(await trx.schema.hasTable('LoyaltyRedemptionCorrection'), true);
     await m6b.up(trx);
+    await m6d.up(trx);
   });
 });

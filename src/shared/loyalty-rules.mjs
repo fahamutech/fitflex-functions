@@ -391,12 +391,31 @@ export function mergeInterruptions(periods) {
  *   - While a period is still open the reward cannot expire: { open: true } and expiresAt stays as computed so far.
  * → { expiresAt: Date, open: boolean, applied: [{ from, to, remainingMs, newExpiresAt }] }
  */
-export function protectedExpiry({ originalExpiresAt, issuedAt, interruptions = [], minDays = RESTORE_MIN_DAYS }) {
+export function protectedExpiry({ originalExpiresAt, issuedAt, interruptions = [], minDays = RESTORE_MIN_DAYS, floors = [] }) {
   let expiry = ms(originalExpiresAt);
   const start = issuedAt == null ? -Infinity : ms(issuedAt);
   const applied = [];
+  const floorsApplied = [];
   let open = false;
-  for (const p of mergeInterruptions(interruptions)) {
+  // D-R67: incident floors join the interruptions in time order, so holds, interruptions and earlier floors are all
+  // counted before a later one. A floor only counts if the reward was still valid when it was checked (no revival).
+  const steps = [
+    ...mergeInterruptions(interruptions).map(p => ({ kind: 'period', t: ms(p.from), p })),
+    ...(floors || []).map(f => ({ kind: 'floor', t: ms(f.at), f })),
+  ].sort((a, b) => a.t - b.t || (a.kind === 'period' ? -1 : 1));
+  for (const s of steps) {
+    if (s.kind === 'floor') {
+      const at = ms(s.f.at);
+      const checked = ms(s.f.validAt ?? s.f.at);
+      if (!Number.isFinite(at) || checked < start || checked >= expiry) continue;
+      const floor = at + Number(s.f.days) * DAY_MS;
+      if (floor > expiry) {
+        floorsApplied.push({ id: s.f.id ?? null, at: new Date(at), previousExpiresAt: new Date(expiry), newExpiresAt: new Date(floor) });
+        expiry = floor;
+      } else floorsApplied.push({ id: s.f.id ?? null, at: new Date(at), previousExpiresAt: new Date(expiry), newExpiresAt: new Date(expiry), longer: true });
+      continue;
+    }
+    const p = s.p;
     const from = Math.max(ms(p.from), start);
     const to = p.to == null ? Infinity : ms(p.to);
     if (to <= from) continue;
@@ -406,12 +425,19 @@ export function protectedExpiry({ originalExpiresAt, issuedAt, interruptions = [
     expiry = to + Math.max(remainingMs, minDays * DAY_MS);
     applied.push({ from: new Date(from), to: new Date(to), remainingMs, newExpiresAt: new Date(expiry) });
   }
-  return { expiresAt: new Date(expiry), open, applied };
+  return { expiresAt: new Date(expiry), open, applied, floorsApplied };
 }
 
 /** Stable key of the periods an expiry was computed from (LoyaltyRewardExpiryAdjustment.basisKey). */
 export function interruptionBasisKey(applied) {
   return (applied || []).map(a => `${ms(a.from)}-${ms(a.to)}`).join('|') || 'none';
+}
+
+/** Basis key of an expiry computed from periods and incident floors; unchanged for rewards without floors. */
+export function expiryBasisKey(applied, floorsApplied = []) {
+  const base = `periods:${interruptionBasisKey(applied)}`;
+  const f = (floorsApplied || []).filter(x => !x.longer).map(x => `${ms(x.at)}`);
+  return f.length ? `${base}|floors:${f.join('|')}` : base;
 }
 
 // ── Platform availability history (M1 follow-up: historical eligibility) ──────
@@ -708,6 +734,12 @@ export function eatMonthBounds(month) {
 
 /** Gym staff ACL scopes Loyalty adds (owner-staff-service GYM_STAFF_ACL_SCOPES). */
 export const STAFF_SCOPE_REDEEM = 'loyalty_redeem';
+/** D-R62: why a validated reward could not be handed over at the counter. */
+export const FULFILMENT_REASONS = Object.freeze(['out_of_stock', 'item_damaged', 'service_unavailable', 'staff_unavailable', 'other']);
+/** D-R62: how long the member sees "the gym could not hand it over" after the last such report. */
+export const FULFILMENT_NOTICE_HOURS = 24;
+/** D-R68: one distinct unavailability incident per reward and gym within this rolling window (default; see fulfilmentSettings). */
+export const FULFILMENT_DUPLICATE_HOURS = 24;
 export const STAFF_SCOPE_MANAGE = 'loyalty_manage';
 
 /** A gym-side user's Loyalty role: owner, manager (loyalty_manage), staff (loyalty_redeem), or null. */
@@ -984,7 +1016,7 @@ export function parseRedemptionInput(body) {
  * and redemptions later corrected (from confirmation to correction). Overlaps merge in mergeInterruptions, so nothing
  * counts twice. → { periods, held, paused }: held = an open review/item or under_review; paused = an open interruption.
  */
-export function redemptionPeriods({ reward, interruptions = [], reviews = [], items = [], redemptions = [] }) {
+export function redemptionPeriods({ reward, interruptions = [], reviews = [], items = [], redemptions = [], investigations = [] }) {
   const periods = [];
   let paused = false;
   let held = reward?.status === 'under_review';
@@ -992,6 +1024,8 @@ export function redemptionPeriods({ reward, interruptions = [], reviews = [], it
   for (const r of reviews) { periods.push({ startedAt: r.openedAt, endedAt: r.resolvedAt ?? null }); if (r.status === 'open') held = true; }
   for (const it of items) { periods.push({ startedAt: it.openedAt, endedAt: it.resolvedAt ?? null }); if (it.status === 'open') held = true; }
   for (const d of redemptions) if (d.status === 'corrected' && d.correctedAt) periods.push({ startedAt: d.confirmedAt, endedAt: d.correctedAt });
+  // D-R67: an 'extension_limit' review protects the reward (it cannot expire) without holding redemption.
+  for (const v of investigations) periods.push({ startedAt: v.openedAt, endedAt: v.closedAt ?? null });
   return { periods, held, paused };
 }
 
