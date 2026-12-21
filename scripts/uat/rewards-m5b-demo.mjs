@@ -125,9 +125,10 @@ const moved = await user('member', 'Demo Hamisi Juma');
 await sub(moved.id, 'platform_pass', daysAgo(19), daysAgo(9)); await visit(moved.id, mix, daysAgo(12));
 await join(moved, combined, daysAgo(12, 11));
 await sub(moved.id, 'direct_sub', daysAgo(8), daysAgo(-22), mix); await stamp(await visit(moved.id, mix, daysAgo(3), 'direct_sub'), daysAgo(3));
-// 11 · visits outside the 30-day look-back (40 and 45 days ago): joining credits nothing.
+// 11 · one visit inside the 30-day look-back (3 days ago) makes them eligible; the visits 35–45 days ago are outside it,
+//      so joining credits only the recent one (1 of 3).
 const outside = await user('member', 'Demo Baraka Mussa');
-await sub(outside.id, 'platform_pass', daysAgo(50), daysAgo(-10)); await visit(outside.id, mix, daysAgo(45)); await visit(outside.id, mix, daysAgo(40)); await visit(outside.id, mix, daysAgo(35));
+await sub(outside.id, 'platform_pass', daysAgo(50), daysAgo(-10)); await visit(outside.id, mix, daysAgo(45)); await visit(outside.id, mix, daysAgo(40)); await visit(outside.id, mix, daysAgo(35)); await visit(outside.id, mix, daysAgo(3));
 
 const session = u => ({ user: { id: u.id, userType: u.userType, displayName: u.displayName }, token: sign({ sub: u.id, userType: u.userType, ...(u.gymIds ? { gymIds: u.gymIds } : {}) }) });
 const people = { passNew, passExpired, directM, creditsOff, credits, rejoin, moved, outside, owner3: owner };
