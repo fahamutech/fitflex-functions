@@ -112,7 +112,9 @@ export function appealWindow(decidedAt, s) {
 /** What a member or partner sees of a case status: never FitFlex's internal stages. */
 export function partyStatus(c, party) {
   if (c.status === 'resolved') return 'resolved';
-  if (c.status === 'awaiting_information') return c.infoRequestedFrom === party ? 'information_needed' : 'in_review';
+  // A4: an outstanding request to this party shows whatever the internal status (also while escalated).
+  if (c.infoRequestedFrom === party) return 'information_needed';
+  if (c.status === 'awaiting_information') return 'in_review';
   if (c.status === 'open') return 'received';
   return 'in_review';
 }

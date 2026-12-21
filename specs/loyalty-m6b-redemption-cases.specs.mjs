@@ -714,3 +714,142 @@ test('migration: down fails closed while case data exists; on empty case tables 
     assert.equal(await trx.schema.hasTable('LoyaltyRedemptionCaseAction'), true);
   });
 });
+
+// ── A4 (founder, 2026-12-21): escalation never clears an outstanding information request ─────────────
+
+test('A4 manual escalation keeps the member request; the member still sees and answers it; the case stays escalated', async () => {
+  const w = await world({ month: 1 });
+  const r = await redeemed(w, { from: 10 });
+  const m = await w.cases.memberDispute({ actor: asMember(r.u), reference: r.reference, body: sub('partial_fulfilment', 'Only part of the reward was given') });
+  let c = await caseRow(m.case.id);
+  await w.cases.requestInformation({ actor: asAdmin(C.adminId), caseId: c.id, body: { from: 'member', message: 'Which staff member served you?', version: c.version } });
+  c = await caseRow(c.id);
+  const asked = { at: +new Date(c.infoRequestedAt), by: c.infoRequestedBy };
+  const esc = await w.cases.escalate({ actor: asAdmin(C.adminId), caseId: c.id, body: { reason: 'Needs a supervisor', version: c.version } });
+  assert.equal(esc.case.status, 'escalated', JSON.stringify(esc));
+  c = await caseRow(c.id);
+  assert.deepEqual([c.status, c.infoRequestedFrom, +new Date(c.infoRequestedAt), c.infoRequestedBy], ['escalated', 'member', asked.at, asked.by], 'request, time and requester kept');
+  assert.equal(esc.case.infoRequestedFrom, 'member');
+  const mv = (await w.cases.myCase({ actor: asMember(r.u), caseId: c.id })).case;
+  assert.deepEqual([mv.status, mv.informationRequest?.message], ['information_needed', 'Which staff member served you?']);
+  const waiting = await w.cases.adminList({ actor: asAdmin(C.adminId), query: { status: 'awaiting_information', gymId: w.g } });
+  assert.ok(waiting.items.some(i => i.id === c.id), 'the "waiting for information" queue includes it');
+  const ans = await w.cases.memberInformation({ actor: asMember(r.u), caseId: c.id, body: { explanation: 'The man at the front desk', idempotencyKey: uid('inf') } });
+  assert.ok(ans.case, JSON.stringify(ans));
+  c = await caseRow(c.id);
+  assert.deepEqual([c.status, c.infoRequestedFrom, c.infoRequestedBy], ['escalated', null, null], 'answered; escalation stays');
+  assert.equal((await db('LoyaltyRedemptionCaseSubmission').where({ caseId: c.id, kind: 'information', source: 'member' })).length, 1, 'answer kept as evidence');
+});
+
+test('A4 automated (SLA) escalation and senior review keep a partner request; the partner answers afterwards; only one party is asked at a time', async () => {
+  const w = await world({ month: 2 });
+  const r = await redeemed(w, { from: 10 });
+  const p = await w.cases.partnerRequest({ actor: asPerson(w.staff), gymId: w.g, reference: r.reference, body: sub('technical_problem') });
+  await w.cases.memberDispute({ actor: asMember(r.u), reference: r.reference, body: sub('reward_not_received', 'I never got the shake') });
+  let c = await caseRow(p.case.id);
+  await w.cases.requestInformation({ actor: asAdmin(C.adminId), caseId: c.id, body: { from: 'partner', message: 'Please share the till slip number', version: c.version } });
+  c = await caseRow(c.id);
+  assert.equal((await w.cases.requestInformation({ actor: asAdmin(C.adminId), caseId: c.id, body: { from: 'member', message: 'And from the member too please', version: c.version } })).error, 'information_request_open');
+  w.add(3 * DAY + MIN);
+  assert.ok((await w.cases.slaRun({})).escalated.includes(c.id));
+  c = await caseRow(c.id);
+  assert.deepEqual([c.status, c.infoRequestedFrom], ['escalated', 'partner'], 'automated escalation keeps it');
+  w.add(11 * DAY);
+  assert.ok((await w.cases.slaRun({})).seniorReview.includes(c.id));
+  c = await caseRow(c.id);
+  assert.deepEqual([c.status, c.infoRequestedFrom, !!c.seniorReviewRequiredAt], ['escalated', 'partner', true], 'senior review keeps it');
+  const pv = (await w.cases.partnerCase({ actor: asPerson(w.staff), gymId: w.g, caseId: c.id })).case;
+  assert.deepEqual([pv.status, pv.informationRequest?.message], ['information_needed', 'Please share the till slip number']);
+  const mv = (await w.cases.myCase({ actor: asMember(r.u), caseId: c.id })).case;
+  assert.deepEqual([mv.status, mv.informationRequest], ['in_review', null], 'the member is not asked');
+  assert.equal((await w.cases.memberInformation({ actor: asMember(r.u), caseId: c.id, body: { explanation: 'Unasked answer', idempotencyKey: uid('inf') } })).error, 'information_not_requested');
+  const ans = await w.cases.partnerInformation({ actor: asPerson(w.staff), gymId: w.g, caseId: c.id, body: { explanation: 'Till slip 4471', idempotencyKey: uid('inf') } });
+  assert.ok(ans.case, JSON.stringify(ans));
+  c = await caseRow(c.id);
+  assert.deepEqual([c.status, c.infoRequestedFrom], ['escalated', null]);
+  // Now the member may be asked; a decision closes an unanswered request and records it.
+  await w.cases.requestInformation({ actor: asAdmin(C.adminId), caseId: c.id, body: { from: 'member', message: 'What time did you arrive?', version: c.version } });
+  c = await caseRow(c.id);
+  assert.deepEqual([c.status, c.infoRequestedFrom], ['escalated', 'member'], 'asking during escalation does not de-escalate');
+  const done = await w.cases.decide({ actor: asAdmin(await decider()), caseId: c.id, body: decision(c, 'correction_rejected', { fault: 'none' }) });
+  assert.equal(done.case.status, 'resolved', JSON.stringify(done));
+  const rec = await db('LoyaltyRedemptionCaseAction').where({ caseId: c.id, action: 'decided' }).first('data');
+  assert.equal(rec.data.closedInformationRequest, 'member');
+  assert.equal((await caseRow(c.id)).infoRequestedFrom, null);
+});
+
+// ── A5 (founder, 2026-12-21): appeals when both a member and a partner filed ─────────────
+
+async function bothParties(w) {
+  const r = await redeemed(w, { from: 10 });
+  const p = await w.cases.partnerRequest({ actor: asPerson(w.staff), gymId: w.g, reference: r.reference, body: sub('technical_problem', 'The tablet froze at confirm') });
+  const m = await w.cases.memberDispute({ actor: asMember(r.u), reference: r.reference, body: sub('reward_not_received', 'Nothing was handed over') });
+  assert.equal(m.case.id, p.case.id, 'one case, two submissions');
+  const first = await decider();
+  const c = await caseRow(p.case.id);
+  await w.cases.decide({ actor: asAdmin(first), caseId: c.id, body: decision(c, 'correction_rejected', { fault: 'none' }) });
+  return { r, orig: c.id, first };
+}
+const appealBody = (t = 'I have new evidence for the review team') => ({ explanation: t, idempotencyKey: uid('ap') });
+
+test('A5 both parties appeal one decision: one investigation, separate evidence, one appeal each, one restoration', async () => {
+  const w = await world({ month: 3 });
+  const { r, orig, first } = await bothParties(w);
+  const ma = await w.cases.memberAppeal({ actor: asMember(r.u), caseId: orig, body: appealBody('Member: the desk log shows no handover') });
+  assert.equal(ma.case.kind, 'appeal', JSON.stringify(ma));
+  const pv0 = (await w.cases.partnerCase({ actor: asPerson(w.staff), gymId: w.g, caseId: orig })).case;
+  assert.deepEqual([pv0.appeal.allowed, pv0.appeal.joinCaseId], [true, ma.case.id], 'the partner keeps its opportunity and would join');
+  const pa = await w.cases.partnerAppeal({ actor: asPerson(w.staff), gymId: w.g, caseId: orig, body: appealBody('Partner: the system crashed mid-confirm') });
+  assert.equal(pa.case.id, ma.case.id, 'joins the active appeal: one coordinated investigation');
+  assert.equal((await db('LoyaltyRedemptionCase').where({ appealOfCaseId: orig })).length, 1);
+  const subs = await db('LoyaltyRedemptionCaseSubmission').where({ caseId: ma.case.id, kind: 'appeal' }).orderBy('at');
+  assert.deepEqual(subs.map(s => s.source), ['member', 'partner'], 'independent evidence per party');
+  const mv = (await w.cases.myCase({ actor: asMember(r.u), caseId: ma.case.id })).case;
+  assert.ok(mv.submissions.every(s => !/Partner:/.test(s.explanation)), 'the member never sees partner evidence');
+  const pv = (await w.cases.partnerCase({ actor: asPerson(w.staff), gymId: w.g, caseId: ma.case.id })).case;
+  assert.ok(pv.submissions.every(s => !/Member:/.test(s.explanation)), 'the partner never sees member evidence');
+  assert.equal((await w.cases.memberAppeal({ actor: asMember(r.u), caseId: orig, body: appealBody() })).error, 'appeal_exists', 'one appeal per party');
+  assert.equal((await w.cases.partnerAppeal({ actor: asPerson(w.staff), gymId: w.g, caseId: orig, body: appealBody() })).error, 'appeal_exists');
+  assert.equal((await w.cases.adminAppeal({ actor: asAdmin(C.adminId), caseId: orig, body: appealBody('Exceptional while one is open') })).error, 'appeal_exists');
+  let a = await caseRow(ma.case.id);
+  assert.equal((await w.cases.decide({ actor: asAdmin(first), caseId: a.id, body: decision(a, 'appeal_approved') })).rule, 'independent_reviewer');
+  const done = await w.cases.decide({ actor: asAdmin(await decider()), caseId: a.id, body: decision(a, 'appeal_approved', { fault: 'partner' }) });
+  assert.equal(done.case.outcome, 'appeal_approved', JSON.stringify(done));
+  assert.equal((await reward(r.rewardId)).status, 'issued');
+  assert.equal((await caseRow(orig)).outcome, 'correction_rejected', 'original decision preserved');
+  assert.equal((await db('LoyaltyRedemptionCorrection').where({ rewardId: r.rewardId })).length, 1, 'restored once');
+  const notices = await db('LoyaltyRedemptionCaseAction').where({ caseId: a.id, action: 'decided' });
+  assert.equal(notices.length, 1);
+  const after = (await w.cases.myCase({ actor: asMember(r.u), caseId: orig })).case.appeal;
+  assert.deepEqual([after.allowed, after.reason], [false, 'already_restored']);
+  assert.equal((await w.cases.adminAppeal({ actor: asAdmin(C.adminId), caseId: orig, body: appealBody('Exceptional after restore') })).error, 'appeal_not_allowed', 'no duplicate restoration');
+});
+
+test('A5 after a rejected appeal, the party that has not appealed may still appeal in its window; a new independent reviewer decides', async () => {
+  const w = await world({ month: 4 });
+  const { r, orig, first } = await bothParties(w);
+  const ma = await w.cases.memberAppeal({ actor: asMember(r.u), caseId: orig, body: appealBody('Member appeal text here') });
+  let a = await caseRow(ma.case.id);
+  const second = await decider();
+  await w.cases.decide({ actor: asAdmin(second), caseId: a.id, body: decision(a, 'appeal_rejected', { fault: 'none' }) });
+  assert.equal((await w.cases.memberAppeal({ actor: asMember(r.u), caseId: orig, body: appealBody() })).error, 'appeal_exists', 'the member has used theirs');
+  w.add(3 * DAY);
+  const pa = await w.cases.partnerAppeal({ actor: asPerson(w.staff), gymId: w.g, caseId: orig, body: appealBody('Partner appeal with logs') });
+  assert.ok(pa.case && pa.case.id !== ma.case.id, JSON.stringify(pa));
+  const b = await caseRow(pa.case.id);
+  for (const who of [first, second]) {
+    assert.equal((await w.cases.decide({ actor: asAdmin(who), caseId: b.id, body: decision(b, 'appeal_approved') })).rule, 'independent_reviewer', 'neither earlier decider may review');
+  }
+  const ok = await w.cases.decide({ actor: asAdmin(await decider()), caseId: b.id, body: decision(b, 'appeal_approved', { fault: 'partner' }) });
+  assert.equal(ok.case.outcome, 'appeal_approved', JSON.stringify(ok));
+  assert.equal((await reward(r.rewardId)).status, 'issued');
+  assert.deepEqual((await db('LoyaltyRedemptionCase').where({ appealOfCaseId: orig }).orderBy('openedAt')).map(x => x.outcome), ['appeal_rejected', 'appeal_approved'], 'history kept');
+  // The 7-day window is from the ORIGINAL decision.
+  const w2 = await world({ month: 5 });
+  const s2 = await bothParties(w2);
+  const m2 = await w2.cases.memberAppeal({ actor: asMember(s2.r.u), caseId: s2.orig, body: appealBody() });
+  const a2 = await caseRow(m2.case.id);
+  await w2.cases.decide({ actor: asAdmin(await decider()), caseId: a2.id, body: decision(a2, 'appeal_rejected', { fault: 'none' }) });
+  w2.add(7 * DAY + MIN);
+  assert.equal((await w2.cases.partnerAppeal({ actor: asPerson(w2.staff), gymId: w2.g, caseId: s2.orig, body: appealBody() })).error, 'appeal_window_closed');
+});

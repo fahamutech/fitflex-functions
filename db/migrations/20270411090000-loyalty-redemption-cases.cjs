@@ -67,8 +67,10 @@ exports.up = async function up(knex) {
     t.boolean('exceptional').notNullable().defaultTo(false);
     t.text('assignedTo');
     ts(t, 'assignedAt');
+    // A4: an outstanding information request is independent of escalation; it ends only when answered or decided.
     t.text('infoRequestedFrom');
     ts(t, 'infoRequestedAt');
+    t.text('infoRequestedBy');
     ts(t, 'openedAt', false);
     ts(t, 'acknowledgedAt', false);
     ts(t, 'firstReviewedAt');
@@ -83,7 +85,9 @@ exports.up = async function up(knex) {
     t.integer('version').notNullable().defaultTo(1);
     ts(t, 'createdAt', false).defaultTo(knex.fn.now());
     ts(t, 'updatedAt', false).defaultTo(knex.fn.now());
-    t.unique(['appealOfCaseId']);
+    // A5: an underlying decision may have more than one appeal case over time (each party appeals once; one active at a
+    // time through loyaltycase_one_active_uq). Enforced per party in the service under the original case's lock.
+    t.index(['appealOfCaseId']);
     t.index(['status', 'openedAt']);
     t.index(['gymId', 'openedAt']);
     t.index(['userId', 'openedAt']);
@@ -99,7 +103,7 @@ exports.up = async function up(knex) {
     ADD CONSTRAINT loyaltycase_fault_check CHECK (fault IS NULL OR fault IN (${list(FAULTS)})),
     ADD CONSTRAINT loyaltycase_resolved_check CHECK ((status = 'resolved') = (outcome IS NOT NULL AND "decidedBy" IS NOT NULL AND "decidedAt" IS NOT NULL AND fault IS NOT NULL)),
     ADD CONSTRAINT loyaltycase_restored_check CHECK ((outcome IN ('correction_approved', 'appeal_approved')) = ("correctionId" IS NOT NULL)),
-    ADD CONSTRAINT loyaltycase_info_check CHECK ((status = 'awaiting_information') = ("infoRequestedFrom" IS NOT NULL)),
+    ADD CONSTRAINT loyaltycase_info_check CHECK ((status <> 'awaiting_information' OR "infoRequestedFrom" IS NOT NULL) AND (status <> 'resolved' OR "infoRequestedFrom" IS NULL)),
     ADD CONSTRAINT loyaltycase_info_from_check CHECK ("infoRequestedFrom" IS NULL OR "infoRequestedFrom" IN ('member', 'partner')),
     ADD CONSTRAINT loyaltycase_reference_check CHECK (reference ~ '^FFR-[0-9A-HJ-NP-Z]{6}$')`);
   // D-R56: one active case per redemption; a resolved case stays as history.

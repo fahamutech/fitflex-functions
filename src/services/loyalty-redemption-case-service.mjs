@@ -172,33 +172,49 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
   async function giveInformation({ party, actor, c, body }) {
     const v = K.readSubmission(body, { reasons: null });
     if (!v.ok) return fail('validation_failed', 422, { fields: v.fields });
-    if (!(c.status === 'awaiting_information' && c.infoRequestedFrom === party)) return fail('information_not_requested', 409);
+    if (!(c.status !== 'resolved' && c.infoRequestedFrom === party)) return fail('information_not_requested', 409);
     const again = await replaySubmission(v.value.idempotencyKey, actor.id, party === 'member' ? (q, x) => memberView(q, x, actor.id) : (q, x) => partnerView(q, x, c.gymId));
     if (again) return again;
     return db.transaction(async (trx) => {
       const at = now();
       const cur = plain(await trx('LoyaltyRedemptionCase').where({ id: c.id }).forUpdate().first());
-      if (!(cur.status === 'awaiting_information' && cur.infoRequestedFrom === party)) return fail('information_not_requested', 409);
+      if (!(cur.status !== 'resolved' && cur.infoRequestedFrom === party)) return fail('information_not_requested', 409);
       await trx('LoyaltyRedemptionCaseSubmission').insert({ id: newId('lks'), caseId: cur.id, source: party, kind: 'information', submittedBy: actor.id, submittedRole: actor.role,
         reason: null, explanation: v.value.explanation, evidenceRefs: JSON.stringify(v.value.evidenceRefs), withinWindow: true, idempotencyKey: v.value.idempotencyKey, at });
-      const next = await bump(trx, cur, { status: 'in_review', infoRequestedFrom: null, infoRequestedAt: null }, at);
-      await act(trx, { at, c: next, action: 'information_received', actor, from: 'awaiting_information', to: 'in_review', data: { source: party } });
-      await event(trx, { at, c: next, from: 'awaiting_information', to: 'in_review', actor, reason: 'information received' });
+      // A4: an escalated case stays escalated; only "waiting for information" moves back to review.
+      const to = cur.status === 'awaiting_information' ? 'in_review' : cur.status;
+      const next = await bump(trx, cur, { status: to, infoRequestedFrom: null, infoRequestedAt: null, infoRequestedBy: null }, at);
+      await act(trx, { at, c: next, action: 'information_received', actor, from: cur.status, to, data: { source: party, requestedAt: iso(cur.infoRequestedAt), requestedBy: cur.infoRequestedBy ?? null } });
+      await event(trx, { at, c: next, from: cur.status, to, actor, reason: 'information received' });
       return { case: party === 'member' ? await memberView(trx, next, actor.id) : await partnerView(trx, next, cur.gymId) };
     });
   }
 
-  /** Is an appeal of `c` open to `party` at `at`? → { allowed, deadline, reason } */
+  /**
+   * Is an appeal of `c` open to `party` at `at`? → { allowed, deadline, reason, joinCaseId?, appealCaseIds }
+   * A5 (founder, 2026-12-21), the simplest extension of D-R55 when both a member and a partner filed:
+   *  - each party that filed on the original case may appeal ONCE, within 7 days of the original decision;
+   *  - while an appeal of the decision is being reviewed, another party's appeal JOINS it (one investigation,
+   *    each party's evidence kept separately and never shown to the other);
+   *  - after an appeal is decided: if it restored the reward, nothing is left to appeal (no second restore);
+   *    if it was rejected, a party that has not yet appealed may still do so in its own window, and that opens a
+   *    new appeal case reviewed by someone who decided neither the original nor any earlier appeal.
+   */
   async function appealState(q, c, party, at) {
-    if (c.kind !== 'standard' || c.status !== 'resolved') return { allowed: false, deadline: null, reason: 'not_decided' };
+    if (c.kind !== 'standard' || c.status !== 'resolved') return { allowed: false, deadline: null, reason: 'not_decided', appealCaseIds: [] };
     const deadline = K.appealWindow(c.decidedAt, settings());
-    if (K.RESTORING_OUTCOMES.includes(c.outcome)) return { allowed: false, deadline: null, reason: 'already_restored' };
-    const existing = await q('LoyaltyRedemptionCase').where({ appealOfCaseId: c.id }).first('id', 'status');
-    if (existing) return { allowed: false, deadline: iso(deadline), reason: 'appeal_exists', appealCaseId: existing.id };
-    const party_ = await q('LoyaltyRedemptionCaseSubmission').where({ caseId: c.id, source: party }).whereIn('kind', ['correction_request', 'dispute']).first('id');
-    if (!party_) return { allowed: false, deadline: iso(deadline), reason: 'not_a_party' };
-    if (+new Date(at) > +deadline) return { allowed: false, deadline: iso(deadline), reason: 'appeal_window_closed' };
-    return { allowed: true, deadline: iso(deadline), reason: null };
+    const appeals = (await q('LoyaltyRedemptionCase').where({ appealOfCaseId: c.id }).orderBy('openedAt').select('id', 'status', 'outcome')).map(plain);
+    const ids = appeals.map(a => a.id);
+    const base = { deadline: iso(deadline), appealCaseIds: ids };
+    if (K.RESTORING_OUTCOMES.includes(c.outcome) || appeals.some(a => K.RESTORING_OUTCOMES.includes(a.outcome))) return { allowed: false, ...base, reason: 'already_restored' };
+    const filed = await q('LoyaltyRedemptionCaseSubmission').where({ caseId: c.id, source: party }).whereIn('kind', ['correction_request', 'dispute']).first('id');
+    if (!filed) return { allowed: false, ...base, reason: 'not_a_party' };
+    if (ids.length && await q('LoyaltyRedemptionCaseSubmission').whereIn('caseId', ids).where({ source: party, kind: 'appeal' }).first('id')) {
+      return { allowed: false, ...base, reason: 'already_appealed' };
+    }
+    if (+new Date(at) > +deadline) return { allowed: false, ...base, reason: 'appeal_window_closed' };
+    const active = appeals.find(a => a.status !== 'resolved');
+    return { allowed: true, ...base, reason: null, joinCaseId: active?.id ?? null };
   }
 
   async function openAppeal({ party, actor, c, body, exceptional = false }) {
@@ -211,18 +227,32 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
       return await db.transaction(async (trx) => {
         const at = now();
         const orig = plain(await trx('LoyaltyRedemptionCase').where({ id: c.id }).forUpdate().first());
+        let joinCaseId = null;
         if (!exceptional) {
           const st = await appealState(trx, orig, party, at);
-          if (!st.allowed) return fail(st.reason === 'appeal_exists' ? 'appeal_exists' : st.reason === 'appeal_window_closed' ? 'appeal_window_closed' : 'appeal_not_allowed', 409, { reason: st.reason, deadline: st.deadline });
+          if (!st.allowed) return fail(st.reason === 'already_appealed' ? 'appeal_exists' : st.reason === 'appeal_window_closed' ? 'appeal_window_closed' : 'appeal_not_allowed', 409, { reason: st.reason, deadline: st.deadline });
+          joinCaseId = st.joinCaseId;
         } else {
           if (orig.status !== 'resolved' || K.RESTORING_OUTCOMES.includes(orig.outcome) || orig.kind !== 'standard') return fail('appeal_not_allowed', 409);
-          if (await trx('LoyaltyRedemptionCase').where({ appealOfCaseId: orig.id }).first('id')) return fail('appeal_exists', 409);
+          const appeals = (await trx('LoyaltyRedemptionCase').where({ appealOfCaseId: orig.id }).select('status', 'outcome')).map(plain);
+          if (appeals.some(a => a.status !== 'resolved')) return fail('appeal_exists', 409);
+          if (appeals.some(a => K.RESTORING_OUTCOMES.includes(a.outcome))) return fail('appeal_not_allowed', 409, { reason: 'already_restored' });
+        }
+        const source = party === 'admin' ? 'fitflex' : party;
+        if (joinCaseId) {
+          // A5: a second party's appeal joins the investigation already under way (its evidence stays its own).
+          const open = plain(await trx('LoyaltyRedemptionCase').where({ id: joinCaseId }).forUpdate().first());
+          await trx('LoyaltyRedemptionCaseSubmission').insert({ id: newId('lks'), caseId: open.id, source, kind: 'appeal', submittedBy: actor.id, submittedRole: actor.role,
+            reason: v.value.reason, explanation: v.value.explanation, evidenceRefs: JSON.stringify(v.value.evidenceRefs), withinWindow: true, idempotencyKey: v.value.idempotencyKey, at });
+          const next = await bump(trx, open, {}, at);
+          await act(trx, { at, c: next, action: 'submission_linked', actor, data: { source, kind: 'appeal' } });
+          await notice(trx, { at, c: next, kind: 'appeal_received', to: source });
+          return { case: await view(trx, next) };
         }
         const d = plain(await trx('LoyaltyRedemption').where({ id: orig.redemptionId }).forUpdate().first());
         if (d.status !== 'effective') return fail('already_corrected', 409);
         if (await trx('LoyaltyRedemptionCase').where({ redemptionId: d.id }).whereNot({ status: 'resolved' }).first('id')) return fail('case_open', 409);
         const due = K.dueTimes(at, settings());
-        const source = party === 'admin' ? 'fitflex' : party;
         const row = { id: newId('lrk'), redemptionId: d.id, rewardId: d.rewardId, reference: d.reference, gymId: d.gymId, campaignId: d.campaignId, userId: d.userId,
           kind: 'appeal', appealOfCaseId: orig.id, origin: source, status: 'open', late: false, exceptional, openedAt: at, ...due, version: 1, createdAt: at, updatedAt: at };
         await trx('LoyaltyRedemptionCase').insert(row);
@@ -235,12 +265,15 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
         return { case: await view(trx, row) };
       });
     } catch (err) {
-      if (isUnique(err, 'appealofcaseid')) return fail('appeal_exists', 409);
       if (isUnique(err, 'loyaltycase_one_active_uq')) return fail('case_open', 409);
       if (isUnique(err, 'idempotencykey')) { const r = await replaySubmission(v.value.idempotencyKey, actor.id, view); if (r) return r; }
       throw err;
     }
   }
+
+  /** A4: the outstanding request to `party` (the latest one asked of that party). */
+  const openRequest = async (q, c, party) => plain(await q('LoyaltyRedemptionCaseAction').where({ caseId: c.id, action: 'information_requested' })
+    .whereRaw(`data->>'from' = ?`, [party]).orderBy('at', 'desc').first('data', 'at'));
 
   // ── Member views (own records only; no partner evidence, no internal notes) ─
   async function memberCaseRow(q, actorId, caseId) {
@@ -256,8 +289,7 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
       .map(s => ({ kind: s.kind, reason: s.reason, explanation: s.explanation, evidenceRefs: snap(s.evidenceRefs), at: iso(s.at), loggedBySupport: s.submittedRole === 'admin' }));
     const d = plain(await q('LoyaltyRedemption').where({ id: c.redemptionId }).first('rewardSnapshot', 'confirmedAt'));
     const gym = await q('Gym').where({ id: c.gymId }).first('name');
-    const ask = c.status === 'awaiting_information' && c.infoRequestedFrom === 'member'
-      ? plain(await q('LoyaltyRedemptionCaseAction').where({ caseId: c.id, action: 'information_requested' }).orderBy('at', 'desc').first('data', 'at')) : null;
+    const ask = c.status !== 'resolved' && c.infoRequestedFrom === 'member' ? await openRequest(q, c, 'member') : null;
     const decided = c.status === 'resolved' ? plain(await q('LoyaltyRedemptionCaseAction').where({ caseId: c.id, action: 'decided' }).first('data')) : null;
     return {
       id: c.id, reference: c.reference, kind: c.kind, appealOf: c.appealOfCaseId ?? null, status: K.partyStatus(c, 'member'), outcome: K.partyOutcome(c.outcome),
@@ -309,8 +341,7 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
       .map(s => ({ kind: s.kind, reason: s.reason, explanation: s.explanation, evidenceRefs: snap(s.evidenceRefs), at: iso(s.at), submittedRole: s.submittedRole }));
     const d = plain(await q('LoyaltyRedemption').where({ id: c.redemptionId }).first('rewardSnapshot', 'confirmedAt', 'confirmedRole'));
     const member = await q('User').where({ id: c.userId }).first('displayName');
-    const ask = c.status === 'awaiting_information' && c.infoRequestedFrom === 'partner'
-      ? plain(await q('LoyaltyRedemptionCaseAction').where({ caseId: c.id, action: 'information_requested' }).orderBy('at', 'desc').first('data', 'at')) : null;
+    const ask = c.status !== 'resolved' && c.infoRequestedFrom === 'partner' ? await openRequest(q, c, 'partner') : null;
     const decided = c.status === 'resolved' ? plain(await q('LoyaltyRedemptionCaseAction').where({ caseId: c.id, action: 'decided' }).first('data')) : null;
     return {
       id: c.id, gymId, reference: c.reference, kind: c.kind, appealOf: c.appealOfCaseId ?? null, status: K.partyStatus(c, 'partner'), outcome: K.partyOutcome(c.outcome),
@@ -360,7 +391,9 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
     const u = plain(await q('User').where({ id: actorId }).forShare().first('id', 'userType', 'accountStatus', 'aclPermissions', 'gymId', 'gymIds', 'vendorId'));
     if (!u || u.userType !== 'admin' || (u.accountStatus && u.accountStatus !== 'active')) return { ok: false, error: 'acl_forbidden', rule: 'not_an_active_admin' };
     if (!(Array.isArray(u.aclPermissions) && u.aclPermissions.includes(K.DECIDE_SCOPE))) return { ok: false, error: 'acl_forbidden', rule: 'missing_scope' };
-    const caseIds = [c.id, ...(c.appealOfCaseId ? [c.appealOfCaseId] : [])];
+    // The original case and every appeal of it (A5): whoever submitted on any of them is a requester.
+    const family = c.appealOfCaseId ? [c.appealOfCaseId, ...(await q('LoyaltyRedemptionCase').where({ appealOfCaseId: c.appealOfCaseId }).pluck('id'))] : [c.id];
+    const caseIds = [...new Set([c.id, ...family])];
     if (await q('LoyaltyRedemptionCaseSubmission').whereIn('caseId', caseIds).where({ submittedBy: u.id }).whereNot({ kind: 'information' }).first('id')) {
       return { ok: false, error: 'separation_of_duties', rule: 'requester' };
     }
@@ -371,8 +404,9 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
     const val = await q('LoyaltyRedemptionValidation').where({ id: d.validationId }).first('staffId');
     if (d.confirmedBy === u.id || val?.staffId === u.id) return { ok: false, error: 'separation_of_duties', rule: 'fulfilment' };
     if (c.kind === 'appeal') {
-      const orig = await q('LoyaltyRedemptionCase').where({ id: c.appealOfCaseId }).first('decidedBy');
-      if (orig?.decidedBy === u.id) return { ok: false, error: 'separation_of_duties', rule: 'independent_reviewer' };
+      // Independent of the original decision AND of any earlier appeal decision (A5).
+      const earlier = await q('LoyaltyRedemptionCase').whereIn('id', caseIds.filter(id => id !== c.id)).whereNotNull('decidedBy').pluck('decidedBy');
+      if (earlier.includes(u.id)) return { ok: false, error: 'separation_of_duties', rule: 'independent_reviewer' };
     }
     return { ok: true };
   }
@@ -418,7 +452,8 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
     return {
       id: c.id, reference: c.reference, kind: c.kind, origin: c.origin, status: c.status, outcome: c.outcome, fault: c.fault, late: c.late, exceptional: c.exceptional,
       version: c.version, openedAt: iso(c.openedAt), decidedAt: iso(c.decidedAt), decidedBy: person(c.decidedBy), correctionId: c.correctionId ?? null,
-      assignedTo: person(c.assignedTo), assignedAt: iso(c.assignedAt), infoRequestedFrom: c.infoRequestedFrom ?? null, escalationLevel: c.escalationLevel,
+      assignedTo: person(c.assignedTo), assignedAt: iso(c.assignedAt), infoRequestedFrom: c.infoRequestedFrom ?? null, infoRequestedAt: iso(c.infoRequestedAt),
+      infoRequestedBy: person(c.infoRequestedBy), escalationLevel: c.escalationLevel,
       sla: { acknowledgedAt: iso(c.acknowledgedAt), firstReviewedAt: iso(c.firstReviewedAt), firstReviewDueAt: iso(c.firstReviewDueAt), resolutionDueAt: iso(c.resolutionDueAt),
         escalationDueAt: iso(c.escalationDueAt), complexDueAt: iso(c.complexDueAt), seniorReviewDueAt: iso(c.seniorReviewDueAt), escalatedAt: iso(c.escalatedAt),
         seniorReviewRequiredAt: iso(c.seniorReviewRequiredAt), overdue: K.overdue(c, at) },
@@ -454,6 +489,8 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
     const base = () => {
       let x = db('LoyaltyRedemptionCase as c');
       if (query.status === 'active') x = x.whereNot('c.status', 'resolved');
+      // A4: "waiting for information" includes escalated cases with an outstanding request.
+      else if (query.status === 'awaiting_information') x = x.whereNot('c.status', 'resolved').whereNotNull('c.infoRequestedFrom');
       else if (K.CASE_STATUSES.includes(query.status)) x = x.where('c.status', query.status);
       if (['standard', 'appeal'].includes(query.kind)) x = x.where('c.kind', query.kind);
       if (['partner', 'member', 'fitflex'].includes(query.origin)) x = x.where('c.origin', query.origin);
@@ -546,9 +583,12 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
     if (fields.length) return fail('validation_failed', 422, { fields });
     return change({ actor, caseId, body, fn: async (trx, c, at) => {
       if (from === 'member' && !c.userId) return fail('validation_failed', 422, { fields: [{ path: 'from', code: 'no_member' }] });
-      const next = await bump(trx, c, { ...reviewed(c, at), status: 'awaiting_information', infoRequestedFrom: from, infoRequestedAt: at }, at);
-      await act(trx, { at, c: next, action: 'information_requested', actor: adminActor(actor), from: c.status, to: 'awaiting_information', data: { from, message } });
-      await event(trx, { at, c: next, from: c.status, to: 'awaiting_information', actor: adminActor(actor), reason: 'information requested', data: { from } });
+      // A4: one outstanding request at a time; asking the same party again replaces the question, the other party waits.
+      if (c.infoRequestedFrom && c.infoRequestedFrom !== from) return fail('information_request_open', 409, { from: c.infoRequestedFrom });
+      const to = c.status === 'escalated' ? 'escalated' : 'awaiting_information';
+      const next = await bump(trx, c, { ...reviewed(c, at), status: to, infoRequestedFrom: from, infoRequestedAt: at, infoRequestedBy: actor.id }, at);
+      await act(trx, { at, c: next, action: 'information_requested', actor: adminActor(actor), from: c.status, to, data: { from, message } });
+      await event(trx, { at, c: next, from: c.status, to, actor: adminActor(actor), reason: 'information requested', data: { from } });
       await notice(trx, { at, c: next, kind: 'case_information_needed', to: from });
       return next;
     } });
@@ -558,8 +598,9 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
     if (reason.length < 3 || reason.length > 1000) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: 'required' }] });
     return change({ actor, caseId, body, fn: async (trx, c, at) => {
-      const next = await bump(trx, c, { ...reviewed(c, at), status: 'escalated', infoRequestedFrom: null, infoRequestedAt: null, escalatedAt: at, escalationLevel: c.escalationLevel + 1 }, at);
-      await act(trx, { at, c: next, action: 'escalated', actor: adminActor(actor), from: c.status, to: 'escalated', reason, data: { level: next.escalationLevel } });
+      // A4: escalation never closes an outstanding information request.
+      const next = await bump(trx, c, { ...reviewed(c, at), status: 'escalated', escalatedAt: at, escalationLevel: c.escalationLevel + 1 }, at);
+      await act(trx, { at, c: next, action: 'escalated', actor: adminActor(actor), from: c.status, to: 'escalated', reason, data: { level: next.escalationLevel, informationOutstandingFrom: c.infoRequestedFrom ?? null } });
       await event(trx, { at, c: next, from: c.status, to: 'escalated', actor: adminActor(actor), reason });
       return next;
     } });
@@ -634,16 +675,17 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
         }
         const inventoryAfter = plain(await trx('LoyaltyCampaign').where({ id: c.campaignId }).first('committedCount', 'inventoryTotal'));
         // 5. the decision
-        const next = await bump(trx, c, { status: 'resolved', outcome, fault, decidedBy: actor.id, decidedAt: at, correctionId, infoRequestedFrom: null, infoRequestedAt: null,
+        // An outstanding information request ends with the decision, and the decision record says so (A4).
+        const next = await bump(trx, c, { status: 'resolved', outcome, fault, decidedBy: actor.id, decidedAt: at, correctionId, infoRequestedFrom: null, infoRequestedAt: null, infoRequestedBy: null,
           ...(c.firstReviewedAt ? {} : { firstReviewedAt: at }) }, at);
         const evidence = { restored, inventory: { before: Number(inventoryBefore.committedCount), after: Number(inventoryAfter.committedCount), total: Number(inventoryAfter.inventoryTotal) },
-          partyMessages, correctionId };
+          partyMessages, correctionId, closedInformationRequest: c.infoRequestedFrom ?? null };
         await act(trx, { at, c: next, action: 'decided', actor: adminActor(actor), from: c.status, to: 'resolved', outcome, reason, data: { ...evidence, fault }, key: dkey });
         // 11. immutable audit; 12. notices prepared (delivered by M9)
         await audit(trx, { at, actor, action: 'loyalty.redemption_case_decided', target: c.id, before: { status: c.status, redemption: d.status, reward: reward.status },
           after: { status: 'resolved', outcome, fault, correctionId, reward: restoring ? 'issued' : reward.status, expiresAt: restored?.expiresAt ?? null }, reason });
         await event(trx, { at, c: next, from: c.status, to: 'resolved', actor: adminActor(actor), reason: outcome, data: { correctionId } });
-        const parties = await trx('LoyaltyRedemptionCaseSubmission').whereIn('caseId', [c.id, ...(c.appealOfCaseId ? [c.appealOfCaseId] : [])]).distinct('source').pluck('source');
+        const parties = await trx('LoyaltyRedemptionCaseSubmission').whereIn('caseId', [c.id, ...(c.appealOfCaseId ? [c.appealOfCaseId] : [])]).distinct('source').pluck('source'); // both parties hear an appeal outcome
         for (const p of parties.filter(x => x !== 'fitflex')) await notice(trx, { at, c: next, kind: 'case_decided', to: p, data: { outcome: K.partyOutcome(outcome) } });
         await hooks.beforeDecisionCommit?.(trx, { case: next, outcome });
         return { case: await adminView(trx, next, actor) };
@@ -671,8 +713,8 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
           if (!c || c.status === 'resolved') return;
           let next = c;
           if (c.status !== 'escalated' && +new Date(c.escalationDueAt) < +at) {
-            next = await bump(trx, next, { status: 'escalated', infoRequestedFrom: null, infoRequestedAt: null, escalatedAt: at, escalationLevel: c.escalationLevel + 1 }, at);
-            await act(trx, { at, c: next, action: 'escalated', actor: who, from: c.status, to: 'escalated', reason: 'escalation target passed (D-R57)' });
+            next = await bump(trx, next, { status: 'escalated', escalatedAt: at, escalationLevel: c.escalationLevel + 1 }, at);
+            await act(trx, { at, c: next, action: 'escalated', actor: who, from: c.status, to: 'escalated', reason: 'escalation target passed (D-R57)', data: { informationOutstandingFrom: c.infoRequestedFrom ?? null } });
             out.escalated.push(id);
           }
           if (!next.seniorReviewRequiredAt && +new Date(next.seniorReviewDueAt) < +at) {

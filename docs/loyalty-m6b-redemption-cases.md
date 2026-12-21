@@ -180,3 +180,27 @@ The scope in a token is not enough: the record is read at decision time. M6b gra
 - Partner fulfilment summary is a data endpoint; dashboards and any consequences are M8 and need founder decisions.
 - Swahili copy for the portal screens is placeholder text pending native review.
 - Legal text for the rewards programme is still draft pending Tanzanian counsel.
+
+## Amendments A4 and A5 (founder, 2026-12-21)
+
+### A4 — escalation never clears an information request
+- `infoRequestedFrom`, `infoRequestedAt` and the new `infoRequestedBy` describe an **outstanding request**. They are independent of `status` and of the escalation attributes (`escalatedAt`, `escalationLevel`, `seniorReviewRequiredAt`).
+- Manual escalation, SLA escalation and senior-review marking keep the request. The asked party still sees `information_needed` and can answer.
+- Asking during escalation keeps the case `escalated`.
+- An answer clears the request. It moves `awaiting_information` → `in_review`; an escalated case stays escalated.
+- One party is asked at a time (`409 information_request_open`). Asking the same party again replaces the question.
+- A decision ends an unanswered request. The decision record names it (`closedInformationRequest`).
+- The admin filter `status=awaiting_information` lists every unresolved case with an outstanding request, escalated ones included.
+
+### A5 — appeals when both parties filed (refines D-R55)
+- Each party that filed on the original case may appeal **once**, within **7 days of the original decision**.
+- **One active appeal investigation per decision.** While an appeal is open, the other party's appeal **joins** it as its own submission. Each party's evidence is kept separately and never shown to the other.
+- **An extra submission after the first appeal is decided:**
+  - If that appeal restored the reward, nothing is left to appeal (`already_restored`), so there is no duplicate restoration.
+  - If it was rejected, a party that has not yet appealed may still appeal inside its 7-day window. This opens a new appeal case. The reviewer must have decided neither the original case nor any earlier appeal.
+- The original decision and every appeal stay as history.
+- FitFlex's exceptional appeal is unchanged:
+  - refused while an appeal is open;
+  - refused once a reward has been restored;
+  - otherwise one more appeal case.
+- **Schema:** the unique index on `appealOfCaseId` is now a plain index. The one-active-case index and the per-case, per-party submission index still hold.
