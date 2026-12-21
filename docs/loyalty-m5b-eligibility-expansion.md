@@ -79,3 +79,35 @@ Kept for M8, never overwritten:
 - the existing settlement visit rows, which M8 can join to check-ins to cost attributable visits
 
 From these M8 can derive actual attributable payout cost, incremental visits, direct-membership conversion, retention, campaign contribution and welcome-credit use.
+
+## O-1: the card says when the FitFlex Pass has ended (2026-12-21)
+
+Every stamp card still in progress now carries `membershipNotice` in `GET /me/loyalty/cards` (and on each card wherever
+cards are returned). It is `'pass_ended'` when all of these hold:
+- the campaign takes FitFlex Pass members;
+- the member held a FitFlex Pass or top-up at some point;
+- none is active now;
+- they have no active direct membership at this gym that the campaign also takes.
+
+Otherwise it is `null`. A direct-only card keeps saying `membership_expired` through `eligibility`, as before.
+
+- What does not change:
+  - Progress is kept.
+  - Earned and issued rewards, and their redemption, are unaffected; the field is information only, and no route reads it.
+  - Eligibility verdicts, stamping and check-in are unchanged.
+- A completed card never shows it.
+- The rule is `membershipNoticeOf` in `src/shared/loyalty-rules.mjs` (pure).
+- The response shape is additive: older apps ignore the field.
+
+### A3 amendment (founder, 2026-12-21): what the notice says
+`membershipNotice` now names the situation. The app words each one so that it never implies a direct membership counts where only Pass visits qualify, and never suggests an ended Pass affects earned rewards.
+
+| Value | When | Meaning for the member |
+|---|---|---|
+| `pass_ended_pass_only` | The campaign counts Pass visits only | Only visits with an active FitFlex Pass add stamps. Renew to continue. Stamps are kept. |
+| `pass_ended` | Combined campaign; no active Pass and no active membership at this gym | Visits count again with an active Pass or a membership at this gym. Stamps are kept. |
+| `pass_ended_membership_counts` | Combined campaign; an active membership at this gym | Visits with that membership keep adding stamps. |
+| `pass_ended_reward_kept` | A completed card whose reward is issued | The reward stays valid until its own expiry and can still be redeemed. |
+
+- An in-progress card with a notice also carries `heldRewards`: the member's issued, unexpired rewards at this gym. The app adds "rewards you have already earned stay valid".
+- A completed card whose reward is still being prepared shows no notice.
