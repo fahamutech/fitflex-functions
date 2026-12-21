@@ -209,6 +209,11 @@ that outage with the admin route before the next expiry run.
 **A3** — `LOYALTY_REDEMPTION_CORRECTIONS` needs `LOYALTY` only. **A4** — `GET /me/loyalty/rewards[/:id]` need `LOYALTY`
 only; code creation, validation and confirmation still need `LOYALTY_REDEEM`.
 
+**Clock skew (found by the M6b portal e2e, 2026-12-21).** Closing the global `redeem_switch_off` period runs inside
+issuance. A server whose clock is slightly behind the one that opened it used to break issuance on the period's
+`endedAt ≥ startedAt` check. It now ends the period at `GREATEST(now, startedAt)`. Regression test: "A2: a server whose clock
+is slightly behind…".
+
 ## 13. Known limits
 
 - Backend only: no app or portal screen yet (M6c/M6d); no physical-device test.

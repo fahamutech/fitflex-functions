@@ -85,7 +85,10 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
         [newId('lri'), at, SYSTEM, `LOYALTY_REDEEM off (seen at ${source})`]);
       changed = (r.rowCount ?? 0) > 0;
     } else if (on && open) {
-      await q('LoyaltyRedemptionInterruption').where({ id: open.id }).whereNull('endedAt').update({ endedAt: at, closedBy: SYSTEM, updatedAt: at });
+      // Never before it started: another server's clock may be slightly behind the one that opened it, and closing must
+      // not fail (it runs inside issuance). The period then ends where it began instead of being refused.
+      await q('LoyaltyRedemptionInterruption').where({ id: open.id }).whereNull('endedAt')
+        .update({ endedAt: q.raw('GREATEST(?::timestamptz, "startedAt")', [at]), closedBy: SYSTEM, updatedAt: at });
       changed = true;
     }
     const state = on ? 'on' : 'off';

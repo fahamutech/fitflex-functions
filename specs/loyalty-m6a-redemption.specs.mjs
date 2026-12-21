@@ -867,6 +867,20 @@ test('A2: a redemption outage entirely between runs is recorded when the server 
   assert.equal(await broken.recordSwitchAtStart(), null);
 });
 
+test('A2: a server whose clock is slightly behind closes the outage at its start instead of failing issuance (clock skew)', async () => {
+  const w = await world({ month: 9 });
+  const { e } = await earn(w, { from: 10 });
+  const opened = day(w, 20);
+  w.set(opened); off('LOYALTY_REDEEM');
+  await w.red.recordSwitchAtStart();
+  // Another server, one minute behind, issues with LOYALTY_REDEEM back on: the close happens inside the issuance transaction.
+  w.set(+opened - MIN); process.env.LOYALTY_REDEEM = 'true';
+  const out = await w.red.issueEnrolment(e);
+  assert.equal(out.issued, true, JSON.stringify(out));
+  const gap = await db('LoyaltyRedemptionInterruption').where({ scope: 'global', cause: 'redeem_switch_off' }).where('startedAt', opened).first();
+  assert.equal(+new Date(gap.endedAt), +opened, 'ends where it began, never before');
+});
+
 test('A2: FitFlex records a past interruption directly — backdated and overlapping records protect once; an already-expired reward stays expired; HTTP route', async () => {
   const w = await world({ month: 5 });
   const b = await ready(w);            // issued first: already expired before anyone records the outage
