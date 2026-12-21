@@ -28,7 +28,7 @@ const FAULTS = ['partner', 'member', 'fitflex', 'none', 'undetermined'];
 const SUBMISSION_KINDS = ['correction_request', 'dispute', 'appeal', 'information', 'fitflex_report'];
 const ROLES = ['owner', 'staff', 'member', 'admin'];
 const ACTIONS = ['opened', 'submission_linked', 'assigned', 'unassigned', 'note_added', 'information_requested', 'information_received', 'escalated',
-  'senior_review_required', 'decided', 'appeal_opened'];
+  'senior_review_required', 'decided', 'appeal_opened', 'information_reminded'];
 const TABLES = ['LoyaltyRedemptionCaseAction', 'LoyaltyRedemptionCaseNote', 'LoyaltyRedemptionCaseSubmission', 'LoyaltyRedemptionCase'];
 
 const list = values => values.map(v => `'${v}'`).join(', ');

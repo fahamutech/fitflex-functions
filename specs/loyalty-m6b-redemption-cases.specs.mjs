@@ -857,3 +857,104 @@ test('A5 after a rejected appeal, the party that has not appealed may still appe
   w2.add(7 * DAY + MIN);
   assert.equal((await w2.cases.partnerAppeal({ actor: asPerson(w2.staff), gymId: w2.g, caseId: s2.orig, body: appealBody() })).error, 'appeal_window_closed');
 });
+
+// ── D-R60 (founder, 2026-12-21): automated SLA monitoring, prepared but not registered ─────────────
+
+test('D-R60 jobs: each independently switched (off by default) and scheduled; prepared, not registered; never decides', async () => {
+  const { buildLoyaltyCaseSlaJobs, SLA_JOB_SPECS } = await import('../src/jobs/loyalty-case-sla-jobs-core.mjs');
+  const w = await world({ month: 6 });
+  const r = await redeemed(w, { from: 10 });
+  const m = await w.cases.memberDispute({ actor: asMember(r.u), reference: r.reference, body: sub('reward_not_received') });
+  let c = await caseRow(m.case.id);
+  await w.cases.requestInformation({ actor: asAdmin(C.adminId), caseId: c.id, body: { from: 'member', message: 'Which day were you at the desk?', version: c.version } });
+  const env = {};
+  const jobs = buildLoyaltyCaseSlaJobs({ cases: w.cases, env, log: { log() {} } });
+  assert.deepEqual(Object.values(jobs).map(j => j.rule), ['*/30 * * * *', '0 6 * * *', '30 5 * * *'], 'the proposed intervals');
+  assert.equal(buildLoyaltyCaseSlaJobs({ cases: w.cases, env: { LOYALTY_CASE_SLA_ESCALATION_RULE: '*/10 * * * *', LOYALTY_CASE_SLA_INFO_FOLLOWUP_RULE: 'nonsense' } }).loyaltyCaseEscalationMonitor.rule, '*/10 * * * *');
+  assert.equal(buildLoyaltyCaseSlaJobs({ cases: w.cases, env: { LOYALTY_CASE_SLA_INFO_FOLLOWUP_RULE: 'nonsense' } }).loyaltyCaseInfoFollowUp.rule, '0 6 * * *', 'malformed → default');
+  // Not registered: nothing under functions/ exports these jobs.
+  const fs = await import('node:fs');
+  for (const f of fs.readdirSync(path.join(root, 'functions'))) {
+    const src = fs.readFileSync(path.join(root, 'functions', f), 'utf8');
+    assert.ok(!/loyalty-case-sla-jobs/.test(src), `${f} must not register the SLA jobs`);
+  }
+  w.add(15 * DAY);
+  for (const j of Object.values(jobs)) assert.equal((await j.onJob()).skipped, 'switched_off');
+  c = await caseRow(c.id);
+  assert.deepEqual([c.status, c.seniorReviewRequiredAt, (await db('LoyaltyRedemptionCaseAction').where({ caseId: c.id, action: 'information_reminded' })).length], ['awaiting_information', null, 0], 'switched off: nothing happens');
+  // Each switch on its own does only its own check.
+  env.LOYALTY_CASE_SLA_INFO_FOLLOWUP_JOB = 'true';
+  const f1 = await jobs.loyaltyCaseInfoFollowUp.onJob();
+  assert.deepEqual([f1.informationReminded, f1.escalated, f1.seniorReview], [[c.id], [], []]);
+  assert.equal((await jobs.loyaltyCaseInfoFollowUp.onJob()).informationReminded.length, 0, 'once a day');
+  c = await caseRow(c.id);
+  assert.deepEqual([c.status, c.infoRequestedFrom], ['awaiting_information', 'member'], 'the reminder changes nothing on the case');
+  const prepared = await db('LoyaltyEvent').where({ entityId: c.id }).whereRaw(`data->'notification'->>'kind' = 'case_information_reminder'`);
+  assert.equal(prepared.length, 1, 'one reminder prepared for M9, not delivered');
+  assert.equal(prepared[0].data.delivered, false);
+  env.LOYALTY_CASE_SLA_ESCALATION_JOB = 'true';
+  const e1 = await jobs.loyaltyCaseEscalationMonitor.onJob();
+  assert.deepEqual([e1.escalated, e1.seniorReview], [[c.id], []]);
+  const told = await db('LoyaltyEvent').where({ entityId: c.id }).whereRaw(`data->'notification'->>'kind' = 'case_escalated'`);
+  assert.deepEqual(told.map(x => x.data.notification.audience), ['member'], 'the member is told (wording D-R61); never delivered here');
+  c = await caseRow(c.id);
+  assert.deepEqual([c.status, c.infoRequestedFrom, c.seniorReviewRequiredAt], ['escalated', 'member', null], 'escalated; request kept; senior review is the other job');
+  env.LOYALTY_CASE_SLA_SENIOR_REVIEW_JOB = 'true';
+  assert.deepEqual((await jobs.loyaltyCaseSeniorReviewMonitor.onJob()).seniorReview, [c.id]);
+  for (const j of Object.values(jobs)) {
+    const again = await j.onJob();
+    assert.equal(again.escalated.length + again.seniorReview.length + again.informationReminded.length, 0, 'idempotent');
+  }
+  w.add(DAY);
+  assert.deepEqual((await jobs.loyaltyCaseInfoFollowUp.onJob()).informationReminded, [c.id], 'next day: one more reminder');
+  c = await caseRow(c.id);
+  assert.deepEqual([c.status, c.outcome, (await reward(r.rewardId)).status], ['escalated', null, 'redeemed'], 'never decides, restores or reverses');
+  // An answered request is never followed up; the case module switched off makes every job a no-op.
+  await w.cases.memberInformation({ actor: asMember(r.u), caseId: c.id, body: { explanation: 'Tuesday morning', idempotencyKey: uid('inf') } });
+  w.add(DAY);
+  assert.equal((await jobs.loyaltyCaseInfoFollowUp.onJob()).informationReminded.length, 0);
+  off('LOYALTY_REDEMPTION_CORRECTIONS');
+  try { assert.equal((await jobs.loyaltyCaseEscalationMonitor.onJob()).skipped, 'feature_disabled'); } finally { flagsOn(); }
+  assert.equal(SLA_JOB_SPECS.length, 3);
+});
+
+test('D-R59 readiness: counts independent active deciders (no partner role), needs two, names nobody', async () => {
+  const w = await world({ month: 7 });
+  const base = (await w.cases.adminList({ actor: asAdmin(C.adminId), query: {} })).deciders;
+  assert.equal(base.required, 2);
+  const a = await decider();
+  const linked = await user('admin', { portalUser: true, aclPermissions: ['loyalty', K.DECIDE_SCOPE], gymId: w.g });
+  const suspended = await user('admin', { portalUser: true, aclPermissions: ['loyalty', K.DECIDE_SCOPE], accountStatus: 'suspended' });
+  const plainAdmin = await user('admin', { portalUser: true, aclPermissions: ['loyalty'] });
+  const now1 = (await w.cases.adminList({ actor: asAdmin(C.adminId), query: {} })).deciders;
+  assert.equal(now1.count, base.count + 1, 'gym-linked, suspended and scope-less admins do not count');
+  assert.deepEqual(Object.keys(now1).sort(), ['count', 'ready', 'required'], 'no names or IDs');
+  await decider();
+  const now2 = (await w.cases.adminList({ actor: asAdmin(C.adminId), query: {} })).deciders;
+  assert.equal(now2.count, base.count + 2);
+  assert.equal(now2.ready, now2.count >= 2);
+  void a; void linked; void suspended; void plainAdmin;
+});
+
+test('D-R61 customer messages: nine situations in English and Swahili, customer-safe placeholders only', async () => {
+  const M = await import('../src/shared/loyalty-case-messages.mjs');
+  const required = ['acknowledgement', 'information_request', 'escalation', 'resolution', 'correction_approved', 'reward_restored', 'rejection', 'appeal_available', 'appeal_resolution'];
+  for (const k of required) assert.ok(M.CASE_MESSAGES[k], k);
+  for (const [k, { en, sw }] of Object.entries(M.CASE_MESSAGES)) {
+    assert.ok(en && sw && en !== sw, k);
+    assert.doesNotMatch(sw, /\[SW|pending/i, k);
+    const holes = t => [...t.matchAll(/\{(\w+)\}/g)].map(x => x[1]).sort();
+    assert.deepEqual(holes(sw), holes(en), `${k}: same placeholders`);
+    for (const h of holes(en)) assert.ok(M.CASE_MESSAGE_PLACEHOLDERS.includes(h), `${k}: {${h}} is not customer-safe`);
+    assert.doesNotMatch(en, /note|fault|reason|admin|decided by/i, `${k}: no internal wording`);
+  }
+  assert.deepEqual(M.caseMessagesFor({ kind: 'case_decided', outcome: 'redemption_stands', appealOpen: true }), ['rejection', 'appeal_available']);
+  assert.deepEqual(M.caseMessagesFor({ kind: 'case_decided', outcome: 'reward_restored' }), ['correction_approved', 'reward_restored']);
+  assert.deepEqual(M.caseMessagesFor({ kind: 'case_decided', caseKind: 'appeal', outcome: 'reward_restored' }), ['appeal_resolution', 'reward_restored']);
+  assert.equal(M.renderCaseMessage('reward_restored', 'sw', { reward: 'Taulo ya gym', gym: 'Gym ya Majaribio', date: '10 Feb 2027', note: 'internal' }),
+    'Zawadi yako Taulo ya gym katika Gym ya Majaribio inapatikana tena. Unaweza kuitumia hadi 10 Feb 2027.');
+  assert.match(M.renderCaseMessage('acknowledgement', 'en', {}), /reward — at —/, 'missing values never leak anything');
+  // Every notice kind the service prepares has wording.
+  const src = (await import('node:fs')).readFileSync(path.join(root, 'src/services/loyalty-redemption-case-service.mjs'), 'utf8');
+  for (const [, kind] of src.matchAll(/kind: '(case_[a-z_]+|appeal_[a-z_]+)'/g)) assert.notDeepEqual(M.caseMessagesFor({ kind }), ['resolution'], `${kind} has its own message`);
+});

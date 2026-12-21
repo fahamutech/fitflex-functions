@@ -37,6 +37,8 @@ export function caseSettings(env = process.env) {
     escalationDays: int(env.LOYALTY_CASE_ESCALATION_DAYS, 3, 1, 90),
     complexDays: int(env.LOYALTY_CASE_COMPLEX_DAYS, 7, 1, 180),
     seniorReviewDays: int(env.LOYALTY_CASE_SENIOR_REVIEW_DAYS, 14, 1, 365),
+    // D-R60: an unanswered information request is followed up once a day after this many hours.
+    infoFollowUpHours: int(env.LOYALTY_CASE_INFO_FOLLOWUP_HOURS, 24, 1, 720),
   };
 }
 

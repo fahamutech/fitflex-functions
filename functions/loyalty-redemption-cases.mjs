@@ -167,8 +167,8 @@ export const adminLoyaltyCaseAppeal = {
 };
 export const adminLoyaltyCasesSlaRun = {
   created, method: 'post', path: `${A}/sla-run`,
-  description: `FitFlex: flag overdue cases now — escalate past the escalation target, mark senior review past 14 days. Never approves or rejects. No schedule is registered. → { escalated, seniorReview }. ${ADMIN}`,
-  onGuard: adminGuard('post'), onRequest: handle('sla-run', null, req => svc.slaRun({ actor: person(req) })),
+  description: `FitFlex: flag overdue cases now. Body { checks?: ["escalation","seniorReview","infoFollowUp"] } (default escalation + seniorReview). Never approves, rejects or restores; never clears an information request. No schedule is registered (D-R60 jobs are prepared, not registered). → { escalated, seniorReview, informationReminded }. ${ADMIN}`,
+  onGuard: adminGuard('post'), onRequest: handle('sla-run', null, req => svc.slaRun({ actor: person(req), ...(req.body?.checks ? { checks: req.body.checks } : {}) })),
 };
 export const adminLoyaltyCasesPartnerSummary = {
   created, method: 'get', path: '/admin/loyalty/redemption-case-summary',

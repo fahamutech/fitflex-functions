@@ -204,3 +204,44 @@ The scope in a token is not enough: the record is read at decision time. M6b gra
   - refused once a reward has been restored;
   - otherwise one more appeal case.
 - **Schema:** the unique index on `appealOfCaseId` is now a plain index. The one-active-case index and the per-case, per-party submission index still hold.
+
+## Founder decisions D-R59 to D-R61 (2026-12-21)
+
+### D-R59: designated decision-makers
+- Live disputes need at least **two independent decision-makers**: active FitFlex admins who hold `loyalty_redemption_admin` and have no gym or vendor role.
+- `GET /admin/loyalty/redemption-cases` returns `deciders: { count, required, ready }`. It never returns names or IDs, and the portal warns while `ready` is false.
+- `LOYALTY_CASE_MIN_DECIDERS` sets the minimum. It defaults to 2, and values below 2 are ignored.
+- Nobody is hardcoded or assigned. Only a super-admin grants or revokes the scope (A1, functions#473).
+
+### D-R60: automated SLA monitoring (prepared, not registered)
+`slaRun({ checks })` runs any of three independent checks. Each is idempotent and safe to overlap.
+
+| Check | Job (`src/jobs/loyalty-case-sla-jobs-core.mjs`) | Proposed schedule | Switch (default off) | Schedule override |
+|---|---|---|---|---|
+| `escalation` | `loyaltyCaseEscalationMonitor` | every 30 min | `LOYALTY_CASE_SLA_ESCALATION_JOB` | `LOYALTY_CASE_SLA_ESCALATION_RULE` |
+| `infoFollowUp` | `loyaltyCaseInfoFollowUp` | daily 09:00 EAT | `LOYALTY_CASE_SLA_INFO_FOLLOWUP_JOB` | `LOYALTY_CASE_SLA_INFO_FOLLOWUP_RULE` |
+| `seniorReview` | `loyaltyCaseSeniorReviewMonitor` | daily 08:30 EAT | `LOYALTY_CASE_SLA_SENIOR_REVIEW_JOB` | `LOYALTY_CASE_SLA_SENIOR_REVIEW_RULE` |
+
+- **Information follow-up:** after `LOYALTY_CASE_INFO_FOLLOWUP_HOURS` (default 24), it records `information_reminded` and prepares a `case_information_reminder` notice. This happens once per outstanding request per EAT day. The request itself is untouched.
+- **No check ever** approves, rejects, reverses or restores anything.
+- **The jobs live outside `functions/`, so nothing is registered.** Going live takes three steps:
+  1. The owner approves in chat.
+  2. A reviewed PR re-exports the jobs from `functions/jobs.mjs`.
+  3. The owner sets each switch.
+- The manual `POST …/sla-run` accepts `{ checks }`.
+
+### D-R61: customer messages
+- `src/shared/loyalty-case-messages.mjs` holds English and Swahili-draft wording for these situations:
+  - acknowledgement
+  - information request, and its reminder
+  - escalation
+  - resolution
+  - correction approval
+  - reward restoration
+  - rejection
+  - appeal availability
+  - appeal received
+  - appeal resolution
+- **Placeholders:** only `{reference}`, `{gym}`, `{reward}` and `{date}`. There are no notes, reasons, fault or decider. A missing value renders as "—".
+- **Escalation notices:** escalation now prepares a `case_escalated` notice for each party that filed.
+- **Delivery and sign-off:** delivery is M9, so nothing is sent. The Swahili awaits native review, and the legal wording awaits counsel before launch.

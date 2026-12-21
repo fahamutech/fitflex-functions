@@ -15,6 +15,9 @@
 import * as K from '../shared/loyalty-case-rules.mjs';
 import { STAFF_SCOPE_REDEEM, memberDisplayName } from '../shared/loyalty-rules.mjs';
 import { newLoyaltyId as newId } from './loyalty-items.mjs';
+import { eatDayBounds } from '../shared/loyalty-rules.mjs';
+
+const eatDayStart = at => { const d = new Date(+new Date(at) + 3 * 3_600_000).toISOString().slice(0, 10); return eatDayBounds(d).start; };
 
 const SYSTEM = { id: 'system:loyalty-cases', role: 'system' };
 const plain = r => (r ? { ...r } : r);
@@ -36,6 +39,11 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
   /** M9 delivers these; nothing is sent in M6b and rewards never use SMS (F-M6-4). */
   async function notice(q, { at, c, kind, to, data = {} }) {
     await event(q, { at, c, to: c.status, from: c.status, reason: 'notification_prepared', data: { notification: { kind, audience: to, caseId: c.id, reference: c.reference, ...data }, delivered: false } });
+  }
+  /** D-R61: tell each party that filed (never FitFlex itself) that their case is with a senior reviewer. */
+  async function escalationNotices(q, c, at) {
+    const parties = await q('LoyaltyRedemptionCaseSubmission').where({ caseId: c.id }).whereNot({ source: 'fitflex' }).distinct('source').pluck('source');
+    for (const p of parties) await notice(q, { at, c, kind: 'case_escalated', to: p });
   }
   async function audit(q, { at, actor, action, target, before = null, after = null, reason = null }) {
     await q('AuditLog').insert({ id: newId('aud'), at, actor: actor.id, action, target, before: before == null ? null : JSON.stringify(before), after: after == null ? null : JSON.stringify(after), reason });
@@ -486,6 +494,19 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
     };
   }
 
+  /**
+   * D-R59: are there enough independent decision-makers for live disputes? Counts active FitFlex admins holding the
+   * decision scope with no gym or vendor role (the same rules the decision applies). Names nobody and assigns nothing;
+   * who holds the scope is a super-admin's choice (A1). Required number: LOYALTY_CASE_MIN_DECIDERS (default 2).
+   */
+  async function decisionReadiness() {
+    const required = Math.max(2, Number.parseInt(env.LOYALTY_CASE_MIN_DECIDERS, 10) || 2);
+    const rows = await db('User').where({ userType: 'admin' }).where(b => b.whereNull('accountStatus').orWhere('accountStatus', 'active'))
+      .whereRaw(`? = ANY("aclPermissions")`, [K.DECIDE_SCOPE]).select('gymId', 'gymIds', 'vendorId');
+    const count = rows.map(plain).filter(u => !(u.gymId || (Array.isArray(u.gymIds) && u.gymIds.length) || u.vendorId)).length;
+    return { count, required, ready: count >= required };
+  }
+
   async function adminList({ actor, query = {} }) {
     if (!on()) return fail('feature_disabled', 404);
     const at = now();
@@ -524,6 +545,7 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
         firstReviewDueAt: iso(c.firstReviewDueAt), resolutionDueAt: iso(c.resolutionDueAt), escalationLevel: c.escalationLevel, overdue: K.overdue(c, at), version: c.version })),
       total, page, limit, counts,
       can: { decide: Array.isArray(me?.aclPermissions) && me.aclPermissions.includes(K.DECIDE_SCOPE) },
+      deciders: await decisionReadiness(),
     };
   }
 
@@ -606,6 +628,7 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
       // A4: escalation never closes an outstanding information request.
       const next = await bump(trx, c, { ...reviewed(c, at), status: 'escalated', escalatedAt: at, escalationLevel: c.escalationLevel + 1 }, at);
       await act(trx, { at, c: next, action: 'escalated', actor: adminActor(actor), from: c.status, to: 'escalated', reason, data: { level: next.escalationLevel, informationOutstandingFrom: c.infoRequestedFrom ?? null } });
+      if (c.status !== 'escalated') await escalationNotices(trx, next, at);
       await event(trx, { at, c: next, from: c.status, to: 'escalated', actor: adminActor(actor), reason });
       return next;
     } });
@@ -702,30 +725,58 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
     }
   }
 
-  /** D-R57: flag what is overdue. Escalates after the escalation target and marks senior review; never decides. */
-  async function slaRun({ actor = null } = {}) {
+  /**
+   * D-R57 / D-R60: flag what is overdue. Three independent checks, each safe to rerun and to overlap:
+   *  - `escalation`   escalate past the escalation target (proposed every 30 minutes)
+   *  - `seniorReview` mark senior review past its target (proposed daily)
+   *  - `infoFollowUp` prepare one reminder a day for an information request left unanswered (proposed daily)
+   * Never approves, rejects, reverses or restores anything, and never clears an information request (A4).
+   */
+  const SLA_CHECKS = ['escalation', 'seniorReview', 'infoFollowUp'];
+  async function slaRun({ actor = null, checks = ['escalation', 'seniorReview'] } = {}) {
     if (!on()) return fail('feature_disabled', 404);
+    const want = new Set((Array.isArray(checks) ? checks : [checks]).filter(x => SLA_CHECKS.includes(x)));
+    if (!want.size) return fail('validation_failed', 422, { fields: [{ path: 'checks', code: 'invalid' }] });
     const at = now();
-    const out = { at: iso(at), escalated: [], seniorReview: [] };
+    const out = { at: iso(at), checks: [...want], escalated: [], seniorReview: [], informationReminded: [] };
     const who = actor ? { id: actor.id, role: 'admin' } : SYSTEM;
+    const s = settings();
+    const followAfter = new Date(+at - s.infoFollowUpHours * 3_600_000);
     const due = await db('LoyaltyRedemptionCase').whereNot('status', 'resolved')
-      .where(b => b.where(e => e.whereNot('status', 'escalated').where('escalationDueAt', '<', at)).orWhere(s => s.whereNull('seniorReviewRequiredAt').where('seniorReviewDueAt', '<', at)))
+      .where(b => {
+        if (want.has('escalation')) b.orWhere(e => e.whereNot('status', 'escalated').where('escalationDueAt', '<', at));
+        if (want.has('seniorReview')) b.orWhere(x => x.whereNull('seniorReviewRequiredAt').where('seniorReviewDueAt', '<', at));
+        if (want.has('infoFollowUp')) b.orWhere(x => x.whereNotNull('infoRequestedFrom').where('infoRequestedAt', '<', followAfter));
+      })
       .orderBy('openedAt').limit(1000).pluck('id');
+    const today = eatDayStart(at);
     for (const id of due) {
       try {
         await db.transaction(async (trx) => {
           const c = await caseFor(trx, id, true);
           if (!c || c.status === 'resolved') return;
           let next = c;
-          if (c.status !== 'escalated' && +new Date(c.escalationDueAt) < +at) {
+          if (want.has('escalation') && c.status !== 'escalated' && +new Date(c.escalationDueAt) < +at) {
             next = await bump(trx, next, { status: 'escalated', escalatedAt: at, escalationLevel: c.escalationLevel + 1 }, at);
             await act(trx, { at, c: next, action: 'escalated', actor: who, from: c.status, to: 'escalated', reason: 'escalation target passed (D-R57)', data: { informationOutstandingFrom: c.infoRequestedFrom ?? null } });
+            await escalationNotices(trx, next, at);
             out.escalated.push(id);
           }
-          if (!next.seniorReviewRequiredAt && +new Date(next.seniorReviewDueAt) < +at) {
+          if (want.has('seniorReview') && !next.seniorReviewRequiredAt && +new Date(next.seniorReviewDueAt) < +at) {
             next = await bump(trx, next, { seniorReviewRequiredAt: at, ...(next.status !== 'escalated' ? { status: 'escalated', escalatedAt: at } : {}), escalationLevel: Math.max(next.escalationLevel, 2) }, at);
             await act(trx, { at, c: next, action: 'senior_review_required', actor: who, reason: 'senior review target passed (D-R57)' });
             out.seniorReview.push(id);
+          }
+          if (want.has('infoFollowUp') && next.infoRequestedFrom && +new Date(next.infoRequestedAt) < +followAfter) {
+            // Once per outstanding request per East Africa day; the request itself is untouched.
+            const asked = iso(next.infoRequestedAt);
+            const done = await trx('LoyaltyRedemptionCaseAction').where({ caseId: id, action: 'information_reminded' }).where('at', '>=', today)
+              .whereRaw(`data->>'requestedAt' = ?`, [asked]).first('id');
+            if (!done) {
+              await act(trx, { at, c: next, action: 'information_reminded', actor: who, reason: 'information still outstanding (D-R60)', data: { from: next.infoRequestedFrom, requestedAt: asked } });
+              await notice(trx, { at, c: next, kind: 'case_information_reminder', to: next.infoRequestedFrom });
+              out.informationReminded.push(id);
+            }
           }
         });
       } catch (err) {
