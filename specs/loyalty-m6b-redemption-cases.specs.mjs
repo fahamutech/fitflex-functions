@@ -844,6 +844,10 @@ test('A5 after a rejected appeal, the party that has not appealed may still appe
   assert.equal(ok.case.outcome, 'appeal_approved', JSON.stringify(ok));
   assert.equal((await reward(r.rewardId)).status, 'issued');
   assert.deepEqual((await db('LoyaltyRedemptionCase').where({ appealOfCaseId: orig }).orderBy('openedAt')).map(x => x.outcome), ['appeal_rejected', 'appeal_approved'], 'history kept');
+  const av = await fresh(w, orig);
+  assert.deepEqual(av.appeals.map(x => x.outcome), ['appeal_rejected', 'appeal_approved'], 'admin sees every appeal');
+  assert.equal(av.appeal.outcome, 'appeal_approved', 'latest');
+  assert.equal(av.canOpenExceptionalAppeal, false, 'restored: nothing left to appeal');
   // The 7-day window is from the ORIGINAL decision.
   const w2 = await world({ month: 5 });
   const s2 = await bothParties(w2);

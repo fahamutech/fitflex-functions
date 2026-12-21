@@ -434,7 +434,7 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
       q('LoyaltyRedemptionCaseAction').where({ caseId: c.id }).orderBy('at'),
       q('LoyaltyRedemptionCorrection').where({ rewardId: c.rewardId }).orderBy('requestedAt'),
       q('LoyaltyRewardExpiryAdjustment').where({ rewardId: c.rewardId }).orderBy('at'),
-      q('LoyaltyRedemptionCase').where({ appealOfCaseId: c.id }).first('id', 'status', 'outcome'),
+      q('LoyaltyRedemptionCase').where({ appealOfCaseId: c.id }).orderBy('openedAt').select('id', 'status', 'outcome', 'openedAt'),
       q('Gym').where({ id: c.gymId }).first('id', 'name'),
     ]);
     const [val, cred, campaign, original, earlier] = await Promise.all([
@@ -475,7 +475,12 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
       corrections: corrections.map(k => ({ id: k.id, kind: k.kind, status: k.status, caseId: k.caseId ?? null, requestedAt: iso(k.requestedAt), decidedAt: iso(k.decidedAt), appliedAt: iso(k.appliedAt) })),
       expiryAdjustments: adjustments.map(a => ({ previousExpiresAt: iso(a.previousExpiresAt), newExpiresAt: iso(a.newExpiresAt), reason: a.reason, at: iso(a.at) })),
       appealOf: original ? { id: original.id, outcome: original.outcome, decidedAt: iso(original.decidedAt), decidedBy: person(original.decidedBy) } : null,
-      appeal: appeal ? { id: appeal.id, status: appeal.status, outcome: appeal.outcome } : null,
+      // A5: every appeal of this decision, oldest first; `appeal` is the latest (kept for existing clients).
+      appeals: appeal.map(x => ({ id: x.id, status: x.status, outcome: x.outcome, openedAt: iso(x.openedAt) })),
+      appeal: appeal.length ? (x => ({ id: x.id, status: x.status, outcome: x.outcome }))(appeal[appeal.length - 1]) : null,
+      // Can FitFlex open an exceptional appeal now? (none active, nothing restored)
+      canOpenExceptionalAppeal: c.kind === 'standard' && c.status === 'resolved' && !K.RESTORING_OUTCOMES.includes(c.outcome)
+        && !appeal.some(x => x.status !== 'resolved' || K.RESTORING_OUTCOMES.includes(x.outcome)),
       otherCases: earlier.map(o => ({ id: o.id, kind: o.kind, status: o.status, outcome: o.outcome, openedAt: iso(o.openedAt), decidedAt: iso(o.decidedAt) })),
       can: { decide: can.ok, decideBlockedBy: can.ok ? null : (can.rule ?? can.error ?? null), outcomes: c.kind === 'appeal' ? K.APPEAL_OUTCOMES : K.STANDARD_OUTCOMES },
     };
