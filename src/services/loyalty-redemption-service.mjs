@@ -499,7 +499,7 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
   }
 
   function answerOf(d, view, idempotent = false) {
-    return { redemption: { reference: d.reference, confirmedAt: iso(d.confirmedAt), status: d.status, ...view }, ...(idempotent ? { idempotent: true } : {}) };
+    return { redemption: { reference: d.reference, confirmedAt: iso(d.confirmedAt), status: d.status, correctionWindowEndsAt: iso(d.correctionWindowEndsAt), ...view }, ...(idempotent ? { idempotent: true } : {}) };
   }
 
   /** Give the reward. One transaction; re-checks everything; safe to retry with the same key or validation. */

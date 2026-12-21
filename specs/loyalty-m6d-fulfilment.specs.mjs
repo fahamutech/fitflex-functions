@@ -336,6 +336,8 @@ test('M6D.5 recovery: a confirm whose answer was lost is replayed with the same 
   const again = await confirmAs(w, w.staff, v.id, key);
   assert.equal(again.idempotent, true);
   assert.equal(again.redemption.reference, first.redemption.reference);
+  assert.ok(Date.parse(first.redemption.correctionWindowEndsAt) > Date.parse(first.redemption.confirmedAt), 'the partner app needs the correction window');
+  assert.equal(again.redemption.correctionWindowEndsAt, first.redemption.correctionWindowEndsAt);
   assert.equal((await w.red.myReward({ actor: asMember(u), rewardId })).reward.reference, first.redemption.reference);
   assert.equal(Number((await db('LoyaltyRedemption').where({ rewardId }).count({ n: '*' }))[0].n), 1);
 });
