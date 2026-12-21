@@ -319,6 +319,7 @@ test('M6D.3 validation view: conditions and issuing gym id; no contact, price or
   const { u, rewardId } = await ready(w);
   const v = await validated(w, w.staff, { code: (await codeFor(w, u, rewardId)).code });
   assert.equal(v.reward.issuingGymId, w.g);
+  assert.equal(v.ttlSeconds, redemptionSettings(process.env).validationTtlSeconds, 'countdown length from the server, not the device clock');
   assert.deepEqual(v.reward.conditions, bi('One reward per member.'));
   assert.match(v.member.displayName, /^Amina [A-Z]\.$/);
   const json = JSON.stringify(v);

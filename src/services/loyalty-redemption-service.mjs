@@ -477,7 +477,7 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
         validatedAt: at, expiresAt, createdAt: at });
       await attempt(trx, { rewardId: reward.id, gymId, staffId: who.id, outcome: 'validated', at });
     });
-    return { validation: { id: validationId, expiresAt: expiresAt.toISOString(), ...(await staffView(db, reward, p)) } };
+    return { validation: { id: validationId, expiresAt: expiresAt.toISOString(), ttlSeconds: Math.round((+expiresAt - +at) / 1000), ...(await staffView(db, reward, p)) } };
   }
 
   /** F-M6-3: what staff may see. No photo, phone, email, price, attendance or health data. */
