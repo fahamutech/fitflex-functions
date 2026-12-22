@@ -104,6 +104,8 @@ export const REWARD_MOVES = Object.freeze([
   ['issued', 'voided', ['admin']],
   ['under_review', 'issued', ['admin']],
   ['under_review', 'voided', ['admin']],
+  // M6a (D-R47): only an approved correction (FitFlex admin with loyalty_redemption_admin) restores a redeemed reward.
+  ['redeemed', 'issued', ['admin']],
 ]);
 export const REVIEW_MOVES = Object.freeze([['open', 'resolved', ['admin']]]);
 
@@ -389,12 +391,31 @@ export function mergeInterruptions(periods) {
  *   - While a period is still open the reward cannot expire: { open: true } and expiresAt stays as computed so far.
  * → { expiresAt: Date, open: boolean, applied: [{ from, to, remainingMs, newExpiresAt }] }
  */
-export function protectedExpiry({ originalExpiresAt, issuedAt, interruptions = [], minDays = RESTORE_MIN_DAYS }) {
+export function protectedExpiry({ originalExpiresAt, issuedAt, interruptions = [], minDays = RESTORE_MIN_DAYS, floors = [] }) {
   let expiry = ms(originalExpiresAt);
   const start = issuedAt == null ? -Infinity : ms(issuedAt);
   const applied = [];
+  const floorsApplied = [];
   let open = false;
-  for (const p of mergeInterruptions(interruptions)) {
+  // D-R67: incident floors join the interruptions in time order, so holds, interruptions and earlier floors are all
+  // counted before a later one. A floor only counts if the reward was still valid when it was checked (no revival).
+  const steps = [
+    ...mergeInterruptions(interruptions).map(p => ({ kind: 'period', t: ms(p.from), p })),
+    ...(floors || []).map(f => ({ kind: 'floor', t: ms(f.at), f })),
+  ].sort((a, b) => a.t - b.t || (a.kind === 'period' ? -1 : 1));
+  for (const s of steps) {
+    if (s.kind === 'floor') {
+      const at = ms(s.f.at);
+      const checked = ms(s.f.validAt ?? s.f.at);
+      if (!Number.isFinite(at) || checked < start || checked >= expiry) continue;
+      const floor = at + Number(s.f.days) * DAY_MS;
+      if (floor > expiry) {
+        floorsApplied.push({ id: s.f.id ?? null, at: new Date(at), previousExpiresAt: new Date(expiry), newExpiresAt: new Date(floor) });
+        expiry = floor;
+      } else floorsApplied.push({ id: s.f.id ?? null, at: new Date(at), previousExpiresAt: new Date(expiry), newExpiresAt: new Date(expiry), longer: true });
+      continue;
+    }
+    const p = s.p;
     const from = Math.max(ms(p.from), start);
     const to = p.to == null ? Infinity : ms(p.to);
     if (to <= from) continue;
@@ -404,12 +425,19 @@ export function protectedExpiry({ originalExpiresAt, issuedAt, interruptions = [
     expiry = to + Math.max(remainingMs, minDays * DAY_MS);
     applied.push({ from: new Date(from), to: new Date(to), remainingMs, newExpiresAt: new Date(expiry) });
   }
-  return { expiresAt: new Date(expiry), open, applied };
+  return { expiresAt: new Date(expiry), open, applied, floorsApplied };
 }
 
 /** Stable key of the periods an expiry was computed from (LoyaltyRewardExpiryAdjustment.basisKey). */
 export function interruptionBasisKey(applied) {
   return (applied || []).map(a => `${ms(a.from)}-${ms(a.to)}`).join('|') || 'none';
+}
+
+/** Basis key of an expiry computed from periods and incident floors; unchanged for rewards without floors. */
+export function expiryBasisKey(applied, floorsApplied = []) {
+  const base = `periods:${interruptionBasisKey(applied)}`;
+  const f = (floorsApplied || []).filter(x => !x.longer).map(x => `${ms(x.at)}`);
+  return f.length ? `${base}|floors:${f.join('|')}` : base;
 }
 
 // ── Platform availability history (M1 follow-up: historical eligibility) ──────
@@ -482,6 +510,44 @@ export function enrolmentActivity({ enrolments = [], firstStampAt = new Map(), l
 
 // ── Terms (FR-01, D-R13, D-R15) ──────────────────────────────────────────────
 
+/** M5B defaults (D-R38): one verified FitFlex Pass visit in the last 30 days. */
+export const PASS_DEFAULTS = Object.freeze({ visits: 1, windowDays: 30 });
+export const PASS_WINDOWS = Object.freeze([7, 14, 30, 60, 90]);
+/** D-R41 pilot ceiling for historical welcome credits. */
+export const WELCOME_MAX = 3;
+
+/** Which audiences a campaign actually admits now (D-R39): its categories within FitFlex's ceilings. */
+export function audienceOf({ env = {}, enablement, terms }) {
+  const cats = effectiveCategories({ env, allowedCategories: enablement?.allowedCategories || [], eligibleCategories: terms?.eligibleCategories || [] });
+  return { direct: cats.includes('direct'), pass: cats.includes('platform_pass') };
+}
+
+/**
+ * O-1 — what the card should tell a member taking part whose FitFlex Pass has ended. Pure.
+ * 'pass_ended' when the campaign takes FitFlex Pass members, the member held a FitFlex Pass (or top-up) at some point, none
+ * is active now, and they have no active direct membership here that this campaign also takes. New visits then cannot
+ * earn stamps (a stamp is judged at the visit, D-R21), but progress and any earned reward are kept and redemption is not
+ * affected. Otherwise null (a direct-only card already says membership_expired through its eligibility).
+ * memberships: the member's subscriptions with their effective status, as the eligibility facts load them.
+ */
+export function membershipNoticeOf({ env = {}, enablement, terms, campaign, memberships = [], now = new Date() }) {
+  const aud = audienceOf({ env, enablement, terms });
+  if (!aud.pass) return null;
+  const started = s => !s.startedAt || ms(s.startedAt) <= ms(now);
+  const isPass = s => s.type === 'platform_pass' || s.type === 'roaming_topup';
+  if (memberships.some(s => isPass(s) && s.status === 'active' && started(s))) return null;
+  if (!memberships.some(isPass)) return null;
+  // A3 (founder, 2026-12-21): four situations, never implying a membership counts where only Pass visits do.
+  //  pass_ended_pass_only          only visits with an active Pass count for this card
+  //  pass_ended                    a Pass or a membership at this gym counts; the member has neither now
+  //  pass_ended_membership_counts  the member's active membership at this gym keeps counting
+  //  pass_ended_reward_kept        (set by the card, not here) a completed card's issued reward stays valid
+  // Earned rewards at the gym are also counted on an in-progress card (`heldRewards`): an ended Pass never affects them.
+  if (!aud.direct) return 'pass_ended_pass_only';
+  if (memberships.some(s => s.type === 'direct_sub' && s.homeGymId === campaign?.gymId && s.status === 'active' && started(s))) return 'pass_ended_membership_counts';
+  return 'pass_ended';
+}
+
 export const TERMS_LIMITS = Object.freeze({
   stampsRequired: [2, 50], rewardValidityDays: [1, 365], estimatedCostTzs: [0, 10_000_000], inventoryTotal: [1, 100_000],
   maxCampaignDays: 366, nameMax: 80, descriptionMax: 500, termsMax: 2000,
@@ -539,6 +605,16 @@ export function validateTerms(input, { env = {}, allowedCategories = ['direct'],
   if (!Array.isArray(sources) || !sources.length || sources.some(s => ![...VERIFIED_SOURCES, MANUAL_SOURCE].includes(s))) bad('qualifyingSources', 'invalid');
   else if (sources.includes(MANUAL_SOURCE) && !allowManual) bad('qualifyingSources', 'manual_not_allowed');
   else values.qualifyingSources = [...new Set(sources)];
+  // M5B (D-R37, D-R38, D-R41): who may join through recent FitFlex Pass visits, and optional welcome credits.
+  const passVisits = b.passVisitsRequired ?? PASS_DEFAULTS.visits;
+  if (!Number.isInteger(passVisits) || passVisits < 1 || passVisits > 10) bad('passVisitsRequired', 'out_of_range'); else values.passVisitsRequired = passVisits;
+  const passWindow = b.passWindowDays ?? PASS_DEFAULTS.windowDays;
+  if (!PASS_WINDOWS.includes(passWindow)) bad('passWindowDays', 'invalid'); else values.passWindowDays = passWindow;
+  const welcome = b.welcomeCredits ?? 0;
+  if (!Number.isInteger(welcome) || welcome < 0 || welcome > WELCOME_MAX) bad('welcomeCredits', 'out_of_range');
+  else if (welcome > 0 && !env.welcomeCredits) bad('welcomeCredits', 'not_allowed');
+  else if (Number.isInteger(b.stampsRequired) && welcome >= b.stampsRequired) bad('welcomeCredits', 'not_below_target');
+  else values.welcomeCredits = welcome;
   const cats = b.eligibleCategories ?? ['direct'];
   if (!Array.isArray(cats) || !cats.length || cats.some(c => !LOYALTY_CATEGORIES.includes(c))) bad('eligibleCategories', 'invalid');
   else if (cats.includes('trainer')) bad('eligibleCategories', 'trainer_excluded');
@@ -558,6 +634,7 @@ export function validateTerms(input, { env = {}, allowedCategories = ['direct'],
 
 /** Changes that need FitFlex to approve again (D-R13). Wording-only changes to name/description do not. */
 export const MATERIAL_TERMS_KEYS = Object.freeze(['stampsRequired', 'rewardValidityDays', 'eligibleCategories', 'qualifyingSources',
+  'passVisitsRequired', 'passWindowDays', 'welcomeCredits',
   'rewardName', 'rewardDescription', 'terms', 'rewardType', 'estimatedCostTzs', 'endsAt']);
 
 /**
@@ -584,6 +661,9 @@ export const CHANGE_POLICY = Object.freeze({
   terms: { via: 'revision', material: true },
   estimatedCostTzs: { via: 'revision', material: true },
   visibility: { via: 'revision', material: false },
+  passVisitsRequired: { via: 'revision', material: true },
+  passWindowDays: { via: 'revision', material: true },
+  welcomeCredits: { via: 'revision', material: true, note: 'needs LOYALTY_WELCOME_CREDITS; never retroactive for members already enrolled' },
   inventoryTotal: { via: 'direct', note: 'increase only; never below what is committed' },
   gymId: { via: 'never', note: 'one gym per campaign (D-R07)' },
 });
@@ -654,6 +734,12 @@ export function eatMonthBounds(month) {
 
 /** Gym staff ACL scopes Loyalty adds (owner-staff-service GYM_STAFF_ACL_SCOPES). */
 export const STAFF_SCOPE_REDEEM = 'loyalty_redeem';
+/** D-R62: why a validated reward could not be handed over at the counter. */
+export const FULFILMENT_REASONS = Object.freeze(['out_of_stock', 'item_damaged', 'service_unavailable', 'staff_unavailable', 'other']);
+/** D-R62: how long the member sees "the gym could not hand it over" after the last such report. */
+export const FULFILMENT_NOTICE_HOURS = 24;
+/** D-R68: one distinct unavailability incident per reward and gym within this rolling window (default; see fulfilmentSettings). */
+export const FULFILMENT_DUPLICATE_HOURS = 24;
 export const STAFF_SCOPE_MANAGE = 'loyalty_manage';
 
 /** A gym-side user's Loyalty role: owner, manager (loyalty_manage), staff (loyalty_redeem), or null. */
@@ -682,3 +768,303 @@ export const CAPABILITIES = Object.freeze({
   'enrolment.self': ['member'],
 });
 export const can = (role, capability) => Boolean(CAPABILITIES[capability]?.includes(role));
+
+// ══ M3 — member enrolment and automatic stamps (D-R21..D-R25; docs/loyalty-m3-enrolment-stamps.md) ═══════════════
+
+// ── Historical business availability (D-R23) ───────────────────────────────────
+
+/**
+ * Each kind of availability period and what it means for a visit made inside it. The database CHECK mirrors this.
+ *   disqualify  FitFlex INTENTIONALLY switched the programme (or one gym's programme) off: visits never qualify
+ *   eligible    a technical outage, a stamp-processing interruption or a recovery window: visits still qualify when
+ *               processed, judged on everything else as it was at the visit
+ *   uncertain   nobody can say whether the programme was available: every visit becomes a reconciliation item
+ */
+export const AVAILABILITY_KINDS = Object.freeze({
+  programme_disabled: 'disqualify', gym_disabled: 'disqualify',
+  technical_outage: 'eligible', processing_interruption: 'eligible', operational_recovery: 'eligible',
+  availability_unknown: 'uncertain',
+});
+export const PROGRAMME_KINDS = Object.freeze(['programme_disabled', 'technical_outage', 'processing_interruption', 'operational_recovery', 'availability_unknown']);
+export const GYM_KINDS = Object.freeze(['gym_disabled', 'technical_outage', 'processing_interruption', 'operational_recovery', 'availability_unknown']);
+
+/**
+ * Business availability for a visit at `at` at `gymId`, from LoyaltyAvailabilityPeriod rows (programme-wide and this
+ * gym's). Voided rows are ignored. A disqualifying period wins over an uncertain one, which wins over an eligible one.
+ * Nothing recorded = available. → { verdict: 'eligible' | 'disqualify' | 'uncertain', periodIds }
+ */
+export function availabilityAt(periods, { at, gymId }) {
+  const t = ms(at);
+  const covering = (periods || []).filter(p => !p.voidedAt && (p.scope === 'programme' || p.gymId === gymId)
+    && ms(p.startedAt) <= t && (p.endedAt == null || t < ms(p.endedAt)));
+  const effects = covering.map(p => AVAILABILITY_KINDS[p.kind] || 'uncertain');
+  const pick = effect => covering.filter((_, i) => effects[i] === effect).map(p => p.id);
+  if (effects.includes('disqualify')) return { verdict: 'disqualify', periodIds: pick('disqualify') };
+  if (effects.includes('uncertain')) return { verdict: 'uncertain', periodIds: pick('uncertain') };
+  return { verdict: 'eligible', periodIds: pick('eligible') };
+}
+
+/** LoyaltyEvent (entityType 'availability') id under which the official first activation is recorded (D-R26). */
+export const PROGRAMME_ACTIVATION_ID = 'programme:activation';
+
+/**
+ * When Rewards was first officially activated. An admin's record wins (the latest recorded one); without one, the first
+ * time the lifecycle processor saw the programme on. → { at: Date, source: 'official' | 'observed' } | null (not established)
+ */
+export function programmeActivation({ official = [], platformOn = [] } = {}) {
+  const rec = official.slice().sort((a, b) => ms(b.data?.recordedAt ?? b.at) - ms(a.data?.recordedAt ?? a.at) || String(b.id).localeCompare(String(a.id)))[0];
+  if (rec) return { at: new Date(rec.at), source: 'official' };
+  const first = platformOn.slice().sort((a, b) => ms(a.at) - ms(b.at))[0];
+  return first ? { at: new Date(first.at), source: 'observed' } : null;
+}
+
+/** D-R26: before the first activation a visit never qualifies; with no activation on record nobody can say (review). */
+export function activationVerdict(activation, at) {
+  if (!activation) return 'uncertain';
+  return ms(at) < ms(activation.at) ? 'before_activation' : 'activated';
+}
+
+// ── Investigation targets (D-R28) ──────────────────────────────────────────────
+
+/** Operational targets for an open fraud investigation. Reminders only: passing one never releases or resolves anything. */
+export const INVESTIGATION_TARGETS = Object.freeze({ startWithinHours: 48, escalateAfterDays: 3, resolveWithinDays: 7, seniorReviewAfterDays: 14 });
+/** Investigation steps an admin records on an item → the column pair that holds them. */
+export const INVESTIGATION_STEPS = Object.freeze({ investigation_started: 'investigationStarted', escalated: 'escalated', senior_reviewed: 'seniorReviewed' });
+
+/** Due dates and what is overdue for one item. */
+export function investigationStatus(item, { now = new Date(), targets = INVESTIGATION_TARGETS } = {}) {
+  const t0 = ms(item.openedAt);
+  const due = {
+    start: new Date(t0 + targets.startWithinHours * 3_600_000), escalate: new Date(t0 + targets.escalateAfterDays * 86_400_000),
+    resolve: new Date(t0 + targets.resolveWithinDays * 86_400_000), seniorReview: new Date(t0 + targets.seniorReviewAfterDays * 86_400_000),
+  };
+  const open = item.status === 'open';
+  const late = (d, done) => open && !done && ms(now) >= ms(d);
+  return { due, overdue: {
+    start: late(due.start, item.investigationStartedAt), escalate: late(due.escalate, item.escalatedAt),
+    resolve: late(due.resolve, false), seniorReview: late(due.seniorReview, item.seniorReviewedAt) } };
+}
+
+/** Validate a new availability period. → { ok, value } | { ok: false, fields } */
+export function validateAvailability(body = {}, { now = new Date() } = {}) {
+  const fields = [];
+  const scope = body.scope;
+  if (!['programme', 'gym'].includes(scope)) fields.push({ path: 'scope', code: 'invalid' });
+  const kinds = scope === 'gym' ? GYM_KINDS : PROGRAMME_KINDS;
+  if (!kinds.includes(body.kind)) fields.push({ path: 'kind', code: 'invalid' });
+  if (scope === 'gym' && (typeof body.gymId !== 'string' || !body.gymId.trim())) fields.push({ path: 'gymId', code: 'required' });
+  const startedAt = body.startedAt ? new Date(body.startedAt) : now;
+  if (Number.isNaN(+startedAt)) fields.push({ path: 'startedAt', code: 'invalid' });
+  else if (+startedAt > +now + 60_000) fields.push({ path: 'startedAt', code: 'in_future' });
+  const endedAt = body.endedAt ? new Date(body.endedAt) : null;
+  if (endedAt && (Number.isNaN(+endedAt) || +endedAt <= +startedAt)) fields.push({ path: 'endedAt', code: 'before_start' });
+  if (endedAt && +endedAt > +now + 60_000) fields.push({ path: 'endedAt', code: 'in_future' });
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (reason.length < 3 || reason.length > 500) fields.push({ path: 'reason', code: 'required' });
+  if (fields.length) return { ok: false, fields };
+  return { ok: true, value: { scope, kind: body.kind, gymId: scope === 'gym' ? body.gymId.trim() : null, startedAt, endedAt, reason, effect: AVAILABILITY_KINDS[body.kind] } };
+}
+
+// ── Member eligibility to join (M3A) ───────────────────────────────────────────
+
+/** The consent text version members accept on joining. DRAFT: pending Tanzanian counsel (D-R14). */
+export const LOYALTY_CONSENT_VERSION = 'loyalty-consent-draft-1';
+
+/** Every answer to "may I join this campaign now?", in the order they are checked. */
+export const MEMBER_ELIGIBILITY = Object.freeze(['visits_required', 'programme_unavailable', 'gym_unavailable', 'campaign_unavailable', 'campaign_expired',
+  'campaign_paused', 'administrative_restriction', 'membership_required', 'membership_expired', 'category_excluded', 'already_enrolled',
+  'already_rewarded', 'campaign_full', 'eligible']);
+
+/**
+ * May this member join this campaign now? Pure; the caller loads the facts.
+ * facts: { campaign, terms, enablement, gymAllowed, availability ('eligible'|'disqualify'|'uncertain'), now,
+ *          memberships: [{ type, homeGymId, status, startedAt, expiresAt }] (the member's subscriptions; status already
+ *          effective), accountRestricted, openEnrolment, rewards: [member's rewards in this campaign], env }
+ * → { reason, eligible }
+ */
+export function memberEligibility(f) {
+  const now = f.now || new Date();
+  const out = reason => ({ reason, eligible: reason === 'eligible' });
+  const c = f.campaign;
+  if (!f.env?.loyalty || f.availability === 'disqualify') return out('programme_unavailable');
+  if (!f.enablement?.enabled || !f.enablement?.stampsEnabled || !f.gymAllowed) return out('gym_unavailable');
+  if (!c || !f.terms || ['draft', 'pending_approval', 'cancelled'].includes(c.status)) return out('campaign_unavailable');
+  if (['closing', 'completed'].includes(c.status) || ms(now) >= ms(c.endsAt)) return out('campaign_expired');
+  if (c.status === 'paused') return out(c.holdBy === 'owner' ? 'campaign_paused' : 'administrative_restriction');
+  if (c.status !== 'active') return out('campaign_unavailable');
+  // Also a member FitFlex removed from this campaign, or with an open fraud investigation (D-R27): no way back by rejoining.
+  if (f.accountRestricted || f.participationRestricted) return out('administrative_restriction');
+  // D-R37: two independent ways in. A direct membership here (as before), or enough recent verified FitFlex Pass visits
+  // here (f.passVisits, counted by the caller from valid check-ins in the window). Neither grants access to the gym.
+  const aud = audienceOf({ env: f.env, enablement: f.enablement, terms: f.terms });
+  const here = (f.memberships || []).filter(s => s.homeGymId === c.gymId && s.type === 'direct_sub');
+  const directNow = here.some(s => s.status === 'active' && (!s.startedAt || ms(s.startedAt) <= ms(now)));
+  const need = Number(f.terms.passVisitsRequired ?? PASS_DEFAULTS.visits);
+  const visitsNow = Number(f.passVisits ?? 0) >= need;
+  if (!(aud.direct && directNow) && !(aud.pass && visitsNow)) {
+    if (!aud.direct && !aud.pass) return out('category_excluded');
+    // D-R38: someone who joined through their visits keeps taking part when those visits age out of the window.
+    if (f.openEnrolment && aud.pass) return out('already_enrolled');
+    if (aud.direct && here.length && !aud.pass) return out('membership_expired');
+    const passHolder = (f.memberships || []).some(s => s.type === 'platform_pass' || s.type === 'roaming_topup');
+    if (aud.pass && (Number(f.passVisits ?? 0) > 0 || passHolder || !aud.direct)) return out('visits_required');
+    const other = (f.memberships || []).some(s => s.status === 'active' && s.type !== 'direct_sub');
+    return out(other ? 'category_excluded' : 'membership_required');
+  }
+  if (f.openEnrolment) return out('already_enrolled');
+  // One reward per member per campaign (D-R08, D-R22): any reward ever issued, or a completed card still waiting.
+  if ((f.rewards || []).some(r => r.issuedAt || ['issued', 'under_review', 'redeemed'].includes(r.status))) return out('already_rewarded');
+  if ((f.completions || []).some(x => x.status !== 'revoked')) return out('already_rewarded');
+  if (Number(c.committedCount) >= Number(c.inventoryTotal)) return out('campaign_full');
+  return out('eligible');
+}
+
+/** Enrolment-attempt outcome for an eligibility reason (LoyaltyEnrolmentAttempt.outcome). */
+export const ATTEMPT_OUTCOME_OF = Object.freeze({
+  programme_unavailable: 'programme_unavailable', gym_unavailable: 'gym_unavailable', campaign_unavailable: 'campaign_not_open',
+  campaign_expired: 'campaign_expired', campaign_paused: 'campaign_paused', administrative_restriction: 'administrative_restriction',
+  membership_required: 'membership_required', membership_expired: 'membership_expired', category_excluded: 'category_excluded',
+  visits_required: 'membership_required',
+  already_enrolled: 'already_enrolled', already_rewarded: 'already_rewarded', campaign_full: 'capacity_full', eligible: 'enrolled',
+});
+
+// ── Withdrawal (D-R22) ─────────────────────────────────────────────────────────
+
+/**
+ * What withdrawing does, said to the member before they confirm. A completed card is not withdrawn (its reward is
+ * protected until M6 issues it).
+ */
+export function withdrawalEffect({ enrolment, liveStamps: live = 0, stampsRequired, reward, completion }) {
+  if (!enrolment || enrolment.status !== 'active') return { allowed: false, code: 'not_enrolled' };
+  if (completion && completion.status === 'pending_issuance') return { allowed: false, code: 'card_completed' };
+  return {
+    allowed: true,
+    stampsKept: live,
+    stampsRequired,
+    progressResumes: false,
+    reservationReleased: reward?.status === 'reserved',
+    rejoining: 'needs_capacity_and_fresh_acceptance',
+    rejoinStartsAt: 0,
+  };
+}
+
+// ── Stamp card progress and completion (M3C, D-R25) ────────────────────────────
+
+/**
+ * What the completion record should do after the live stamp count changed.
+ * → 'create' | 'revoke' | 'reinstate' | null
+ */
+export function completionChange({ live, required, completion }) {
+  if (!completion) return live >= required ? 'create' : null;
+  if (completion.status === 'pending_issuance' && live < required) return 'revoke';
+  if (completion.status === 'revoked' && live >= required) return 'reinstate';
+  return null;
+}
+
+/**
+ * The ledger action that brings one check-in's stamp on one campaign in line with the check-in's current status:
+ *   valid check-in, nothing standing           → earn (no earn yet) or restore (the last entry is a reversal)
+ *   not valid (disputed, flagged, voided), standing entry → reverse it
+ * entries: this campaign's ledger rows for this check-in. → { action: 'earn'|'restore'|'reverse'|null, target }
+ */
+export function ledgerActionFor({ checkinStatus, entries }) {
+  const rows = (entries || []).slice().sort((a, b) => ms(a.createdAt) - ms(b.createdAt) || String(a.id).localeCompare(String(b.id)));
+  const standing = standingEntries(rows);
+  const valid = (checkinStatus || 'valid') === 'valid';
+  if (!valid) return standing.length ? { action: 'reverse', target: standing[standing.length - 1] } : { action: null };
+  if (standing.length) return { action: null };
+  if (!rows.some(e => e.entryType === 'earn')) return { action: 'earn' };
+  const restored = new Set(rows.filter(e => e.restoresEntryId).map(e => e.restoresEntryId));
+  const open = rows.filter(e => e.entryType === 'reverse' && !restored.has(e.id));
+  return open.length ? { action: 'restore', target: open[open.length - 1] } : { action: null };
+}
+
+/** Why a check-in's status change reverses its stamp (LoyaltyStampEntry.reason). */
+export const REVERSAL_REASON = Object.freeze({ disputed: 'checkin_disputed', flagged: 'checkin_flagged', voided: 'checkin_voided' });
+
+// ── Redemption (M6a: D-R31..D-R36, D-R47..D-R51, F-M6-1..F-M6-7) ───────────────
+
+/** Prefix of a reward QR token. Anything else (a membership or check-in QR) is refused as not_a_reward_code. */
+export const REWARD_TOKEN_PREFIX = 'ffr1.';
+/** Confirmation reference alphabet: no I or O (read aloud at the counter). */
+export const REFERENCE_ALPHABET = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+export const REFERENCE_PATTERN = /^FFR-[0-9A-HJ-NP-Z]{6}$/;
+/** FitFlex's own permission for redemption corrections and disputes (F-M6-6). Never granted automatically. */
+export const ADMIN_SCOPE_REDEMPTION = 'loyalty_redemption_admin';
+
+/** Longest from/to range the partner history accepts (D-R72). */
+export const HISTORY_MAX_RANGE_DAYS = 366;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const realDay = (d) => {
+  if (!DAY_RE.test(d)) return false;
+  const t = Date.parse(`${d}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d;
+};
+/**
+ * D-R72: partner history filters. ?reference exact (FFR-XXXXXX, case and spaces forgiven), ?from / ?to EAT calendar days, both
+ * inclusive. → { reference, fromAt, toBefore } (UTC instants: from's EAT midnight, the EAT midnight after `to`) or { error, fields }.
+ */
+export function parseRedemptionHistoryFilters(query = {}) {
+  const fields = {};
+  const out = { reference: null, fromAt: null, toBefore: null };
+  if (query.reference != null && query.reference !== '') {
+    const ref = String(query.reference).replace(/\s+/g, '').toUpperCase();
+    if (REFERENCE_PATTERN.test(ref)) out.reference = ref; else fields.reference = 'FFR-XXXXXX';
+  }
+  const from = query.from == null || query.from === '' ? null : String(query.from);
+  const to = query.to == null || query.to === '' ? null : String(query.to);
+  if (from && !realDay(from)) fields.from = 'YYYY-MM-DD';
+  if (to && !realDay(to)) fields.to = 'YYYY-MM-DD';
+  if (from && to && !fields.from && !fields.to) {
+    if (from > to) fields.to = 'on or after from';
+    else if ((Date.parse(to) - Date.parse(from)) / DAY_MS + 1 > HISTORY_MAX_RANGE_DAYS) fields.to = `at most ${HISTORY_MAX_RANGE_DAYS} days after from`;
+  }
+  if (Object.keys(fields).length) return { error: 'validation_failed', fields };
+  if (from) out.fromAt = eatDayBounds(from).start;
+  if (to) out.toBefore = eatDayBounds(to).end;
+  return out;
+}
+
+/** F-M6-3: staff see the first name and the last name's initial, nothing else about the member. */
+export function memberDisplayName(displayName) {
+  const parts = String(displayName ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  if (parts.length === 1) return parts[0];
+  return `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.`;
+}
+
+/** What the staff member typed or scanned. → { kind: 'token'|'code', value } | { error } */
+export function parseRedemptionInput(body) {
+  const token = typeof body?.token === 'string' ? body.token.trim() : '';
+  const code = typeof body?.code === 'string' ? body.code.replace(/\s+/g, '') : '';
+  if (token && code) return { error: 'one_of_token_or_code' };
+  if (token) return token.startsWith(REWARD_TOKEN_PREFIX) && token.length <= 200 ? { kind: 'token', value: token } : { error: 'not_a_reward_code' };
+  if (code) return /^\d{6}$/.test(code) ? { kind: 'code', value: code } : { error: 'invalid_code' };
+  return { error: 'token_or_code_required' };
+}
+
+/**
+ * The periods in which a reward could not be redeemed, for protectedExpiry (D-R50): redemption interruptions (global,
+ * the reward's gym, campaign or reward), administrative reviews of the reward, investigation items on its enrolment,
+ * and redemptions later corrected (from confirmation to correction). Overlaps merge in mergeInterruptions, so nothing
+ * counts twice. → { periods, held, paused }: held = an open review/item or under_review; paused = an open interruption.
+ */
+export function redemptionPeriods({ reward, interruptions = [], reviews = [], items = [], redemptions = [], investigations = [] }) {
+  const periods = [];
+  let paused = false;
+  let held = reward?.status === 'under_review';
+  for (const i of interruptions) { periods.push({ startedAt: i.startedAt, endedAt: i.endedAt ?? null }); if (i.endedAt == null) paused = true; }
+  for (const r of reviews) { periods.push({ startedAt: r.openedAt, endedAt: r.resolvedAt ?? null }); if (r.status === 'open') held = true; }
+  for (const it of items) { periods.push({ startedAt: it.openedAt, endedAt: it.resolvedAt ?? null }); if (it.status === 'open') held = true; }
+  for (const d of redemptions) if (d.status === 'corrected' && d.correctedAt) periods.push({ startedAt: d.confirmedAt, endedAt: d.correctedAt });
+  // D-R67: an 'extension_limit' review protects the reward (it cannot expire) without holding redemption.
+  for (const v of investigations) periods.push({ startedAt: v.openedAt, endedAt: v.closedAt ?? null });
+  return { periods, held, paused };
+}
+
+/** A confirmation reference from random bytes (FFR-XXXXXX). */
+export function referenceFrom(bytes) {
+  let out = '';
+  for (let i = 0; i < 6; i += 1) out += REFERENCE_ALPHABET[bytes[i] % REFERENCE_ALPHABET.length];
+  return `FFR-${out}`;
+}

@@ -5,8 +5,19 @@ export const health = {
   created, method: 'get', path: '/health',
   description: 'Liveness probe',
   responseSample: { status: 'ok' },
-  onRequest: (_, res) => res.status(200).json({ status: 'ok', service: 'fitflex-functions', version: '1.0' }),
+  onRequest: (_, res) => res.status(200).json(healthBody()),
 };
+
+// D-R76: a non-production backend may declare what it is, so the isolated UAT device build can refuse to start
+// against anything else. Only the fixed label "uat" is ever reported; unset (production) or any other value adds
+// nothing, so the production answer is byte-for-byte unchanged. Nothing about the database or host is exposed.
+export const ENVIRONMENT_LABELS = Object.freeze(['uat']);
+export function healthBody(env = process.env) {
+  const body = { status: 'ok', service: 'fitflex-functions', version: '1.0' };
+  const label = String(env.FITFLEX_ENVIRONMENT_LABEL ?? '').trim().toLowerCase();
+  if (ENVIRONMENT_LABELS.includes(label)) body.environment = label;
+  return body;
+}
 
 const privacyPolicyHtml = `<!doctype html>
 <html lang="en">

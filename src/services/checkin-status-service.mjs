@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { CHECKIN_STATUS, STATUS_AUDIT_ACTION, checkStatusChange, currentStatus, publicCheckin } from '../shared/checkin-status.mjs';
 
-export function createCheckinStatusService({ checkins, auditLog, onVoided = null }) {
+export function createCheckinStatusService({ checkins, auditLog, onVoided = null, onStatusChanged = null }) {
   /**
    * @param {{ checkinId: string, status: string, reason: string, actorId: string, now?: Date }} args
    */
@@ -33,6 +33,15 @@ export function createCheckinStatusService({ checkins, auditLog, onVoided = null
         await onVoided({ checkin: updated, reason: check.reason, actorId });
       } catch (err) {
         console.warn('[check-in] onVoided failed:', err?.message);
+      }
+    }
+    // Any status change (disputed, flagged, reinstated, voided) is told to later consumers (FitFlex Rewards stamps).
+    // The change has already happened; a failing hook must not undo or block it.
+    if (onStatusChanged) {
+      try {
+        await onStatusChanged({ checkinId, checkin: updated, from, to: status, reason: check.reason, actorId });
+      } catch (err) {
+        console.warn('[check-in] onStatusChanged failed:', err?.message);
       }
     }
     return { checkin: publicCheckin(updated) };

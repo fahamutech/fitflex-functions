@@ -13,6 +13,7 @@ import { SETTLEABLE_SUBSCRIPTION_TYPES } from '../src/shared/settlement-engine.m
 const require = createRequire(import.meta.url);
 const migration = require('../db/migrations/20270309090000-loyalty-foundation.cjs');
 const m2migration = require('../db/migrations/20270317090000-loyalty-campaign-management.cjs');
+const m6amigration = require('../db/migrations/20270404090000-loyalty-redemption.cjs');
 
 const ALL_ON = { loyalty: true, stamps: true, redeem: true, notifications: true, platformMembers: true, sponsoredMembers: true };
 const PILOT = { loyalty: true, stamps: true };
@@ -24,7 +25,7 @@ afterEach(() => { for (const f of LOYALTY_FLAGS) delete process.env[f]; });
 // ── Flags ─────────────────────────────────────────────────────────────────────
 
 test('flags: every Loyalty switch is off by default', () => {
-  assert.deepEqual(loyaltyFlags(), { loyalty: false, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false, campaigns: false, lifecycle: false });
+  assert.deepEqual(loyaltyFlags(), { loyalty: false, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false, campaigns: false, lifecycle: false, enrolment: false, reconciliation: false, adminReplay: false, welcomeCredits: false, issuance: false, corrections: false });
 });
 
 test('flags: every sub-switch needs the LOYALTY umbrella (precedence)', () => {
@@ -39,7 +40,7 @@ test('flags: every sub-switch needs the LOYALTY umbrella (precedence)', () => {
 
 test('flags: the umbrella alone turns nothing else on; values other than true/1/on/yes are off', () => {
   process.env.LOYALTY = 'yes';
-  assert.deepEqual(loyaltyFlags(), { loyalty: true, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false, campaigns: false, lifecycle: false });
+  assert.deepEqual(loyaltyFlags(), { loyalty: true, stamps: false, redeem: false, notifications: false, platformMembers: false, sponsoredMembers: false, campaigns: false, lifecycle: false, enrolment: false, reconciliation: false, adminReplay: false, welcomeCredits: false, issuance: false, corrections: false });
   process.env.LOYALTY = 'enabled';
   assert.equal(loyaltyOn(), false);
 });
@@ -100,7 +101,8 @@ test('graphs: the rules and the database triggers allow exactly the same moves',
   // M2 replaced the campaign graph (closing, D-R19); the database holds the newest migration's copy.
   assert.deepEqual(pairs(R.CAMPAIGN_MOVES), pairs(m2migration.GRAPHS.CAMPAIGN_MOVES));
   assert.deepEqual(pairs(R.ENROLMENT_MOVES), pairs(migration.GRAPHS.ENROLMENT_MOVES));
-  assert.deepEqual(pairs(R.REWARD_MOVES), pairs(migration.GRAPHS.REWARD_MOVES));
+  // M6a added redeemed → issued (approved corrections only, D-R47); the database holds that migration's copy.
+  assert.deepEqual(pairs(R.REWARD_MOVES), pairs(m6amigration.GRAPHS.REWARD_MOVES));
   assert.deepEqual(pairs(R.REVIEW_MOVES), pairs(migration.GRAPHS.REVIEW_MOVES));
 });
 
@@ -137,7 +139,9 @@ test('enrolment, reward and review transitions: allowed moves and roles; everyth
   assert.equal(R.checkEnrolmentMove({ from: 'active', to: 'removed', role: 'owner' }).error, 'role_not_allowed');
   assert.deepEqual(R.checkRewardMove({ from: 'issued', to: 'redeemed', role: 'staff' }), { ok: true });
   assert.equal(R.checkRewardMove({ from: 'issued', to: 'redeemed', role: 'member' }).error, 'role_not_allowed');
-  assert.equal(R.checkRewardMove({ from: 'redeemed', to: 'issued', role: 'admin' }).error, 'invalid_transition');
+  // M6a (D-R47): only FitFlex restores a redeemed reward, and the database also demands an approved correction.
+  assert.deepEqual(R.checkRewardMove({ from: 'redeemed', to: 'issued', role: 'admin' }), { ok: true });
+  assert.equal(R.checkRewardMove({ from: 'redeemed', to: 'issued', role: 'owner' }).error, 'role_not_allowed');
   assert.equal(R.checkRewardMove({ from: 'redeemed', to: 'released', role: 'admin' }).error, 'invalid_transition');
   assert.equal(R.checkRewardMove({ from: 'under_review', to: 'redeemed', role: 'owner' }).error, 'invalid_transition');
   assert.equal(R.checkRewardMove({ from: 'under_review', to: 'expired', role: 'system' }).error, 'invalid_transition');

@@ -11,6 +11,9 @@ import { ensureInit } from '../functions/index.mjs';
 
 const require = createRequire(import.meta.url);
 const m2 = require('../db/migrations/20270317090000-loyalty-campaign-management.cjs');
+const m3 = require('../db/migrations/20270320090000-loyalty-enrolment-stamps.cjs');
+const m4 = require('../db/migrations/20270324090000-loyalty-reconciliation.cjs');
+const m5b = require('../db/migrations/20270327090000-loyalty-visit-eligibility.cjs');
 
 await ensureInit();
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty M2 schema specs run only with FITFLEX_USE_CI_DB=1');
@@ -180,7 +183,7 @@ test('closing: finalisation needs a finished, finalisable run covering the whole
   await rejects(db('LoyaltyCampaign').where({ id: c }).update({ attendanceCutoffAt: new Date() }), /cut-off is fixed/);
   const run = async (extra) => {
     const id = uid('lrr');
-    await db('LoyaltyReconcileRun').insert({ id, campaignId: c, trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: start, windowTo: end,
+    await db('LoyaltyReconcileRun').insert({ id, campaignId: c, sourceFingerprint: db.raw('loyalty_campaign_fingerprint(?)', [c]), trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: start, windowTo: end,
       status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+end + 60_000), finishedAt: new Date(+end + 120_000), ...extra });
     return id;
   };
@@ -190,7 +193,7 @@ test('closing: finalisation needs a finished, finalisable run covering the whole
   await rejects(finalise(await run({ finalisable: false, openItems: 2 })), /finalisation needs/);
   await rejects(finalise(await run({ windowTo: new Date(+end - DAY) })), /finalisation needs/);
   await rejects(finalise(await run({ startedAt: new Date(+end - 60_000) })), /finalisation needs/);
-  await rejects(db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: c, trigger: 'schedule', requestedBy: 's', windowFrom: start, windowTo: end, status: 'finished', finalisable: true, openItems: 3, finishedAt: new Date() }), /finalisable_check/);
+  await rejects(db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: c, sourceFingerprint: db.raw('loyalty_campaign_fingerprint(?)', [c]), trigger: 'schedule', requestedBy: 's', windowFrom: start, windowTo: end, status: 'finished', finalisable: true, openItems: 3, finishedAt: new Date() }), /finalisable_check/);
   const good = await run();
   await rejects(db('LoyaltyCampaign').where({ id: c }).update({ status: 'cancelled', finaliseRunId: good, finalisedAt: new Date() }), /cannot finalise as/);
   await finalise(good);
@@ -292,15 +295,21 @@ test('migration: down fails closed while M2 data exists; down then up on empty t
   });
   await inRollback(async (trx) => {
     await trx.raw('SET LOCAL session_replication_role = replica');
-    for (const t of [...m2.TABLES.filter(x => x !== 'LoyaltyReconcileRun'), 'LoyaltyReconcileRun']) {
+    for (const t of [...m3.TABLES.filter(x => x !== 'LoyaltyReconcileRun'), 'LoyaltyReconcileRun']) {
       if (t === 'LoyaltyStampEntry') for (const type of ['restore', 'reverse']) await trx(t).where({ entryType: type }).del();
       await trx(t).del();
     }
     await trx.raw('SET LOCAL session_replication_role = origin');
+    await m5b.down(trx); // M5B builds on the rest
+    await m4.down(trx); // M4 and M3 build on M2, so they come off first
+    await m3.down(trx);
     await m2.down(trx);
     for (const t of m2.NEW_TABLES) assert.equal(await trx.schema.hasTable(t), false, `${t} dropped`);
     assert.equal(await trx.schema.hasColumn('LoyaltyCampaign', 'holdKind'), false);
     await m2.up(trx);
+    await m3.up(trx);
+    await m4.up(trx);
+    await m5b.up(trx);
     for (const t of m2.NEW_TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
   });
 });

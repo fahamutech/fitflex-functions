@@ -17,6 +17,7 @@ import { createLoyaltyCampaignService } from '../src/services/loyalty-campaign-s
 import { createLoyaltyLifecycleService } from '../src/services/loyalty-lifecycle-service.mjs';
 import { eatDayBounds } from '../src/shared/loyalty-rules.mjs';
 import { mountGuards, mountHttpRoutes } from 'bfast-function/src/controllers/index.mjs';
+import { markRedeemed } from './support/loyalty-redeemed-fixture.mjs';
 
 await ensureInit();
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty M2 specs run only with FITFLEX_USE_CI_DB=1');
@@ -87,7 +88,7 @@ async function seedRewards(campaignId, gymId, termsId, statuses, { joinedAt = ne
     if (s === 'released') await db('LoyaltyReward').where({ id: r }).update({ status: 'released', releasedAt: new Date(), releaseReason: 'member_left' });
     if (['issued', 'under_review', 'redeemed', 'expired', 'voided'].includes(s)) await issue();
     if (s === 'under_review') await db('LoyaltyReward').where({ id: r }).update({ status: 'under_review' });
-    if (s === 'redeemed') await db('LoyaltyReward').where({ id: r }).update({ status: 'redeemed', redeemedAt: new Date(), redeemedBy: 'spec_staff' });
+    if (s === 'redeemed') await markRedeemed(db, { id: r });
     if (s === 'expired') await db('LoyaltyReward').where({ id: r }).update({ status: 'expired' });
     if (s === 'voided') await db('LoyaltyReward').where({ id: r }).update({ status: 'voided', voidedBy: 'spec_admin', voidReason: 'spec' });
     ids.push({ r, e, u, s });
@@ -152,6 +153,7 @@ after(async () => {
     await trx('LoyaltyEnrolmentAttempt').whereIn('campaignId', c).del();
     await trx('LoyaltyStampDayClaim').whereIn('gymId', made.gyms).del();
     await trx('LoyaltyStampEntry').whereIn('gymId', made.gyms).del();
+    for (const t of ['LoyaltyRedemptionCorrection', 'LoyaltyRedemption', 'LoyaltyRedemptionValidation', 'LoyaltyRedemptionCredential']) await trx(t).whereIn('rewardId', trx('LoyaltyReward').whereIn('gymId', made.gyms).select('id')).del(); // M6a evidence
     await trx('LoyaltyReward').whereIn('gymId', made.gyms).del();
     await trx('LoyaltyEnrolment').whereIn('campaignId', c).del();
     await trx('LoyaltyCampaignTerms').whereIn('campaignId', c).del();
@@ -517,11 +519,11 @@ test('lifecycle: activation at the EAT start, end → closing, no finalisation w
   const untouched = async () => (await db('LoyaltyReward').whereIn('id', seeded.map(s => s.r))).map(r => r.status).sort();
   assert.deepEqual(await untouched(), ['issued', 'redeemed', 'reserved', 'under_review']);
   // A partial reconciliation run does not finalise.
-  await db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: c.id, trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: start, windowTo: new Date(+end - DAY), status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+end + DAY), finishedAt: new Date(+end + DAY + 1000) });
+  await db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: c.id, sourceFingerprint: db.raw('loyalty_campaign_fingerprint(?)', [c.id]), trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: start, windowTo: new Date(+end - DAY), status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+end + DAY), finishedAt: new Date(+end + DAY + 1000) });
   assert.ok((await life.run()).awaitingReconciliation.some(a => a.campaignId === c.id));
   assert.deepEqual(await untouched(), ['issued', 'redeemed', 'reserved', 'under_review']);
   // A covering run → finalised once; only the unused reservation is released; issued/under review/redeemed stay.
-  await db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: c.id, trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: start, windowTo: end, status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+end + DAY), finishedAt: new Date(+end + DAY + 2000) });
+  await db('LoyaltyReconcileRun').insert({ id: uid('lrr'), campaignId: c.id, sourceFingerprint: db.raw('loyalty_campaign_fingerprint(?)', [c.id]), trigger: 'admin_replay', requestedBy: 'spec_admin', windowFrom: start, windowTo: end, status: 'finished', finalisable: true, openItems: 0, startedAt: new Date(+end + DAY), finishedAt: new Date(+end + DAY + 2000) });
   const fin = await Promise.all([life.run(), life.run()]);
   assert.equal(fin.filter(r => r.finalised.includes(c.id)).length, 1, 'finalised exactly once');
   cur = await row(c.id);

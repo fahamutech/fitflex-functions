@@ -26,7 +26,7 @@ const newId = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 16)
 const SYSTEM = { id: 'system:loyalty-lifecycle', role: 'system' };
 const BATCH = 500;
 
-export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => new Date() }) {
+export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => new Date(), reconciler = null }) {
   async function event(trx, { at, c, entityType = 'campaign', entityId, from, to, reason, data, runId, requestId }) {
     await trx('LoyaltyEvent').insert({
       id: newId('lev'), entityType, entityId: entityId ?? c?.id, gymId: c?.gymId ?? null, campaignId: c?.id ?? null, fromState: from ?? null,
@@ -81,7 +81,8 @@ export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => 
       if (last && !snapshot.redeem && !open && lastSnap?.redeem) {
         await trx('LoyaltyRedemptionInterruption').insert({ id: newId('lri'), scope: 'global', cause: 'redeem_switch_off', startedAt: at, openedBy: SYSTEM.id, reason: 'LOYALTY_REDEEM off' });
       } else if (snapshot.redeem && open) {
-        await trx('LoyaltyRedemptionInterruption').where({ id: open.id }).update({ endedAt: at, closedBy: SYSTEM.id, updatedAt: at });
+        // Never before it started (another server's clock may be slightly behind the opener's): see M6a doc, clock skew.
+        await trx('LoyaltyRedemptionInterruption').where({ id: open.id }).whereNull('endedAt').update({ endedAt: trx.raw('GREATEST(?::timestamptz, "startedAt")', [at]), closedBy: SYSTEM.id, updatedAt: at });
       }
       return true;
     });
@@ -141,7 +142,8 @@ export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => 
       } else if (row.status === 'paused' && ok.ok) {
         const done = await onCampaign(row.id, c => c.status === 'paused' && c.holdBy === 'system', async (c, trx) => {
           const next = await step(c, trx, at, { status: 'active', holdBy: null, holdKind: null, holdReason: null });
-          await trx('LoyaltyRedemptionInterruption').where({ scope: 'campaign', campaignId: c.id, cause: 'gym_restriction' }).whereNull('endedAt').update({ endedAt: at, closedBy: SYSTEM.id, updatedAt: at });
+          await trx('LoyaltyRedemptionInterruption').where({ scope: 'campaign', campaignId: c.id, cause: 'gym_restriction' }).whereNull('endedAt')
+            .update({ endedAt: trx.raw('GREATEST(?::timestamptz, "startedAt")', [at]), closedBy: SYSTEM.id, updatedAt: at }); // never before it started (clock skew)
           await event(trx, { at, c: next, from: 'paused', to: 'active', reason: 'gym eligible again', runId, requestId });
           await audit(trx, { at, c, action: 'loyalty.campaign_unrestricted', before: { status: 'paused' }, after: { status: 'active' }, runId });
           return row.id;
@@ -152,17 +154,36 @@ export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => 
 
     // 5. finalise closing campaigns that have a covering reconciliation run.
     const closing = await db('LoyaltyCampaign').where({ status: 'closing' }).orderBy('attendanceCutoffAt').limit(BATCH).pluck('id');
+    out.reconciled = [];
     for (const id of closing) {
+      // M4: with LOYALTY_RECONCILIATION on, a closing campaign is reconciled first (late attendance and status changes
+      // are processed before anything is released). A run that cannot settle simply leaves the campaign waiting.
+      if (reconciler && env.reconciliation) {
+        try {
+          const r = await reconciler.reconcileCampaign({ campaignId: id, trigger: 'lifecycle' });
+          out.reconciled.push({ campaignId: id, runId: r.run?.id ?? null, finalisable: r.run?.finalisable ?? false, error: r.error ?? null });
+        } catch (err) {
+          out.reconciled.push({ campaignId: id, runId: null, finalisable: false, error: String(err?.message || err).slice(0, 200) });
+        }
+      }
       const done = await onCampaign(id, c => c.status === 'closing', async (c, trx) => {
         const runRow = plain(await trx('LoyaltyReconcileRun').where({ campaignId: c.id, status: 'finished', finalisable: true })
           .where('windowFrom', '<=', c.startsAt).where('windowTo', '>=', c.attendanceCutoffAt).where('startedAt', '>=', c.attendanceCutoffAt)
-          .orderBy('finishedAt', 'desc').first());
+          .orderBy([{ column: 'finishedAt', order: 'desc' }, { column: 'startedAt', order: 'desc' }, { column: 'id', order: 'desc' }]).first());
         const ready = R.finalisationReady({ campaign: c, run: runRow });
         if (!ready.ok) return { waiting: { campaignId: c.id, code: ready.error } };
+        // M4 (D-R24): the run must still be current, checked under the campaign lock right before release. Stamping
+        // takes this campaign's row FOR SHARE, so no stamp can land between this check and the release below; the
+        // database guard repeats the check on the status update.
+        const current = (await trx.raw('SELECT loyalty_campaign_fingerprint(?) AS f', [c.id])).rows[0].f;
+        if (runRow.dryRun || !runRow.sourceFingerprint || runRow.sourceFingerprint !== current) return { waiting: { campaignId: c.id, code: 'stale_reconciliation', runId: runRow.id } };
+        if (await trx('LoyaltyReconcileItem').where({ campaignId: c.id, status: 'open' }).first('id')) return { waiting: { campaignId: c.id, code: 'open_items' } };
         const final = c.endReason === 'cancelled' ? 'cancelled' : 'completed';
         const next = await step(c, trx, at, { status: final, finaliseRunId: runRow.id, finalisedAt: at });
         const reason = final === 'cancelled' ? 'campaign_cancelled' : 'campaign_ended';
+        // M3C: a member who reached the target keeps the reservation until M6 issues the reward (the database refuses too).
         const released = await trx('LoyaltyReward').where({ campaignId: c.id, status: 'reserved' })
+          .whereNotExists(trx('LoyaltyCompletion as x').whereRaw('x."rewardId" = "LoyaltyReward".id').where('x.status', 'pending_issuance'))
           .update({ status: 'released', releasedAt: at, releaseReason: reason, updatedAt: at }, ['id']);
         const ended = await trx('LoyaltyEnrolment').where({ campaignId: c.id, status: 'active' })
           .update({ status: 'ended', endedAt: at, endReason: reason, updatedAt: at }, ['id']);
@@ -180,6 +201,7 @@ export function createLoyaltyLifecycleService({ db, gymGate, flags, now = () => 
         requestId, data: JSON.stringify({
           closed: out.closed.length, activated: out.activated.length, restricted: out.restricted.length, unrestricted: out.unrestricted.length,
           finalised: out.finalised.length, awaitingReconciliation: out.awaitingReconciliation.length, notActivated: out.notActivated.length,
+          reconciled: out.reconciled.length,
         }), at,
       });
     });

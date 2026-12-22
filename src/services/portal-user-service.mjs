@@ -11,7 +11,20 @@ import { normalizeEmail, sameEmail } from '../shared/identifiers.mjs';
  * their own request. Other approval scopes (refunds, settlements, B2B billing, promotions) are unchanged pending an owner
  * decision. Removing one of these scopes follows the normal rule.
  */
-export const SUPER_ADMIN_GRANT_ONLY_SCOPES = Object.freeze(['partner_commercial_approve', 'partner_billing_verify', 'partner_billing_approve', 'partner_finance_approve']);
+export const SUPER_ADMIN_GRANT_ONLY_SCOPES = Object.freeze(['partner_commercial_approve', 'partner_billing_verify', 'partner_billing_approve', 'partner_finance_approve',
+  // FitFlex Rewards M6b A1 (founder, 2026-12-21): deciding reward cases. Holding it never lets anyone pass it on.
+  'loyalty_redemption_admin']);
+
+/**
+ * FitFlex Rewards M6b A1: scopes only a super-admin may also TAKE AWAY, including by deleting the account that holds
+ * them. (Suspending an account stays open to staff as a security action; a suspended decider is refused at decision time
+ * anyway.) Super-admin standing alone never includes these scopes: the reward-case decision reads the stored scope.
+ */
+export const SUPER_ADMIN_REVOKE_ONLY_SCOPES = Object.freeze(['loyalty_redemption_admin']);
+
+const restrictedMessage = scopes => (scopes.every(s => s.startsWith('loyalty_'))
+  ? 'Only a super-admin can give or take away permission to decide reward cases.'
+  : 'Only a super-admin can give an approver permission for partner billing or commercial work.');
 
 export const PORTAL_ACL_SCOPES = [
   'gyms', 'owners', 'trainers', 'members', 'shop', 'payments', 'approvals', 'settings', 'users',
@@ -59,6 +72,9 @@ export const PORTAL_ACL_SCOPES = [
   // FitFlex Rewards (LOYALTY): which gyms may run loyalty programmes and with which member categories (M1); later the
   // campaign approval queue and review cases. Not `rewards`, which is the challenge-reward fulfilment queue.
   'loyalty',
+  // FitFlex Rewards M6 (F-M6-6): deciding redemption corrections and member disputes. Separate from `loyalty`, never granted
+  // automatically, and an admin linked to the issuing gym or who raised the correction cannot decide it.
+  'loyalty_redemption_admin',
 ];
 
 /** Shortest password accepted when an admin replaces the start password (Firebase's own floor is 6). */
@@ -161,7 +177,7 @@ export function createPortalUserService({
       if (checker.length) {
         return refuse('portal_user_create_refused', {
           actorId: caller.id, target: email, requested, error: 'checker_scope_super_admin_only',
-          message: 'Only a super-admin can give an approver permission for partner billing or commercial work.', extra: { scopes: checker },
+          message: restrictedMessage(checker), extra: { scopes: checker },
         });
       }
       const exceeding = aclPermissions.filter(p => !caller.scopes.includes(p));
@@ -363,7 +379,11 @@ export function createPortalUserService({
         const removed = currentScopes.filter(p => !patch.aclPermissions.includes(p));
         const checker = added.filter(p => SUPER_ADMIN_GRANT_ONLY_SCOPES.includes(p));
         if (checker.length) {
-          return refused('checker_scope_super_admin_only', 'Only a super-admin can give an approver permission for partner billing or commercial work.', { scopes: checker });
+          return refused('checker_scope_super_admin_only', restrictedMessage(checker), { scopes: checker });
+        }
+        const revokeOnly = removed.filter(p => SUPER_ADMIN_REVOKE_ONLY_SCOPES.includes(p));
+        if (revokeOnly.length) {
+          return refused('scope_revoke_super_admin_only', restrictedMessage(revokeOnly), { scopes: revokeOnly });
         }
         const exceeding = [...added, ...removed].filter(p => !caller.scopes.includes(p));
         if (exceeding.length) {
@@ -394,12 +414,23 @@ export function createPortalUserService({
     };
   }
 
-  async function remove({ id, requesterId, actorId }) {
+  async function remove({ id, requesterId, actorId, actor = null }) {
     if (id === requesterId) return { error: 'cannot_delete_self', status: 400 };
     const target = await users.findAsync(u => u.id === id && u.portalUser === true);
     if (!target) return { error: 'portal_user_not_found', status: 404 };
     if (target.email && isConfiguredAdminEmail(target.email)) {
       return { error: 'env_admin_immutable', status: 403, message: 'Super-admin accounts from environment config cannot be deleted.' };
+    }
+    // A1: deleting an account that holds a revoke-restricted scope takes that scope away, so it needs a super-admin.
+    const held = (Array.isArray(target.aclPermissions) ? target.aclPermissions : []).filter(p => SUPER_ADMIN_REVOKE_ONLY_SCOPES.includes(p));
+    if (held.length) {
+      const caller = await resolveActor(actor ?? { id: actorId ?? requesterId });
+      if (!caller?.superAdmin) {
+        return refuse('portal_user_delete_refused', {
+          actorId: caller?.id ?? actorId, target: target.id, requested: { delete: true }, error: 'scope_revoke_super_admin_only',
+          message: restrictedMessage(held), extra: { scopes: held },
+        });
+      }
     }
     // S1: write the deletion marker FIRST (the status lookup reads it to end this person's token
     // once the row is gone). If the marker cannot be written, nothing is deleted and the call fails,
