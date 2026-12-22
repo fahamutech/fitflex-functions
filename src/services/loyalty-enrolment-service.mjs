@@ -89,10 +89,9 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const since = new Date(+at - windowDays * 86_400_000);
     const rows = await q('Checkin').where({ memberId: userId, gymId, status: 'valid' }).whereIn('subscriptionType', PASS_TYPES)
       .whereIn('source', terms.qualifyingSources || R.VERIFIED_SOURCES).where('timestamp', '>=', since).where('timestamp', '<=', at)
-      .orderBy('timestamp', 'desc').limit(200).select('id', 'timestamp', 'businessDate');
-    const days = new Map();
-    for (const r of rows) { const d = r.businessDate || R.eatDay(r.timestamp); if (!days.has(d)) days.set(d, r); }
-    const picked = [...days.values()];
+      .orderBy('timestamp', 'desc').limit(200).select('id', 'timestamp', 'businessDate', 'status', 'subscriptionType', 'source');
+    // M7-1C: counted by the same pure rule the partner's member preview uses (D-R102); the query narrows, the rule decides.
+    const { picked } = R.passVisitDays(rows.map(plain), { at, windowDays, sources: terms.qualifyingSources || R.VERIFIED_SOURCES, passTypes: PASS_TYPES });
     return { count: picked.length, checkinIds: picked.slice(0, 10).map(r => r.id), lastVisitAt: picked[0]?.timestamp ?? null, windowDays };
   }
 
@@ -101,14 +100,7 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     return {
       id: c.id, gymId: c.gymId, gymName: gymName ?? null, gymImage, status: c.status, startsAt: c.startsAt, endsAt: c.endsAt,
       full: Number(c.committedCount) >= Number(c.inventoryTotal),
-      terms: terms ? {
-        id: terms.id, version: terms.version, name: terms.name, description: terms.description, rewardName: terms.rewardName,
-        rewardDescription: terms.rewardDescription, rewardImageUrl: terms.rewardImageUrl ?? null, terms: terms.terms, stampsRequired: terms.stampsRequired,
-        rewardValidityDays: terms.rewardValidityDays, maxStampsPerDay: terms.maxStampsPerDay, rewardsPerMember: terms.rewardsPerMember,
-        qualifyingSources: terms.qualifyingSources, eligibleCategories: terms.eligibleCategories,
-        passVisitsRequired: terms.passVisitsRequired ?? R.PASS_DEFAULTS.visits, passWindowDays: terms.passWindowDays ?? R.PASS_DEFAULTS.windowDays,
-        welcomeCredits: terms.welcomeCredits ?? 0,
-      } : null,
+      terms: R.memberTermsView(terms), // M7-1C: shared with the partner's member preview (G12)
       consentVersion: R.LOYALTY_CONSENT_VERSION,
     };
   }

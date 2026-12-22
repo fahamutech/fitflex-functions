@@ -1196,3 +1196,156 @@ export function checkExposureCeiling({ approvedTerms, reviewedInventory, next })
 
 /** D-R96: how a person appears to the gym in campaign history. Never a raw id, contact or note. */
 export const ACTOR_KINDS = Object.freeze(['gym_user', 'fitflex_team', 'fitflex_system', 'member']);
+
+// ══ M7-1C — overview, previews, settings, error contract (G1, G4, G5, G6, G12, D-R95 levels, D-R102, D-R103) ══════════
+
+export const PASS_VISIT_TYPES = Object.freeze(['platform_pass', 'roaming_topup']);
+
+/**
+ * D-R37 / D-R102: the member's qualifying FitFlex Pass visit days at this gym. The SAME function the enrolment service
+ * uses on the check-ins it loads, and the member preview uses on hypothetical visits. A visit counts when it is valid,
+ * made with a pass, from a source the terms accept, and inside [at − windowDays, at]; several visits on one EAT day
+ * count once. → { count, days: [EAT day, newest first], picked: [visit] }
+ */
+export function passVisitDays(visits, { at = new Date(), windowDays = PASS_DEFAULTS.windowDays, sources = VERIFIED_SOURCES, passTypes = PASS_VISIT_TYPES } = {}) {
+  const since = ms(at) - Number(windowDays) * 86_400_000;
+  const ok = (visits || [])
+    .filter(v => (v.status ?? 'valid') === 'valid' && passTypes.includes(v.subscriptionType) && sources.includes(v.source))
+    .filter(v => ms(v.timestamp) >= since && ms(v.timestamp) <= ms(at))
+    .sort((a, b) => ms(b.timestamp) - ms(a.timestamp));
+  const days = new Map();
+  for (const v of ok) { const d = v.businessDate || eatDay(v.timestamp); if (!days.has(d)) days.set(d, v); }
+  return { count: days.size, days: [...days.keys()], picked: [...days.values()] };
+}
+
+/** D-R41/D-R44: the most welcome credits a FIRST enrolment can receive (never on a rejoin; one below the target). */
+export function welcomeCreditCap({ terms, env = {} }) {
+  if (!env.welcomeCredits) return 0;
+  return Math.max(0, Math.min(Number(terms?.welcomeCredits || 0), WELCOME_MAX, Number(terms?.stampsRequired || 0) - 1));
+}
+
+/** What a member sees of the terms (no partner cost, no inventory figures). Shared by member discovery and the preview. */
+export function memberTermsView(terms) {
+  if (!terms) return null;
+  return {
+    id: terms.id ?? null, version: terms.version ?? null, name: terms.name, description: terms.description, rewardName: terms.rewardName,
+    rewardDescription: terms.rewardDescription, rewardImageUrl: terms.rewardImageUrl ?? null, terms: terms.terms, stampsRequired: terms.stampsRequired,
+    rewardValidityDays: terms.rewardValidityDays, maxStampsPerDay: terms.maxStampsPerDay ?? 1, rewardsPerMember: terms.rewardsPerMember ?? 1,
+    qualifyingSources: terms.qualifyingSources, eligibleCategories: terms.eligibleCategories,
+    passVisitsRequired: terms.passVisitsRequired ?? PASS_DEFAULTS.visits, passWindowDays: terms.passWindowDays ?? PASS_DEFAULTS.windowDays,
+    welcomeCredits: terms.welcomeCredits ?? 0,
+  };
+}
+
+/**
+ * G12 / D-R89 / D-R102: the bilingual member preview of a campaign's terms, and what given member situations would
+ * get, judged by memberEligibility (the join rule) and passVisitDays (the visit counting) as if the campaign were
+ * running now with room left. Pure: it reads nothing and writes nothing; no partner cost or inventory figure.
+ * scenario: { id, memberships: [{ type, status, homeGymId? }], visits: [{ daysAgo | timestamp, subscriptionType?, source?, status? }],
+ *             previouslyEnrolled?, openEnrolment? }
+ * → { member: memberTermsView, routes, rules: [codes], scenarios: [{ id, reason, eligible, route, passVisitsCounted,
+ *     passVisitsRequired, welcomeCreditsUpTo }] }
+ */
+export function memberPreview({ campaign, terms, enablement, env = {}, scenarios = [], now = new Date() }) {
+  const aud = audienceOf({ env, enablement, terms });
+  const need = Number(terms.passVisitsRequired ?? PASS_DEFAULTS.visits);
+  const windowDays = Number(terms.passWindowDays ?? PASS_DEFAULTS.windowDays);
+  const cap = welcomeCreditCap({ terms, env });
+  const rules = ['stamp.one_per_eat_day', 'stamp.verified_visits_only', 'reward.one_per_member', 'reward.no_cash_value',
+    `reward.valid_days:${terms.rewardValidityDays}`, `target.stamps:${terms.stampsRequired}`, 'inventory.limited_places'];
+  if (aud.direct) rules.push('route.direct_membership_here');
+  if (aud.pass) rules.push(`route.pass_visits:${need}_in_${windowDays}_days`, 'route.pass_keeps_place_when_visits_age_out', 'stamp.pass_must_be_active_at_visit');
+  if (cap > 0) rules.push(`welcome.up_to:${cap}`, 'welcome.first_enrolment_only', 'welcome.never_completes_card');
+  const running = { ...campaign, status: 'active', holdBy: null, committedCount: 0,
+    inventoryTotal: Math.max(1, Number(campaign.inventoryTotal) || 1), endsAt: new Date(Math.max(ms(campaign.endsAt), ms(now) + 86_400_000)) };
+  const out = scenarios.slice(0, 20).map((s, i) => {
+    const visits = (Array.isArray(s.visits) ? s.visits : []).slice(0, 200).map(v => ({
+      timestamp: v.timestamp ? new Date(v.timestamp) : new Date(ms(now) - Number(v.daysAgo ?? 0) * 86_400_000),
+      subscriptionType: v.subscriptionType ?? 'platform_pass', source: v.source ?? VERIFIED_SOURCES[0], status: v.status ?? 'valid',
+    }));
+    const counted = passVisitDays(visits, { at: now, windowDays, sources: terms.qualifyingSources || VERIFIED_SOURCES });
+    const memberships = (Array.isArray(s.memberships) ? s.memberships : []).map(m => ({ type: m.type, status: m.status ?? 'active',
+      homeGymId: m.homeGymId ?? (m.type === 'direct_sub' ? campaign.gymId : null), startedAt: null, expiresAt: null }));
+    const verdict = memberEligibility({ campaign: running, terms, enablement, gymAllowed: true, availability: 'eligible', now,
+      memberships, passVisits: counted.count, openEnrolment: s.openEnrolment ? { status: 'active' } : null, rewards: [], completions: [],
+      env: { ...env, loyalty: true } });
+    const directNow = aud.direct && memberships.some(m => m.type === 'direct_sub' && m.status === 'active' && m.homeGymId === campaign.gymId);
+    const route = !verdict.eligible ? null : directNow && aud.pass && counted.count >= need ? 'both' : directNow ? 'direct' : 'pass';
+    // Welcome credits are worked out at joining from verified visits since the campaign started; the preview gives the ceiling.
+    const welcome = verdict.eligible && !s.previouslyEnrolled ? Math.min(cap, counted.count) : 0;
+    return { id: typeof s.id === 'string' ? s.id.slice(0, 40) : `s${i + 1}`, reason: verdict.reason, eligible: verdict.eligible, route,
+      passVisitsCounted: counted.count, passVisitsRequired: aud.pass ? need : null, welcomeCreditsUpTo: welcome };
+  });
+  return { member: memberTermsView(terms), routes: { direct: aud.direct, pass: aud.pass, passVisitsRequired: aud.pass ? need : null,
+    passWindowDays: aud.pass ? windowDays : null, welcomeCreditsUpTo: cap }, rules, scenarios: out };
+}
+
+/** D-R102 worked examples, as preview scenarios for this campaign's own N and window. */
+export function standardPreviewScenarios(terms) {
+  const n = Number(terms.passVisitsRequired ?? PASS_DEFAULTS.visits);
+  const w = Number(terms.passWindowDays ?? PASS_DEFAULTS.windowDays);
+  const inWin = k => Array.from({ length: k }, (_, i) => ({ daysAgo: 1 + i }));
+  return [
+    { id: 'E1_pass_visits_in_window', memberships: [{ type: 'platform_pass', status: 'active' }], visits: inWin(n) },
+    { id: 'E2_pass_ended_visits_in_window', memberships: [{ type: 'platform_pass', status: 'expired' }], visits: inWin(n) },
+    { id: 'E3_direct_member', memberships: [{ type: 'direct_sub', status: 'active' }], visits: [] },
+    { id: 'E4_direct_and_pass', memberships: [{ type: 'direct_sub', status: 'active' }, { type: 'platform_pass', status: 'active' }], visits: inWin(n) },
+    { id: 'E5_old_visits_only', memberships: [{ type: 'platform_pass', status: 'active' }], visits: Array.from({ length: n }, (_, i) => ({ daysAgo: w + 15 + i })) },
+    { id: 'E5b_old_visits_plus_one_new', memberships: [{ type: 'platform_pass', status: 'active' }], visits: [...Array.from({ length: n }, (_, i) => ({ daysAgo: w + 15 + i })), { daysAgo: 1 }] },
+    { id: 'E6_rejoin', memberships: [{ type: 'platform_pass', status: 'active' }], visits: inWin(n), previouslyEnrolled: true },
+  ];
+}
+
+/**
+ * G5 / D-R90: what cancelling NOW does under the CURRENT rules (subject to the M7-1E closure decision). Pure.
+ * → { outcome: 'cancelled_now' | 'closing' | 'not_allowed', effects: [codes] }
+ */
+export function cancellationEffects(c, inv) {
+  if (['cancelled', 'completed', 'closing'].includes(c.status)) return { outcome: 'not_allowed', effects: [`already_${c.status}`] };
+  const direct = ['draft', 'pending_approval'].includes(c.status) || (c.status === 'scheduled' && Number(c.committedCount) === 0);
+  if (direct) return { outcome: 'cancelled_now', effects: ['campaign_ends_now', 'open_terms_withdrawn', 'no_member_affected'] };
+  const effects = ['new_enrolments_stop_now', 'visits_after_now_earn_no_stamp', 'open_terms_withdrawn', 'campaign_closes_after_reconciliation'];
+  if (inv.reservedProgressing) effects.push('progressing_cards_keep_reservation_until_finalised');
+  if (inv.issuedOutstanding) effects.push('issued_rewards_stay_redeemable_until_expiry');
+  if (inv.underReview) effects.push('under_review_rewards_continue_review');
+  if (inv.redeemed) effects.push('redeemed_rewards_unchanged');
+  effects.push('nothing_released_early');
+  return { outcome: 'closing', effects };
+}
+
+/** D-R103: cost impact of an inventory increase, from the partner's own estimate. Informational; never a FitFlex charge. */
+export function inventoryCostImpact({ inventoryTotal, next, estimatedCostTzs }) {
+  const per = Number.isInteger(estimatedCostTzs) ? estimatedCostTzs : null;
+  const add = Math.max(0, next - inventoryTotal);
+  return { existingInventory: inventoryTotal, additional: add, revisedInventory: next, estimatedCostPerRewardTzs: per,
+    existingMaxCostTzs: per === null ? null : inventoryTotal * per, incrementalMaxCostTzs: per === null ? null : add * per,
+    revisedMaxCostTzs: per === null ? null : next * per, basis: 'partner_estimate_not_a_fitflex_charge' };
+}
+
+/**
+ * D-R95: inventory warning level of COMMITTED inventory, exact integer arithmetic (committed × 100 ≥ total × pct), the
+ * highest level only. → null | 'low' (80%) | 'critical' (95%) | 'full' (100%)
+ */
+export const INVENTORY_WARNING_LEVELS = Object.freeze([['full', 100], ['critical', 95], ['low', 80]]);
+export function inventoryWarningLevel({ committed, total }) {
+  const c = Number(committed); const t = Number(total);
+  if (!Number.isInteger(c) || !Number.isInteger(t) || t <= 0) return null;
+  for (const [level, pct] of INVENTORY_WARNING_LEVELS) if (c * 100 >= t * pct) return level;
+  return null;
+}
+export const warningRank = level => ({ low: 1, critical: 2, full: 3 })[level] ?? 0;
+
+/**
+ * G4: the partner campaign API's error contract — every error code the partner and admin campaign routes answer, with
+ * its HTTP status. Clients key their wording on these codes (localisation register). A spec checks the service source
+ * against this table and drives each code through the API.
+ */
+export const CAMPAIGN_ERROR_CODES = Object.freeze({
+  validation_failed: 422, no_changes: 422, pass_exposure_ack_required: 422,
+  acl_forbidden: 403, owner_required: 403, role_not_allowed: 403, self_approval: 403, not_your_gym: 403,
+  campaign_not_found: 404, gym_not_found: 404, feature_disabled: 404,
+  version_conflict: 409, invalid_transition: 409, active_campaign_exists: 409, nothing_pending: 409, no_draft: 409,
+  revision_open: 409, not_an_increase: 409, below_committed: 409, window_passed: 409, gym_not_eligible: 409, gym_not_enabled: 409,
+  not_suspended: 409, campaign_ended: 409, closure_permanent: 409, admin_hold: 403, system_hold: 403, pass_exposure_review_required: 409, not_pass_audience: 409, preview_stale: 409,
+  loyalty_unavailable: 503,
+});

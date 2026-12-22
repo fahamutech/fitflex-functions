@@ -328,6 +328,127 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     return { campaigns: rows.map(c => view(c, terms.filter(t => t.campaignId === c.id))) };
   }
 
+  // ── M7-1C reads (G1, G5, G6, G12, D-R103). None of these writes anything. ─────────────────────────────────────
+
+  /** G1: every campaign of the gym in one answer, with its inventory picture and what needs attention. */
+  async function overview({ actor, gymId }) {
+    if (!partnerOk(actor, gymId)) return fail('not_your_gym', 403);
+    const who = await partnerActor(db, actor, gymId);
+    if (who.error) return who;
+    const at = now();
+    const recent = new Date(+at - 90 * 86_400_000);
+    const rows = (await db('LoyaltyCampaign').where({ gymId })
+      .where(b => b.whereNotIn('status', ['cancelled', 'completed']).orWhere('updatedAt', '>=', recent))
+      .orderBy('createdAt', 'desc').limit(LIST_MAX)).map(plain);
+    const ids = rows.map(r => r.id);
+    const [terms, rewardRows, enrolRows] = ids.length ? await Promise.all([
+      db('LoyaltyCampaignTerms').whereIn('campaignId', ids).orderBy('version').then(r => r.map(plain)),
+      db('LoyaltyReward').whereIn('campaignId', ids).groupBy('campaignId', 'status').select('campaignId', 'status').count({ n: '*' }),
+      db('LoyaltyEnrolment').whereIn('campaignId', ids).where({ status: 'active' }).groupBy('campaignId').select('campaignId').count({ n: '*' }),
+    ]) : [[], [], []];
+    const totals = { campaigns: rows.length, live: 0, needsAttention: 0, activeMembers: 0, committed: 0, available: 0 };
+    const campaigns = rows.map((c) => {
+      const mine = terms.filter(t => t.campaignId === c.id);
+      const rewards = rewardRows.filter(r => r.campaignId === c.id).flatMap(r => Array.from({ length: Number(r.n) }, () => ({ status: r.status })));
+      const inv = R.inventoryBreakdown({ inventoryTotal: c.inventoryTotal, rewards, committedCount: c.committedCount });
+      const v = view(c, mine);
+      const t = v.openTerms ?? v.currentTerms;
+      const open = mine.find(x => OPEN_TERMS.includes(x.status));
+      const lastRejected = [...mine].reverse().find(x => x.status === 'rejected');
+      // D-R95: judged on the database counter (committedCount), the figure that refuses new reservations at 100%.
+      const warning = ['scheduled', 'active', 'paused'].includes(c.status) ? R.inventoryWarningLevel({ committed: c.committedCount, total: c.inventoryTotal }) : null;
+      const attention = [];
+      if (open?.status === 'draft' && c.status === 'draft' && lastRejected) attention.push('changes_requested');
+      else if (open?.status === 'draft') attention.push(c.status === 'draft' ? 'draft_not_submitted' : 'revision_not_submitted');
+      if (open?.status === 'pending_approval') attention.push('awaiting_fitflex');
+      if (c.status === 'paused') attention.push(c.holdBy === 'owner' ? 'paused_by_gym' : 'held_by_fitflex');
+      if (warning) attention.push(`inventory_${warning}`);
+      if (c.status === 'closing') attention.push('closing');
+      const activeMembers = Number(enrolRows.find(r => r.campaignId === c.id)?.n || 0);
+      if (['scheduled', 'active', 'paused', 'pending_approval'].includes(c.status)) totals.live += 1;
+      if (attention.length) totals.needsAttention += 1;
+      totals.activeMembers += activeMembers; totals.committed += inv.committed;
+      if (['scheduled', 'active', 'paused'].includes(c.status)) totals.available += inv.available;
+      return { id: c.id, status: c.status, displayStatus: v.displayStatus, name: t?.name ?? null, rewardName: t?.rewardName ?? null, objective: t?.objective ?? null,
+        startsAt: v.startsAt, endsAt: v.endsAt, holdBy: c.holdBy ?? null, holdKind: c.holdKind ?? null, holdReasonCategory: c.holdReasonCategory ?? null,
+        version: c.version, termsVersion: t?.version ?? null, openChange: open?.status ?? null, activeMembers, inventory: inv, inventoryWarning: warning, attention };
+    });
+    // Nested (not a top-level `campaigns`): these are summaries already free of people ids, not full campaign views.
+    return { overview: { gymId, asOf: at.toISOString(), totals, campaigns } };
+  }
+
+  /** G6: what this gym may set, and what the signed-in person may do. Read-only. */
+  async function settings({ actor, gymId }) {
+    if (!partnerOk(actor, gymId)) return fail('not_your_gym', 403);
+    const who = await partnerActor(db, actor, gymId);
+    if (who.error) return who;
+    const en = plain(await db('LoyaltyGymEnablement').where({ gymId }).first());
+    const env = flags();
+    const role = who.actor.role;
+    return { settings: {
+      gymId, enablement: { enabled: Boolean(en?.enabled), stampsEnabled: Boolean(en?.stampsEnabled), allowedCategories: en?.allowedCategories ?? [] },
+      availableCategories: R.effectiveCategories({ env, allowedCategories: en?.allowedCategories ?? [], eligibleCategories: R.LOYALTY_CATEGORIES.filter(x => x !== 'trainer') }),
+      features: { platformMembers: Boolean(env.platformMembers), sponsoredMembers: Boolean(env.sponsoredMembers), welcomeCredits: Boolean(env.welcomeCredits) },
+      limits: { ...R.TERMS_LIMITS, ...limits }, passDefaults: R.PASS_DEFAULTS, passWindows: R.PASS_WINDOWS, welcomeMax: R.WELCOME_MAX,
+      objectives: R.CAMPAIGN_OBJECTIVES, pauseReasonCategories: R.PAUSE_REASON_CATEGORIES, qualifyingSources: { default: R.DEFAULT_QUALIFYING_SOURCES, verified: R.VERIFIED_SOURCES },
+      rewardTypes: ['in_kind'], fixed: { rewardsPerMember: 1, maxStampsPerDay: 1, fundedBy: 'partner', cashValue: false, transferable: false },
+      you: { role, capabilities: Object.keys(R.CAPABILITIES).filter(cap => R.can(role, cap)) },
+    } };
+  }
+
+  /**
+   * G5: what cancelling now would do, under the CURRENT rules (subject to the M7-1E closure decision). The answer
+   * carries the campaign version and committed count; cancel accepts { version, previewCommitted } and refuses with
+   * version_conflict / preview_stale if either moved. freshUntil is advice for the screen (re-read after it).
+   */
+  async function cancelPreview({ actor, gymId, campaignId }) {
+    const found = await enter(db, { actor, gymId, campaignId });
+    if (found.error) return found;
+    const c = found.campaign;
+    const at = now();
+    const inv = await inventoryOf(db, c);
+    const eff = R.cancellationEffects(c, inv);
+    const approved = (await loadTerms(db, c.id)).find(t => t.status === 'approved');
+    const outstanding = inv.reservedProgressing + inv.issuedOutstanding + inv.underReview;
+    return { preview: {
+      campaignId: c.id, version: c.version, committed: c.committedCount, asOf: at.toISOString(), freshUntil: new Date(+at + 5 * 60_000).toISOString(),
+      subjectTo: 'M7-1E', canCancel: R.can(found.actor.role, 'campaign.cancel') && eff.outcome !== 'not_allowed', outcome: eff.outcome, effects: eff.effects,
+      inventory: inv, outstandingRewards: outstanding,
+      estimatedOutstandingCostTzs: Number.isInteger(approved?.estimatedCostTzs) ? outstanding * approved.estimatedCostTzs : null,
+      costBasis: 'partner_estimate_not_a_fitflex_charge',
+    } };
+  }
+
+  /** G12: the member preview of the open (or current) terms, with the D-R102 worked examples or given scenarios. Writes nothing. */
+  async function memberPreview({ actor, gymId, campaignId, body }) {
+    const found = await enter(db, { actor, gymId, campaignId });
+    if (found.error) return found;
+    const c = found.campaign;
+    const terms = await loadTerms(db, c.id);
+    const t = (body?.terms === 'current' ? null : terms.find(x => OPEN_TERMS.includes(x.status))) ?? terms.find(x => x.status === 'approved');
+    if (!t) return fail('no_draft', 409);
+    const en = plain(await db('LoyaltyGymEnablement').where({ gymId: c.gymId }).first());
+    const given = Array.isArray(body?.scenarios) ? body.scenarios : null;
+    if (given && given.length > 20) return fail('validation_failed', 422, { fields: [{ path: 'scenarios', code: 'too_many' }] });
+    const p = R.memberPreview({ campaign: c, terms: t, enablement: en, env: flags(), scenarios: given ?? R.standardPreviewScenarios(t), now: now() });
+    return { preview: { campaignId: c.id, termsVersion: t.version, termsStatus: t.status, version: c.version, ...p } };
+  }
+
+  /** D-R103: the cost picture of an inventory increase before it is made (?inventoryTotal=). Informational. */
+  async function inventoryPreview({ actor, gymId, campaignId, query }) {
+    const found = await enter(db, { actor, gymId, campaignId });
+    if (found.error) return found;
+    const c = found.campaign;
+    const next = Number(query?.inventoryTotal);
+    if (!Number.isInteger(next) || next < 1 || next > R.TERMS_LIMITS.inventoryTotal[1]) return fail('validation_failed', 422, { fields: [{ path: 'inventoryTotal', code: 'out_of_range' }] });
+    const approved = (await loadTerms(db, c.id)).find(t => t.status === 'approved') ?? (await loadTerms(db, c.id)).find(t => OPEN_TERMS.includes(t.status));
+    const impact = R.inventoryCostImpact({ inventoryTotal: c.inventoryTotal, next, estimatedCostTzs: approved?.estimatedCostTzs });
+    const refusal = next <= c.inventoryTotal ? 'not_an_increase'
+      : !R.checkExposureCeiling({ approvedTerms: approved?.status === 'approved' ? approved : null, reviewedInventory: c.passExposureReviewedInventory, next }).ok ? 'pass_exposure_review_required'
+        : !R.can(found.actor.role, 'campaign.inventory') ? 'owner_required' : null;
+    return { preview: { campaignId: c.id, version: c.version, ...impact, allowed: !refusal, refusal } };
+  }
+
   async function detail({ actor, gymId, campaignId }) {
     const found = await enter(db, { actor, gymId, campaignId });
     if (found.error) return found;
@@ -600,7 +721,8 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: saved, fromState: c.status, toState: c.status,
         data: { inventoryFrom: c.inventoryTotal, inventoryTo: next }, action: 'loyalty.campaign_inventory_increased',
         before: { inventoryTotal: c.inventoryTotal }, after: { inventoryTotal: next } });
-      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)),
+        costImpact: R.inventoryCostImpact({ inventoryTotal: c.inventoryTotal, next, estimatedCostTzs: approvedTerms?.estimatedCostTzs }) }; // D-R103
     });
   }
 
@@ -621,6 +743,10 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       actor = found.actor;
       if (actor.role !== 'admin' && !R.can(actor.role, 'campaign.cancel')) return fail('role_not_allowed', 403);
       const stale = versionOk(c, body); if (stale) return stale;
+      // G5: a client that showed the commitments preview may send the committed count it showed; if it moved, refuse.
+      if (body?.previewCommitted !== undefined && Number(body.previewCommitted) !== Number(c.committedCount)) {
+        return fail('preview_stale', 409, { committed: c.committedCount, previewCommitted: body.previewCommitted });
+      }
       const direct = ['draft', 'pending_approval'].includes(c.status) || (c.status === 'scheduled' && c.committedCount === 0);
       const to = direct ? 'cancelled' : 'closing';
       const move = R.checkCampaignMove({ from: c.status, to, role: actor.role });
@@ -933,6 +1059,6 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
 
   return {
     list, detail, createDraft, editDraft, check, submit, withdraw, createRevision, pause, resume, increaseInventory, cancel, discard,
-    history, inventory, adminList, approve, reject, suspend, liftSuspension, commitments, reviewPassExposure, partnerize,
+    history, inventory, overview, settings, cancelPreview, memberPreview, inventoryPreview, adminList, approve, reject, suspend, liftSuspension, commitments, reviewPassExposure, partnerize,
   };
 }
