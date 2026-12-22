@@ -207,6 +207,7 @@ import { createShopPreferenceService } from '../services/shop-preference-service
 import { createPgShopPreferenceStore, forgetShopPreference } from '../infra/shop-preference-store-pg.mjs';
 import { signServedToken } from '../auth/promotion-token.mjs';
 import { createPromotionEventsService } from '../services/promotion-events-service.mjs';
+import { createWebsiteIntakeService } from '../services/website-intake-service.mjs';
 import { createPromotionAnalyticsService } from '../services/promotion-analytics-service.mjs';
 import { createZebraDocumentStore, createZebraPublicStore } from '../infra/storage-client.mjs';
 import { createPgEventCatalogueStore } from '../infra/event-catalogue-store-pg.mjs';
@@ -2090,3 +2091,6 @@ if (loyaltyFlags().loyalty && process.env.FITFLEX_SKIP_LOYALTY_START_RECORD !== 
 // FitFlex Rewards · M6b: partner correction requests, member disputes, FitFlex case decisions and appeals
 // (LOYALTY_REDEMPTION_CORRECTIONS). docs/loyalty-m6b-redemption-cases.md. Dormant; NO job is registered.
 export const loyaltyRedemptionCaseService = createLoyaltyRedemptionCaseService({ db, flags: loyaltyFlags, redemption: loyaltyRedemptionService });
+// Website intake (dormant: routes behind WEBSITE_INTAKE): the public website's lead forms and button counts, moved here
+// from the website's own Supabase project. WEBSITE_INTAKE.md.
+export const websiteIntakeService = createWebsiteIntakeService({ db, sms: smsService });

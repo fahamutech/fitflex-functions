@@ -31,7 +31,8 @@ export const SMS_MAX_LENGTH = 306;
 export const REMINDER_MAX_ATTEMPTS = 3;
 export const BOOKING_REMINDER_HOURS = 3;
 export const RENEWAL_REMINDER_DAYS = 3;
-export const SMS_CATEGORIES = ['otp', 'reminder', 'campaign', 'invitation', 'test'];
+// app_link: the app's download link, sent once a day at most to a number that asked for it on the website (website intake).
+export const SMS_CATEGORIES = ['otp', 'reminder', 'campaign', 'invitation', 'test', 'app_link'];
 export const SMS_STATUSES = ['queued', 'accepted', 'failed'];
 /** What the provider later reports about an accepted SMS (null: not asked yet). */
 export const SMS_DELIVERY_STATUSES = ['delivered', 'undelivered', 'pending', 'unknown'];
