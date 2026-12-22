@@ -2,7 +2,10 @@
 // dev-only mock login. Owns role/approval-status normalization rules.
 import { randomUUID } from 'node:crypto';
 import { verifyPassword } from '../auth/password-credentials.mjs';
-import { buildDevIdentity, devMarketplaceProduct, DEV_GYM_ID, DEV_OWNER_GYM_ID } from '../shared/dev-login.mjs';
+import {
+  buildDevIdentity, devMarketplaceProduct, DEV_GYM_ID, DEV_OWNER_GYM_ID, DEV_VENDOR_ID,
+  DEV_GYM_STAFF_ACL, DEV_VENDOR_STAFF_ROLE, DEV_VENDOR_STAFF_PERMISSIONS,
+} from '../shared/dev-login.mjs';
 import { normalizeEmail, sameEmail } from '../shared/identifiers.mjs';
 import { toSessionUser } from '../shared/session-user.mjs';
 import { identityFlag, recordFirebaseEvidenceOn, adminEmailsStrictOn } from '../shared/feature-flags.mjs';
@@ -489,7 +492,7 @@ export function createAuthService({
   async function devLogin({ role }) {
     if (process.env.NODE_ENV === 'production') return { error: 'dev_login_disabled_in_production', status: 403 };
     const identity = buildDevIdentity(role);
-    if (!identity) return { error: 'invalid_role', status: 400, allowed: ['member', 'trainer', 'owner', 'vendor'] };
+    if (!identity) return { error: 'invalid_role', status: 400, allowed: ['member', 'trainer', 'owner', 'vendor', 'gym_staff', 'vendor_staff'] };
 
     const now = new Date();
     const nowIso = now.toISOString();
@@ -510,18 +513,43 @@ export function createAuthService({
       equipment: ['treadmills', 'squat racks', 'dumbbell racks'],
     }, {}));
 
+    const devOwnerGym = () => gyms.upsertAsync(g => g.id === DEV_OWNER_GYM_ID, gymService.normalizeGymPayload({
+      id: DEV_OWNER_GYM_ID,
+      name: 'Dev Owner Gym',
+      tier: 'standard',
+      location: 'Mikocheni, Dar es Salaam',
+      perVisitRate: 5000,
+      status: 'active',
+      images: ['https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=800'],
+      amenities: ['lockers', 'showers'],
+    }, {}));
+    const vendorIdentity = buildDevIdentity('vendor');
+    const devVendor = () => users.upsertAsync(u => u.id === DEV_VENDOR_ID, {
+      id: DEV_VENDOR_ID, userType: 'vendor', email: vendorIdentity.email, phone: vendorIdentity.phone,
+      displayName: vendorIdentity.displayName, accountStatus: 'active', approvalStatus: 'approved',
+      onboardingCompleted: true,
+      vendorProfile: {
+        vendorId: DEV_VENDOR_ID,
+        businessName: 'FitFlex Performance Store',
+        logo: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=300',
+        banner: 'https://images.unsplash.com/photo-1599058917212-d750089bc07e?w=900',
+        description: 'Trusted fitness equipment and nutrition in Tanzania.',
+        businessCategory: 'Fitness equipment',
+        contactNumber: vendorIdentity.phone,
+        email: vendorIdentity.email,
+        address: 'Masaki, Dar es Salaam',
+        deliveryRegions: ['Dar es Salaam', 'Arusha'],
+        businessHours: { summary: 'Mon-Sat 08:00-18:00' },
+        settlementAccount: { provider: 'M-Pesa', account: vendorIdentity.phone },
+        status: 'published',
+        updatedAt: nowIso,
+      },
+      createdAt: nowIso, updatedAt: nowIso,
+    });
+
     let user;
     if (identity.userType === 'gym_operator') {
-      await gyms.upsertAsync(g => g.id === DEV_OWNER_GYM_ID, gymService.normalizeGymPayload({
-        id: DEV_OWNER_GYM_ID,
-        name: 'Dev Owner Gym',
-        tier: 'standard',
-        location: 'Mikocheni, Dar es Salaam',
-        perVisitRate: 5000,
-        status: 'active',
-        images: ['https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=800'],
-        amenities: ['lockers', 'showers'],
-      }, {}));
+      await devOwnerGym();
       user = await users.upsertAsync(u => u.id === identity.id, {
         id: identity.id, userType: 'gym_operator', email: identity.email, phone: identity.phone,
         displayName: identity.displayName, accountStatus: 'active', approvalStatus: 'approved',
@@ -545,31 +573,30 @@ export function createAuthService({
         status: 'active', approvalStatus: 'approved',
       }, {}));
     } else if (identity.userType === 'vendor') {
-      user = await users.upsertAsync(u => u.id === identity.id, {
-        id: identity.id, userType: 'vendor', email: identity.email, phone: identity.phone,
-        displayName: identity.displayName, accountStatus: 'active', approvalStatus: 'approved',
-        onboardingCompleted: true,
-        vendorProfile: {
-          vendorId: identity.id,
-          businessName: 'FitFlex Performance Store',
-          logo: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=300',
-          banner: 'https://images.unsplash.com/photo-1599058917212-d750089bc07e?w=900',
-          description: 'Trusted fitness equipment and nutrition in Tanzania.',
-          businessCategory: 'Fitness equipment',
-          contactNumber: identity.phone,
-          email: identity.email,
-          address: 'Masaki, Dar es Salaam',
-          deliveryRegions: ['Dar es Salaam', 'Arusha'],
-          businessHours: { summary: 'Mon-Sat 08:00-18:00' },
-          settlementAccount: { provider: 'M-Pesa', account: identity.phone },
-          status: 'published',
-          updatedAt: nowIso,
-        },
-        createdAt: nowIso, updatedAt: nowIso,
-      });
+      user = await devVendor();
       if (products) {
         await products.upsertAsync(p => p.id === 'prd_dev_marketplace', devMarketplaceProduct(identity.id, nowIso));
       }
+    } else if (identity.userType === 'gym_staff') {
+      // Staff of the dev owner's gym with some scopes only (as an owner would add them).
+      await devOwnerGym();
+      user = await users.upsertAsync(u => u.id === identity.id, {
+        id: identity.id, userType: 'gym_staff', email: identity.email, phone: identity.phone,
+        displayName: identity.displayName, accountStatus: 'active', approvalStatus: 'approved',
+        portalUser: false, aclPermissions: [...DEV_GYM_STAFF_ACL],
+        gymIds: [DEV_OWNER_GYM_ID], gymId: DEV_OWNER_GYM_ID,
+        onboardingCompleted: true, createdAt: nowIso, updatedAt: nowIso,
+      });
+    } else if (identity.userType === 'vendor_staff') {
+      // Staff of the dev vendor: an orders manager (as the vendor would add them).
+      await devVendor();
+      user = await users.upsertAsync(u => u.id === identity.id, {
+        id: identity.id, userType: 'vendor_staff', vendorId: DEV_VENDOR_ID,
+        email: identity.email, phone: identity.phone, displayName: identity.displayName,
+        vendorRole: DEV_VENDOR_STAFF_ROLE, vendorPermissions: [...DEV_VENDOR_STAFF_PERMISSIONS],
+        accountStatus: 'active', approvalStatus: 'approved',
+        onboardingCompleted: true, createdAt: nowIso, updatedAt: nowIso,
+      });
     } else {
       user = await users.upsertAsync(u => u.id === identity.id, {
         id: identity.id, userType: 'member', email: identity.email, phone: identity.phone,
@@ -585,7 +612,9 @@ export function createAuthService({
       });
     }
 
-    const token = signJwt({ sub: user.id, userType: user.userType, email: user.email, gymId: user.gymId });
+    // Staff need their scopes / vendorId in the token, as a real sign-in gives them.
+    const staff = user.userType === 'gym_staff' || user.userType === 'vendor_staff';
+    const token = signJwt(staff ? sessionClaims(user) : { sub: user.id, userType: user.userType, email: user.email, gymId: user.gymId });
     console.log(`[dev-login] minted session for ${user.userType} (${user.id})`);
     const devPubId = await publicUserId(user);
     return { token, user: { ...toSessionUser(user), publicId: devPubId, userCode: devPubId }, pendingApproval: false };

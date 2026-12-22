@@ -10,6 +10,9 @@ const ROLE_ALIASES = Object.freeze({
   gym_owner: 'gym_operator',
   gym_operator: 'gym_operator',
   vendor: 'vendor',
+  gym_staff: 'gym_staff',
+  staff: 'gym_staff',
+  vendor_staff: 'vendor_staff',
 });
 
 const IDENTITIES = Object.freeze({
@@ -37,6 +40,20 @@ const IDENTITIES = Object.freeze({
     phone: '+255700000013',
     displayName: 'Dev Vendor',
   },
+  // Staff of the dev owner's gym and of the dev vendor, with only some
+  // permissions, so permission-limited screens can be seen (2026-12-22).
+  gym_staff: {
+    id: 'usr_dev_gym_staff',
+    email: 'dev.gymstaff@fitflex.test',
+    phone: '+255700000014',
+    displayName: 'Dev Gym Staff',
+  },
+  vendor_staff: {
+    id: 'usr_dev_vendor_staff',
+    email: 'dev.vendorstaff@fitflex.test',
+    phone: '+255700000015',
+    displayName: 'Dev Vendor Staff',
+  },
 });
 
 /** Normalise an incoming role string to a canonical userType, or null if unknown. */
@@ -56,6 +73,13 @@ export function buildDevIdentity(role) {
 
 export const DEV_GYM_ID = 'gym_dev_demo';
 export const DEV_OWNER_GYM_ID = 'gym_dev_owner';
+/** The dev vendor's user id, which is also its vendorId. */
+export const DEV_VENDOR_ID = 'usr_dev_vendor';
+/** Gym staff: members and check-ins, not gyms or payments. */
+export const DEV_GYM_STAFF_ACL = Object.freeze(['members', 'checkins']);
+/** Vendor staff: an orders manager with the orders permission only. */
+export const DEV_VENDOR_STAFF_ROLE = 'orders_manager';
+export const DEV_VENDOR_STAFF_PERMISSIONS = Object.freeze(['orders']);
 
 /**
  * The marketplace product the dev vendor login seeds. It has no reviews and no
