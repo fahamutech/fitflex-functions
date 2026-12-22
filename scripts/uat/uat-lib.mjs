@@ -168,8 +168,23 @@ export function backendEnv({ uat, baseEnv = process.env, extra = {} }) {
     GYM_DIRECTORY: 'true', IDENTITY_V2: 'true', V2_PIN_LOGIN: 'true',
     VERIFICATION_EMAIL_PROVIDER: 'fake', VERIFICATION_SMS_PROVIDER: 'fake',
     FITFLEX_ADMIN_EMAILS: 'uat-admin@example.test', KYC_ENFORCEMENT: 'off', ZEBRA_BASE_URL: 'http://127.0.0.1:9',
+    ...rewardsEnv(uat),
     ...extra,
   };
+}
+
+/** Server switches FitFlex Rewards device UAT needs (M6f; docs/uat in fitflex-mobile). */
+export const REWARDS_UAT_FLAGS = Object.freeze(['LOYALTY', 'LOYALTY_CAMPAIGNS', 'LOYALTY_ENROLMENT', 'LOYALTY_STAMPS', 'LOYALTY_ISSUANCE',
+  'LOYALTY_REDEEM', 'LOYALTY_REDEMPTION_CORRECTIONS', 'LOYALTY_PLATFORM_MEMBERS', 'LOYALTY_WELCOME_CREDITS']);
+/**
+ * Rewards UAT, only when the owner turned it on in ~/.fitflex-uat/uat.env (UAT_REWARDS=true) with a UAT-only code key
+ * (UAT_LOYALTY_CODE_HMAC_KEYS="uat1:<64 hex>"). Without UAT_REWARDS nothing is added; a missing or malformed key refuses.
+ */
+export function rewardsEnv(uat) {
+  if (uat?.UAT_REWARDS !== 'true') return {};
+  const key = String(uat.UAT_LOYALTY_CODE_HMAC_KEYS || '');
+  if (!/^uat[a-z0-9]*:[0-9a-f]{64}$/.test(key)) throw new Error('UAT_REWARDS=true needs UAT_LOYALTY_CODE_HMAC_KEYS="uat1:<64 hex characters>" in uat.env (a UAT-only key).');
+  return { ...Object.fromEntries(REWARDS_UAT_FLAGS.map(f => [f, 'true'])), LOYALTY_CODE_HMAC_KEYS: key };
 }
 
 /** Replace the build-time placeholder with the address the phone used (only if that address is one we serve). */
