@@ -103,9 +103,18 @@ export const ownerLoyaltyValidationUnavailable = {
 };
 export const ownerLoyaltyRedemptions = {
   created, method: 'get', path: P,
-  description: `Partner: rewards given at this gym (newest first; ?limit ≤ 100, ?status effective | corrected, ?before = the previous page's nextBefore): reference, time, reward, member first name + initial, who gave it, status, correction window. → { redemptions, nextBefore }. Read-only: stays available while LOYALTY_REDEEM is off (404 feature_disabled unless LOYALTY is on). Gym owner, or staff with \`loyalty_redeem\` at this gym (403 otherwise).`,
+  description: `Partner: rewards given at this gym (newest first; ?limit ≤ 100, ?status effective | corrected, ?before = the previous page's nextBefore; D-R72: ?reference = one exact FFR-XXXXXX, ?from / ?to = EAT days YYYY-MM-DD, both inclusive, at most 366 days; filters combine and search the whole history, 422 validation_failed { fields } otherwise): reference, time, reward, member first name + initial, who gave it, status, correction window. → { redemptions, nextBefore }. Read-only: stays available while LOYALTY_REDEEM is off (404 feature_disabled unless LOYALTY is on). Gym owner, or staff with \`loyalty_redeem\` at this gym (403 otherwise).`,
   onGuard: partnerReadGuard('get', `GET ${P}`),
   onRequest: handle('recent', null, req => svc.recent({ actor: partner(req), gymId: req.params.gymId, query: req.query || {} })),
+};
+
+// D-R75: a read-only enquiry, kept apart from confirm so asking "what happened?" can never give a reward.
+const statusLimiter = createVendorLimiter({ perMinute: 30 });
+export const ownerLoyaltyConfirmationStatus = {
+  created, method: 'get', path: `${P}/validations/:validationId/status`,
+  description: `Partner (D-R75): what happened to a confirmation, without changing anything (no redemption, no attempt record, no state change; safe to repeat). → { outcome: confirmed (+ redemption, same shape as confirm) | processing | not_recorded | validation_expired | refused (+ reason already_redeemed | validation_ended | code_expired | reward_held | redemption_paused | reward_expired | …), checkedAt, validation? }. Only the person who checked the code, or the gym owner (404 validation_not_found for anyone else or another gym's id). 403 not_allowed once the permission is gone. Read-only: stays available while LOYALTY_REDEEM is off (404 feature_disabled unless LOYALTY is on).`,
+  onGuard: partnerReadGuard('get', `GET ${P}/validations/:validationId/status`),
+  onRequest: handle('status', statusLimiter, req => svc.confirmationStatus({ actor: partner(req), gymId: req.params.gymId, validationId: req.params.validationId })),
 };
 
 export const adminLoyaltyIssueRun = {

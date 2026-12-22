@@ -992,6 +992,39 @@ export const REFERENCE_PATTERN = /^FFR-[0-9A-HJ-NP-Z]{6}$/;
 /** FitFlex's own permission for redemption corrections and disputes (F-M6-6). Never granted automatically. */
 export const ADMIN_SCOPE_REDEMPTION = 'loyalty_redemption_admin';
 
+/** Longest from/to range the partner history accepts (D-R72). */
+export const HISTORY_MAX_RANGE_DAYS = 366;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const realDay = (d) => {
+  if (!DAY_RE.test(d)) return false;
+  const t = Date.parse(`${d}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d;
+};
+/**
+ * D-R72: partner history filters. ?reference exact (FFR-XXXXXX, case and spaces forgiven), ?from / ?to EAT calendar days, both
+ * inclusive. → { reference, fromAt, toBefore } (UTC instants: from's EAT midnight, the EAT midnight after `to`) or { error, fields }.
+ */
+export function parseRedemptionHistoryFilters(query = {}) {
+  const fields = {};
+  const out = { reference: null, fromAt: null, toBefore: null };
+  if (query.reference != null && query.reference !== '') {
+    const ref = String(query.reference).replace(/\s+/g, '').toUpperCase();
+    if (REFERENCE_PATTERN.test(ref)) out.reference = ref; else fields.reference = 'FFR-XXXXXX';
+  }
+  const from = query.from == null || query.from === '' ? null : String(query.from);
+  const to = query.to == null || query.to === '' ? null : String(query.to);
+  if (from && !realDay(from)) fields.from = 'YYYY-MM-DD';
+  if (to && !realDay(to)) fields.to = 'YYYY-MM-DD';
+  if (from && to && !fields.from && !fields.to) {
+    if (from > to) fields.to = 'on or after from';
+    else if ((Date.parse(to) - Date.parse(from)) / DAY_MS + 1 > HISTORY_MAX_RANGE_DAYS) fields.to = `at most ${HISTORY_MAX_RANGE_DAYS} days after from`;
+  }
+  if (Object.keys(fields).length) return { error: 'validation_failed', fields };
+  if (from) out.fromAt = eatDayBounds(from).start;
+  if (to) out.toBefore = eatDayBounds(to).end;
+  return out;
+}
+
 /** F-M6-3: staff see the first name and the last name's initial, nothing else about the member. */
 export function memberDisplayName(displayName) {
   const parts = String(displayName ?? '').trim().split(/\s+/).filter(Boolean);

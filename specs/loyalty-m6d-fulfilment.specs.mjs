@@ -564,3 +564,195 @@ test('HTTP: admin fulfilment routes need the loyalty admin scope', async () => {
 test('migration: down refuses while fulfilment evidence exists', async () => {
   await assert.rejects(m6d.down(db), /fails closed/);
 });
+
+// ── M6e closure: D-R72 history search, D-R75 read-only confirmation status ──────
+const recentOf = (w, query, who = w.staff) => w.red.recent({ actor: asPerson(who), gymId: w.g, query });
+const statusOf = (w, validationId, who = w.staff) => w.red.confirmationStatus({ actor: asPerson(who), gymId: w.g, validationId });
+/** Everything a status enquiry could possibly change, for a before/after comparison. */
+async function snapshot(w, rewardId, validationId) {
+  const strip = r => JSON.parse(JSON.stringify(r ?? null));
+  return {
+    reward: strip(await db('LoyaltyReward').where({ id: rewardId }).first()),
+    validation: strip(await db('LoyaltyRedemptionValidation').where({ id: validationId }).first()),
+    creds: strip(await db('LoyaltyRedemptionCredential').where({ rewardId }).orderBy('id')),
+    redemptions: Number((await db('LoyaltyRedemption').where({ rewardId }).count({ n: '*' }))[0].n),
+    attempts: Number((await db('LoyaltyRedemptionAttempt').where({ gymId: w.g }).count({ n: '*' }))[0].n),
+    events: Number((await db('LoyaltyEvent').where({ gymId: w.g }).count({ n: '*' }))[0].n),
+    campaign: strip(await db('LoyaltyCampaign').where({ id: w.c.id }).first('committedCount', 'version', 'status')),
+  };
+}
+
+test('D-R72 rules: reference exact (case and spaces forgiven), EAT days inclusive, bad input refused', () => {
+  assert.deepEqual(R.parseRedemptionHistoryFilters({}), { reference: null, fromAt: null, toBefore: null });
+  assert.equal(R.parseRedemptionHistoryFilters({ reference: ' ffr-ab12cd ' }).reference, 'FFR-AB12CD');
+  assert.equal(R.parseRedemptionHistoryFilters({ reference: 'FFR-AB12' }).fields.reference, 'FFR-XXXXXX', 'no partial match');
+  assert.equal(R.parseRedemptionHistoryFilters({ reference: "FFR-AB12C' OR 1=1" }).error, 'validation_failed');
+  const f = R.parseRedemptionHistoryFilters({ from: '2025-03-01', to: '2025-03-01' });
+  assert.equal(f.fromAt.toISOString(), '2025-02-28T21:00:00.000Z', 'EAT midnight');
+  assert.equal(f.toBefore.toISOString(), '2025-03-01T21:00:00.000Z', 'the EAT midnight after `to` (exclusive)');
+  assert.equal(R.parseRedemptionHistoryFilters({ from: '2025-02-30' }).fields.from, 'YYYY-MM-DD');
+  assert.equal(R.parseRedemptionHistoryFilters({ to: '01/03/2025' }).fields.to, 'YYYY-MM-DD');
+  assert.equal(R.parseRedemptionHistoryFilters({ from: '2025-03-02', to: '2025-03-01' }).error, 'validation_failed');
+  assert.equal(R.parseRedemptionHistoryFilters({ from: '2024-01-01', to: '2025-03-01' }).error, 'validation_failed', 'at most 366 days');
+  assert.equal(R.parseRedemptionHistoryFilters({ from: '2024-03-01', to: '2025-02-28' }).error, undefined);
+});
+
+test('D-R72 search: exact reference found beyond the first page; EAT day boundaries; filters combine; no other gym', async () => {
+  const w = await world({ month: 8 });
+  const refs = [];
+  // Three handovers: 23:59:30 EAT on the 20th, 00:00:00 EAT on the 21st, 12:00 EAT on the 22nd.
+  const at = [day(w, 20, 23, 59), day(w, 21, 0, 0), day(w, 22, 12, 0)];
+  at[0] = new Date(+at[0] + 30_000);
+  for (let i = 0; i < 3; i += 1) {
+    const { u, rewardId } = await ready(w, { from: 4 + i * 4 });
+    w.set(at[i]);
+    const v = await validated(w, w.staff, { code: (await codeFor(w, u, rewardId)).code });
+    refs.push((await confirmAs(w, w.staff, v.id)).redemption.reference);
+  }
+  // Page 1 holds only the newest; the oldest is still found by reference.
+  const p1 = await recentOf(w, { limit: '1' });
+  assert.deepEqual(p1.redemptions.map(r => r.reference), [refs[2]]);
+  const found = await recentOf(w, { limit: '1', reference: refs[0].toLowerCase() });
+  assert.deepEqual(found.redemptions.map(r => r.reference), [refs[0]]);
+  assert.equal(found.nextBefore, null);
+  assert.equal((await recentOf(w, { reference: 'FFR-000000' })).redemptions.length, 0);
+  // EAT boundaries.
+  const daysOf = async q => (await recentOf(w, q)).redemptions.map(r => r.reference);
+  assert.deepEqual(await daysOf({ from: `2025-${w.mm}-20`, to: `2025-${w.mm}-20` }), [refs[0]], '23:59:30 EAT belongs to the 20th');
+  assert.deepEqual(await daysOf({ from: `2025-${w.mm}-21`, to: `2025-${w.mm}-21` }), [refs[1]], '00:00 EAT belongs to the 21st');
+  assert.deepEqual(await daysOf({ from: `2025-${w.mm}-21` }), [refs[2], refs[1]]);
+  assert.deepEqual(await daysOf({ to: `2025-${w.mm}-21` }), [refs[1], refs[0]]);
+  // Paging inside a range.
+  const r1 = await recentOf(w, { from: `2025-${w.mm}-20`, to: `2025-${w.mm}-22`, limit: '2' });
+  const r2 = await recentOf(w, { from: `2025-${w.mm}-20`, to: `2025-${w.mm}-22`, limit: '2', before: r1.nextBefore });
+  assert.deepEqual([...r1.redemptions, ...r2.redemptions].map(r => r.reference), [refs[2], refs[1], refs[0]]);
+  // Filters combine (AND).
+  assert.equal((await recentOf(w, { reference: refs[0], from: `2025-${w.mm}-21` })).redemptions.length, 0);
+  assert.equal((await recentOf(w, { reference: refs[0], status: 'corrected' })).redemptions.length, 0);
+  assert.equal((await recentOf(w, { reference: refs[0], status: 'effective' })).redemptions.length, 1);
+  // Bad input.
+  assert.equal((await recentOf(w, { from: `2025-${w.mm}-22`, to: `2025-${w.mm}-20` })).status, 422);
+  // Another gym: its own (empty) history, never this gym's redemption; no access to this gym at all.
+  const other = await world({ month: 8 });
+  assert.equal((await other.red.recent({ actor: asPerson(other.staff), gymId: other.g, query: { reference: refs[0] } })).redemptions.length, 0);
+  assert.equal((await w.red.recent({ actor: asPerson(other.staff), gymId: w.g, query: { reference: refs[0] } })).status, 403);
+  // Over HTTP (real clock for the route; data from above).
+  flagsOn();
+  const st = staffClaims(w.staff, w.g);
+  const h = await hit('GET', `${P(w.g)}?limit=1&reference=${refs[0]}`, st);
+  assert.equal(h.status, 200, JSON.stringify(h.body));
+  assert.deepEqual(h.body.redemptions.map(r => r.reference), [refs[0]]);
+  assert.equal((await hit('GET', `${P(w.g)}?reference=${refs[0]}`, staffClaims(other.staff, other.g))).status, 403, 'search against an unauthorised gym');
+  assert.equal((await hit('GET', `${P(w.g)}?from=2025-13-01`, st)).status, 422);
+  const json = JSON.stringify(h.body);
+  for (const k of ['phone', 'email', 'userId', 'credential', 'token', 'codeHash']) assert.equal(json.includes(k), false, k);
+});
+
+test('D-R75 status: read-only; not_recorded → confirmed with the original reference; repeats change nothing', async () => {
+  const w = await world({ month: 9 });
+  const { u, rewardId } = await ready(w);
+  const v = await validated(w, w.staff, { code: (await codeFor(w, u, rewardId)).code });
+  // First request never reached the server.
+  const before = await snapshot(w, rewardId, v.id);
+  for (let i = 0; i < 5; i += 1) assert.equal((await statusOf(w, v.id)).outcome, 'not_recorded');
+  assert.deepEqual(await snapshot(w, rewardId, v.id), before, 'five enquiries changed nothing');
+  // A deliberate retry with the original key gives the reward once.
+  const key = uid('idem');
+  const c = await confirmAs(w, w.staff, v.id, key);
+  // Server committed, answer lost: the enquiry returns the original reference.
+  const s1 = await statusOf(w, v.id);
+  assert.equal(s1.outcome, 'confirmed');
+  assert.equal(s1.redemption.reference, c.redemption.reference);
+  assert.equal(s1.redemption.correctionWindowEndsAt, c.redemption.correctionWindowEndsAt);
+  const after1 = await snapshot(w, rewardId, v.id);
+  for (let i = 0; i < 5; i += 1) assert.equal((await statusOf(w, v.id)).redemption.reference, c.redemption.reference);
+  w.add(30 * MIN); // past the validation's end: still confirmed
+  assert.equal((await statusOf(w, v.id)).outcome, 'confirmed');
+  assert.deepEqual(await snapshot(w, rewardId, v.id), after1);
+  assert.equal(after1.redemptions, 1);
+  // The view carries no member contact or credential data.
+  const json = JSON.stringify(s1);
+  for (const k of ['phone', 'email', 'token', 'codeHash', 'userId']) assert.equal(json.includes(k), false, k);
+});
+
+test('D-R75 status: expired, refused (cancelled, redeemed elsewhere), who may ask, revoked permission', async () => {
+  const w = await world({ month: 10 });
+  const a = await ready(w);
+  const v1 = await validated(w, w.staff, { code: (await codeFor(w, a.u, a.rewardId)).code });
+  // Other staff at the same gym: as if the id did not exist. The owner may ask.
+  assert.equal((await statusOf(w, v1.id, w.staff2)).status, 404);
+  assert.equal((await statusOf(w, v1.id, w.owner.id)).outcome, 'not_recorded');
+  assert.equal((await statusOf(w, 'lrv_nothing')).status, 404);
+  // Another gym's staff: no access.
+  const other = await world({ month: 10 });
+  assert.equal((await w.red.confirmationStatus({ actor: asPerson(other.staff), gymId: w.g, validationId: v1.id })).status, 403);
+  assert.equal((await other.red.confirmationStatus({ actor: asPerson(other.staff), gymId: other.g, validationId: v1.id })).status, 404);
+  // Expired validation.
+  w.add(10 * MIN);
+  assert.equal((await statusOf(w, v1.id)).outcome, 'validation_expired');
+  // Cancelled.
+  const v2 = await validated(w, w.staff, { code: (await codeFor(w, a.u, a.rewardId)).code });
+  await w.red.cancelValidation({ actor: asPerson(w.staff), gymId: w.g, validationId: v2.id });
+  const s2 = await statusOf(w, v2.id);
+  assert.deepEqual([s2.outcome, s2.reason, s2.validation.endReason], ['refused', 'validation_ended', 'cancelled']);
+  // Redeemed through another validation (e.g. a second receptionist).
+  const v3 = await validated(w, w.staff, { code: (await codeFor(w, a.u, a.rewardId)).code });
+  const credB = await codeFor(w, a.u, a.rewardId);
+  const v4 = await validated(w, w.staff2, { code: credB.code });
+  await confirmAs(w, w.staff2, v4.id);
+  const s3 = await statusOf(w, v3.id);
+  assert.deepEqual([s3.outcome, s3.reason], ['refused', 'already_redeemed']);
+  // Permission removed while recovering.
+  const b = await ready(w, { from: 8 });
+  const v5 = await validated(w, w.staff, { code: (await codeFor(w, b.u, b.rewardId)).code });
+  await db('User').where({ id: w.staff }).update({ aclPermissions: ['checkins'] });
+  assert.equal((await statusOf(w, v5.id)).status, 403);
+  await db('User').where({ id: w.staff }).update({ aclPermissions: ['loyalty_redeem'] });
+  assert.equal((await statusOf(w, v5.id)).outcome, 'not_recorded');
+});
+
+test('D-R75 status: processing while a confirmation holds the validation; concurrent confirms give one redemption', async () => {
+  const w = await world({ month: 11 });
+  const { u, rewardId } = await ready(w);
+  const v = await validated(w, w.staff, { code: (await codeFor(w, u, rewardId)).code });
+  // Hold the row the way confirm does, then ask.
+  let release;
+  const held = new Promise((res) => { release = res; });
+  let locked;
+  const isLocked = new Promise((res) => { locked = res; });
+  const holder = db.transaction(async (trx) => {
+    await trx('LoyaltyRedemptionValidation').where({ id: v.id }).forUpdate().first();
+    locked();
+    await held;
+  });
+  await isLocked;
+  let during;
+  try { during = await statusOf(w, v.id); } finally { release(); await holder; }
+  assert.equal(during.outcome, 'processing', JSON.stringify(during));
+  assert.equal((await statusOf(w, v.id)).outcome, 'not_recorded');
+  // Two devices confirm at once with different keys: one redemption, both see the same reference.
+  const [x, y] = await Promise.all([confirmAs(w, w.staff, v.id, uid('k1')), confirmAs(w, w.staff, v.id, uid('k2'))]);
+  const refs = [x, y].map(r => r.redemption?.reference).filter(Boolean);
+  assert.ok(refs.length >= 1, JSON.stringify([x, y]));
+  assert.equal(new Set(refs).size, 1);
+  assert.equal(Number((await db('LoyaltyRedemption').where({ rewardId }).count({ n: '*' }))[0].n), 1);
+  assert.equal((await statusOf(w, v.id)).redemption.reference, refs[0]);
+});
+
+test('HTTP D-R75 status: route answers, other staff 404, manager-only 403, readable while LOYALTY_REDEEM is off', async () => {
+  const w = await world({ month: 12 });
+  const { u, rewardId } = await ready(w);
+  const v = await validated(w, w.staff, { code: (await codeFor(w, u, rewardId)).code });
+  flagsOn();
+  const url = `${P(w.g)}/validations/${v.id}/status`;
+  const r1 = await hit('GET', url, staffClaims(w.staff, w.g));
+  assert.equal(r1.status, 200, JSON.stringify(r1.body));
+  assert.ok(['not_recorded', 'validation_expired'].includes(r1.body.outcome), r1.body.outcome); // real clock on the route
+  assert.equal((await hit('GET', url, staffClaims(w.staff2, w.g, ['loyalty_redeem', 'checkins']))).status, 404);
+  assert.equal((await hit('GET', url, staffClaims(w.manager, w.g, ['loyalty_manage']))).status, 403);
+  assert.equal((await hit('POST', url, staffClaims(w.staff, w.g))).status, 404, 'GET only');
+  off('LOYALTY_REDEEM');
+  assert.equal((await hit('GET', url, staffClaims(w.staff, w.g))).status, 200);
+  off('LOYALTY');
+  assert.equal((await hit('GET', url, staffClaims(w.staff, w.g))).status, 404);
+});

@@ -66,13 +66,15 @@ re-check credential, reward status, holds, interruptions and protected expiry; w
 | `POST /me/loyalty/rewards/:rewardId/code` | member (own) | same | 201 `{ credential: { id, token, code, expiresAt, ttlSeconds } }` (plain values only here); 409 `already_redeemed` · `reward_held` · `reward_expired` · `redemption_paused` · `reward_not_available`; 429 `rate_limited`; 503 `redemption_not_configured` |
 | `POST /owner/loyalty/gyms/:gymId/redemptions/validate` | owner; staff with `loyalty_redeem` at the gym | same | `{ validation: { id, expiresAt, reward, member: { displayName } } }`; 422 `invalid_code` · `not_a_reward_code`; 409 `code_expired` · `code_locked` · `already_redeemed` (+ reference) · `reward_held` · `redemption_paused` · `reward_expired`; 429 `rate_limited` |
 | `POST /owner/loyalty/gyms/:gymId/redemptions/confirm` | the same person who validated | same | 201 `{ redemption: { reference, confirmedAt, … } }`; retry with the same key or validation → 200 same answer + `idempotent: true`; 409 `idempotency_conflict` · `validation_expired` · `code_expired` · …; 403 `not_allowed` |
-| `GET /owner/loyalty/gyms/:gymId/redemptions` | owner; `loyalty_redeem` staff | same | recent (≤ 100): reference, time, reward, member first name + initial, who gave it, status, correction window end |
+| `GET /owner/loyalty/gyms/:gymId/redemptions` | owner; `loyalty_redeem` staff | same | recent (≤ 100): reference, time, reward, member first name + initial, who gave it, status, correction window end; keyset paging `?before`; `?status`; **D-R72 (M6e closure):** `?reference` exact FFR, `?from` / `?to` EAT days inclusive (≤ 366 days), over the whole gym history; 422 `validation_failed { fields }` |
+| `GET /owner/loyalty/gyms/:gymId/redemptions/validations/:validationId/status` | the person who validated, or the owner | LOYALTY (read-only, like history) | **D-R75 (M6e closure), new:** read-only `{ outcome: confirmed (+ redemption) · processing · not_recorded · validation_expired · refused (+ reason), checkedAt }`; never creates or changes anything; 404 `validation_not_found` for anyone else; 403 `not_allowed` once permission is gone |
 | `POST /admin/loyalty/rewards/issue-run` | admin `loyalty` | LOYALTY + LOYALTY_ISSUANCE | `{ runId, issued, held, skipped }` |
 | `POST /admin/loyalty/rewards/expiry-run` | admin `loyalty` | LOYALTY | `{ runId, extended, expired, protected }` |
 | `GET /admin/loyalty/redemptions` | admin `loyalty` | LOYALTY | list (?gymId, ?status) |
 | `GET /admin/loyalty/rewards/:rewardId/redemption-history` | admin `loyalty` | LOYALTY | full evidence (credentials **without hashes**, validations, redemptions, corrections, adjustments, attempts, events, protection) |
 
 Endpoint-signature note (CONTRIBUTING): all routes are new; no existing signature changes. `src/auth/*` is untouched.
+M6e closure (2026-12-22): the history route gains optional query parameters (`reference`, `from`, `to`; old calls answer the same) and one new read-only route (status). Called out in the PR.
 `portal-user-service` gains one admin scope (`loyalty_redemption_admin`, never granted automatically).
 
 ## 5. Permission matrix

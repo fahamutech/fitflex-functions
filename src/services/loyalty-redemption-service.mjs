@@ -626,8 +626,14 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     const who = await operator(db, actor.id, gymId);
     if (!who) return fail('not_allowed', 403);
     const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100);
+    // D-R72: exact reference search and EAT from/to dates, on the server over this gym's whole history.
+    const f = R.parseRedemptionHistoryFilters(query);
+    if (f.error) return fail('validation_failed', 422, { fields: f.fields });
     // Keyset paging (M6d): ?before=<confirmedAt ISO>|<reference> from the previous page's nextBefore.
     let base = db('LoyaltyRedemption as d').leftJoin('User as u', 'u.id', 'd.userId').leftJoin('User as s', 's.id', 'd.confirmedBy').where('d.gymId', gymId);
+    if (f.reference) base = base.where('d.reference', f.reference);
+    if (f.fromAt) base = base.where('d.confirmedAt', '>=', f.fromAt);
+    if (f.toBefore) base = base.where('d.confirmedAt', '<', f.toBefore);
     const [bAt, bRef] = typeof query.before === 'string' ? query.before.split('|') : [];
     if (bAt && bRef && !Number.isNaN(Date.parse(bAt))) {
       base = base.where(w => w.where('d.confirmedAt', '<', new Date(bAt)).orWhere(x => x.where('d.confirmedAt', '=', new Date(bAt)).where('d.reference', '<', bRef)));
@@ -646,6 +652,51 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
           member: R.memberDisplayName(r.member), confirmedBy: R.memberDisplayName(r.staff), confirmedRole: r.confirmedRole, correctionWindowEndsAt: iso(r.correctionWindowEndsAt) };
       }),
     };
+  }
+
+  /**
+   * D-R75: what happened to a confirmation, without changing anything. Never creates, consumes, ends or records.
+   * Only the person who checked the code (or the gym owner) may ask; anyone else gets 404 like an unknown id.
+   * outcome: confirmed | processing | not_recorded | validation_expired | refused; a removed permission → 403 not_allowed.
+   */
+  async function confirmationStatus({ actor, gymId, validationId }) {
+    const who = await operator(db, actor.id, gymId);
+    if (!who) return fail('not_allowed', 403);
+    const id = typeof validationId === 'string' ? validationId.trim() : '';
+    const v = id ? plain(await db('LoyaltyRedemptionValidation').where({ id }).first()) : null;
+    if (!v || v.gymId !== gymId || (who.role !== 'owner' && who.id !== v.staffId)) return fail('validation_not_found', 404);
+    const at = now();
+    const done = plain(await db('LoyaltyRedemption').where({ validationId: id }).first());
+    if (done) {
+      const reward = plain(await db('LoyaltyReward').where({ id: done.rewardId }).first());
+      return { outcome: 'confirmed', checkedAt: iso(at), ...answerOf(done, await staffView(db, reward, null)) };
+    }
+    // A confirmation still running holds this row (FOR UPDATE). FOR SHARE NOWAIT fails at once in that case and otherwise
+    // takes a share lock for an instant; nothing is written and the transaction ends immediately.
+    let busy = false;
+    try {
+      await db.transaction(async (trx) => {
+        await trx('LoyaltyRedemptionValidation').where({ id }).forShare().noWait().first('id');
+      });
+    } catch (err) {
+      if (err?.code === '55P03') busy = true; else throw err;
+    }
+    if (busy) return { outcome: 'processing', checkedAt: iso(at), validation: { id } };
+    const again = plain(await db('LoyaltyRedemption').where({ validationId: id }).first());
+    if (again) {
+      const reward = plain(await db('LoyaltyReward').where({ id: again.rewardId }).first());
+      return { outcome: 'confirmed', checkedAt: iso(at), ...answerOf(again, await staffView(db, reward, null)) };
+    }
+    const base = { checkedAt: iso(at), validation: { id, expiresAt: iso(v.expiresAt), endedAt: iso(v.endedAt), endReason: v.endReason ?? null } };
+    if (v.endedAt) return { outcome: 'refused', reason: 'validation_ended', ...base };
+    const reward = plain(await db('LoyaltyReward').where({ id: v.rewardId }).first());
+    if (reward.status === 'redeemed') return { outcome: 'refused', reason: 'already_redeemed', ...base };
+    if (+new Date(v.expiresAt) <= +at) return { outcome: 'validation_expired', ...base };
+    const cred = plain(await db('LoyaltyRedemptionCredential').where({ id: v.credentialId }).first('status', 'expiresAt'));
+    if (!cred || cred.status !== 'active' || +new Date(cred.expiresAt) <= +at) return { outcome: 'refused', reason: 'code_expired', ...base };
+    const refused = refusal(reward, await protection(db, reward, at));
+    if (refused) return { outcome: 'refused', reason: refused.error, ...base };
+    return { outcome: 'not_recorded', ...base };
   }
 
   // ── Counter outcomes without a handover (D-R62) ───────────────────────────
@@ -1067,7 +1118,7 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     return { redemptions: (await q).map(plain) };
   }
 
-  return { issueEnrolment, issuePending, afterCompletion, myRewards, myReward, createCredential, validate, confirm, recent, cancelValidation, reportUnavailable, runExpiry,
+  return { issueEnrolment, issuePending, afterCompletion, myRewards, myReward, createCredential, validate, confirm, recent, confirmationStatus, cancelValidation, reportUnavailable, runExpiry,
     adminIncidents, resolveIncident, adminSignals, closeSignal, indicators, memberReportUnavailable,
     applyApprovedCorrection, restoreInTx, adminHistory, adminList, recordSwitchAtStart, recordInterruption, closeInterruption, listInterruptions,
     protection: (reward, at = now()) => protection(db, reward, at) };
