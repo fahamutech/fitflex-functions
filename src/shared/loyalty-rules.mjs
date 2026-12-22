@@ -615,6 +615,9 @@ export function validateTerms(input, { env = {}, allowedCategories = ['direct'],
   else if (welcome > 0 && !env.welcomeCredits) bad('welcomeCredits', 'not_allowed');
   else if (Number.isInteger(b.stampsRequired) && welcome >= b.stampsRequired) bad('welcomeCredits', 'not_below_target');
   else values.welcomeCredits = welcome;
+  // M7-1B (D-R87, G8): optional campaign objective, for planning and review only; no rule reads it.
+  if (b.objective !== undefined && b.objective !== null && !CAMPAIGN_OBJECTIVES.includes(b.objective)) bad('objective', 'invalid');
+  else values.objective = b.objective ?? null;
   const cats = b.eligibleCategories ?? ['direct'];
   if (!Array.isArray(cats) || !cats.length || cats.some(c => !LOYALTY_CATEGORIES.includes(c))) bad('eligibleCategories', 'invalid');
   else if (cats.includes('trainer')) bad('eligibleCategories', 'trainer_excluded');
@@ -661,6 +664,7 @@ export const CHANGE_POLICY = Object.freeze({
   terms: { via: 'revision', material: true },
   estimatedCostTzs: { via: 'revision', material: true },
   visibility: { via: 'revision', material: false },
+  objective: { via: 'revision', material: false, note: 'M7-1B: planning label only; changes no rule' },
   passVisitsRequired: { via: 'revision', material: true },
   passWindowDays: { via: 'revision', material: true },
   welcomeCredits: { via: 'revision', material: true, note: 'needs LOYALTY_WELCOME_CREDITS; never retroactive for members already enrolled' },
@@ -1109,3 +1113,86 @@ export function referenceFrom(bytes) {
   for (let i = 0; i < 6; i += 1) out += REFERENCE_ALPHABET[bytes[i] % REFERENCE_ALPHABET.length];
   return `FFR-${out}`;
 }
+
+// ══ M7-1B — governance and terms (G2 reviewer privacy, G8 objective, G11 / D-R101 FitFlex Pass exposure) ═══════════
+
+/** D-R87: what a campaign is mainly for. A label only: no eligibility, stamp, inventory or money rule reads it. */
+export const CAMPAIGN_OBJECTIVES = Object.freeze(['new_customers', 'retention', 'attendance', 'pass_conversion',
+  'service_discovery', 'member_loyalty']);
+
+/** Fields a reviewer may point a required change at (partner-visible). */
+export const REVIEW_FIELDS = Object.freeze(['name', 'description', 'rewardName', 'rewardDescription', 'terms', 'rewardImageUrl',
+  'qualifyingSources', 'eligibleCategories', 'stampsRequired', 'rewardValidityDays', 'estimatedCostTzs', 'visibility',
+  'passVisitsRequired', 'passWindowDays', 'welcomeCredits', 'objective', 'startsAt', 'endsAt', 'inventoryTotal']);
+export const REVIEW_LIMITS = Object.freeze({ requiredChangesMax: 10, messageMin: 3, messageMax: 300, internalNoteMax: 2000, exposureNoteMin: 3, exposureNoteMax: 1000 });
+
+/**
+ * G2: a FitFlex decision's partner-facing required changes and its internal note (FitFlex only).
+ * → { value: { requiredChanges, internalNote } } | { fields }.
+ */
+export function checkReviewInput(body) {
+  const fields = [];
+  const L = REVIEW_LIMITS;
+  let requiredChanges = null;
+  const rc = body?.requiredChanges;
+  if (rc !== undefined && rc !== null) {
+    if (!Array.isArray(rc) || rc.length > L.requiredChangesMax) fields.push({ path: 'requiredChanges', code: 'invalid' });
+    else {
+      requiredChanges = [];
+      rc.forEach((item, i) => {
+        const msg = typeof item?.message === 'string' ? item.message.trim() : '';
+        if (msg.length < L.messageMin || msg.length > L.messageMax) fields.push({ path: `requiredChanges.${i}.message`, code: 'length' });
+        if (item?.field != null && !REVIEW_FIELDS.includes(item.field)) fields.push({ path: `requiredChanges.${i}.field`, code: 'invalid' });
+        requiredChanges.push({ ...(item?.field != null ? { field: item.field } : {}), message: msg });
+      });
+      if (!requiredChanges.length) requiredChanges = null;
+    }
+  }
+  let internalNote = null;
+  const n = body?.internalNote;
+  if (n !== undefined && n !== null) {
+    const t = typeof n === 'string' ? n.trim() : null;
+    if (t === null || t.length > L.internalNoteMax) fields.push({ path: 'internalNote', code: t === null ? 'invalid' : 'too_long' });
+    else internalNote = t || null;
+  }
+  return fields.length ? { fields } : { value: { requiredChanges, internalNote } };
+}
+
+/** Does this terms version reach FitFlex Pass visitors? */
+export const reachesPassVisitors = terms => Array.isArray(terms?.eligibleCategories) && terms.eligibleCategories.includes('platform_pass');
+
+/**
+ * G11 / D-R101: approving terms that reach FitFlex Pass visitors needs the reviewer's acknowledgement and an
+ * internal note (3–1000). → { value: { note } } | { fields }.
+ */
+export function checkPassExposureAck(body) {
+  const fields = [];
+  if (body?.passExposureAcknowledged !== true) fields.push({ path: 'passExposureAcknowledged', code: 'required' });
+  const t = typeof body?.passExposureNote === 'string' ? body.passExposureNote.trim() : '';
+  if (t.length < REVIEW_LIMITS.exposureNoteMin || t.length > REVIEW_LIMITS.exposureNoteMax) fields.push({ path: 'passExposureNote', code: t ? 'length' : 'required' });
+  return fields.length ? { fields } : { value: { note: t } };
+}
+
+/** D-R101: what an exposure review covered (no money figure: payouts are never computed here). */
+export function passExposureScope(terms, campaign) {
+  return {
+    inventoryTotal: campaign.inventoryTotal, eligibleCategories: terms.eligibleCategories, passVisitsRequired: terms.passVisitsRequired,
+    passWindowDays: terms.passWindowDays, stampsRequired: terms.stampsRequired, welcomeCredits: terms.welcomeCredits,
+    startsAt: campaign.startsAt instanceof Date ? campaign.startsAt.toISOString() : campaign.startsAt,
+    endsAt: (terms.proposedEndsAt ?? campaign.endsAt) instanceof Date ? (terms.proposedEndsAt ?? campaign.endsAt).toISOString() : (terms.proposedEndsAt ?? campaign.endsAt),
+  };
+}
+
+/**
+ * D-R101: an inventory increase on a campaign whose approved terms reach Pass visitors may not go beyond the inventory
+ * the latest exposure review covered. Compared with the reviewed ceiling (not the previous total), so repeated small
+ * increases cannot add up past it. → { ok } | { ok: false, error, reviewedInventory }.
+ */
+export function checkExposureCeiling({ approvedTerms, reviewedInventory, next }) {
+  if (!reachesPassVisitors(approvedTerms)) return { ok: true };
+  if (!Number.isInteger(reviewedInventory) || next > reviewedInventory) return { ok: false, error: 'pass_exposure_review_required', reviewedInventory: reviewedInventory ?? null };
+  return { ok: true };
+}
+
+/** D-R96: how a person appears to the gym in campaign history. Never a raw id, contact or note. */
+export const ACTOR_KINDS = Object.freeze(['gym_user', 'fitflex_team', 'fitflex_system', 'member']);

@@ -96,7 +96,7 @@ async function world({ month, stampsRequired = 3, inventoryTotal = 20, audience 
   let c = made1.campaign;
   assert.ok(c, 'draft created: ' + JSON.stringify(made1));
   c = (await svc.submit({ actor: owner, gymId: g, campaignId: c.id, body: { version: c.version } })).campaign;
-  c = (await svc.approve({ actor: { id: C.adminId, role: 'admin' }, campaignId: c.id, body: { version: c.version } })).campaign;
+  c = (await svc.approve({ actor: { id: C.adminId, role: 'admin' }, campaignId: c.id, body: { version: c.version, passExposureAcknowledged: true, passExposureNote: 'Spec: Pass exposure checked (M7-1B G11)' } })).campaign;
   now = new Date(+eatDayBounds(`2025-${mm}-02`).start + 60_000);
   process.env.LOYALTY_LIFECYCLE = 'true';
   await life.run();

@@ -24,7 +24,7 @@ const newId = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 16)
 const iso = v => (v == null ? null : new Date(v).toISOString());
 const TERMS_FIELDS = ['name', 'description', 'rewardName', 'rewardDescription', 'terms', 'rewardImageUrl', 'qualifyingSources',
   'eligibleCategories', 'stampsRequired', 'rewardValidityDays', 'estimatedCostTzs', 'rewardType', 'visibility',
-  'passVisitsRequired', 'passWindowDays', 'welcomeCredits'];
+  'passVisitsRequired', 'passWindowDays', 'welcomeCredits', 'objective'];
 const OPEN_TERMS = ['draft', 'pending_approval'];
 const REVISABLE = ['scheduled', 'active', 'paused'];
 const INVENTORY_STATUSES = ['draft', 'pending_approval', 'scheduled', 'active', 'paused'];
@@ -57,8 +57,12 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     maxStampsPerDay: t.maxStampsPerDay, rewardsPerMember: t.rewardsPerMember, rewardValidityDays: t.rewardValidityDays,
     estimatedCostTzs: t.estimatedCostTzs, rewardType: t.rewardType, visibility: t.visibility, proposedEndsAt: iso(t.proposedEndsAt),
     passVisitsRequired: t.passVisitsRequired, passWindowDays: t.passWindowDays, welcomeCredits: t.welcomeCredits,
+    objective: t.objective ?? null,
     createdBy: t.createdBy, createdAt: iso(t.createdAt), submittedBy: t.submittedBy, submittedAt: iso(t.submittedAt),
-    decidedBy: t.decidedBy, decidedAt: iso(t.decidedAt), decisionReason: t.decisionReason,
+    decidedBy: t.decidedBy, decidedAt: iso(t.decidedAt), decisionReason: t.decisionReason, requiredChanges: t.requiredChanges ?? null,
+    // FitFlex only (removed by partnerView): reviewer note and the FitFlex Pass exposure review (G2, G11).
+    internalNote: t.internalNote ?? null, passExposureAckBy: t.passExposureAckBy ?? null, passExposureAckAt: iso(t.passExposureAckAt),
+    passExposureNote: t.passExposureNote ?? null, passExposureScope: t.passExposureScope ?? null,
   } : null);
 
   function displayStatus(c, terms) {
@@ -77,6 +81,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       redemptionWhileHeld: c.holdKind ? R.HOLD_REDEMPTION[c.holdKind] : null,
       endReason: c.endReason, startsAt: iso(c.startsAt), endsAt: iso(c.endsAt), attendanceCutoffAt: iso(c.attendanceCutoffAt),
       finalisedAt: iso(c.finalisedAt), inventoryTotal: c.inventoryTotal, committedCount: c.committedCount, fundedBy: c.fundedBy,
+      passExposureReviewedInventory: c.passExposureReviewedInventory ?? null,
       createdBy: c.createdBy, createdAt: iso(c.createdAt), updatedAt: iso(c.updatedAt), version: c.version,
       currentTerms: termsView(approved), openTerms: termsView(open),
       openChanges: open && approved ? R.materialChanges(approved, { ...open, endsAt: open.proposedEndsAt }) : [],
@@ -106,6 +111,81 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       // D-R20: no reservation is ever forfeited for inactivity; these figures are for reporting only.
       inactivityForfeiture: 'none',
     };
+  }
+
+  // ── partner presentation (G2, D-R96) ─────────────────────────────────────
+  // Partner payloads are REBUILT from allow-lists (never copied and pruned), so a field added to the admin view can never
+  // leak: no reviewer identity, internal note, Pass exposure note, raw actor id, request id or member information.
+
+  /** id → { userType, displayName } for the people named in a payload. */
+  async function peopleOf(q, ids) {
+    const wanted = [...new Set(ids.filter(x => typeof x === 'string' && x))];
+    if (!wanted.length) return new Map();
+    const rows = (await q('User').whereIn('id', wanted).select('id', 'userType', 'displayName')).map(plain);
+    return new Map(rows.map(r => [r.id, r]));
+  }
+  /** D-R96: gym staff by display name; FitFlex decision-makers as "FitFlex Team"; automation as "FitFlex System". */
+  function actorLabel(people, id, role = null) {
+    if (role === 'system' || id === 'system' || (typeof id === 'string' && id.startsWith('system:'))) return { kind: 'fitflex_system', name: 'FitFlex System' };
+    const p = people.get(id);
+    if (role === 'admin' || p?.userType === 'admin') return { kind: 'fitflex_team', name: 'FitFlex Team' };
+    if (role === 'member' || p?.userType === 'member') return { kind: 'member', name: null };
+    if (p && ['gym_operator', 'gym_staff'].includes(p.userType)) return { kind: 'gym_user', name: p.displayName ?? null };
+    // Unknown or removed account: a gym-side role is shown without a name (former staff keep their place in history).
+    return { kind: ['owner', 'manager', 'staff'].includes(role) ? 'gym_user' : 'fitflex_system', name: ['owner', 'manager', 'staff'].includes(role) ? null : 'FitFlex System' };
+  }
+  const TERMS_PUBLIC = ['id', 'version', 'status', 'name', 'description', 'rewardName', 'rewardDescription', 'terms', 'rewardImageUrl',
+    'qualifyingActivity', 'qualifyingSources', 'eligibleCategories', 'stampsRequired', 'maxStampsPerDay', 'rewardsPerMember',
+    'rewardValidityDays', 'estimatedCostTzs', 'rewardType', 'visibility', 'proposedEndsAt', 'passVisitsRequired', 'passWindowDays',
+    'welcomeCredits', 'objective', 'createdAt', 'submittedAt', 'decidedAt', 'decisionReason', 'requiredChanges'];
+  const CAMPAIGN_PUBLIC = ['id', 'gymId', 'status', 'displayStatus', 'holdBy', 'holdKind', 'holdReason', 'holdReasonCategory',
+    'redemptionWhileHeld', 'endReason', 'startsAt', 'endsAt', 'attendanceCutoffAt', 'finalisedAt', 'inventoryTotal', 'committedCount',
+    'fundedBy', 'passExposureReviewedInventory', 'createdAt', 'updatedAt', 'version', 'openChanges', 'inventory'];
+  const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+  function partnerTerms(t, people) {
+    if (!t) return null;
+    return {
+      ...pick(t, TERMS_PUBLIC),
+      createdByActor: actorLabel(people, t.createdBy), submittedByActor: t.submittedBy ? actorLabel(people, t.submittedBy) : null,
+      decidedBy: t.decidedAt ? { kind: 'fitflex_team', name: 'FitFlex Team' } : null,
+    };
+  }
+  function partnerCampaign(c, people, viewerId) {
+    const out = { ...pick(c, CAMPAIGN_PUBLIC), currentTerms: partnerTerms(c.currentTerms, people), openTerms: partnerTerms(c.openTerms, people),
+      createdByActor: actorLabel(people, c.createdBy), createdByYou: Boolean(viewerId) && c.createdBy === viewerId };
+    if (Array.isArray(c.termsVersions)) out.termsVersions = c.termsVersions.map(t => partnerTerms(t, people));
+    if (c.changed !== undefined) out.changed = c.changed;
+    return out;
+  }
+  // Event data a gym may see (everything else in LoyaltyEvent.data stays internal).
+  const HISTORY_DATA = ['revision', 'material', 'changed', 'edited', 'reasonCategory', 'ownerReviewRequired', 'inventoryFrom', 'inventoryTo',
+    'holdBy', 'holdKind', 'liftedHold', 'endsAtFrom', 'endsAtTo', 'discarded', 'attendanceCutoffAt', 'redemption'];
+  const PARTNER_HISTORY_ENTITIES = ['campaign', 'terms', 'interruption'];
+  function partnerHistory(rows, people) {
+    return rows.filter(e => PARTNER_HISTORY_ENTITIES.includes(e.entityType)).map(e => ({
+      at: e.at, entityType: e.entityType, termsId: e.termsId ?? null, from: e.from, to: e.to,
+      actor: actorLabel(people, e.actorId, e.actorRole), reason: e.reason ?? null,
+      data: e.data && typeof e.data === 'object' ? pick(e.data, HISTORY_DATA) : {},
+    }));
+  }
+  /** Rebuild a partner route's answer from allow-lists. Errors and plain answers pass through. */
+  async function partnerize(out, { viewerId = null } = {}) {
+    if (!out || out.error) return out;
+    const ids = [];
+    const collect = c => {
+      if (!c) return;
+      ids.push(c.createdBy);
+      for (const t of [c.currentTerms, c.openTerms, ...(c.termsVersions || [])]) if (t) ids.push(t.createdBy, t.submittedBy, t.decidedBy);
+    };
+    if (out.campaign) collect(out.campaign);
+    if (Array.isArray(out.campaigns)) out.campaigns.forEach(collect);
+    if (Array.isArray(out.history)) out.history.forEach(e => ids.push(e.actorId));
+    const people = await peopleOf(db, ids);
+    const res = { ...out };
+    if (out.campaign) res.campaign = partnerCampaign(out.campaign, people, viewerId);
+    if (Array.isArray(out.campaigns)) res.campaigns = out.campaigns.map(c => partnerCampaign(c, people, viewerId));
+    if (Array.isArray(out.history)) res.history = partnerHistory(out.history, people);
+    return res;
   }
 
   // ── guards ───────────────────────────────────────────────────────────────
@@ -229,6 +309,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     stampsRequired: v.stampsRequired, rewardValidityDays: v.rewardValidityDays, estimatedCostTzs: v.estimatedCostTzs,
     rewardType: 'in_kind', visibility: v.visibility,
     passVisitsRequired: v.passVisitsRequired, passWindowDays: v.passWindowDays, welcomeCredits: v.welcomeCredits,
+    objective: v.objective ?? null,
   });
   const validate = (input, enablement, { isNew }) => R.validateTerms(input, {
     env: flags(), allowedCategories: enablement?.allowedCategories ?? [], allowManual: false, now: now(), isNew, limits,
@@ -511,6 +592,10 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       if (!ok.ok) return fail(ok.error === 'below_committed' ? 'below_committed' : 'validation_failed', ok.error === 'below_committed' ? 409 : 422,
         ok.error === 'below_committed' ? { committed: c.committedCount } : { fields: [{ path: 'inventoryTotal', code: ok.error }] });
       if (next <= c.inventoryTotal) return fail('not_an_increase', 409, { inventoryTotal: c.inventoryTotal });
+      // D-R101: beyond what the latest FitFlex Pass exposure review covered needs a renewed review (cumulative ceiling).
+      const approvedTerms = (await loadTerms(trx, c.id)).find(t => t.status === 'approved');
+      const ceiling = R.checkExposureCeiling({ approvedTerms, reviewedInventory: c.passExposureReviewedInventory, next });
+      if (!ceiling.ok) return fail(ceiling.error, 409, { reviewedInventory: ceiling.reviewedInventory, inventoryTotal: c.inventoryTotal });
       const saved = await bump(trx, c, { inventoryTotal: next }, at);
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: saved, fromState: c.status, toState: c.status,
         data: { inventoryFrom: c.inventoryTotal, inventoryTo: next }, action: 'loyalty.campaign_inventory_increased',
@@ -655,6 +740,8 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   async function approve({ actor, campaignId, body }) {
     const r = reasonOf(body);
     if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
+    const review = R.checkReviewInput({ internalNote: body?.internalNote });
+    if (review.fields) return fail('validation_failed', 422, { fields: review.fields });
     const at = now();
     return tx(async (trx) => {
       const found = await load(trx, { actor, campaignId, lock: true });
@@ -670,20 +757,34 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       const first = c.status === 'pending_approval';
       if (!first && !REVISABLE.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
       if (first && +new Date(c.endsAt) <= +at) return fail('window_passed', 409);
+      // G11 / D-R101: terms reaching FitFlex Pass visitors need the reviewer's exposure acknowledgement, every time
+      // (first approval and every revision: the revision approval re-reviews audience, window, target and end date).
+      const passReach = R.reachesPassVisitors(pending);
+      let exposure = null;
+      if (passReach) {
+        const ack = R.checkPassExposureAck(body);
+        if (ack.fields) return fail('pass_exposure_ack_required', 422, { fields: ack.fields });
+        exposure = { passExposureAckBy: actor.id, passExposureAckAt: at, passExposureNote: ack.value.note,
+          passExposureScope: JSON.stringify(R.passExposureScope(pending, c)) };
+      }
       const prior = terms.find(t => t.status === 'approved');
       if (prior) {
         await trx('LoyaltyCampaignTerms').where({ id: prior.id }).update({ status: 'superseded', updatedAt: at });
         await record(trx, { actor, at, entityType: 'terms', entityId: prior.id, campaign: c, termsId: prior.id, fromState: 'approved', toState: 'superseded', data: { supersededBy: pending.id } });
       }
-      await trx('LoyaltyCampaignTerms').where({ id: pending.id }).update({ status: 'approved', decidedBy: actor.id, decidedAt: at, decisionReason: r.value, updatedAt: at });
+      await trx('LoyaltyCampaignTerms').where({ id: pending.id }).update({ status: 'approved', decidedBy: actor.id, decidedAt: at, decisionReason: r.value,
+        internalNote: review.value.internalNote, ...(exposure || {}), updatedAt: at });
       const patch = first ? { status: 'scheduled' } : {};
+      // The reviewed inventory is what this approval covered; terms that no longer reach Pass visitors clear it.
+      patch.passExposureReviewedInventory = passReach ? c.inventoryTotal : null;
       if (!first && pending.proposedEndsAt && +new Date(pending.proposedEndsAt) > +new Date(c.endsAt)) patch.endsAt = new Date(pending.proposedEndsAt);
       const next = await bump(trx, c, patch, at);
       const material = prior ? R.materialChanges(prior, { ...pending, endsAt: pending.proposedEndsAt }) : [];
       await record(trx, { actor, at, entityType: 'terms', entityId: pending.id, campaign: next, termsId: pending.id, fromState: 'pending_approval', toState: 'approved', reason: r.value, data: { material } });
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: pending.id, fromState: c.status, toState: next.status, reason: r.value,
-        data: { revision: !first, material, endsAtFrom: patch.endsAt ? iso(c.endsAt) : undefined, endsAtTo: patch.endsAt ? iso(patch.endsAt) : undefined },
-        action: first ? 'loyalty.campaign_approved' : 'loyalty.campaign_revision_approved', before: { status: c.status, termsId: prior?.id ?? null }, after: { status: next.status } });
+        data: { revision: !first, material, endsAtFrom: patch.endsAt ? iso(c.endsAt) : undefined, endsAtTo: patch.endsAt ? iso(patch.endsAt) : undefined, passExposureReviewed: passReach },
+        action: first ? 'loyalty.campaign_approved' : 'loyalty.campaign_revision_approved', before: { status: c.status, termsId: prior?.id ?? null },
+        after: { status: next.status, internalNote: review.value.internalNote, passExposure: exposure ? { note: exposure.passExposureNote, scope: JSON.parse(exposure.passExposureScope) } : null } });
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -691,6 +792,8 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   async function reject({ actor, campaignId, body }) {
     const r = reasonOf(body, { required: true });
     if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
+    const review = R.checkReviewInput(body); // G2: partner-visible required changes + FitFlex-only internal note
+    if (review.fields) return fail('validation_failed', 422, { fields: review.fields });
     const at = now();
     return tx(async (trx) => {
       const found = await load(trx, { actor, campaignId, lock: true });
@@ -699,12 +802,15 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       const stale = versionOk(c, body); if (stale) return stale;
       const pending = (await loadTerms(trx, c.id)).find(t => t.status === 'pending_approval');
       if (!pending) return fail('nothing_pending', 409, { status: c.status });
+      if (await selfInterest(trx, actor.id, c, pending)) return fail('self_approval', 403); // M7-1B: a connected admin decides nothing
       const first = c.status === 'pending_approval';
-      await trx('LoyaltyCampaignTerms').where({ id: pending.id }).update({ status: 'rejected', decidedBy: actor.id, decidedAt: at, decisionReason: r.value, updatedAt: at });
+      await trx('LoyaltyCampaignTerms').where({ id: pending.id }).update({ status: 'rejected', decidedBy: actor.id, decidedAt: at, decisionReason: r.value,
+        requiredChanges: review.value.requiredChanges ? JSON.stringify(review.value.requiredChanges) : null, internalNote: review.value.internalNote, updatedAt: at });
       const next = await bump(trx, c, first ? { status: 'draft' } : {}, at);
       await record(trx, { actor, at, entityType: 'terms', entityId: pending.id, campaign: next, termsId: pending.id, fromState: 'pending_approval', toState: 'rejected', reason: r.value });
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: pending.id, fromState: c.status, toState: next.status, reason: r.value,
-        data: { revision: !first }, action: first ? 'loyalty.campaign_rejected' : 'loyalty.campaign_revision_rejected', before: { status: c.status }, after: { status: next.status } });
+        data: { revision: !first, requiredChangesCount: review.value.requiredChanges?.length ?? 0 }, action: first ? 'loyalty.campaign_rejected' : 'loyalty.campaign_revision_rejected',
+        before: { status: c.status }, after: { status: next.status, requiredChanges: review.value.requiredChanges, internalNote: review.value.internalNote } });
       if (first) await redraft(trx, next, pending, actor, at);
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
@@ -754,6 +860,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       const c = found.campaign;
       const stale = versionOk(c, body); if (stale) return stale;
       if (c.status !== 'paused' || c.holdBy === 'owner') return fail('not_suspended', 409, { status: c.status, holdBy: c.holdBy });
+      if (await selfInterest(trx, actor.id, c, null)) return fail('self_approval', 403); // M7-1B: lifting benefits the gym
       const move = R.checkCampaignMove({ from: 'paused', to: 'active', role: 'admin', holdBy: c.holdBy, holdKind: c.holdKind });
       if (!move.ok) return fail(move.error, 409);
       if (+new Date(c.endsAt) <= +at) return fail('campaign_ended', 409);
@@ -767,6 +874,39 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       }
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: 'paused', toState: 'active', reason: r.value,
         data: { liftedHold: c.holdKind, liftedHoldBy: c.holdBy }, action: 'loyalty.campaign_suspension_lifted', before: { status: 'paused', holdKind: c.holdKind }, after: { status: 'active' } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  /**
+   * D-R101: renewed FitFlex Pass exposure review. Raises the inventory the review covers so the owner may add rewards up
+   * to it. Only for campaigns whose approved terms reach Pass visitors; never by an admin connected to the gym; the
+   * acknowledgement and note are required; no payout figure is computed. Body { version, inventoryCeiling,
+   * passExposureAcknowledged: true, passExposureNote }.
+   */
+  async function reviewPassExposure({ actor, campaignId, body }) {
+    const ack = R.checkPassExposureAck(body);
+    const fields = [...(ack.fields || [])];
+    const ceilingIn = body?.inventoryCeiling;
+    if (!Number.isInteger(ceilingIn) || ceilingIn < 1 || ceilingIn > R.TERMS_LIMITS.inventoryTotal[1]) fields.push({ path: 'inventoryCeiling', code: 'out_of_range' });
+    if (fields.length) return fail('validation_failed', 422, { fields });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      if (!INVENTORY_STATUSES.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
+      const approvedTerms = (await loadTerms(trx, c.id)).find(t => t.status === 'approved');
+      if (!R.reachesPassVisitors(approvedTerms)) return fail('not_pass_audience', 409);
+      if (await selfInterest(trx, actor.id, c, approvedTerms)) return fail('self_approval', 403);
+      if (ceilingIn <= (c.passExposureReviewedInventory ?? 0) || ceilingIn < c.inventoryTotal) return fail('not_an_increase', 409, { reviewedInventory: c.passExposureReviewedInventory, inventoryTotal: c.inventoryTotal });
+      const next = await bump(trx, c, { passExposureReviewedInventory: ceilingIn }, at);
+      const scope = { ...R.passExposureScope(approvedTerms, c), inventoryTotal: ceilingIn };
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: approvedTerms.id, fromState: c.status, toState: c.status,
+        data: { passExposureReviewed: true, reviewedInventoryFrom: c.passExposureReviewedInventory ?? null, reviewedInventoryTo: ceilingIn },
+        action: 'loyalty.campaign_pass_exposure_reviewed', before: { reviewedInventory: c.passExposureReviewedInventory ?? null },
+        after: { reviewedInventory: ceilingIn, note: ack.value.note, scope } });
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -793,6 +933,6 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
 
   return {
     list, detail, createDraft, editDraft, check, submit, withdraw, createRevision, pause, resume, increaseInventory, cancel, discard,
-    history, inventory, adminList, approve, reject, suspend, liftSuspension, commitments,
+    history, inventory, adminList, approve, reject, suspend, liftSuspension, commitments, reviewPassExposure, partnerize,
   };
 }
