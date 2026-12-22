@@ -427,7 +427,7 @@ test('E2 campaign paused at the visit never qualifies; a later resume does not m
   const e = await joined(w, u, day(w, 2, 8));
   w.set(day(w, 3, 8));
   let c = await db('LoyaltyCampaign').where({ id: w.c.id }).first();
-  const p = await w.svc.pause({ actor: w.owner, gymId: w.g, campaignId: c.id, body: { version: c.version, reason: 'Renovation week' } });
+  const p = await w.svc.pause({ actor: w.owner, gymId: w.g, campaignId: c.id, body: { version: c.version, reasonCategory: 'temporary_closure', reason: 'Renovation week' } });
   assert.ok(p.campaign, JSON.stringify(p));
   const paused = await visit(u, w.g, day(w, 3, 10));
   w.set(day(w, 4, 8));

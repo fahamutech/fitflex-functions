@@ -81,7 +81,9 @@ test('graph: a campaign that ran ends only through closing; only the system fina
   assert.equal(R.checkCampaignMove({ from: 'closing', to: 'completed', role: 'admin' }).error, 'role_not_allowed');
   assert.deepEqual(R.checkCampaignMove({ from: 'closing', to: 'completed', role: 'system' }), { ok: true });
   assert.equal(R.checkCampaignMove({ from: 'closing', to: 'active', role: 'admin' }).error, 'invalid_transition');
-  assert.equal(R.checkCampaignMove({ from: 'draft', to: 'cancelled', role: 'manager' }).error, 'role_not_allowed');
+  // M7-1A (D-R93): the graph lets a manager cancel a draft only as a discard; the service limits it to their own never-submitted original draft.
+  assert.deepEqual(R.checkCampaignMove({ from: 'draft', to: 'cancelled', role: 'manager' }), { ok: true });
+  assert.equal(R.checkCampaignMove({ from: 'draft', to: 'cancelled', role: 'staff' }).error, 'role_not_allowed');
   assert.ok(!R.LIVE_CAMPAIGN_STATUSES.includes('closing'));
 });
 
