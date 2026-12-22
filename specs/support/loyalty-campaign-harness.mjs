@@ -97,6 +97,14 @@ export function createHarness(tag) {
       await trx.raw('SET LOCAL session_replication_role = replica');
       const c = trx('LoyaltyCampaign').whereIn('gymId', made.gyms).select('id');
       for (const [t, col] of extraTables) await trx(t).whereIn(col, col === 'gymId' ? made.gyms : c).del();
+      // M7-1D tables (present once its migration has run).
+      const has = async t => (await trx.raw('SELECT to_regclass(?) AS r', [`"${t}"`])).rows[0].r !== null;
+      if (await has('LoyaltyCampaignNotice')) {
+        await trx('LoyaltyCampaignNoticeReceipt').whereIn('noticeId', trx('LoyaltyCampaignNotice').whereIn('gymId', made.gyms).select('id')).del();
+        await trx('LoyaltyCampaignNotice').whereIn('gymId', made.gyms).del();
+        await trx('LoyaltyCampaignHandover').whereIn('campaignId', c).del();
+        await trx('LoyaltyInventoryWarning').whereIn('campaignId', c).del();
+      }
       await trx('LoyaltyRewardExpiryAdjustment').whereIn('rewardId', trx('LoyaltyReward').whereIn('gymId', made.gyms).select('id')).del();
       await trx('LoyaltyRedemptionInterruption').whereIn('gymId', made.gyms).del();
       await trx('LoyaltyEnrolmentAttempt').whereIn('campaignId', c).del();

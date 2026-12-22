@@ -54,7 +54,7 @@ async function answer(req, res, work, okStatus) {
 const route = (method, path, name, description, call, okStatus, requestSample) => ({
   created, method, path, description: `${description} ${WHO} ${FLAG}`, ...(requestSample ? { requestSample } : {}),
   onGuard: guard(method, `${method.toUpperCase()} ${path}`),
-  onRequest: (req, res) => answer(req, res, (actor, p, body) => call({ actor, gymId: p.gymId, campaignId: p.campaignId, body, query: req.query || {} }), okStatus),
+  onRequest: (req, res) => answer(req, res, (actor, p, body) => call({ actor, gymId: p.gymId, campaignId: p.campaignId, noticeId: p.noticeId, body, query: req.query || {} }), okStatus),
 });
 
 export const ownerLoyaltyCampaigns = route('get', BASE, 'list',
@@ -140,3 +140,30 @@ export const ownerLoyaltyCampaignMemberPreview = route('post', `${ONE}/member-pr
 export const ownerLoyaltyCampaignInventoryPreview = route('get', `${ONE}/inventory-preview`, 'inventoryPreview',
     'D-R103: the cost picture of an inventory increase, before making it. ?inventoryTotal=N → { preview: { existingInventory, additional, revisedInventory, estimatedCostPerRewardTzs, existingMaxCostTzs, incrementalMaxCostTzs, revisedMaxCostTzs, basis, allowed, refusal (not_an_increase | pass_exposure_review_required | owner_required | null) } }. Informational: the partner\'s own estimate, never a FitFlex charge.',
     ({ actor, gymId, campaignId, query }) => svc.inventoryPreview({ actor, gymId, campaignId, query }));
+
+// ── M7-1D handover and notices (D-R94, D-R95, D-R99, D-R100). Records only: nothing is pushed, texted, e-mailed or sent
+// on WhatsApp (delivery is M9). Visibility is re-checked against the reader's CURRENT role on every read.
+
+export const ownerLoyaltyCampaignHandoverPrepare = route('post', `${ONE}/handover`, 'prepareHandover',
+  'D-R99 (manager): mark the open draft — a new campaign or a revision — "Ready for owner". Body { version, note? ≤500 }. The terms must pass validation (409 validation_blocked with fields). Same unchanged terms again → the same handover (duplicate: true); changed terms replace it. The owner gets an action item. Owners submit directly (403 role_not_allowed here). → { handover: { id, status, termsVersion }, duplicate }.',
+  ({ actor, gymId, campaignId, body }) => svc.prepareHandover({ actor, gymId, campaignId, body }), 201);
+
+export const ownerLoyaltyCampaignHandover = route('get', `${ONE}/handover`, 'handover',
+  'D-R99: the current "Ready for owner" handover, whether the terms changed since (changedSince), and its history → { handover: { current: { id, termsVersion, revision, status, note, preparedBy {kind,name}, preparedByYou, preparedAt, changedSince } | null, history: [...] } }. A ready handover closes as submitted (owner submits), stale (terms edited), returned (owner) or withdrawn (discarded or cancelled).',
+  ({ actor, gymId, campaignId }) => svc.handover({ actor, gymId, campaignId }));
+
+export const ownerLoyaltyCampaignHandoverReturn = route('post', `${ONE}/handover/return`, 'returnHandover',
+  'D-R99 (owner): return the prepared terms to the manager who sent them. Body { handoverId, reason 3–500 }. 409 no_handover / handover_stale (another handover is current); 403 owner_required. The manager gets an action item. → { handover: { id, status: "returned", termsVersion } }.',
+  ({ actor, gymId, campaignId, body }) => svc.returnHandover({ actor, gymId, campaignId, body }));
+
+export const ownerLoyaltyCampaignNotices = route('get', `${GYM}/campaign-notices`, 'notices',
+  'D-R100: the campaign notices you may see now (owner: owner + gym notices; manager: gym notices and their own), newest first. ?state=unread|action&campaignId=&limit≤100 → { notices: { unread, openActions, items: [{ id, campaignId, kind (handover_ready | handover_returned | manager_pause | inventory_low | inventory_critical | inventory_full), createdAt, by {kind,name}, read, readAt, actionRequired, resolved, resolvedAt, resolution, resolvedBy, acknowledgeable, data }] } }. Read state is yours alone.',
+  ({ actor, gymId, query }) => svc.notices({ actor, gymId, query }));
+
+export const ownerLoyaltyCampaignNoticeRead = route('post', `${GYM}/campaign-notices/:noticeId/read`, 'readNotice',
+  'D-R100: mark a notice read for you only (idempotent). Reading never resolves an action item. 404 notice_not_found if you may not see it. → { ok }.',
+  ({ actor, gymId, noticeId }) => svc.readNotice({ actor, gymId, noticeId }));
+
+export const ownerLoyaltyCampaignNoticeResolve = route('post', `${GYM}/campaign-notices/:noticeId/resolve`, 'resolveNotice',
+  'D-R100: acknowledge an action item that is settled by hand (manager pause, inventory full, returned handover). Body { resolution: "acknowledged" }. Others resolve themselves (submit, edit, resume, inventory increase): 409 not_acknowledgeable. Repeat → duplicate: true. → { ok, duplicate, resolution }.',
+  ({ actor, gymId, noticeId, body }) => svc.resolveNotice({ actor, gymId, noticeId, body }));
