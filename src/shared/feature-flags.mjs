@@ -1097,3 +1097,13 @@ export function staffSessionRevocationOn() {
 export function strictGymScopeOn() {
   return on('STRICT_GYM_SCOPE');
 }
+
+/**
+ * Website intake: POST /website/leads and POST /website/events take the public website's lead forms and button counts
+ * (moved from the website's own Supabase project). Off unless WEBSITE_INTAKE is set, so a deploy changes nothing.
+ */
+export const websiteIntakeOn = () => on('WEBSITE_INTAKE');
+export function requireWebsiteIntake(req, res, next) {
+  if (!websiteIntakeOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
