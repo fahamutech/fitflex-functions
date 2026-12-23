@@ -320,6 +320,21 @@ test('E-17 search by gym id, social links that go where they say, and internal n
   for (const k of ['internalNotes', 'socialLinks', 'archiveReason', 'infoVerifiedBy']) assert.ok(!(k in g), k);
 });
 
+test('E-17b UAT 17 Dec: a refused social link names its site, and a WhatsApp number becomes its wa.me link', () => {
+  const read = socialLinks => readListing({ socialLinks }, { prior: {} });
+  // The owner's iPhone run: spaces in a Facebook name and a plain WhatsApp number were refused with no site named.
+  assert.deepEqual(read({ instagram: '@nguvuhub', facebook: '@Nguvu Hub Mbweni' }), { error: 'invalid_field', field: 'socialLinks', reason: 'invalid', status: 400, platform: 'facebook' });
+  for (const [raw, link] of [['0766 554 433', 'https://wa.me/255766554433'], ['+255 766 554 433', 'https://wa.me/255766554433'], ['255766554433', 'https://wa.me/255766554433'], ['(0766) 554-433', 'https://wa.me/255766554433']]) {
+    assert.deepEqual(read({ whatsapp: raw }).fields?.socialLinks, { whatsapp: link }, raw);
+  }
+  for (const raw of ['0766', '12345678901234567890', '+']) assert.equal(read({ whatsapp: raw }).platform, 'whatsapp', raw);
+  assert.equal(read({ whatsapp: 'https://evil.test/255766554433' }).platform, 'whatsapp');
+  // Every other site keeps its rule; a number is not a link there.
+  assert.equal(read({ instagram: '0766554433' }).platform, 'instagram');
+  assert.equal(read({ myspace: 'x' }).platform, undefined);
+  assert.deepEqual([read({ instagram: '', tiktok: null }).fields?.socialLinks, read(null).fields?.socialLinks], [null, null]);
+});
+
 // ── 4. Quick Add ──
 const quick = extra => ({ quick: true, name: `Quick ${uid('q')}`, adminRegionId: 'tzr-arusha', neighbourhood: 'Njiro', infoSource: 'Visited', requestId: randomUUID(), ...extra });
 test('E-18 Quick Add: four facts are enough; always a draft, unclaimed, with nothing to sell; duplicates are checked first', async () => {

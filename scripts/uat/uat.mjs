@@ -140,8 +140,9 @@ function localGet(url, { ca } = {}) {
     const req = mod.get(url, { ca, timeout: 8000, servername: net.isIP(u.hostname) ? undefined : u.hostname }, res => {
       let body = ''; res.setEncoding('utf8'); res.on('data', d => { if (body.length < 400_000) body += d; }); res.on('end', () => resolve({ status: res.statusCode, body }));
     });
-    req.on('error', e => resolve({ status: 0, error: e.code || e.message }));
-    req.on('timeout', () => { req.destroy(); resolve({ status: 0, error: 'timeout' }); });
+    // body is always a string, so a page that cannot be reached fails its check instead of crashing health (UAT 17 Dec).
+    req.on('error', e => resolve({ status: 0, body: '', error: e.code || e.message }));
+    req.on('timeout', () => { req.destroy(); resolve({ status: 0, body: '', error: 'timeout' }); });
   });
 }
 
