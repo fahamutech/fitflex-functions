@@ -85,6 +85,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       // M7-1E (D-R104): enrolment closure. The explanation and who closed stay internal; the category is shown.
       enrolmentClosed: Boolean(c.enrolmentClosedAt), enrolmentClosedAt: iso(c.enrolmentClosedAt), enrolmentCloseCategory: c.enrolmentCloseCategory ?? null,
       enrolmentCloseReason: c.enrolmentCloseReason ?? null, enrolmentClosedBy: c.enrolmentClosedBy ?? null,
+      terminated: Boolean(c.terminatedAt), terminatedAt: iso(c.terminatedAt), terminationId: c.terminationId ?? null, // M7-1E-2 (D-R106)
       createdBy: c.createdBy, createdAt: iso(c.createdAt), updatedAt: iso(c.updatedAt), version: c.version,
       currentTerms: termsView(approved), openTerms: termsView(open),
       openChanges: open && approved ? R.materialChanges(approved, { ...open, endsAt: open.proposedEndsAt }) : [],
@@ -143,7 +144,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     'welcomeCredits', 'objective', 'createdAt', 'submittedAt', 'decidedAt', 'decisionReason', 'requiredChanges'];
   const CAMPAIGN_PUBLIC = ['id', 'gymId', 'status', 'displayStatus', 'holdBy', 'holdKind', 'holdReason', 'holdReasonCategory',
     'redemptionWhileHeld', 'endReason', 'startsAt', 'endsAt', 'attendanceCutoffAt', 'finalisedAt', 'inventoryTotal', 'committedCount',
-    'fundedBy', 'passExposureReviewedInventory', 'enrolmentClosed', 'enrolmentClosedAt', 'enrolmentCloseCategory', 'enrolmentCloseReason',
+    'fundedBy', 'passExposureReviewedInventory', 'enrolmentClosed', 'enrolmentClosedAt', 'enrolmentCloseCategory', 'enrolmentCloseReason', 'terminated', 'terminatedAt',
     'createdAt', 'updatedAt', 'version', 'openChanges', 'inventory'];
   const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
   function partnerTerms(t, people) {
@@ -165,7 +166,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   // Event data a gym may see (everything else in LoyaltyEvent.data stays internal).
   const HISTORY_DATA = ['revision', 'material', 'changed', 'edited', 'reasonCategory', 'ownerReviewRequired', 'inventoryFrom', 'inventoryTo',
     'holdBy', 'holdKind', 'liftedHold', 'endsAtFrom', 'endsAtTo', 'discarded', 'attendanceCutoffAt', 'redemption', 'handover', 'termsVersion',
-    'enrolmentClosed', 'closeCategory', 'earningEndsAt'];
+    'enrolmentClosed', 'closeCategory', 'earningEndsAt', 'termination', 'terminationCategory'];
   const PARTNER_HISTORY_ENTITIES = ['campaign', 'terms', 'interruption'];
   function partnerHistory(rows, people) {
     return rows.filter(e => PARTNER_HISTORY_ENTITIES.includes(e.entityType)).map(e => ({
@@ -286,6 +287,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     if (err?.loyalty) return err.loyalty;
     const text = `${err?.constraint ?? ''} ${err?.message ?? ''}`;
     if (err?.code === '23505' && /one_live_per_gym/.test(text)) return fail('active_campaign_exists', 409);
+    if (err?.code === '23505' && /loyaltytermination_one_open/.test(text)) return fail('termination_open', 409);
     if (err?.code === '23505' && /one_open|one_approved/.test(text)) return fail('version_conflict', 409);
     if (err?.code === '23514' && /self_approval/.test(text)) return fail('self_approval', 403);
     if (err?.code === '23514' && /committed_check|inventory/.test(text)) return fail('below_committed', 409);
@@ -1415,6 +1417,186 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     });
   }
 
+  // ── M7-1E-2: emergency termination by two independent FitFlex administrators (D-R106, D-R109) ───────────────────
+  // One administrator may suspend at once (existing suspend route). Ending the campaign early needs a proposal with the
+  // server-built impact assessment and a SECOND, independent administrator: not the initiator, not the same person
+  // through another account (User.personId, Person merges), not connected to the gym. A changed assessment or campaign
+  // version is stale and must be refreshed (re-reviewed) first. Nothing here pays, compensates or replaces anything.
+
+  async function impactOf(q, c) {
+    const { buckets, approved } = await closureFacts(q, c);
+    const outstanding = buckets.activeEnrolments + buckets.issuedOutstanding + buckets.underReview;
+    const impact = { asOf: now().toISOString(), campaignVersion: c.version, status: c.status, holdKind: c.holdKind ?? null, enrolmentClosed: Boolean(c.enrolmentClosedAt),
+      committed: Number(c.committedCount), endsAt: iso(c.endsAt), cards: buckets,
+      estimatedPartnerCostOutstandingTzs: Number.isInteger(approved?.estimatedCostTzs) ? outstanding * approved.estimatedCostTzs : null,
+      costBasis: 'partner_estimate_not_a_fitflex_charge' };
+    impact.outcome = R.terminationOutcome(impact);
+    return impact;
+  }
+  const fingerprintOf = impact => createHash('sha256').update(JSON.stringify(R.impactMaterial(impact))).digest('hex').slice(0, 32);
+
+  /** Are two accounts the same person (same account, same Person, or Persons merged into one another)? */
+  async function samePerson(q, a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const users = (await q('User').whereIn('id', [a, b]).select('id', 'personId')).map(plain);
+    const pids = users.map(u => u.personId).filter(Boolean);
+    const persons = pids.length ? (await q('Person').whereIn('id', pids).orWhereIn('mergedIntoId', pids).select('id', 'mergedIntoId')).map(plain) : [];
+    const keysOf = id => R.personKeys({ userIds: [id], users: users.filter(u => u.id === id), persons });
+    const ka = keysOf(a); const kb = keysOf(b);
+    return [...ka].some(k => k.startsWith('person:') && kb.has(k));
+  }
+
+  function terminationView(t, { current = null } = {}) {
+    if (!t) return null;
+    const fresh = current ? fingerprintOf(current) : null;
+    return { id: t.id, campaignId: t.campaignId, status: t.status, reasonCategory: t.reasonCategory, reason: t.reason, explanation: t.explanation,
+      impact: t.impact, impactFingerprint: t.impactFingerprint, impactAt: iso(t.impactAt), campaignVersion: t.campaignVersion, refreshCount: t.refreshCount,
+      initiatedBy: t.initiatedBy, initiatedAt: iso(t.initiatedAt), decidedBy: t.decidedBy ?? null, decidedAt: iso(t.decidedAt), decisionNote: t.decisionNote ?? null,
+      memberOutcome: t.memberOutcome ?? null,
+      ...(current ? { stale: t.status === 'proposed' && (fresh !== t.impactFingerprint || current.campaignVersion !== t.campaignVersion), currentImpact: current, currentFingerprint: fresh } : {}) };
+  }
+  const openTermination = (q, campaignId, lock = false) => {
+    const b = q('LoyaltyCampaignTermination').where({ campaignId, status: 'proposed' });
+    return (lock ? b.forUpdate() : b).first().then(plain);
+  };
+  const terminable = c => ['scheduled', 'active', 'paused'].includes(c.status);
+
+  /** Admin: the open proposal (with the CURRENT impact and whether the proposal is stale), and every past proposal. */
+  async function terminationDetail({ actor, campaignId }) {
+    const found = await load(db, { actor, campaignId });
+    if (found.error) return found;
+    const c = found.campaign;
+    const rows = (await db('LoyaltyCampaignTermination').where({ campaignId: c.id }).orderBy('initiatedAt', 'desc').limit(50)).map(plain);
+    const open = rows.find(t => t.status === 'proposed') ?? null;
+    const current = terminable(c) ? await impactOf(db, c) : null;
+    return { termination: { campaignId: c.id, campaignVersion: c.version, terminable: terminable(c) && Number(c.committedCount) > 0,
+      current: open ? terminationView(open, { current }) : null, impactNow: current, impactNowFingerprint: current ? fingerprintOf(current) : null,
+      history: rows.map(t => terminationView(t)) } };
+  }
+
+  /** Stage 1 (any authorised admin not connected to the gym). Body { version, reasonCategory, reason 3–200, explanation 20–2000 }. */
+  async function proposeTermination({ actor, campaignId, body }) {
+    const input = R.checkTerminationInput(body);
+    if (input.fields) return fail('validation_failed', 422, { fields: input.fields });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const stale = versionOk(c, body); if (stale) return stale;
+      if (!terminable(c)) return fail('invalid_transition', 409, { status: c.status });
+      if (!(Number(c.committedCount) > 0)) return fail('nothing_to_terminate', 409, { alternative: 'cancel' });
+      if (await selfInterest(trx, actor.id, c, null)) return fail('self_approval', 403);
+      if (await openTermination(trx, c.id, true)) return fail('termination_open', 409);
+      const impact = await impactOf(trx, c);
+      const t = { id: newId('ltm'), campaignId: c.id, gymId: c.gymId, status: 'proposed', reasonCategory: input.value.category, reason: input.value.reason,
+        explanation: input.value.explanation, impact: JSON.stringify(impact), impactFingerprint: fingerprintOf(impact), impactAt: at, campaignVersion: c.version,
+        initiatedBy: actor.id, initiatedAt: at, updatedAt: at };
+      await trx('LoyaltyCampaignTermination').insert(t);
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: c, fromState: c.status, toState: c.status,
+        data: { termination: 'proposed', terminationId: t.id, terminationCategory: t.reasonCategory }, action: 'loyalty.campaign_termination_proposed',
+        after: { terminationId: t.id, reasonCategory: t.reasonCategory, reason: t.reason, explanation: t.explanation, impact, impactFingerprint: t.impactFingerprint } });
+      await addNotice(trx, { c, kind: 'termination_under_review', dedupeKey: `termination:${t.id}`, createdBy: actor.id, at, data: { terminationCategory: t.reasonCategory } });
+      return { termination: terminationView({ ...t, impact }) };
+    });
+  }
+
+  /** The initiator rebuilds a stale assessment; the second administrator then reviews the new one. Body { terminationId }. */
+  async function refreshTermination({ actor, campaignId, body }) {
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const t = await openTermination(trx, c.id, true);
+      if (!t || t.id !== body?.terminationId) return fail('termination_not_found', 404);
+      if (t.initiatedBy !== actor.id) return fail('initiator_only', 403);
+      if (!terminable(c)) return fail('invalid_transition', 409, { status: c.status });
+      const impact = await impactOf(trx, c);
+      const fp = fingerprintOf(impact);
+      await trx('LoyaltyCampaignTermination').where({ id: t.id }).update({ impact: JSON.stringify(impact), impactFingerprint: fp, impactAt: at, campaignVersion: c.version,
+        refreshCount: t.refreshCount + 1, updatedAt: at });
+      await trx('AuditLog').insert({ id: `aud_${randomUUID().slice(0, 12)}`, at, actor: actor.id, action: 'loyalty.campaign_termination_refreshed', target: c.id,
+        before: JSON.stringify({ terminationId: t.id, impactFingerprint: t.impactFingerprint, campaignVersion: t.campaignVersion }),
+        after: JSON.stringify({ impactFingerprint: fp, campaignVersion: c.version, impact, requestId: actor.requestId ?? null }), reason: null });
+      return { termination: terminationView({ ...t, impact, impactFingerprint: fp, impactAt: at, campaignVersion: c.version, refreshCount: t.refreshCount + 1 }) };
+    });
+  }
+
+  /** Stage 2 (a second, independent admin). Body { version, terminationId, impactFingerprint, note? ≤2000 }. */
+  async function approveTermination({ actor, campaignId, body }) {
+    const note = body?.note == null ? null : String(body.note).trim().slice(0, 2000) || null;
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const t = await openTermination(trx, c.id, true);
+      if (!t) {
+        const decided = body?.terminationId && plain(await trx('LoyaltyCampaignTermination').where({ id: body.terminationId, campaignId: c.id }).first('status'));
+        return decided ? fail('termination_decided', 409, { terminationStatus: decided.status }) : fail('termination_not_found', 404);
+      }
+      if (t.id !== body?.terminationId) return fail('termination_not_found', 404);
+      if (await samePerson(trx, actor.id, t.initiatedBy)) return fail('second_approver_required', 403);
+      if (await selfInterest(trx, actor.id, c, null)) return fail('self_approval', 403);
+      const stale = versionOk(c, body); if (stale) return stale;
+      if (!terminable(c)) return fail('invalid_transition', 409, { status: c.status });
+      const current = await impactOf(trx, c);
+      const fp = fingerprintOf(current);
+      if (t.campaignVersion !== c.version || fp !== t.impactFingerprint) return fail('impact_stale', 409, { reason: t.campaignVersion !== c.version ? 'campaign_changed' : 'impact_changed' });
+      if (body?.impactFingerprint !== t.impactFingerprint) return fail('impact_stale', 409, { reason: 'reviewed_older_assessment' });
+      const outcome = { ...R.terminationOutcome(current), cards: current.cards, committed: current.committed, effectiveAt: at.toISOString() };
+      await trx('LoyaltyCampaignTermination').where({ id: t.id }).update({ status: 'approved', decidedBy: actor.id, decidedAt: at, decisionNote: note,
+        memberOutcome: JSON.stringify(outcome), updatedAt: at });
+      for (const x of (await loadTerms(trx, c.id)).filter(y => OPEN_TERMS.includes(y.status))) {
+        await trx('LoyaltyCampaignTerms').where({ id: x.id }).update({ status: 'withdrawn', updatedAt: at });
+        await record(trx, { actor, at, entityType: 'terms', entityId: x.id, campaign: c, termsId: x.id, fromState: x.status, toState: 'withdrawn', reason: 'campaign terminated' });
+      }
+      const next = await bump(trx, c, { status: 'closing', endReason: 'cancelled', attendanceCutoffAt: at, terminatedAt: at, terminationId: t.id,
+        holdBy: null, holdKind: null, holdReason: null, holdReasonCategory: null }, at);
+      // A FitFlex hold that blocked redemption ends here: issued rewards are redeemable again under their own terms, and
+      // the interruption period protects their validity (M6, D-R67).
+      for (const i of await trx('LoyaltyRedemptionInterruption').where({ scope: 'campaign', campaignId: c.id, cause: 'campaign_hold' }).whereNull('endedAt').select('id')) {
+        await trx('LoyaltyRedemptionInterruption').where({ id: i.id }).whereNull('endedAt')
+          .update({ endedAt: trx.raw('GREATEST(?::timestamptz, "startedAt")', [at]), closedBy: actor.id, updatedAt: at });
+        await record(trx, { actor, at, entityType: 'interruption', entityId: i.id, campaign: next, fromState: 'open', toState: 'closed', reason: 'campaign terminated' });
+      }
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: c.status, toState: 'closing',
+        data: { termination: 'approved', terminationId: t.id, terminationCategory: t.reasonCategory, attendanceCutoffAt: at.toISOString() }, action: 'loyalty.campaign_terminated',
+        before: { status: c.status, holdKind: c.holdKind ?? null }, after: { status: 'closing', terminationId: t.id, initiatedBy: t.initiatedBy, memberOutcome: outcome, note } });
+      await afterChange(trx, { op: 'cancel', c, actor, at });
+      await addNotice(trx, { c: next, kind: 'campaign_terminated', dedupeKey: `terminated:${c.id}`, createdBy: actor.id, at, data: { terminationCategory: t.reasonCategory } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)),
+        termination: terminationView({ ...t, status: 'approved', decidedBy: actor.id, decidedAt: at, decisionNote: note, memberOutcome: outcome }) };
+    });
+  }
+
+  /** Second admin declines (Body { terminationId, reason 3–500 }), or the initiator withdraws (same body). */
+  async function decideOther({ actor, campaignId, body }, mode) {
+    const r = reasonOf(body, { required: true });
+    if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await load(trx, { actor, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      const t = await openTermination(trx, c.id, true);
+      if (!t || t.id !== body?.terminationId) return fail('termination_not_found', 404);
+      if (mode === 'withdrawn' && t.initiatedBy !== actor.id) return fail('initiator_only', 403);
+      if (mode === 'rejected') {
+        if (await samePerson(trx, actor.id, t.initiatedBy)) return fail('second_approver_required', 403);
+        if (await selfInterest(trx, actor.id, c, null)) return fail('self_approval', 403);
+      }
+      await trx('LoyaltyCampaignTermination').where({ id: t.id }).update({ status: mode, decidedBy: actor.id, decidedAt: at, decisionNote: r.value, updatedAt: at });
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: c, fromState: c.status, toState: c.status,
+        data: { termination: mode, terminationId: t.id }, action: `loyalty.campaign_termination_${mode}`, after: { terminationId: t.id, reason: r.value } });
+      return { termination: terminationView({ ...t, status: mode, decidedBy: actor.id, decidedAt: at, decisionNote: r.value }) };
+    });
+  }
+  const rejectTermination = args => decideOther(args, 'rejected');
+  const withdrawTermination = args => decideOther(args, 'withdrawn');
+
   /** Outstanding partner commitments across campaigns that still hold inventory (admin monitoring). */
   async function commitments({ gymId } = {}) {
     const q = db('LoyaltyCampaign').whereIn('status', ['scheduled', 'active', 'paused', 'closing']).orderBy('updatedAt', 'desc').limit(200);
@@ -1438,6 +1620,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   return {
     list, detail, createDraft, editDraft, check, submit, withdraw, createRevision, pause, resume, increaseInventory, cancel, discard, closurePreview, closeEnrolment,
     history, inventory, overview, settings, cancelPreview, memberPreview, inventoryPreview, adminList,
+    terminationDetail, proposeTermination, refreshTermination, approveTermination, rejectTermination, withdrawTermination,
     prepareHandover, handover, returnHandover, notices, readNotice, resolveNotice, scanInventoryWarnings, approve, reject, suspend, liftSuspension, commitments, reviewPassExposure, partnerize,
   };
 }

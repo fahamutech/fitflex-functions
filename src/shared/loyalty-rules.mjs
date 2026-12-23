@@ -772,6 +772,7 @@ export const CAPABILITIES = Object.freeze({
   'notice.view': ['owner', 'manager'],               // D-R100: visibility re-checked at read time
   'campaign.approve': ['admin'],
   'campaign.suspend': ['admin'],
+  'campaign.terminate': ['admin'],                   // M7-1E (D-R106): two independent administrators
   'report.view': ['owner', 'manager', 'admin'],
   'participants.view': ['owner', 'manager', 'admin'], // minimal fields only (D-R10)
   'reward.redeem': ['owner', 'manager', 'staff'],    // staff see only what fulfilment needs
@@ -1357,6 +1358,8 @@ export const CAMPAIGN_ERROR_CODES = Object.freeze({
   version_conflict: 409, invalid_transition: 409, active_campaign_exists: 409, nothing_pending: 409, no_draft: 409,
   revision_open: 409, not_an_increase: 409, below_committed: 409, window_passed: 409, gym_not_eligible: 409, gym_not_enabled: 409,
   notice_not_found: 404, not_acknowledgeable: 409, no_handover: 409, handover_stale: 409, validation_blocked: 409,
+  termination_not_found: 404, termination_open: 409, termination_decided: 409, impact_stale: 409, nothing_to_terminate: 409,
+  second_approver_required: 403, initiator_only: 403,
   enrolment_closed: 409, use_close_enrolment: 409, use_emergency_termination: 409, confirmation_required: 422, nothing_to_close: 409,
   not_suspended: 409, campaign_ended: 409, closure_permanent: 409, admin_hold: 403, system_hold: 403, pass_exposure_review_required: 409, not_pass_audience: 409, preview_stale: 409,
   loyalty_unavailable: 503,
@@ -1376,6 +1379,8 @@ export const NOTICE_KINDS = Object.freeze({
   inventory_critical: { audience: 'gym', action: false, acknowledge: false },   // D-R95 95%
   inventory_full: { audience: 'owner', action: true, acknowledge: true },       // D-R95 100%: only the owner can add
   enrolment_closed: { audience: 'gym', action: false, acknowledge: false },     // M7-1E (D-R104): owner closed enrolment
+  termination_under_review: { audience: 'gym', action: false, acknowledge: false }, // M7-1E (D-R106): FitFlex proposes ending it
+  campaign_terminated: { audience: 'gym', action: false, acknowledge: false },  // M7-1E (D-R106): two administrators ended it
 });
 export const NOTICE_RESOLUTIONS = Object.freeze(['acknowledged', 'submitted', 'returned', 'invalidated', 'withdrawn', 'resumed', 'rearmed', 'superseded']);
 
@@ -1501,4 +1506,63 @@ export function memberCampaignStatus({ campaign: c, termination = null, live = n
   if (c.status === 'paused' && c.holdBy === 'admin' && holdBlocksRedemption(c.holdKind)) return out('emergency_suspension', c.updatedAt);
   if (c.enrolmentClosedAt && ['active', 'paused'].includes(c.status)) return out('enrolment_closed', c.enrolmentClosedAt);
   return null;
+}
+
+// ══ M7-1E-2 — emergency termination (D-R106, D-R109) ══════════════════════════════════════════════════════════════════
+
+/** Why FitFlex ends a campaign early. PROPOSED values (M7-1E report §D): the brief fixes no taxonomy. */
+export const TERMINATION_REASON_CATEGORIES = Object.freeze(['suspected_fraud', 'safety_compliance', 'partner_breach', 'gym_permanent_closure',
+  'legal_or_regulatory', 'other']);
+
+/** D-R106 proposal body → { value: { category, reason, explanation } } | { fields }. reason 3–200, explanation 20–2000. */
+export function checkTerminationInput(body) {
+  const fields = [];
+  if (!TERMINATION_REASON_CATEGORIES.includes(body?.reasonCategory)) fields.push({ path: 'reasonCategory', code: 'invalid' });
+  const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  const explanation = typeof body?.explanation === 'string' ? body.explanation.trim() : '';
+  if (reason.length < 3 || reason.length > 200) fields.push({ path: 'reason', code: reason ? 'length' : 'required' });
+  if (explanation.length < 20 || explanation.length > 2000) fields.push({ path: 'explanation', code: explanation ? 'length' : 'required' });
+  if (fields.length) return { fields };
+  return { value: { category: body.reasonCategory, reason, explanation } };
+}
+
+/**
+ * The MATERIAL content of an impact assessment: what the members and the partner would lose or keep. A change in any of
+ * these makes an assessment stale (D-R106: re-review). Timestamps and the clock are not material.
+ */
+export function impactMaterial(impact) {
+  const k = impact?.cards || {};
+  return { status: impact?.status ?? null, holdKind: impact?.holdKind ?? null, enrolmentClosed: Boolean(impact?.enrolmentClosed), committed: Number(impact?.committed) || 0,
+    endsAt: impact?.endsAt ?? null, cards: Object.fromEntries(Object.keys(k).sort().map(x => [x, Number(k[x]) || 0])) };
+}
+
+/**
+ * D-R106/D-R109: what an approved termination means for members, said plainly. Pure. No compensation, cash, replacement
+ * reward or payout change is ever part of it.
+ */
+export function terminationOutcome(impact) {
+  const k = impact?.cards || {};
+  const unfinished = (k.zeroProgress || 0) + (k.welcomeCreditOnly || 0) + (k.partialProgress || 0) + (k.nearTarget || 0);
+  const outcomes = ['visits_after_termination_earn_no_stamp', 'new_enrolments_stop'];
+  if (unfinished) outcomes.push('unfinished_cards_end_reservations_released_after_final_reconciliation');
+  if (k.completedAwaitingIssue) outcomes.push('completed_cards_keep_their_reward');
+  if (k.issuedOutstanding) outcomes.push('issued_rewards_stay_redeemable_under_their_terms');
+  if (k.underReview) outcomes.push('rewards_under_review_continue_review');
+  if (k.openCases || k.openCorrections) outcomes.push('open_cases_and_disputes_continue');
+  outcomes.push('no_compensation_cash_or_replacement_reward', 'support_and_dispute_channels_open');
+  return { unfinishedCards: unfinished, keptRewards: (k.completedAwaitingIssue || 0) + (k.issuedOutstanding || 0) + (k.underReview || 0), outcomes };
+}
+
+/**
+ * Persons behind an account (User.personId and the Person merge links), for "never the same person in both stages"
+ * (D-R106). Pure: rows are { userId, personId } and persons { id, mergedIntoId }.
+ */
+export function personKeys({ userIds = [], users = [], persons = [] }) {
+  const keys = new Set(userIds.map(id => `user:${id}`));
+  for (const u of users) if (u.personId) keys.add(`person:${u.personId}`);
+  for (const p of persons) {
+    if (keys.has(`person:${p.id}`) && p.mergedIntoId) keys.add(`person:${p.mergedIntoId}`);
+    if (p.mergedIntoId && keys.has(`person:${p.mergedIntoId}`)) keys.add(`person:${p.id}`);
+  }
+  return keys;
 }
