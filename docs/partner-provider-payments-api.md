@@ -161,3 +161,11 @@ The migration also adds the request kind `provider_payment_resolve`. The `down` 
 - **Live payments.** Refused by design.
 - **Bank and hosted-page channels.** Deferred.
 - **Partner-facing checkout UI.** Comes in P6.
+
+## P6 additions (P5c.1 follow-ups, 23 Dec 2026)
+
+- **F-1 lock order.** Every path that changes an attempt or opens/closes a case (callback failure, verification, unreadable success, allocation, allocation-to-case, expiry, two-person resolution) locks the attempt's invoice first, as checkout does. Order: invoice → case → attempt. A checkout and a late case for the same invoice serialise: either the case exists and checkout answers `409 provider_payment_under_review` / `previous_payment_unresolved`, or the new attempt exists and the late money is held.
+- **F-2 emergency pause.** `PARTNER_BILLING_PROVIDER_ALLOCATION_PAUSED` (off = not paused; independent of the other switches). While on, callbacks are still checked and recorded, but neither the callback nor the job allocates; a pause is not a failed try. `GET …/provider/health` shows `switches.allocationPaused`. Turning it off lets the next run allocate the backlog once. Two-person resolutions are unaffected.
+- **F-3 key rotation.** The destination limit counts attempts under every configured `PARTNER_PAYMENT_FINGERPRINT_KEYS` version, so adding a new current key does not reset a number's window (removing an old version does drop its attempts from the window).
+- **F-4 verified, not allocated.** Each reconciliation run reports `verifiedNotAllocated { count, tzs, stale, paused }`; a stale one raises the daily alert. It is never counted inside verified/allocated totals.
+- **F-5.** The default held path is covered for every product category (subscription, upgrade, recurring add-on, one-time pack, usage pack, usage charges, service, debit adjustment, consolidated invoice).

@@ -896,6 +896,14 @@ export const partnerProviderReconcileOn = () => partnerBillingProviderOn() && on
  * in writing (or signs the amount) that a signed success is for exactly the requested amount and currency.
  */
 export const partnerProviderAmountAttestedOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED');
+/**
+ * P6 (P5c.1 follow-up F-2): the emergency pause for AUTOMATED allocation of provider money. Off (default) = not paused.
+ * While on, signed callbacks are still received, checked and recorded (verifications, held cases, events), but neither the
+ * callback nor the scheduled job turns a recorded verification into a notice or an allocation; the backlog shows in the
+ * Revenue Centre health and figures. Two-person case resolution is unaffected. Turning it off lets the job allocate the
+ * backlog once (allocation is idempotent). Independent of the other switches, so it works even while they are being changed.
+ */
+export const partnerProviderAllocationPaused = () => on('PARTNER_BILLING_PROVIDER_ALLOCATION_PAUSED');
 
 /**
  * Partner monetisation · P4b modular add-ons (docs/partner-addons-api.md). Off unless PARTNER_ADDONS is set AND
