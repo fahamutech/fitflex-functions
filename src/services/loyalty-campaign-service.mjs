@@ -14,7 +14,11 @@ import { randomUUID } from 'node:crypto';
 import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
 import * as R from '../shared/loyalty-rules.mjs';
 
-const fail = (error, status, extra = {}) => ({ error, status, ...extra });
+// M7-1A fix: an extra `status` (the campaign's status) used to overwrite the HTTP status, so refusals such as
+// invalid_transition answered 503. The campaign's status is now reported as campaignStatus.
+const fail = (error, status, { status: campaignStatus, ...extra } = {}) => ({
+  error, status, ...extra, ...(campaignStatus !== undefined ? { campaignStatus } : {}),
+});
 const plain = row => (row ? JSON.parse(JSON.stringify(row)) : null);
 const newId = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
 const iso = v => (v == null ? null : new Date(v).toISOString());
@@ -69,7 +73,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     const open = terms.find(t => OPEN_TERMS.includes(t.status)) || null;
     return {
       id: c.id, gymId: c.gymId, status: c.status, displayStatus: displayStatus(c, terms),
-      holdBy: c.holdBy, holdKind: c.holdKind, holdReason: c.holdReason,
+      holdBy: c.holdBy, holdKind: c.holdKind, holdReason: c.holdReason, holdReasonCategory: c.holdReasonCategory ?? null,
       redemptionWhileHeld: c.holdKind ? R.HOLD_REDEMPTION[c.holdKind] : null,
       endReason: c.endReason, startsAt: iso(c.startsAt), endsAt: iso(c.endsAt), attendanceCutoffAt: iso(c.attendanceCutoffAt),
       finalisedAt: iso(c.finalisedAt), inventoryTotal: c.inventoryTotal, committedCount: c.committedCount, fundedBy: c.fundedBy,
@@ -126,6 +130,40 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     if (!c || (gymId && c.gymId !== gymId) || !partnerOk(actor, c.gymId)) return fail('campaign_not_found', 404);
     return { campaign: c };
   }
+
+  /**
+   * M7-1A: who is acting, re-read from the database inside the operation (D-R81, D-R92, D-R93). The token's role is never
+   * trusted on its own: a former staff member, a removed gym, a suspended account or a revoked loyalty_manage scope
+   * counts at once. `lock` takes FOR SHARE on the user row, so a permission change committed by the owner while this
+   * operation runs is either seen here or waits until it commits. FitFlex admins act through the admin API.
+   */
+  async function partnerActor(q, actor, gymId, { lock = false } = {}) {
+    if (actor?.role === 'admin') return { actor };
+    if (typeof actor?.id !== 'string' || !actor.id) return fail('acl_forbidden', 403, { requiredScope: R.STAFF_SCOPE_MANAGE });
+    let query = q('User').where({ id: actor.id });
+    if (lock) query = query.forShare();
+    const u = plain(await query.first('id', 'userType', 'accountStatus', 'aclPermissions', 'gymId', 'gymIds'));
+    const role = u?.accountStatus === 'active' ? R.gymLoyaltyRole(u) : null;
+    const gyms = Array.isArray(u?.gymIds) && u.gymIds.length ? u.gymIds : (u?.gymId ? [u.gymId] : []);
+    const tokenGyms = Array.isArray(actor.gymIds) ? actor.gymIds : [];
+    // The gym must be granted both by the authoritative user row and by the request's own access check. A gym that is
+    // not (or no longer) theirs answers not_your_gym, which campaign routes report as campaign_not_found (no probing).
+    if (!gyms.includes(gymId) || !tokenGyms.includes(gymId)) return fail('not_your_gym', 403);
+    if (!role || role === 'staff') return fail('acl_forbidden', 403, { requiredScope: R.STAFF_SCOPE_MANAGE });
+    return { actor: { ...actor, role, gymIds: [gymId] } };
+  }
+
+  /** partnerActor + load: the refreshed actor and the campaign (locked when asked). */
+  async function enter(q, { actor, gymId, campaignId, lock = false }) {
+    const who = await partnerActor(q, actor, gymId, { lock });
+    if (who.error === 'not_your_gym') return fail('campaign_not_found', 404);
+    if (who.error) return who;
+    const found = await load(q, { actor: who.actor, gymId, campaignId, lock });
+    if (found.error) return found;
+    return { campaign: found.campaign, actor: who.actor };
+  }
+
+  const ownerOnly = (actor, capability) => (R.can(actor.role, capability) ? null : fail('owner_required', 403, { role: actor.role }));
 
   const versionOk = (c, body) => {
     if (!Number.isInteger(body?.version)) return fail('validation_failed', 422, { fields: [{ path: 'version', code: 'required' }] });
@@ -200,6 +238,8 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
 
   async function list({ actor, gymId, status }) {
     if (!partnerOk(actor, gymId)) return fail('not_your_gym', 403);
+    const who = await partnerActor(db, actor, gymId);
+    if (who.error) return who;
     let q = db('LoyaltyCampaign').where({ gymId }).orderBy('createdAt', 'desc').limit(LIST_MAX);
     if (typeof status === 'string' && status) q = q.where({ status });
     const rows = (await q).map(plain);
@@ -208,7 +248,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   }
 
   async function detail({ actor, gymId, campaignId }) {
-    const found = await load(db, { actor, gymId, campaignId });
+    const found = await enter(db, { actor, gymId, campaignId });
     if (found.error) return found;
     const c = found.campaign;
     const terms = await loadTerms(db, c.id);
@@ -224,6 +264,10 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     const v = checked.values;
     const at = now();
     return tx(async (trx) => {
+      const who = await partnerActor(trx, actor, gymId, { lock: true });
+      if (who.error) return who;
+      actor = who.actor;
+      if (!R.can(actor.role, 'campaign.manage')) return fail('role_not_allowed', 403);
       const c = { id: newId('lcp'), gymId, status: 'draft', startsAt: v.startsAt, endsAt: v.endsAt, inventoryTotal: v.inventoryTotal, createdBy: actor.id, version: 1, createdAt: at, updatedAt: at };
       await trx('LoyaltyCampaign').insert(c);
       const t = { id: newId('lct'), campaignId: c.id, version: 1, status: 'draft', ...termsRow(v), createdBy: actor.id, createdAt: at, updatedAt: at };
@@ -239,9 +283,11 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   async function editDraft({ actor, gymId, campaignId, body }) {
     const at = now();
     return tx(async (trx) => {
-      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
       if (found.error) return found;
       const c = found.campaign;
+      actor = found.actor;
+      if (!R.can(actor.role, 'campaign.manage')) return fail('role_not_allowed', 403);
       const stale = versionOk(c, body); if (stale) return stale;
       const terms = await loadTerms(trx, c.id);
       const draft = terms.find(t => t.status === 'draft');
@@ -272,7 +318,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
 
   /** Dry run: would the open draft pass submission now? Writes nothing. */
   async function check({ actor, gymId, campaignId }) {
-    const found = await load(db, { actor, gymId, campaignId });
+    const found = await enter(db, { actor, gymId, campaignId });
     if (found.error) return found;
     const c = found.campaign;
     const terms = await loadTerms(db, c.id);
@@ -291,9 +337,11 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   async function submit({ actor, gymId, campaignId, body }) {
     const at = now();
     return tx(async (trx) => {
-      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
       if (found.error) return found;
       const c = found.campaign;
+      actor = found.actor;
+      const denied = ownerOnly(actor, 'campaign.submit'); if (denied) return denied; // D-R81: new campaigns and revisions
       const stale = versionOk(c, body); if (stale) return stale;
       const draft = (await loadTerms(trx, c.id)).find(t => t.status === 'draft');
       if (!draft) return fail('no_draft', 409, { status: c.status });
@@ -333,9 +381,11 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   async function withdraw({ actor, gymId, campaignId, body }) {
     const at = now();
     return tx(async (trx) => {
-      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
       if (found.error) return found;
       const c = found.campaign;
+      actor = found.actor;
+      const denied = ownerOnly(actor, 'campaign.withdraw'); if (denied) return denied; // D-R92: new campaigns and revisions
       const stale = versionOk(c, body); if (stale) return stale;
       const pending = (await loadTerms(trx, c.id)).find(t => t.status === 'pending_approval');
       if (!pending) return fail('nothing_pending', 409, { status: c.status });
@@ -358,9 +408,11 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   async function createRevision({ actor, gymId, campaignId, body }) {
     const at = now();
     return tx(async (trx) => {
-      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
       if (found.error) return found;
       const c = found.campaign;
+      actor = found.actor;
+      if (!R.can(actor.role, 'campaign.manage')) return fail('role_not_allowed', 403);
       const stale = versionOk(c, body); if (stale) return stale;
       if (!REVISABLE.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
       const terms = await loadTerms(trx, c.id);
@@ -399,19 +451,25 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   }
 
   async function pause({ actor, gymId, campaignId, body }) {
-    const r = reasonOf(body);
-    if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
+    const r = R.checkPauseReason(body); // D-R94: category + explanation 3–500, owners and managers alike
+    if (r.fields) return fail('validation_failed', 422, { fields: r.fields });
     const at = now();
     return tx(async (trx) => {
-      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
       if (found.error) return found;
       const c = found.campaign;
+      actor = found.actor;
+      if (!R.can(actor.role, 'campaign.pause')) return fail('role_not_allowed', 403);
       const stale = versionOk(c, body); if (stale) return stale;
       const move = R.checkCampaignMove({ from: c.status, to: 'paused', role: actor.role });
       if (!move.ok) return fail(move.error, move.error === 'role_not_allowed' ? 403 : 409, { status: c.status });
-      const next = await bump(trx, c, { status: 'paused', holdBy: 'owner', holdKind: 'voluntary', holdReason: r.value }, at);
-      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: c.status, toState: 'paused', reason: r.value,
-        data: { holdBy: 'owner', holdKind: 'voluntary' }, action: 'loyalty.campaign_paused', before: { status: c.status }, after: { status: 'paused', holdKind: 'voluntary' } });
+      const { category, explanation } = r.value;
+      const next = await bump(trx, c, { status: 'paused', holdBy: 'owner', holdKind: 'voluntary', holdReason: explanation, holdReasonCategory: category }, at);
+      // D-R94: a manager's pause needs the owner's attention (the owner action item itself is M7-1D).
+      const ownerReviewRequired = actor.role === 'manager';
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: c.status, toState: 'paused', reason: explanation,
+        data: { holdBy: 'owner', holdKind: 'voluntary', reasonCategory: category, ownerReviewRequired }, action: 'loyalty.campaign_paused',
+        before: { status: c.status }, after: { status: 'paused', holdKind: 'voluntary', reasonCategory: category, ownerReviewRequired } });
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -419,9 +477,11 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   async function resume({ actor, gymId, campaignId, body }) {
     const at = now();
     return tx(async (trx) => {
-      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
       if (found.error) return found;
       const c = found.campaign;
+      actor = found.actor;
+      if (!R.can(actor.role, 'campaign.resume')) return fail('role_not_allowed', 403);
       const stale = versionOk(c, body); if (stale) return stale;
       if (c.status !== 'paused') return fail('invalid_transition', 409, { status: c.status });
       const move = R.checkCampaignMove({ from: 'paused', to: 'active', role: actor.role, holdBy: c.holdBy, holdKind: c.holdKind });
@@ -429,9 +489,9 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       if (+new Date(c.endsAt) <= +at) return fail('campaign_ended', 409);
       const ready = await gymReady(trx, c.gymId);
       if (ready.error) return ready;
-      const next = await bump(trx, c, { status: 'active', holdBy: null, holdKind: null, holdReason: null }, at);
+      const next = await bump(trx, c, { status: 'active', holdBy: null, holdKind: null, holdReason: null, holdReasonCategory: null }, at);
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: 'paused', toState: 'active',
-        data: { liftedHold: c.holdKind }, action: 'loyalty.campaign_resumed', before: { status: 'paused', holdKind: c.holdKind }, after: { status: 'active' } });
+        data: { liftedHold: c.holdKind, liftedReasonCategory: c.holdReasonCategory ?? null }, action: 'loyalty.campaign_resumed', before: { status: 'paused', holdKind: c.holdKind }, after: { status: 'active' } });
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -439,11 +499,12 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   async function increaseInventory({ actor, gymId, campaignId, body }) {
     const at = now();
     return tx(async (trx) => {
-      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
       if (found.error) return found;
       const c = found.campaign;
+      actor = found.actor;
+      const denied = ownerOnly(actor, 'campaign.inventory'); if (denied) return denied; // D-R81
       const stale = versionOk(c, body); if (stale) return stale;
-      if (!R.can(actor.role, 'campaign.inventory')) return fail('role_not_allowed', 403);
       if (!INVENTORY_STATUSES.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
       const next = body?.inventoryTotal;
       const ok = R.checkInventoryChange({ next, committed: c.committedCount });
@@ -469,9 +530,11 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
     const at = now();
     return tx(async (trx) => {
-      const found = await load(trx, { actor, gymId, campaignId, lock: true });
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
       if (found.error) return found;
       const c = found.campaign;
+      actor = found.actor;
+      if (actor.role !== 'admin' && !R.can(actor.role, 'campaign.cancel')) return fail('role_not_allowed', 403);
       const stale = versionOk(c, body); if (stale) return stale;
       const direct = ['draft', 'pending_approval'].includes(c.status) || (c.status === 'scheduled' && c.committedCount === 0);
       const to = direct ? 'cancelled' : 'closing';
@@ -492,8 +555,47 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     });
   }
 
+  /**
+   * D-R93: discard an open draft. A new campaign's draft cancels the campaign (endReason 'discarded'); a revision draft is
+   * withdrawn and the running campaign is untouched (owner only). Managers may discard only an original draft they created
+   * that never reached FitFlex, judged from history (terms rows and events), never from the current status alone. The
+   * discarded terms are kept (withdrawn) and snapshotted in the audit row.
+   */
+  async function discard({ actor, gymId, campaignId, body }) {
+    const at = now();
+    return tx(async (trx) => {
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      actor = found.actor;
+      const terms = await loadTerms(trx, c.id);
+      const draft = terms.find(t => t.status === 'draft');
+      const isRevision = c.status !== 'draft';
+      if (isRevision && !REVISABLE.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
+      const evidence = await trx('LoyaltyEvent').where({ campaignId: c.id }).whereIn('toState', R.SUBMISSION_EVIDENCE_STATES).first('id');
+      const everSubmitted = Boolean(evidence) || terms.some(t => t.submittedAt || t.submittedBy || t.status !== 'draft');
+      const ok = R.checkDiscard({ role: actor.role, actorId: actor.id, campaign: c, isRevision, everSubmitted });
+      if (!ok.ok) return fail(ok.error, 403, { rule: ok.rule });
+      const stale = versionOk(c, body); if (stale) return stale;
+      if (!draft) return fail('no_draft', 409, { status: c.status });
+      if (!isRevision) {
+        const move = R.checkCampaignMove({ from: 'draft', to: 'cancelled', role: actor.role });
+        if (!move.ok) return fail(move.error, 403);
+      }
+      await trx('LoyaltyCampaignTerms').where({ id: draft.id, status: 'draft' }).update({ status: 'withdrawn', updatedAt: at });
+      const next = await bump(trx, c, isRevision ? {} : { status: 'cancelled', endReason: 'discarded' }, at);
+      await record(trx, { actor, at, entityType: 'terms', entityId: draft.id, campaign: next, termsId: draft.id, fromState: 'draft', toState: 'withdrawn',
+        reason: 'draft discarded', data: { discarded: true } });
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: draft.id, fromState: c.status, toState: next.status,
+        reason: 'draft discarded', data: { discarded: true, revision: isRevision }, action: 'loyalty.campaign_draft_discarded',
+        before: { status: c.status, terms: termsView(draft), inventoryTotal: c.inventoryTotal, startsAt: iso(c.startsAt), endsAt: iso(c.endsAt) },
+        after: { status: next.status, revision: isRevision } });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
   async function history({ actor, gymId, campaignId }) {
-    const found = await load(db, { actor, gymId, campaignId });
+    const found = await enter(db, { actor, gymId, campaignId });
     if (found.error) return found;
     const rows = (await db('LoyaltyEvent').where({ campaignId: found.campaign.id })
       .orderBy([{ column: 'at', order: 'asc' }, { column: 'id', order: 'asc' }]).limit(500)).map(plain);
@@ -506,7 +608,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   }
 
   async function inventory({ actor, gymId, campaignId }) {
-    const found = await load(db, { actor, gymId, campaignId });
+    const found = await enter(db, { actor, gymId, campaignId });
     if (found.error) return found;
     return { inventory: await inventoryOf(db, found.campaign) };
   }
@@ -690,7 +792,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   }
 
   return {
-    list, detail, createDraft, editDraft, check, submit, withdraw, createRevision, pause, resume, increaseInventory, cancel,
+    list, detail, createDraft, editDraft, check, submit, withdraw, createRevision, pause, resume, increaseInventory, cancel, discard,
     history, inventory, adminList, approve, reject, suspend, liftSuspension, commitments,
   };
 }

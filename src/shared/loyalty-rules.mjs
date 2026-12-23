@@ -74,9 +74,9 @@ export const ROLES = Object.freeze(['admin', 'owner', 'manager', 'staff', 'membe
  * window has finished with nothing left to decide. Rejection is pending_approval → draft with the terms `rejected`.
  */
 export const CAMPAIGN_MOVES = Object.freeze([
-  ['draft', 'pending_approval', ['owner', 'manager']],
-  ['draft', 'cancelled', ['owner', 'admin']],
-  ['pending_approval', 'draft', ['owner', 'manager', 'admin']],   // withdraw (partner) or reject (admin)
+  ['draft', 'pending_approval', ['owner']],                       // D-R81: only the owner submits
+  ['draft', 'cancelled', ['owner', 'manager', 'admin']],          // manager: discard of own never-submitted draft only (D-R93, service)
+  ['pending_approval', 'draft', ['owner', 'admin']],              // withdraw (owner only, D-R92) or reject (admin)
   ['pending_approval', 'scheduled', ['admin']],                    // FitFlex approval is mandatory (D-R13)
   ['pending_approval', 'cancelled', ['owner', 'admin']],
   ['scheduled', 'active', ['system']],
@@ -754,9 +754,14 @@ export function gymLoyaltyRole(user) {
 
 export const CAPABILITIES = Object.freeze({
   'campaign.view': ['owner', 'manager', 'admin'],
-  'campaign.manage': ['owner', 'manager'],           // create, edit drafts, submit, withdraw, revise, pause/resume own pause
+  'campaign.manage': ['owner', 'manager'],           // create, edit drafts, validate, prepare revisions (M7-1A)
+  'campaign.submit': ['owner'],                      // D-R81: submit a new campaign or a revision
+  'campaign.withdraw': ['owner'],                    // D-R92: withdraw a submitted campaign or revision
+  'campaign.discard': ['owner', 'manager'],          // D-R93: manager only own, never-submitted original drafts
+  'campaign.pause': ['owner', 'manager'],            // D-R94: structured reason required
+  'campaign.resume': ['owner', 'manager'],           // own (voluntary) pause only
   'campaign.cancel': ['owner'],
-  'campaign.inventory': ['owner', 'manager'],        // raise inventory (never below committed)
+  'campaign.inventory': ['owner'],                   // D-R81: raise inventory (never below committed)
   'campaign.approve': ['admin'],
   'campaign.suspend': ['admin'],
   'report.view': ['owner', 'manager', 'admin'],
@@ -768,6 +773,42 @@ export const CAPABILITIES = Object.freeze({
   'enrolment.self': ['member'],
 });
 export const can = (role, capability) => Boolean(CAPABILITIES[capability]?.includes(role));
+
+// ── M7-1A partner permissions (D-R92..D-R94) ─────────────────────────────────
+
+/** D-R94: why a partner paused a campaign. */
+export const PAUSE_REASON_CATEGORIES = Object.freeze(['reward_unavailable', 'equipment_failure', 'staffing_issue',
+  'temporary_closure', 'configuration_issue', 'suspected_misuse', 'other']);
+
+/** D-R94: a pause needs a category and an explanation of 3–500 characters. → { value: { category, explanation } } | { fields }. */
+export function checkPauseReason(body) {
+  const fields = [];
+  const category = body?.reasonCategory;
+  if (category == null || category === '') fields.push({ path: 'reasonCategory', code: 'required' });
+  else if (!PAUSE_REASON_CATEGORIES.includes(category)) fields.push({ path: 'reasonCategory', code: 'invalid' });
+  const text = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  if (!text) fields.push({ path: 'reason', code: 'required' });
+  else if (text.length < 3 || text.length > 500) fields.push({ path: 'reason', code: 'length' });
+  return fields.length ? { fields } : { value: { category, explanation: text } };
+}
+
+/** Events that prove a campaign's terms were ever sent to FitFlex (D-R93: history, not current status). */
+export const SUBMISSION_EVIDENCE_STATES = Object.freeze(['pending_approval', 'withdrawn', 'rejected', 'approved', 'superseded']);
+
+/**
+ * D-R93: may `role` (acting as `actorId`) discard this draft? Owners: any draft. Managers: only an ORIGINAL draft (a new
+ * campaign, not a revision) they created themselves, that never reached FitFlex. `everSubmitted` must come from history
+ * (terms rows and LoyaltyEvent), not the current status.
+ * → { ok } | { ok: false, error, rule }.
+ */
+export function checkDiscard({ role, actorId, campaign, isRevision, everSubmitted }) {
+  if (!can(role, 'campaign.discard')) return { ok: false, error: 'role_not_allowed', rule: 'role' };
+  if (role === 'owner') return { ok: true };
+  if (isRevision) return { ok: false, error: 'owner_required', rule: 'revision' };
+  if (campaign?.createdBy !== actorId) return { ok: false, error: 'owner_required', rule: 'not_creator' };
+  if (everSubmitted) return { ok: false, error: 'owner_required', rule: 'submission_history' };
+  return { ok: true };
+}
 
 // ══ M3 — member enrolment and automatic stamps (D-R21..D-R25; docs/loyalty-m3-enrolment-stamps.md) ═══════════════
 
