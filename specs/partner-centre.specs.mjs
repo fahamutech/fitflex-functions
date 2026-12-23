@@ -248,6 +248,10 @@ test('preview discloses the change before confirming and writes nothing; a simul
   const gymPlan = await db('PartnerPlan as p').join('PartnerPlanVersion as v', 'v.planId', 'p.id').where({ 'p.partnerType': 'gym', 'p.isDefault': true }).first('v.id');
   assert.equal((await api('POST', `${PC}/subscription/preview`, p.claims, { action: 'subscribe', planVersionId: gymPlan.id })).status, 404);
   assert.equal((await api('POST', `${PC}/subscription/preview`, p.claims, { action: 'refund' })).status, 400);
+  // No tax configuration on the account yet (FitFlex finance sets it): no estimate, and the preview says it cannot go ahead.
+  const bare = await user('trainer');
+  const pb = ok(await api('POST', `${PC}/subscription/preview`, { sub: bare, userType: 'trainer' }, { action: 'subscribe', planVersionId: PLAN.versionId, billingPeriod: 'monthly' }));
+  assert.equal(pb.allowed, false); assert.equal(pb.effective, 'not_possible'); assert.equal(pb.reason, 'account_setup_needed'); assert.equal(pb.pricing, undefined);
 });
 
 test('subscribe by self-service: a request with a DRAFT invoice for finance to issue; nothing active, nothing payable; withdraw before issue; once issued it cannot be withdrawn', async () => {

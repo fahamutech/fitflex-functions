@@ -300,6 +300,9 @@ export function createPartnerCentreService({
           out.pricing = price ? { billingPeriod: period, nextRenewalTzs: n(price.priceTzs) } : null;
         } else {
           if (!price) return { ...out, sellable: false, reason: 'price_not_set' };
+          // Without the account's tax configuration (set by FitFlex finance) nothing can be charged: say so here instead of
+          // showing an estimate the confirm would then refuse with tax_configuration_missing. No tax is ever assumed.
+          if (!tax) return { ...out, allowed: false, effective: 'not_possible', reason: 'account_setup_needed' };
           const decision = decideCharge({ chargeKind: 'plan', terms: r.commercialTerms || [], conflicts: r.conflicts || [] });
           const priced = priceCharge({ quantity: 1, unitPriceTzs: n(price.priceTzs), discountPercent: decision.outcome === 'waived' ? 100 : decision.discountPercent, policy: tax || NO_TAX });
           const totals = invoiceTotals([{ quantity: 1, unitPriceTzs: n(price.priceTzs), discountTzs: priced.discountTzs, netTzs: priced.netTzs, taxTzs: priced.taxTzs, grossTzs: priced.grossTzs }], tax || NO_TAX);
