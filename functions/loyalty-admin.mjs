@@ -88,8 +88,36 @@ export const adminLoyaltyCampaignLift = adminRoute('post', `${ONE}/lift-suspensi
   ({ actor, campaignId, body }) => campaigns.liftSuspension({ actor, campaignId, body }));
 
 export const adminLoyaltyCampaignCancel = adminRoute('post', `${ONE}/cancel`,
-  'cancel. Body { version, reason }. Nothing committed: cancelled now; otherwise closing until the window is reconciled.',
+  'cancel. Body { version, reason }. Nothing committed: cancelled now. A running campaign with member commitments cannot be cancelled by one person: 409 use_emergency_termination (M7-1E, D-R106).',
   ({ actor, campaignId, body }) => campaigns.cancel({ actor, campaignId, body }));
+
+// M7-1E-2 — emergency termination by two independent FitFlex administrators (D-R106). Suspend (above) is the immediate,
+// one-person protective step; ending the campaign early needs a proposal and a second, independent approval.
+export const adminLoyaltyCampaignTermination = adminRoute('get', `${ONE}/termination`,
+  'termination record: the open proposal with the CURRENT impact assessment and whether the proposal is stale, the impact now, and past proposals. → { termination }.',
+  ({ actor, campaignId }) => campaigns.terminationDetail({ actor, campaignId }));
+
+export const adminLoyaltyCampaignTerminationPropose = adminRoute('post', `${ONE}/termination`,
+  'stage 1: propose ending a running campaign that has member commitments. Body { version, reasonCategory: suspected_fraud | safety_compliance | partner_breach | gym_permanent_closure | legal_or_regulatory | other, reason 3–200, explanation 20–2000 }. The server builds the impact assessment. 403 self_approval if you are connected to the gym; 409 termination_open | nothing_to_terminate (use cancel) | invalid_transition. → { termination }.',
+  ({ actor, campaignId, body }) => campaigns.proposeTermination({ actor, campaignId, body }),
+  { version: 7, reasonCategory: 'suspected_fraud', reason: 'Visits recorded by staff for absent members', explanation: 'Investigation found staff-entered visits for members who were not present on several days.' });
+
+export const adminLoyaltyCampaignTerminationRefresh = adminRoute('post', `${ONE}/termination/refresh`,
+  'the initiator rebuilds a stale impact assessment so the second administrator reviews the current one. Body { terminationId }. 403 initiator_only. → { termination }.',
+  ({ actor, campaignId, body }) => campaigns.refreshTermination({ actor, campaignId, body }));
+
+export const adminLoyaltyCampaignTerminationApprove = adminRoute('post', `${ONE}/termination/approve`,
+  'stage 2: a second, independent administrator ends the campaign. Body { version, terminationId, impactFingerprint (of the assessment you reviewed), note? }. Visits from now earn nothing; earned rewards stay; unfinished reservations are released by final reconciliation; no compensation or payout change. 403 second_approver_required (same person, any account) | self_approval; 409 impact_stale | termination_decided | version_conflict. → { campaign, termination }.',
+  ({ actor, campaignId, body }) => campaigns.approveTermination({ actor, campaignId, body }),
+  { version: 7, terminationId: 'ltm_…', impactFingerprint: '…', note: 'Reviewed the investigation file' });
+
+export const adminLoyaltyCampaignTerminationReject = adminRoute('post', `${ONE}/termination/reject`,
+  'a second administrator declines the proposal. Body { terminationId, reason }. 403 second_approver_required | self_approval. → { termination }.',
+  ({ actor, campaignId, body }) => campaigns.rejectTermination({ actor, campaignId, body }));
+
+export const adminLoyaltyCampaignTerminationWithdraw = adminRoute('post', `${ONE}/termination/withdraw`,
+  'the initiator withdraws the proposal. Body { terminationId, reason }. 403 initiator_only. → { termination }.',
+  ({ actor, campaignId, body }) => campaigns.withdrawTermination({ actor, campaignId, body }));
 
 export const adminLoyaltyCampaignHistory = adminRoute('get', `${ONE}/history`,
   'full history of the campaign and its terms (oldest first).',
