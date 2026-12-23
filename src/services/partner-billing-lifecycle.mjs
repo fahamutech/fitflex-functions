@@ -42,7 +42,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
 
   // ── Admin actions ────────────────────────────────────────────────────────
   /** One standard trial per billing account. No charge, no invoice. */
-  async function startTrial({ subjectType, subjectId, planVersionId, billingPeriod, actor }) {
+  async function startTrial({ subjectType, subjectId, planVersionId, billingPeriod, actor, source = 'admin' }) {
     if (!flags.billing()) return off();
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { subjectType, subjectId }, actor);
@@ -55,7 +55,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       const at = now();
       const end = addDays(at, policy.rules.trialDays);
       const id = uid('psub');
-      await trx('PartnerSubscription').insert({ id, billingAccountId: account.id, planVersionId, status: 'trialing', source: 'admin', billingPeriod, currentPeriodStart: at, currentPeriodEnd: end, trialEndsAt: end, policyVersionId: policy.id, createdBy: actor, createdAt: at, updatedAt: at });
+      await trx('PartnerSubscription').insert({ id, billingAccountId: account.id, planVersionId, status: 'trialing', source: source === 'self' ? 'self' : 'admin', billingPeriod, currentPeriodStart: at, currentPeriodEnd: end, trialEndsAt: end, policyVersionId: policy.id, createdBy: actor, createdAt: at, updatedAt: at });
       await trx('PartnerBillingAccount').where({ id: account.id }).update({ trialUsedAt: at, updatedAt: at });
       await event(trx, { kind: 'trial_started', billingAccountId: account.id, refType: 'subscription', refId: id, actor, data: { planVersionId, trialEndsAt: iso(end), policyVersion: policy.version } });
       await audit(trx, { actor, action: 'partner_trial_started', target: id, after: { planVersionId, trialEndsAt: iso(end) } });
@@ -70,7 +70,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
    * Nothing is active until the invoice is settled by a verified, approved payment. With a live plan of a
    * lower rank this is an upgrade; with a higher or equal one it is refused (downgrades are scheduled).
    */
-  async function subscribe({ subjectType, subjectId, planVersionId, billingPeriod, actor }) {
+  async function subscribe({ subjectType, subjectId, planVersionId, billingPeriod, actor, source = 'admin' }) {
     if (!flags.billing()) return off();
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { subjectType, subjectId }, actor);
@@ -86,7 +86,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       }
       const at = now();
       const id = uid('psub');
-      await trx('PartnerSubscription').insert({ id, billingAccountId: account.id, planVersionId, status: 'payment_pending', source: 'admin', billingPeriod, policyVersionId: policy.id, replacesSubscriptionId: current?.id ?? null, createdBy: actor, createdAt: at, updatedAt: at });
+      await trx('PartnerSubscription').insert({ id, billingAccountId: account.id, planVersionId, status: 'payment_pending', source: source === 'self' ? 'self' : 'admin', billingPeriod, policyVersionId: policy.id, replacesSubscriptionId: current?.id ?? null, createdBy: actor, createdAt: at, updatedAt: at });
       const sub = await trx('PartnerSubscription').where({ id }).first();
       const { charge } = await createCharge(trx, {
         account, sourceType: 'subscription_activation', sourceKey: `subscription:${id}:activation`, subscription: sub, planVersionId, planPriceId: target.price.id, billingPeriod,

@@ -1136,3 +1136,17 @@ export function requireWebsiteIntake(req, res, next) {
   if (!websiteIntakeOn()) return res.status(404).json({ error: 'feature_disabled' });
   next();
 }
+
+/**
+ * Partner monetisation · P6 Partner Commercial Centre (docs/partner-centre-api.md). Both OFF by default.
+ *   PARTNER_COMMERCIAL_CENTRE          the partner-facing centre reads (overview, entitlements, plans, notices, terms) and billing
+ *                                      enquiries. Needs PARTNER_PLANS. Reads only; nothing is charged or restricted.
+ *   PARTNER_SUBSCRIPTION_SELF_SERVICE  the billing-account owner may ask for a plan change themself (subscribe or upgrade, trial,
+ *                                      downgrade or cancel at the period end, resume, withdraw an unissued request). Needs the
+ *                                      centre and PARTNER_BILLING. Every request runs through the existing lifecycle rules; an
+ *                                      invoice stays a DRAFT until finance issues it; nothing is active before a verified payment.
+ * A client switch (portal NEXT_PUBLIC_PARTNER_COMMERCIAL_CENTRE, mobile PARTNER_COMMERCIAL_CENTRE) only shows the entry: every
+ * route checks these and the caller's own account.
+ */
+export const partnerCentreOn = () => partnerPlansOn() && on('PARTNER_COMMERCIAL_CENTRE');
+export const partnerSubscriptionSelfServiceOn = () => partnerCentreOn() && partnerBillingOn() && on('PARTNER_SUBSCRIPTION_SELF_SERVICE');

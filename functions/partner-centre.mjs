@@ -1,0 +1,140 @@
+// Partner monetisation · P6 Partner Commercial Centre — REST surface (docs/partner-centre-api.md).
+//
+// Dormant: every route answers 404 feature_disabled before sign-in is checked while PARTNER_COMMERCIAL_CENTRE (needs PARTNER_PLANS)
+// is off. Subscription actions also need PARTNER_SUBSCRIPTION_SELF_SERVICE (+ PARTNER_BILLING): 409 self_service_disabled.
+//
+//   Partners (gym owners, trainers, vendors; gym staff and vendor staff read only their plan and what it allows):
+//     GET  /partner/centre                          overview (owner: money strip, subscription, sections; staff: plan only)
+//     GET  /partner/centre/entitlements             what the plan gives and why (plan, add-on, arrangement, adjusted, default)
+//     GET  /partner/centre/plans                    owner: compare plans, prices with test tax, the action each plan offers
+//     POST /partner/centre/subscription/preview     owner: what an action would do; writes nothing
+//     POST /partner/centre/subscription/:action     owner: subscribe | trial | schedule_change | clear_scheduled_change | cancel | resume | withdraw
+//     GET  /partner/centre/notifications            owner: prepared billing notices (delivery off)
+//     GET  /partner/centre/terms                    policy explanations; legal texts are drafts (nothing to accept)
+//     GET/POST /partner/centre/enquiries, GET /partner/centre/enquiries/:id, POST …/:id/messages   owner: billing enquiries
+//   Admins: `partner_billing` (and read with `partner_finance_view`): list, read, reply to and close enquiries.
+import '../src/bootstrap/init.mjs';
+import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
+import { partnerCentreService as svc } from '../src/bootstrap/services.mjs';
+import { partnerCentreOn } from '../src/shared/feature-flags.mjs';
+import { routeGuard } from '../src/shared/route-guard.mjs';
+import { PARTNER_PLAN_ROLES } from '../src/shared/partner-plans.mjs';
+
+const created = new Date().toISOString();
+const enabled = (_req, res, next) => (partnerCentreOn() ? next() : res.status(404).json({ error: 'feature_disabled' }));
+const partner = method => routeGuard(method, [enabled, requireAuth(...PARTNER_PLAN_ROLES)]);
+const adminRead = method => routeGuard(method, [enabled, requireAuth('admin'), requireAcl('partner_billing', 'partner_finance_view')]);
+const adminWrite = method => routeGuard(method, [enabled, requireAuth('admin'), requireAcl('partner_billing')]);
+
+function send(res, out) {
+  if (out?.error) {
+    const { error, status, ...rest } = out;
+    return res.status(status || 400).json({ error, ...rest });
+  }
+  const { status, ...body } = out;
+  return res.status(status || 200).json(body);
+}
+async function answer(res, work) {
+  try {
+    return send(res, await work());
+  } catch (err) {
+    console.error('[partner-centre] failed:', err?.message);
+    return res.status(503).json({ error: 'partner_centre_unavailable' });
+  }
+}
+const text = v => (typeof v === 'string' ? v : undefined);
+const body = req => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
+
+export const partnerCentreOverview = {
+  created, method: 'get', path: '/partner/centre',
+  description: 'PARTNER_COMMERCIAL_CENTRE. The caller\'s commercial overview. Owner: `{ viewer, plan, isDefaultPlan, entitlementCounts, protectedBenefits, sections, subscription, money: { payableNowTzs, openInvoices, overdueInvoices, nextDueAt, accountCreditTzs, creditIsCash:false, underReview, outcomeUnknown, paidNotApplied, nextRenewalAt }, recentNotices }`. Staff: `{ viewer: { role: staff }, plan, entitlementCounts }` only (optional ?gymId=). TEST data; restricts nothing.',
+  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.overview(req.user, { gymId: text(req.query?.gymId) })),
+};
+export const partnerCentreEntitlements = {
+  created, method: 'get', path: '/partner/centre/entitlements',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Every registry capability for the caller\'s partner type: `{ key, name, nameSw, category, type, unit, value, unlimited, status: included|limited|unlimited|not_included|planned, origin: plan|add_on|arrangement|adjusted|default|none, protected?, endsAt? }`. Staff see their workplace plan (optional ?gymId=). No cohort rules, arrangement titles or notes.',
+  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.entitlements(req.user, { gymId: text(req.query?.gymId) })),
+};
+export const partnerCentrePlans = {
+  created, method: 'get', path: '/partner/centre/plans',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Owner only (staff 403): the plans for my partner type from the server catalogue (never a simulation plan): names, versions, features by status, prices per period with test tax, trial days, and the action each offers (current | subscribe | schedule_downgrade | cancel_to_default | none + reason: not_priced | not_offered | request_pending).',
+  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.planCatalogue(req.user)),
+};
+export const partnerCentreSubscriptionPreview = {
+  created, method: 'post', path: '/partner/centre/subscription/preview',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. Body { action, planVersionId?, billingPeriod? }: the disclosure before confirming — effective date, benefits that change (and those kept by an add-on or arrangement), price, test tax, estimated payable after non-cash credit, renewal, add-on overlap, review needed. Writes nothing; `createsObligation: false`.',
+  onGuard: partner('post'), onRequest: (req, res) => answer(res, () => svc.preview(req.user, body(req))),
+};
+const action = name => ({
+  created, method: 'post', path: `/partner/centre/subscription/${name.replace(/_/g, '-')}`,
+  description: `PARTNER_COMMERCIAL_CENTRE + PARTNER_SUBSCRIPTION_SELF_SERVICE (409 self_service_disabled while off). Owner only. ${{
+    subscribe: 'Body { planVersionId, billingPeriod }: subscribe or upgrade. Runs the existing lifecycle; the invoice stays a draft until FitFlex finance issues it; nothing changes before a verified payment. 409 not_an_upgrade | already_on_plan | payment_already_pending | price_not_set | simulation_plan.',
+    trial: 'Body { planVersionId, billingPeriod }: start the one standard trial, when the billing policy offers trials and the account never had one. 409 trials_not_offered | trial_already_used | subscription_exists.',
+    schedule_change: 'Body { planVersionId }: book a LOWER plan for the period end (no proration, no refund). 409 not_a_downgrade | subscription_not_active.',
+    clear_scheduled_change: 'Remove a booked plan change.',
+    cancel: 'Body { reason (5+ characters) }: cancel at the period end; the paid period is kept; back to the default plan afterwards. 409 not_cancellable | already_scheduled.',
+    resume: 'Withdraw a booked cancellation before the period ends. 409 nothing_to_resume | period_already_ended.',
+    withdraw: 'Withdraw a plan request FitFlex has not issued an invoice for yet. 409 nothing_to_withdraw | invoice_already_issued.',
+  }[name]}`,
+  onGuard: partner('post'), onRequest: (req, res) => answer(res, () => svc.act(req.user, name, body(req))),
+});
+export const partnerCentreSubscribe = action('subscribe');
+export const partnerCentreTrial = action('trial');
+export const partnerCentreScheduleChange = action('schedule_change');
+export const partnerCentreClearScheduledChange = action('clear_scheduled_change');
+export const partnerCentreCancel = action('cancel');
+export const partnerCentreResume = action('resume');
+export const partnerCentreWithdraw = action('withdraw');
+
+export const partnerCentreNotifications = {
+  created, method: 'get', path: '/partner/centre/notifications',
+  description: 'PARTNER_COMMERCIAL_CENTRE + PARTNER_BILLING. Owner only. The billing notices FitFlex prepared for my account, newest first, with safe fields only (`delivery: off`: nothing is sent by SMS, e-mail or push). Query limit (max 100).',
+  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.notifications(req.user, { limit: req.query?.limit })),
+};
+export const partnerCentreTerms = {
+  created, method: 'get', path: '/partner/centre/terms',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Plain explanations of the billing policy in force (trial, grace, renewal, downgrade/cancel at period end, no proration), credit (non-cash, not withdrawable), payment verification, disputes and documents. `legalStatus: draft_pending_counsel`, `acceptanceRequired: false`.',
+  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.terms(req.user)),
+};
+
+export const partnerCentreEnquiries = {
+  created, method: 'get', path: '/partner/centre/enquiries',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. My billing enquiries, newest first.',
+  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.myEnquiries(req.user)),
+};
+export const partnerCentreEnquiryCreate = {
+  created, method: 'post', path: '/partner/centre/enquiries',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. Body { category: unrecognised_payment|payment_not_confirmed|invoice_discrepancy|usage_dispute|missing_benefit|account_credit|subscription_change|cancellation, message (10–2000), relatedType?, relatedId? }: ask FitFlex. The related record must be mine (else 404). At most 5 open. No financial effect.',
+  onGuard: partner('post'), onRequest: (req, res) => answer(res, () => svc.createEnquiry(req.user, body(req))),
+};
+export const partnerCentreEnquiry = {
+  created, method: 'get', path: '/partner/centre/enquiries/:id',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. One of my enquiries with its messages (FitFlex replies show as "fitflex", never a staff name). Another account\'s: 404.',
+  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.myEnquiry(req.user, req.params.id)),
+};
+export const partnerCentreEnquiryMessage = {
+  created, method: 'post', path: '/partner/centre/enquiries/:id/messages',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. Body { message }: follow up on my open enquiry. 409 enquiry_closed.',
+  onGuard: partner('post'), onRequest: (req, res) => answer(res, () => svc.replyAsPartner(req.user, req.params.id, body(req))),
+};
+
+export const adminPartnerEnquiries = {
+  created, method: 'get', path: '/admin/partner-billing/enquiries',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing` or `partner_finance_view`): partner billing enquiries. Query status (open|answered|closed), limit.',
+  onGuard: adminRead('get'), onRequest: (req, res) => answer(res, () => svc.adminEnquiries({ status: text(req.query?.status), limit: req.query?.limit })),
+};
+export const adminPartnerEnquiry = {
+  created, method: 'get', path: '/admin/partner-billing/enquiries/:id',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing` or `partner_finance_view`): one enquiry with its messages and the partner.',
+  onGuard: adminRead('get'), onRequest: (req, res) => answer(res, () => svc.adminEnquiry(req.params.id)),
+};
+export const adminPartnerEnquiryReply = {
+  created, method: 'post', path: '/admin/partner-billing/enquiries/:id/reply',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`). Body { message }: reply as FitFlex. Changes no financial record (finance acts through the two-person requests).',
+  onGuard: adminWrite('post'), onRequest: (req, res) => answer(res, () => svc.adminReply(req.params.id, body(req), req.user.sub)),
+};
+export const adminPartnerEnquiryClose = {
+  created, method: 'post', path: '/admin/partner-billing/enquiries/:id/close',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`): close an enquiry.',
+  onGuard: adminWrite('post'), onRequest: (req, res) => answer(res, () => svc.adminClose(req.params.id, req.user.sub)),
+};

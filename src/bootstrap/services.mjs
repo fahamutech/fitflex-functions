@@ -1,5 +1,7 @@
 // Composition root — every service is instantiated exactly once here with its
 // dependencies injected, then imported by the thin REST modules in functions/.
+import { createPartnerCentreService } from '../services/partner-centre-service.mjs';
+import { partnerCentreOn, partnerSubscriptionSelfServiceOn, partnerBillingOn as pcBillingOn, partnerAddOnsOn as pcAddOnsOn, partnerAddOnsSelfServiceOn as pcAddOnsSelfServiceOn, partnerUsageOn as pcUsageOn, partnerBillingPaymentsOn as pcPaymentsOn } from '../shared/feature-flags.mjs';
 import { createMobileMoneyService } from '../services/mobile-money-service.mjs';
 import { createAzamPayClient, azampaySettings, azampayConfigProblem } from '../integrations/payments/azampay.mjs';
 import { pageReturnTargets, pageReturnUrls } from '../shared/azampay-return.mjs';
@@ -2023,6 +2025,14 @@ export const partnerRetentionService = createPartnerRetentionService({ db, billi
 export const partnerProviderPaymentService = createPartnerProviderPaymentService({
   db, billing: partnerBillingService, client: () => azampayClient,
   flags: { provider: partnerBillingProviderOn, initiation: partnerProviderInitiationOn, checkout: partnerProviderCheckoutOn, admin: partnerProviderAdminOn, reconcile: partnerProviderReconcileOn, amountAttested: partnerProviderAmountAttestedOn, allocationPaused: partnerProviderAllocationPaused },
+});
+// P6 (PARTNER_COMMERCIAL_CENTRE, PARTNER_SUBSCRIPTION_SELF_SERVICE; both off): the partner-facing commercial centre.
+export const partnerCentreService = createPartnerCentreService({
+  db, plans: partnerPlanService, billing: partnerBillingService, lifecycle: partnerBillingLifecycle,
+  flags: {
+    centre: partnerCentreOn, selfService: partnerSubscriptionSelfServiceOn, billing: pcBillingOn, addOns: pcAddOnsOn, addOnsSelfService: pcAddOnsSelfServiceOn,
+    usage: pcUsageOn, payments: pcPaymentsOn, checkout: partnerProviderCheckoutOn,
+  },
 });
 // P5b (PARTNER_BILLING_LOOKUP, off): finance-only billing-account lookup, scope partner_billing_lookup.
 export const partnerLookupService = createPartnerLookupService({ db, billing: partnerBillingService });

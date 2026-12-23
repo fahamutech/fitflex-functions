@@ -1,0 +1,564 @@
+// Partner monetisation · P6 Partner Commercial Centre (docs/partner-centre-api.md). Owner instructions P6 1–4 (23 Dec 2026).
+//
+// One partner-facing read of the commercial relationship, built ONLY on the existing engines:
+//   resolver (P1/P2)       what the partner has and why          → overview, entitlements, plan comparison
+//   lifecycle (P4)         subscribe / trial / downgrade / cancel / resume, with every existing rule
+//   billing (P4/P5c)       invoices, credit, notices, provider attempts (read here, acted on through their own routes)
+//   notifications (P4)     PartnerBillingNotification rows, prepared and never sent (delivery stays off)
+//   enquiries (P6f)        a partner asks; FitFlex staff reply and close; no financial effect
+//
+// Who: the billing-account owner (gym owner, trainer, vendor) sees and does everything for their OWN account. Gym staff and vendor
+// staff see the plan they work under and what it allows, and nothing about prices, money or actions: affiliation, employment,
+// gym ownership assumptions or payout relationships give no billing authority (Instruction 1 §6).
+//
+// Never exposed to partners: cohort rules, arrangement titles, approval notes, document references, internal case details, staff
+// identities, provider transaction ids, raw callbacks, other accounts. Nothing here restricts any partner capability.
+import { randomBytes } from 'node:crypto';
+import { PARTNER_TYPE_OF_SUBJECT_TYPE, LIVE_SUBSCRIPTION_STATUSES, UNLIMITED, currentVersionOf } from '../shared/partner-plans.mjs';
+import { resolveCommercial } from '../shared/partner-commercial.mjs';
+import { invoiceBalance, priceCharge, invoiceTotals, decideCharge, displayState, BILLING_PERIODS, DOCUMENT_CLASS, TEST_DOCUMENT_NOTICE } from '../shared/partner-billing.mjs';
+
+export const ENQUIRY_CATEGORIES = Object.freeze(['unrecognised_payment', 'payment_not_confirmed', 'invoice_discrepancy', 'usage_dispute', 'missing_benefit', 'account_credit', 'subscription_change', 'cancellation']);
+export const ENQUIRY_RELATED = Object.freeze(['invoice', 'payment_attempt', 'payment_notice', 'addon', 'subscription', 'usage_event']);
+export const SUBSCRIPTION_ACTIONS = Object.freeze(['subscribe', 'trial', 'schedule_change', 'clear_scheduled_change', 'cancel', 'resume', 'withdraw']);
+/** The notification templates a partner may read, and the payload fields each may show (nothing else leaves the server). */
+const NOTICE_FIELDS = Object.freeze({
+  invoice_issued: ['invoiceId'], payment_due: ['invoiceId', 'dueAt'], payment_notice_received: ['invoiceId'], payment_verified: ['invoiceId'], payment_rejected: ['invoiceId'],
+  renewal_approaching: ['subscriptionId', 'addOnInstanceId', 'at'], trial_ending: ['subscriptionId', 'at'], grace_ending: ['subscriptionId', 'at'],
+  subscription_changed: ['subscriptionId', 'change', 'at'], subscription_expired: ['subscriptionId', 'addOnInstanceId'],
+  provider_payment_received: ['invoiceId', 'attemptId'], provider_payment_held: ['invoiceId', 'attemptId'], provider_payment_failed: ['invoiceId', 'attemptId'],
+  provider_payment_credit: ['attemptId'], usage_budget_warning: ['meterKey', 'percent'], usage_pack_warning: ['meterKey', 'percent', 'at'],
+});
+const NO_TAX = { treatment: 'not_registered', rateBps: 0, pricesIncludeTax: false, level: 'line', rounding: 'half_up' };
+const REVIEW_ATTEMPT_STATES = ['verification_pending', 'verified', 'reconciliation_required'];
+
+export function createPartnerCentreService({
+  db, plans, billing, lifecycle, addOns = () => null, provider = () => null,
+  flags = {}, now = () => new Date(), logger = console,
+}) {
+  const B = billing.internals;
+  const { iso, n } = B;
+  const on = name => Boolean(flags[name]?.());
+  const fail = (error, status, extra = {}) => ({ error, status, ...extra });
+  const off = () => fail('feature_disabled', 404);
+
+  // ── Who is asking ────────────────────────────────────────────────────────
+  /** → { subject, account|null, owner: boolean } or { error, status }. Staff get owner:false and never an account. */
+  async function who(claims, { gymId = null } = {}) {
+    const subject = await plans.subjectOf(claims, { gymId });
+    if (subject?.error) return subject;
+    if (!subject.self) return { subject, account: null, owner: false };
+    const account = await db('PartnerBillingAccount').where({ subjectType: subject.subjectType, subjectId: subject.subjectId }).first();
+    return { subject, account: account || null, owner: true };
+  }
+  const ownerOnly = w => (w.error ? w : w.owner ? null : fail('acl_forbidden', 403));
+
+  // ── Entitlements, as a partner reads them ────────────────────────────────
+  /** The partner-facing class of one resolved registry row (never refuses anything). */
+  function classify(row) {
+    if (row.availability && row.availability !== 'implemented') return 'planned';
+    if (row.type === 'boolean') return row.value === true ? 'included' : 'not_included';
+    if (row.value === UNLIMITED) return 'unlimited';
+    return Number(row.value) > 0 ? 'limited' : 'not_included';
+  }
+  /** Where a value comes from, without internal detail: plan | add_on | protected | adjusted | default | none. */
+  function originOf(source, arrangements) {
+    const s = source?.source;
+    if (s === 'subscription' || s === 'default_plan' || s === 'preview') return { origin: 'plan' };
+    if (s === 'addon') return { origin: 'add_on' };
+    if (s === 'arrangement') {
+      const a = arrangements.find(x => x.row.id === source.id);
+      // Partner-facing: only that a commercial arrangement gives it, whether it is protected, and until when.
+      return { origin: 'arrangement', protected: a ? a.row.protected === true || a.cohort?.protected === true : false, endsAt: iso(a?.window?.endsAt) };
+    }
+    if (s === 'override') return { origin: 'adjusted' };
+    if (s === 'registry_default') return { origin: 'default' };
+    return { origin: 'none' };
+  }
+  const featureView = (row, arrangements) => ({
+    key: row.key, name: row.nameEn, nameSw: row.nameSw ?? null, category: row.category, type: row.type, unit: row.unit ?? null,
+    value: row.type === 'boolean' ? row.value === true : row.value, unlimited: row.unlimited === true, status: classify(row), ...originOf(row.source, arrangements),
+  });
+  const planView = (plan, version) => ({
+    key: plan.key, name: plan.name, nameSw: plan.nameSw ?? null, rank: n(plan.rank), isDefault: plan.isDefault === true, versionId: version?.id ?? null, version: version?.version ?? null,
+  });
+
+  async function resolved(subject) {
+    const r = await plans.resolve(subject.subjectType, subject.subjectId);
+    if (r.error) return r;
+    return r;
+  }
+
+  // ── GET /partner/centre ──────────────────────────────────────────────────
+  async function overview(claims, opts = {}) {
+    if (!on('centre')) return off();
+    const w = await who(claims, opts);
+    if (w.error) return w;
+    const r = await resolved(w.subject);
+    if (r.error) return r;
+    const features = (r.features || []).map(f => featureView(f, r.arrangements || []));
+    const counts = features.reduce((c, f) => ({ ...c, [f.status]: (c[f.status] ?? 0) + 1 }), {});
+    const base = {
+      status: 200, isTestData: true, restrictionsApplied: false,
+      viewer: { role: w.owner ? 'billing_owner' : 'staff', partnerType: w.subject.partnerType, ...(w.subject.gymId ? { gymId: w.subject.gymId } : {}) },
+      plan: planView(r.plan, r.version), isDefaultPlan: r.isDefaultPlan === true, entitlementCounts: counts,
+      protectedBenefits: features.some(f => f.origin === 'arrangement' && f.protected) || (r.commercialTerms || []).some(t => t.protected),
+    };
+    if (!w.owner) return { ...base, sections: { entitlements: true } };
+    const account = w.account;
+    const sections = {
+      entitlements: true, plans: true, subscriptionActions: on('selfService'), billing: on('billing'), addOns: on('addOns'), addOnOrdering: on('addOnsSelfService'),
+      usage: on('usage'), payments: on('payments'), providerCheckout: on('checkout'), enquiries: true, notices: on('billing'),
+    };
+    if (!account || !on('billing')) return { ...base, sections, subscription: null, money: null };
+    const at = now();
+    const [subRow, invoices, credit, attempts, unapplied, notices, lastNotices] = await Promise.all([
+      db('PartnerSubscription').where({ billingAccountId: account.id }).orderBy('createdAt', 'desc').first(),
+      db('PartnerInvoice').where({ billingAccountId: account.id }).whereIn('status', ['issued', 'partially_paid']).select('*'),
+      B.creditBalance(account.id),
+      (await db.schema.hasTable('PartnerPaymentAttempt')) ? db('PartnerPaymentAttempt').where({ billingAccountId: account.id }).select('id', 'status', 'amountTzs', 'verifiedAmountTzs', 'invoiceId', 'createdAt') : [],
+      db('PartnerUnappliedCase').where({ billingAccountId: account.id, status: 'open' }).select('paidTzs').catch(() => []),
+      db('PartnerPaymentNotice').where({ billingAccountId: account.id }).whereIn('status', ['submitted', 'verified']).select('amountTzs'),
+      db('PartnerBillingNotification').where({ billingAccountId: account.id }).orderBy('createdAt', 'desc').limit(3).select('id', 'template', 'createdAt'),
+    ]);
+    const live = invoices.filter(i => !i.lapsedAt);
+    const payable = live.reduce((s, i) => s + Math.max(0, invoiceBalance(i)), 0);
+    const review = attempts.filter(a => REVIEW_ATTEMPT_STATES.includes(a.status));
+    const openCases = attempts.length ? await db('PartnerProviderCase').where({ billingAccountId: account.id, status: 'open' }).select('kind', 'attemptId') : [];
+    const sub = subRow ? await subscriptionView(subRow) : null;
+    return {
+      ...base, sections, subscription: sub,
+      money: {
+        currency: 'TZS', payableNowTzs: payable, openInvoices: live.length, overdueInvoices: live.filter(i => i.dueAt && new Date(i.dueAt) < at).length,
+        nextDueAt: iso(live.map(i => i.dueAt).filter(Boolean).sort((a, b) => new Date(a) - new Date(b))[0]),
+        // Non-cash: it pays future FitFlex invoices only; it is never revenue and cannot be withdrawn.
+        accountCreditTzs: credit, creditIsCash: false,
+        underReview: { count: review.length + notices.length, tzs: review.reduce((s, a) => s + n(a.verifiedAmountTzs ?? a.amountTzs), 0) + notices.reduce((s, x) => s + n(x.amountTzs), 0) },
+        outcomeUnknown: openCases.filter(c => c.kind === 'outcome_unknown').length,
+        paidNotApplied: { count: attempts.filter(a => a.status === 'paid_unapplied').length + unapplied.length, tzs: unapplied.reduce((s, u) => s + n(u.paidTzs), 0) },
+        nextRenewalAt: sub && ['active', 'trialing'].includes(sub.status) && !sub.cancelAtPeriodEnd ? sub.currentPeriodEnd : null,
+      },
+      recentNotices: lastNotices.map(x => ({ id: x.id, template: x.template, createdAt: iso(x.createdAt) })),
+    };
+  }
+
+  /** A subscription as its owner sees it: plan names, dates, the scheduled change; no internal ids beyond its own. */
+  async function subscriptionView(s) {
+    const cur = await plans.versionWithPlan(s.planVersionId);
+    const next = s.pendingPlanVersionId ? await plans.versionWithPlan(s.pendingPlanVersionId) : null;
+    const invoice = s.status === 'payment_pending' ? await db('PartnerInvoice').where({ subscriptionId: s.id }).whereNot({ status: 'void' }).first('id', 'status') : null;
+    return {
+      id: s.id, status: s.status, displayState: displayState(s), billingPeriod: s.billingPeriod ?? null, source: s.source,
+      plan: cur ? planView(cur.plan, cur.version) : null,
+      currentPeriodStart: iso(s.currentPeriodStart), currentPeriodEnd: iso(s.currentPeriodEnd), trialEndsAt: iso(s.trialEndsAt), graceEndsAt: iso(s.graceEndsAt),
+      cancelAtPeriodEnd: s.cancelAtPeriodEnd === true, scheduledPlan: next ? planView(next.plan, next.version) : null, endReason: s.endReason ?? null,
+      // payment_pending: whether FitFlex has issued the invoice yet (a draft is not payable and can still be withdrawn).
+      invoice: invoice ? { id: invoice.status === 'draft' ? null : invoice.id, status: invoice.status === 'draft' ? 'awaiting_issue' : invoice.status } : null,
+    };
+  }
+
+  // ── GET /partner/centre/entitlements ─────────────────────────────────────
+  async function entitlements(claims, opts = {}) {
+    if (!on('centre')) return off();
+    const w = await who(claims, opts);
+    if (w.error) return w;
+    const r = await resolved(w.subject);
+    if (r.error) return r;
+    const features = (r.features || []).map(f => featureView(f, r.arrangements || []));
+    return {
+      status: 200, isTestData: true, restrictionsApplied: false, viewer: { role: w.owner ? 'billing_owner' : 'staff' },
+      plan: planView(r.plan, r.version), isDefaultPlan: r.isDefaultPlan === true,
+      // Staff see what their workplace's plan allows, not its commercial terms.
+      features, protectedTerms: w.owner ? (r.commercialTerms || []).filter(t => t.protected).map(t => ({ kind: t.kind, endsAt: t.endsAt })) : [],
+    };
+  }
+
+  // ── GET /partner/centre/plans ────────────────────────────────────────────
+  /** Every active plan for the partner's type with its approved version, its prices and what it includes; never a simulation plan. */
+  async function catalogueRows(partnerType, at) {
+    const rows = await db('PartnerPlan').where({ partnerType, status: 'active' }).orderBy([{ column: 'rank' }, { column: 'key' }]);
+    const versions = rows.length ? await db('PartnerPlanVersion').whereIn('planId', rows.map(p => p.id)) : [];
+    const out = [];
+    for (const plan of rows) {
+      const version = currentVersionOf(versions.filter(v => v.planId === plan.id), at);
+      if (version) out.push({ plan, version });
+    }
+    return out;
+  }
+  async function planCatalogue(claims) {
+    if (!on('centre')) return off();
+    const w = await who(claims);
+    const denied = ownerOnly(w);
+    if (denied) return denied;
+    const at = now();
+    const r = await resolved(w.subject);
+    if (r.error) return r;
+    const registry = await db('PartnerFeature').select('*');
+    const policy = on('billing') ? await B.policyAt(at) : null;
+    const tax = on('billing') && w.account ? await B.taxPolicyFor(w.account, at) : null;
+    const liveSub = w.account ? await db('PartnerSubscription').where({ billingAccountId: w.account.id }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).first() : null;
+    const pending = w.account ? await db('PartnerSubscription').where({ billingAccountId: w.account.id, status: 'payment_pending' }).first('id') : null;
+    const currentRank = n(r.plan?.rank);
+    const out = [];
+    for (const { plan, version } of await catalogueRows(w.subject.partnerType, at)) {
+      const alone = resolveCommercial({ partnerType: w.subject.partnerType, defaultPlan: { plan, version }, registry, now: at });
+      const features = alone.error ? [] : alone.features.map(f => ({ key: f.key, name: f.nameEn, nameSw: f.nameSw ?? null, category: f.category, type: f.type, unit: f.unit ?? null,
+        value: f.type === 'boolean' ? f.value === true : f.value, unlimited: f.unlimited === true, status: classify(f) }));
+      const prices = on('billing') ? (await db('PartnerPlanPrice').where({ planVersionId: version.id }).where('effectiveFrom', '<=', at)
+        .where(b => b.whereNull('effectiveTo').orWhere('effectiveTo', '>', at)).orderBy('effectiveFrom', 'desc')).filter((p, i, all) => all.findIndex(x => x.billingPeriod === p.billingPeriod) === i) : [];
+      const purpose = plan.purpose ?? 'operational';
+      const isCurrent = r.plan?.id === plan.id;
+      const sellable = purpose === 'operational' && version.status === 'approved' && prices.length > 0;
+      let action = 'none'; let reason = null;
+      if (isCurrent) { action = 'current'; }
+      else if (purpose !== 'operational') { reason = 'not_offered'; }
+      else if (plan.isDefault) { action = liveSub ? 'cancel_to_default' : 'none'; }
+      else if (!sellable) { reason = 'not_priced'; }
+      else if (pending) { reason = 'request_pending'; }
+      else if (n(plan.rank) > currentRank || !liveSub) { action = 'subscribe'; }
+      else { action = 'schedule_downgrade'; }
+      out.push({
+        ...planView(plan, version), current: isCurrent, sellable, action, reason,
+        prices: prices.map(p => {
+          const priced = priceCharge({ quantity: 1, unitPriceTzs: n(p.priceTzs), discountPercent: 0, policy: tax || NO_TAX });
+          return { billingPeriod: p.billingPeriod, priceTzs: n(p.priceTzs), taxTzs: priced.taxTzs, totalTzs: priced.grossTzs };
+        }),
+        trialDays: policy && n(policy.rules?.trialDays) > 0 && !plan.isDefault ? n(policy.rules.trialDays) : 0, features,
+      });
+    }
+    return {
+      status: 200, isTestData: true, currency: 'TZS', partnerType: w.subject.partnerType, currentPlan: planView(r.plan, r.version),
+      taxIncluded: Boolean(tax), testTax: tax ? { rateBps: tax.rateBps, pricesIncludeTax: tax.pricesIncludeTax } : null,
+      trialAvailable: Boolean(policy && n(policy.rules?.trialDays) > 0 && !w.account?.trialUsedAt && !liveSub),
+      proration: 'none', downgradeAt: 'period_end', cancellationAt: 'period_end', upgradeAfter: 'verified_payment',
+      plans: out,
+    };
+  }
+
+  // ── POST /partner/centre/subscription/preview ────────────────────────────
+  /** What one action would do, before the partner confirms. Writes nothing and creates no obligation. */
+  async function preview(claims, body = {}) {
+    if (!on('centre')) return off();
+    const w = await who(claims);
+    const denied = ownerOnly(w);
+    if (denied) return denied;
+    const action = String(body.action ?? '');
+    if (!SUBSCRIPTION_ACTIONS.includes(action)) return fail('invalid_field', 400, { field: 'action', allowed: SUBSCRIPTION_ACTIONS });
+    const at = now();
+    const r = await resolved(w.subject);
+    if (r.error) return r;
+    const account = w.account;
+    const sub = account ? await db('PartnerSubscription').where({ billingAccountId: account.id }).whereIn('status', [...LIVE_SUBSCRIPTION_STATUSES, 'payment_pending']).orderBy('createdAt', 'desc').first() : null;
+    const subView = sub ? await subscriptionView(sub) : null;
+    const out = {
+      status: 200, isTestData: true, createsObligation: false, action, selfServiceAvailable: on('selfService'),
+      current: { plan: planView(r.plan, r.version), isDefaultPlan: r.isDefaultPlan === true, subscription: subView },
+      // What does not happen, whatever the action (Instruction 2 §5).
+      rules: { proration: 'none', refund: 'none', benefitsBeforeVerifiedPayment: false, immediateCancellation: false, invoiceIssuedBy: 'fitflex_finance' },
+    };
+    const target = typeof body.planVersionId === 'string' ? await plans.versionWithPlan(body.planVersionId) : null;
+    const period = typeof body.billingPeriod === 'string' ? body.billingPeriod : 'monthly';
+    if (['subscribe', 'trial', 'schedule_change'].includes(action)) {
+      if (!target || target.plan.partnerType !== w.subject.partnerType) return fail('plan_version_not_found', 404);
+      if ((target.plan.purpose ?? 'operational') !== 'operational') return fail('simulation_plan', 409);
+      if (target.version.status !== 'approved' || target.plan.status !== 'active') return fail('plan_version_not_approved', 409);
+      if (!BILLING_PERIODS.includes(period)) return fail('invalid_field', 400, { field: 'billingPeriod', allowed: BILLING_PERIODS });
+      const registry = await db('PartnerFeature').select('*');
+      const alone = resolveCommercial({ partnerType: w.subject.partnerType, defaultPlan: target, registry, now: at });
+      const nowRows = new Map((r.features || []).map(f => [f.key, f]));
+      out.target = { plan: planView(target.plan, target.version), billingPeriod: period };
+      out.changes = alone.error ? [] : alone.features.map((f) => {
+        const before = nowRows.get(f.key);
+        const after = f.type === 'boolean' ? f.value === true : f.value;
+        const was = before ? (before.type === 'boolean' ? before.value === true : before.value) : null;
+        // A value given by an add-on or an arrangement is kept whatever the plan says (shown as "kept").
+        const keptBy = before && ['addon', 'arrangement', 'override'].includes(before.source?.source) ? originOf(before.source, r.arrangements || []).origin : null;
+        return { key: f.key, name: f.nameEn, nameSw: f.nameSw ?? null, type: f.type, before: was, after, unlimited: f.unlimited === true, changed: was !== after, keptBy, status: classify(f) };
+      }).filter(c => c.changed);
+      // Add-ons the new plan would make unnecessary (their paid period is kept; they stop renewing at its end).
+      if (account && on('addOns')) {
+        const held = await db('PartnerAddOnInstance as i').join('PartnerAddOnVersion as v', 'v.id', 'i.addOnVersionId').join('PartnerAddOn as a', 'a.id', 'i.addOnId')
+          .where('i.billingAccountId', account.id).whereIn('i.status', ['active', 'grace', 'scheduled']).select('i.id', 'a.name', 'v.grants', 'i.currentPeriodEnd');
+        const targetView = alone.error ? null : alone.entitlements;
+        out.addOnOverlap = held.filter((h) => {
+          const g = h.grants || {};
+          const f = Object.keys(g.features || {}).every(k => targetView?.features?.[k] === true);
+          const l = Object.keys(g.limits || {}).length > 0 && Object.keys(g.limits || {}).every(k => targetView?.limits?.[k] === UNLIMITED);
+          return (Object.keys(g.features || {}).length > 0 && f) || l;
+        }).map(h => ({ addOnInstanceId: h.id, name: h.name, keptUntil: iso(h.currentPeriodEnd) }));
+      }
+      if (on('billing')) {
+        const tax = account ? await B.taxPolicyFor(account, at) : null;
+        const price = await B.priceFor(target.version.id, period, at);
+        if (action === 'trial') {
+          const policy = await B.policyAt(at);
+          out.trial = { days: n(policy?.rules?.trialDays), endsAt: policy ? new Date(+at + n(policy.rules.trialDays) * 86_400_000).toISOString() : null, charge: 0, used: Boolean(account?.trialUsedAt) };
+          out.effective = 'now';
+        } else if (action === 'schedule_change') {
+          out.effective = subView?.currentPeriodEnd ? 'period_end' : 'not_possible';
+          out.effectiveAt = subView?.currentPeriodEnd ?? null;
+          out.pricing = price ? { billingPeriod: period, nextRenewalTzs: n(price.priceTzs) } : null;
+        } else {
+          if (!price) return { ...out, sellable: false, reason: 'price_not_set' };
+          const decision = decideCharge({ chargeKind: 'plan', terms: r.commercialTerms || [], conflicts: r.conflicts || [] });
+          const priced = priceCharge({ quantity: 1, unitPriceTzs: n(price.priceTzs), discountPercent: decision.outcome === 'waived' ? 100 : decision.discountPercent, policy: tax || NO_TAX });
+          const totals = invoiceTotals([{ quantity: 1, unitPriceTzs: n(price.priceTzs), discountTzs: priced.discountTzs, netTzs: priced.netTzs, taxTzs: priced.taxTzs, grossTzs: priced.grossTzs }], tax || NO_TAX);
+          const credit = account ? await B.creditBalance(account.id) : 0;
+          out.effective = 'after_verified_payment';
+          out.pricing = {
+            currency: 'TZS', billingPeriod: period, priceTzs: n(price.priceTzs), discountTzs: totals.discountTzs ?? 0, netTzs: totals.netTzs ?? 0, taxTzs: totals.taxTzs ?? 0, totalTzs: totals.totalTzs ?? 0,
+            testTax: tax ? { rateBps: tax.rateBps, pricesIncludeTax: tax.pricesIncludeTax } : null, discountReason: decision.outcome === 'charged' ? null : decision.outcome,
+            // Existing non-cash credit may be applied by FitFlex finance to the invoice; the partner is never asked to type an amount.
+            accountCreditTzs: credit, estimatedPayableTzs: Math.max(0, (totals.totalTzs ?? 0) - credit), renews: 'each period until cancelled',
+            note: 'An estimate. Nothing has been charged, invoiced or reserved.',
+          };
+          out.reviewNeeded = Boolean(sub && sub.status === 'payment_pending');
+        }
+      }
+    } else if (action === 'cancel') {
+      out.effective = sub?.status === 'payment_pending' ? 'now' : 'period_end';
+      out.effectiveAt = sub?.status === 'payment_pending' ? null : subView?.currentPeriodEnd ?? null;
+      out.afterwards = { plan: 'default', paidPeriodKept: true, refund: 'none' };
+    } else if (action === 'resume' || action === 'clear_scheduled_change') {
+      out.effective = 'now';
+    } else if (action === 'withdraw') {
+      out.effective = 'now';
+      out.allowed = Boolean(subView && sub.status === 'payment_pending' && subView.invoice?.status === 'awaiting_issue');
+    }
+    return out;
+  }
+
+  // ── POST /partner/centre/subscription/:action ────────────────────────────
+  /** Every action runs through the existing lifecycle (its locks, its rules, its events and audit); the actor is the partner. */
+  async function act(claims, action, body = {}) {
+    if (!on('centre')) return off();
+    if (!on('selfService')) return fail('self_service_disabled', 409);
+    const w = await who(claims);
+    const denied = ownerOnly(w);
+    if (denied) return denied;
+    if (!SUBSCRIPTION_ACTIONS.includes(action)) return fail('not_found', 404);
+    const actor = claims.sub;
+    const { subjectType, subjectId } = w.subject;
+    const live = async (statuses) => (w.account ? db('PartnerSubscription').where({ billingAccountId: w.account.id }).whereIn('status', statuses).orderBy('createdAt', 'desc').first() : null);
+    const planVersionId = typeof body.planVersionId === 'string' ? body.planVersionId : null;
+    const billingPeriod = typeof body.billingPeriod === 'string' ? body.billingPeriod : 'monthly';
+    // A plan of another partner type reads as not found (no cross-type lookups).
+    if (planVersionId) {
+      const t = await plans.versionWithPlan(planVersionId);
+      if (!t || t.plan.partnerType !== w.subject.partnerType) return fail('plan_version_not_found', 404);
+    }
+    let out;
+    switch (action) {
+      case 'subscribe':
+        out = await lifecycle.subscribe({ subjectType, subjectId, planVersionId, billingPeriod, actor, source: 'self' });
+        // The invoice stays a draft for FitFlex finance to issue: the partner sees that it is waiting, not its draft lines.
+        if (!out.error) out = { status: out.status, subscription: await subscriptionView(await db('PartnerSubscription').where({ id: out.subscription.id }).first()), awaiting: out.invoice ? 'invoice_issue' : out.held ? 'review' : null };
+        break;
+      case 'trial':
+        out = await lifecycle.startTrial({ subjectType, subjectId, planVersionId, billingPeriod, actor, source: 'self' });
+        if (!out.error) out = { status: out.status, subscription: await subscriptionView(await db('PartnerSubscription').where({ id: out.subscription.id }).first()) };
+        break;
+      case 'schedule_change':
+      case 'clear_scheduled_change': {
+        const sub = await live(['active']);
+        if (!sub) return fail('subscription_not_active', 409);
+        out = await lifecycle.scheduleChange({ id: sub.id, planVersionId: action === 'clear_scheduled_change' ? null : planVersionId, actor });
+        break;
+      }
+      case 'cancel': {
+        const sub = await live(['active', 'trialing']);
+        if (!sub) return fail('not_cancellable', 409);
+        out = await lifecycle.cancel({ id: sub.id, reason: body.reason, actor });
+        break;
+      }
+      case 'resume': {
+        const sub = await live(['active', 'trialing']);
+        if (!sub) return fail('nothing_to_resume', 409);
+        out = await lifecycle.resume({ id: sub.id, actor });
+        break;
+      }
+      case 'withdraw': {
+        const sub = await live(['payment_pending']);
+        if (!sub) return fail('nothing_to_withdraw', 409);
+        // Only a request FitFlex has not issued yet; an issued invoice needs a void by request (finance).
+        const inv = await db('PartnerInvoice').where({ subscriptionId: sub.id }).whereNot({ status: 'void' }).first('status');
+        if (inv && inv.status !== 'draft') return fail('invoice_already_issued', 409);
+        out = await lifecycle.cancel({ id: sub.id, reason: typeof body.reason === 'string' && body.reason.trim().length >= 5 ? body.reason : 'Withdrawn by the partner before issue', actor });
+        break;
+      }
+      default: return fail('not_found', 404);
+    }
+    if (out?.error) return out;
+    if (out.subscription && !out.subscription.plan) out = { ...out, subscription: await subscriptionView(await db('PartnerSubscription').where({ id: out.subscription.id }).first()) };
+    plans.invalidate?.();
+    return out;
+  }
+
+  // ── GET /partner/centre/notifications ────────────────────────────────────
+  async function notifications(claims, { limit = 50 } = {}) {
+    if (!on('centre') || !on('billing')) return off();
+    const w = await who(claims);
+    const denied = ownerOnly(w);
+    if (denied) return denied;
+    if (!w.account) return { status: 200, isTestData: true, delivery: 'off', notifications: [] };
+    const rows = await db('PartnerBillingNotification').where({ billingAccountId: w.account.id }).orderBy('createdAt', 'desc').limit(Math.min(Math.max(Number(limit) || 50, 1), 100));
+    return {
+      status: 200, isTestData: true,
+      // Prepared in FitFlex and shown here; nothing is sent by SMS, e-mail or push (external delivery is not authorised).
+      delivery: 'off',
+      notifications: rows.filter(x => Object.hasOwn(NOTICE_FIELDS, x.template)).map(x => ({
+        id: x.id, template: x.template, createdAt: iso(x.createdAt),
+        data: Object.fromEntries(NOTICE_FIELDS[x.template].filter(k => x.payload?.[k] != null).map(k => [k, x.payload[k]])),
+      })),
+    };
+  }
+
+  // ── GET /partner/centre/terms ────────────────────────────────────────────
+  async function terms(claims) {
+    if (!on('centre')) return off();
+    const w = await who(claims);
+    if (w.error) return w;
+    const policy = on('billing') ? await B.policyAt(now()) : null;
+    const rules = policy?.rules ?? null;
+    return {
+      status: 200, isTestData: true,
+      // The texts are drafts until Tanzanian counsel approves them: shown for information; nothing is accepted here.
+      legalStatus: 'draft_pending_counsel', acceptanceRequired: false,
+      policy: rules ? {
+        version: policy.version, trialDays: n(rules.trialDays), graceDays: n(rules.graceDays), pastDueDays: n(rules.pastDueDays), renewalLeadDays: n(rules.renewalLeadDays),
+        invoiceDueDays: n(rules.invoiceDueDays), downgrade: rules.downgrade, cancellation: rules.cancellation, upgrade: rules.upgrade, proration: rules.proration,
+        earlyRenewal: rules.earlyRenewal, timezone: rules.timezone, usagePeriod: rules.usagePeriod ?? 'calendar_month',
+      } : null,
+      credit: { cash: false, withdrawable: false, appliedBy: 'fitflex_finance', usableFor: 'future_fitflex_invoices' },
+      verification: { manual: 'checked_by_finance_then_approved_by_a_second_person', automated: on('checkout') ? 'held_for_two_people_until_provider_attestation' : 'not_available' },
+      disputes: { usage: 'raise_from_usage_event', billing: 'enquiry', financeRecordsChangedBy: 'fitflex_only' },
+      documents: { invoices: DOCUMENT_CLASS, notice: TEST_DOCUMENT_NOTICE, fiscalReceipts: 'not_issued' },
+    };
+  }
+
+  // ── Enquiries (P6f) ──────────────────────────────────────────────────────
+  const enquiryRef = () => `ENQ-${randomBytes(5).toString('base64url').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 7).padEnd(7, 'X')}`;
+  const enquiryShape = (e, messages = null, { admin = false } = {}) => ({
+    id: e.id, reference: e.reference, category: e.category, relatedType: e.relatedType ?? null, relatedId: e.relatedId ?? null, status: e.status,
+    createdAt: iso(e.createdAt), updatedAt: iso(e.updatedAt), closedAt: iso(e.closedAt), isTest: true,
+    ...(admin ? { billingAccountId: e.billingAccountId, createdBy: e.createdBy, closedBy: e.closedBy ?? null } : {}),
+    // Staff identities stay inside FitFlex: a partner sees "FitFlex" as the author of a reply.
+    ...(messages ? { messages: messages.map(m => ({ id: m.id, author: m.authorRole, ...(admin ? { authorId: m.authorId } : {}), body: m.body, createdAt: iso(m.createdAt) })) } : {}),
+  });
+  const cleanBody = v => (typeof v === 'string' ? v.trim().replace(/\s+\n/g, '\n').slice(0, 2000) : '');
+  /** The related record must be the caller's own (an id of another account reads as not found). */
+  async function ownsRelated(accountId, type, id) {
+    const table = { invoice: 'PartnerInvoice', payment_attempt: 'PartnerPaymentAttempt', payment_notice: 'PartnerPaymentNotice', addon: 'PartnerAddOnInstance', subscription: 'PartnerSubscription', usage_event: 'PartnerUsageEvent' }[type];
+    if (!table || !(await db.schema.hasTable(table))) return false;
+    const row = await db(table).where({ id }).first('billingAccountId').catch(() => null);
+    return Boolean(row && row.billingAccountId === accountId);
+  }
+  async function createEnquiry(claims, body = {}) {
+    if (!on('centre')) return off();
+    const w = await who(claims);
+    const denied = ownerOnly(w);
+    if (denied) return denied;
+    if (!ENQUIRY_CATEGORIES.includes(body.category)) return fail('invalid_field', 400, { field: 'category', allowed: ENQUIRY_CATEGORIES });
+    const message = cleanBody(body.message);
+    if (message.length < 10) return fail('invalid_field', 400, { field: 'message', min: 10, max: 2000 });
+    const relatedType = body.relatedType ?? null; const relatedId = body.relatedId ?? null;
+    if ((relatedType == null) !== (relatedId == null)) return fail('invalid_field', 400, { field: 'relatedId' });
+    if (relatedType != null && !ENQUIRY_RELATED.includes(relatedType)) return fail('invalid_field', 400, { field: 'relatedType', allowed: ENQUIRY_RELATED });
+    return db.transaction(async (trx) => {
+      const account = w.account || await B.ensureAccount(trx, w.subject.subjectType, w.subject.subjectId, claims.sub);
+      if (relatedType && !(await ownsRelated(account.id, relatedType, String(relatedId)))) return fail('not_found', 404);
+      // At most 5 open enquiries per account: a partner is answered, not flooded.
+      const open = await trx('PartnerBillingEnquiry').where({ billingAccountId: account.id }).whereIn('status', ['open', 'answered']).count({ c: '*' }).first();
+      if (n(open?.c) >= 5) return fail('too_many_open_enquiries', 409, { max: 5 });
+      const at = now(); const id = B.uid('penq');
+      await trx('PartnerBillingEnquiry').insert({ id, reference: enquiryRef(), billingAccountId: account.id, category: body.category, relatedType, relatedId: relatedId == null ? null : String(relatedId),
+        status: 'open', createdBy: claims.sub, createdAt: at, updatedAt: at, isTest: true });
+      await trx('PartnerBillingEnquiryMessage').insert({ id: B.uid('penm'), enquiryId: id, authorRole: 'partner', authorId: claims.sub, body: message, createdAt: at });
+      await B.event(trx, { kind: 'billing_enquiry_opened', billingAccountId: account.id, refType: 'billing_enquiry', refId: id, actor: claims.sub, data: { category: body.category, relatedType } });
+      const row = await trx('PartnerBillingEnquiry').where({ id }).first();
+      return { status: 201, enquiry: enquiryShape(row, await trx('PartnerBillingEnquiryMessage').where({ enquiryId: id }).orderBy('createdAt')) };
+    });
+  }
+  async function myEnquiries(claims) {
+    if (!on('centre')) return off();
+    const w = await who(claims);
+    const denied = ownerOnly(w);
+    if (denied) return denied;
+    if (!w.account) return { status: 200, isTestData: true, enquiries: [] };
+    const rows = await db('PartnerBillingEnquiry').where({ billingAccountId: w.account.id }).orderBy('createdAt', 'desc').limit(100);
+    return { status: 200, isTestData: true, enquiries: rows.map(e => enquiryShape(e)) };
+  }
+  async function myEnquiry(claims, id) {
+    if (!on('centre')) return off();
+    const w = await who(claims);
+    const denied = ownerOnly(w);
+    if (denied) return denied;
+    const e = w.account ? await db('PartnerBillingEnquiry').where({ id, billingAccountId: w.account.id }).first() : null;
+    if (!e) return fail('not_found', 404);
+    return { status: 200, enquiry: enquiryShape(e, await db('PartnerBillingEnquiryMessage').where({ enquiryId: id }).orderBy('createdAt')) };
+  }
+  async function addMessage({ id, body, actor, role, billingAccountId = null }) {
+    const text = cleanBody(body);
+    if (text.length < 2) return fail('invalid_field', 400, { field: 'message', min: 2, max: 2000 });
+    return db.transaction(async (trx) => {
+      const e = await trx('PartnerBillingEnquiry').where({ id }).forUpdate().first();
+      if (!e || (billingAccountId && e.billingAccountId !== billingAccountId)) return fail('not_found', 404);
+      if (e.status === 'closed') return fail('enquiry_closed', 409);
+      const at = now();
+      await trx('PartnerBillingEnquiryMessage').insert({ id: B.uid('penm'), enquiryId: id, authorRole: role, authorId: actor, body: text, createdAt: at });
+      await trx('PartnerBillingEnquiry').where({ id }).update({ status: role === 'fitflex' ? 'answered' : 'open', updatedAt: at });
+      await B.event(trx, { kind: role === 'fitflex' ? 'billing_enquiry_answered' : 'billing_enquiry_followed_up', billingAccountId: e.billingAccountId, refType: 'billing_enquiry', refId: id, actor });
+      return { status: 200, enquiry: enquiryShape(await trx('PartnerBillingEnquiry').where({ id }).first(), await trx('PartnerBillingEnquiryMessage').where({ enquiryId: id }).orderBy('createdAt'), { admin: role === 'fitflex' }) };
+    });
+  }
+  async function replyAsPartner(claims, id, body) {
+    if (!on('centre')) return off();
+    const w = await who(claims);
+    const denied = ownerOnly(w);
+    if (denied) return denied;
+    if (!w.account) return fail('not_found', 404);
+    const out = await addMessage({ id, body: body?.message, actor: claims.sub, role: 'partner', billingAccountId: w.account.id });
+    if (out.error) return out;
+    return myEnquiry(claims, id);
+  }
+  // Admin (`partner_billing`): read, reply, close. A reply or a close changes no financial record.
+  async function adminEnquiries({ status = null, limit = 100 } = {}) {
+    if (!on('centre')) return off();
+    const q = db('PartnerBillingEnquiry').orderBy('updatedAt', 'desc').limit(Math.min(Math.max(Number(limit) || 100, 1), 200));
+    if (status) {
+      if (!['open', 'answered', 'closed'].includes(status)) return fail('invalid_filter', 400, { field: 'status' });
+      q.where({ status });
+    }
+    const rows = await q;
+    const views = rows.length ? await B.accountViews([...new Set(rows.map(r => r.billingAccountId))]) : new Map();
+    return { status: 200, isTestData: true, enquiries: rows.map(e => ({ ...enquiryShape(e, null, { admin: true }), partner: views.get(e.billingAccountId) ?? null })) };
+  }
+  async function adminEnquiry(id) {
+    if (!on('centre')) return off();
+    const e = await db('PartnerBillingEnquiry').where({ id }).first();
+    if (!e) return fail('not_found', 404);
+    const views = await B.accountViews([e.billingAccountId]);
+    return { status: 200, enquiry: { ...enquiryShape(e, await db('PartnerBillingEnquiryMessage').where({ enquiryId: id }).orderBy('createdAt'), { admin: true }), partner: views.get(e.billingAccountId) ?? null } };
+  }
+  async function adminReply(id, body, actor) {
+    if (!on('centre')) return off();
+    return addMessage({ id, body: body?.message, actor, role: 'fitflex' });
+  }
+  async function adminClose(id, actor) {
+    if (!on('centre')) return off();
+    return db.transaction(async (trx) => {
+      const e = await trx('PartnerBillingEnquiry').where({ id }).forUpdate().first();
+      if (!e) return fail('not_found', 404);
+      if (e.status === 'closed') return fail('enquiry_closed', 409);
+      const at = now();
+      await trx('PartnerBillingEnquiry').where({ id }).update({ status: 'closed', closedAt: at, closedBy: actor, updatedAt: at });
+      await B.event(trx, { kind: 'billing_enquiry_closed', billingAccountId: e.billingAccountId, refType: 'billing_enquiry', refId: id, actor });
+      return { status: 200, enquiry: enquiryShape(await trx('PartnerBillingEnquiry').where({ id }).first(), null, { admin: true }) };
+    });
+  }
+
+  return {
+    overview, entitlements, planCatalogue, preview, act, notifications, terms,
+    createEnquiry, myEnquiries, myEnquiry, replyAsPartner, adminEnquiries, adminEnquiry, adminReply, adminClose,
+  };
+}
