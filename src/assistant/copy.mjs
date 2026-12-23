@@ -17,8 +17,8 @@ export function formatDate(iso, locale) {
   if (!iso || Number.isNaN(date.getTime())) return null;
   return new Intl.DateTimeFormat(locale === 'sw' ? 'sw-TZ' : 'en-GB', { timeZone: DAR, day: 'numeric', month: 'long', year: 'numeric' }).format(date);
 }
-/** "TZS 11,111". */
-export const formatTzs = amount => `TZS ${Number(amount).toLocaleString('en-US')}`;
+// Money: cards carry whole shillings as numbers (priceTzs) and the client formats them. Any amount written into a
+// sentence here must use formatTsh from src/shared/money-display.mjs ("TSh 1,234", owner decision D-8).
 
 export const NOTICES = Object.freeze({
   // The assistant's name is configuration (createAssistantService `branding`), so a branded tenant can change it.
@@ -66,7 +66,7 @@ export const COPY = Object.freeze({
   gymUnconfirmed: name => t(`I can't confirm whether ${name} can be used with FitFlex.`, `Siwezi kuthibitisha kama ${name} inaweza kutumika kupitia FitFlex.`),
   gymSeveral: t('I found more than one gym with that name. Each card shows what I can confirm.', 'Nimepata gym zaidi ya moja zenye jina hilo. Kila kadi inaonyesha ninachoweza kuthibitisha.'),
 
-  passes: t('These are the passes in the current catalogue. Prices are in Tanzanian shillings (TZS).', 'Hizi ndizo pasi zilizopo kwa sasa. Bei ni kwa shilingi za Tanzania (TZS).'),
+  passes: t('These are the passes in the current catalogue. Prices are in Tanzanian shillings (TSh).', 'Hizi ndizo pasi zilizopo kwa sasa. Bei ni kwa shilingi za Tanzania (TSh).'),
   passesNone: t('I can\'t load the pass catalogue right now.', 'Siwezi kupata orodha ya pasi kwa sasa.'),
 
   signIn: t('Please sign in so I can show your own information.', 'Tafadhali ingia kwenye akaunti yako ili nikuonyeshe taarifa zako.'),

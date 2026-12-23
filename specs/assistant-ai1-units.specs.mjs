@@ -11,7 +11,7 @@ import { createContextStore } from '../src/assistant/conversation-context.mjs';
 import { createToolRegistry } from '../src/assistant/tool-registry.mjs';
 import { createMockTools } from '../src/assistant/mock-tools.mjs';
 import { SYNTHETIC_PRODUCT_TRUTH } from '../src/assistant/fixtures.mjs';
-import { COPY, LABELS, NOTICES, formatDate, formatTzs } from '../src/assistant/copy.mjs';
+import { COPY, LABELS, NOTICES, formatDate } from '../src/assistant/copy.mjs';
 import { AI_ASSISTANT_FLAGS, aiAssistantFlagOn, aiAssistantFlags } from '../src/shared/feature-flags.mjs';
 
 const ON = aiAssistantFlags(Object.fromEntries(AI_ASSISTANT_FLAGS.map(f => [f, 'true'])));
@@ -218,5 +218,4 @@ test('copy: both languages everywhere, East Africa dates, TZS', () => {
   assert.equal(formatDate('2026-12-31T21:30:00.000Z', 'sw'), '1 Januari 2027');
   assert.equal(formatDate('not a date', 'en'), null);
   assert.equal(formatDate(null, 'sw'), null);
-  assert.equal(formatTzs(1250000), 'TZS 1,250,000');
 });

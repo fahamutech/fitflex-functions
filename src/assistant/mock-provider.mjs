@@ -17,7 +17,7 @@ const RULES = [
   { intent: INTENTS.PARTNER_INSIGHTS, re: /\b(gym yangu|my gym|imeingiza|mapato|revenue|earnings|my sales|mauzo yangu|settlements?|my clients|wateja wangu|my stock)\b/ },
   { intent: INTENTS.GYM_ACCESS, re: /\b(inakubali|inapokea|inakubalika|accepts?|kutumia gym|use (my|this) (pass|package|membership)|kwa (package|pass|pasi|mpango|kifurushi) (yangu|changu|wangu)|covered|eligible)\b/ },
   { intent: INTENTS.MY_MEMBERSHIP, re: /\b(my (membership|subscription|pass|plan|package)|(membership|pass|pasi|package|subscription) yangu|mpango wangu|kifurushi changu|uanachama wangu|visits? (do i have|remaining|left)|remaining visits|zimebaki|inaisha lini|when does my|expir\w*)\b/ },
-  { intent: INTENTS.REWARDS, re: /\b(rewards?|zawadi|stamps?|stempu|points|pointi|loyalty)\b/ },
+  { intent: INTENTS.REWARDS, re: /\b(rewards?|zawadi|stamps?|stempu|points|pointi|loyal\w*)\b/ },
   { intent: INTENTS.SHOP_BROWSE, re: /\b(shop|duka|products?|bidhaa|buy|nunua|kununua|protein|supplements?|inventory)\b/ },
   { intent: INTENTS.MEMBERSHIP_PACKAGES, re: /\b(prices?|bei|packages?|vifurushi|kifurushi|pasi|mipango|mpango|pass(es)?|plans?|membership|gharama|cost|how much|shilingi ngapi)\b/ },
   { intent: INTENTS.GYM_DISCOVERY, re: /\b(gyms?|fitness cent(re|er)s?|mahali pa mazoezi|wapi naweza kufanya mazoezi)\b/ },

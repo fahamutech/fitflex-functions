@@ -79,7 +79,7 @@ export function createMockTools(data = SYNTHETIC_DATA) {
     },
     {
       name: 'getMyRewards', capability: 'me.rewards', params: {},
-      description: 'The caller\'s own stamp cards. (Existing: GET /me/loyalty/….) Never runs while rewards are not live.',
+      description: 'The caller\'s own stamp cards. (Existing: the member rewards routes.) Never runs while rewards are not live.',
       run: () => ({ cards: [] }),
     },
   ];

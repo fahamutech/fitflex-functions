@@ -12,7 +12,7 @@ export const SYNTHETIC_SOURCE = 'synthetic_fixture';
 
 /**
  * Product truth: what FitFlex actually offers right now, per product area. In AI-1 this is a fixture; later it is
- * worked out from the runtime switches and settings (for example rewards = LOYALTY and LOYALTY_ENROLMENT on).
+ * worked out from the runtime switches and settings (for example the Rewards switches).
  * Statuses: live | pilot | internal_testing | under_development | disabled | planned | retired. Only `live` is
  * offered; a product that is missing here is treated as disabled.
  */
