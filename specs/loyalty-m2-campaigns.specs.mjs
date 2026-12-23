@@ -609,7 +609,8 @@ test('financial isolation (code): M2 code writes only Loyalty tables and AuditLo
       assert.ok(m[1].startsWith('Loyalty') || m[1] === 'AuditLog', `${f} writes ${m[1]}`);
     }
     for (const m of src.matchAll(/\b(?:db|trx|q)\(\s*['"](\w+)['"]/g)) {
-      assert.ok(m[1].startsWith('Loyalty') || ['AuditLog', 'Gym', 'User', 'OrgMembership'].includes(m[1]), `${f} reads ${m[1]}`);
+      // Person: M7-1E-2 same-person check across accounts (identity only, read-only).
+      assert.ok(m[1].startsWith('Loyalty') || ['AuditLog', 'Gym', 'User', 'OrgMembership', 'Person'].includes(m[1]), `${f} reads ${m[1]}`);
     }
   }
 });
