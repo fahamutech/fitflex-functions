@@ -108,7 +108,7 @@ test('graphs: the rules and the database triggers allow exactly the same moves',
 
 test('campaign transitions: approval is FitFlex only; activation and completion are the system\'s; invalid moves refused', () => {
   assert.deepEqual(R.checkCampaignMove({ from: 'draft', to: 'pending_approval', role: 'owner' }), { ok: true });
-  assert.deepEqual(R.checkCampaignMove({ from: 'draft', to: 'pending_approval', role: 'manager' }), { ok: true });
+  assert.equal(R.checkCampaignMove({ from: 'draft', to: 'pending_approval', role: 'manager' }).error, 'role_not_allowed'); // D-R81 (M7-1A)
   assert.equal(R.checkCampaignMove({ from: 'draft', to: 'pending_approval', role: 'staff' }).error, 'role_not_allowed');
   assert.equal(R.checkCampaignMove({ from: 'pending_approval', to: 'scheduled', role: 'owner' }).error, 'role_not_allowed');
   assert.deepEqual(R.checkCampaignMove({ from: 'pending_approval', to: 'scheduled', role: 'admin' }), { ok: true });

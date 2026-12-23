@@ -74,9 +74,9 @@ export const ROLES = Object.freeze(['admin', 'owner', 'manager', 'staff', 'membe
  * window has finished with nothing left to decide. Rejection is pending_approval → draft with the terms `rejected`.
  */
 export const CAMPAIGN_MOVES = Object.freeze([
-  ['draft', 'pending_approval', ['owner', 'manager']],
-  ['draft', 'cancelled', ['owner', 'admin']],
-  ['pending_approval', 'draft', ['owner', 'manager', 'admin']],   // withdraw (partner) or reject (admin)
+  ['draft', 'pending_approval', ['owner']],                       // D-R81: only the owner submits
+  ['draft', 'cancelled', ['owner', 'manager', 'admin']],          // manager: discard of own never-submitted draft only (D-R93, service)
+  ['pending_approval', 'draft', ['owner', 'admin']],              // withdraw (owner only, D-R92) or reject (admin)
   ['pending_approval', 'scheduled', ['admin']],                    // FitFlex approval is mandatory (D-R13)
   ['pending_approval', 'cancelled', ['owner', 'admin']],
   ['scheduled', 'active', ['system']],
@@ -615,6 +615,9 @@ export function validateTerms(input, { env = {}, allowedCategories = ['direct'],
   else if (welcome > 0 && !env.welcomeCredits) bad('welcomeCredits', 'not_allowed');
   else if (Number.isInteger(b.stampsRequired) && welcome >= b.stampsRequired) bad('welcomeCredits', 'not_below_target');
   else values.welcomeCredits = welcome;
+  // M7-1B (D-R87, G8): optional campaign objective, for planning and review only; no rule reads it.
+  if (b.objective !== undefined && b.objective !== null && !CAMPAIGN_OBJECTIVES.includes(b.objective)) bad('objective', 'invalid');
+  else values.objective = b.objective ?? null;
   const cats = b.eligibleCategories ?? ['direct'];
   if (!Array.isArray(cats) || !cats.length || cats.some(c => !LOYALTY_CATEGORIES.includes(c))) bad('eligibleCategories', 'invalid');
   else if (cats.includes('trainer')) bad('eligibleCategories', 'trainer_excluded');
@@ -661,6 +664,7 @@ export const CHANGE_POLICY = Object.freeze({
   terms: { via: 'revision', material: true },
   estimatedCostTzs: { via: 'revision', material: true },
   visibility: { via: 'revision', material: false },
+  objective: { via: 'revision', material: false, note: 'M7-1B: planning label only; changes no rule' },
   passVisitsRequired: { via: 'revision', material: true },
   passWindowDays: { via: 'revision', material: true },
   welcomeCredits: { via: 'revision', material: true, note: 'needs LOYALTY_WELCOME_CREDITS; never retroactive for members already enrolled' },
@@ -754,9 +758,18 @@ export function gymLoyaltyRole(user) {
 
 export const CAPABILITIES = Object.freeze({
   'campaign.view': ['owner', 'manager', 'admin'],
-  'campaign.manage': ['owner', 'manager'],           // create, edit drafts, submit, withdraw, revise, pause/resume own pause
-  'campaign.cancel': ['owner'],
-  'campaign.inventory': ['owner', 'manager'],        // raise inventory (never below committed)
+  'campaign.manage': ['owner', 'manager'],           // create, edit drafts, validate, prepare revisions (M7-1A)
+  'campaign.submit': ['owner'],                      // D-R81: submit a new campaign or a revision
+  'campaign.withdraw': ['owner'],                    // D-R92: withdraw a submitted campaign or revision
+  'campaign.discard': ['owner', 'manager'],          // D-R93: manager only own, never-submitted original drafts
+  'campaign.pause': ['owner', 'manager'],            // D-R94: structured reason required
+  'campaign.resume': ['owner', 'manager'],           // own (voluntary) pause only
+  'campaign.cancel': ['owner'],                      // M7-1E (D-R104): only campaigns with no member commitments
+  'campaign.close_enrolment': ['owner'],             // M7-1E (D-R104, D-R107): irreversible; preview + confirmation
+  'campaign.inventory': ['owner'],                   // D-R81: raise inventory (never below committed)
+  'campaign.handover': ['manager'],                  // D-R99: a manager sends prepared terms to the owner
+  'campaign.handover.return': ['owner'],             // D-R99: the owner returns them to the manager
+  'notice.view': ['owner', 'manager'],               // D-R100: visibility re-checked at read time
   'campaign.approve': ['admin'],
   'campaign.suspend': ['admin'],
   'report.view': ['owner', 'manager', 'admin'],
@@ -768,6 +781,42 @@ export const CAPABILITIES = Object.freeze({
   'enrolment.self': ['member'],
 });
 export const can = (role, capability) => Boolean(CAPABILITIES[capability]?.includes(role));
+
+// ── M7-1A partner permissions (D-R92..D-R94) ─────────────────────────────────
+
+/** D-R94: why a partner paused a campaign. */
+export const PAUSE_REASON_CATEGORIES = Object.freeze(['reward_unavailable', 'equipment_failure', 'staffing_issue',
+  'temporary_closure', 'configuration_issue', 'suspected_misuse', 'other']);
+
+/** D-R94: a pause needs a category and an explanation of 3–500 characters. → { value: { category, explanation } } | { fields }. */
+export function checkPauseReason(body) {
+  const fields = [];
+  const category = body?.reasonCategory;
+  if (category == null || category === '') fields.push({ path: 'reasonCategory', code: 'required' });
+  else if (!PAUSE_REASON_CATEGORIES.includes(category)) fields.push({ path: 'reasonCategory', code: 'invalid' });
+  const text = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  if (!text) fields.push({ path: 'reason', code: 'required' });
+  else if (text.length < 3 || text.length > 500) fields.push({ path: 'reason', code: 'length' });
+  return fields.length ? { fields } : { value: { category, explanation: text } };
+}
+
+/** Events that prove a campaign's terms were ever sent to FitFlex (D-R93: history, not current status). */
+export const SUBMISSION_EVIDENCE_STATES = Object.freeze(['pending_approval', 'withdrawn', 'rejected', 'approved', 'superseded']);
+
+/**
+ * D-R93: may `role` (acting as `actorId`) discard this draft? Owners: any draft. Managers: only an ORIGINAL draft (a new
+ * campaign, not a revision) they created themselves, that never reached FitFlex. `everSubmitted` must come from history
+ * (terms rows and LoyaltyEvent), not the current status.
+ * → { ok } | { ok: false, error, rule }.
+ */
+export function checkDiscard({ role, actorId, campaign, isRevision, everSubmitted }) {
+  if (!can(role, 'campaign.discard')) return { ok: false, error: 'role_not_allowed', rule: 'role' };
+  if (role === 'owner') return { ok: true };
+  if (isRevision) return { ok: false, error: 'owner_required', rule: 'revision' };
+  if (campaign?.createdBy !== actorId) return { ok: false, error: 'owner_required', rule: 'not_creator' };
+  if (everSubmitted) return { ok: false, error: 'owner_required', rule: 'submission_history' };
+  return { ok: true };
+}
 
 // ══ M3 — member enrolment and automatic stamps (D-R21..D-R25; docs/loyalty-m3-enrolment-stamps.md) ═══════════════
 
@@ -872,7 +921,7 @@ export const LOYALTY_CONSENT_VERSION = 'loyalty-consent-draft-1';
 
 /** Every answer to "may I join this campaign now?", in the order they are checked. */
 export const MEMBER_ELIGIBILITY = Object.freeze(['visits_required', 'programme_unavailable', 'gym_unavailable', 'campaign_unavailable', 'campaign_expired',
-  'campaign_paused', 'administrative_restriction', 'membership_required', 'membership_expired', 'category_excluded', 'already_enrolled',
+  'enrolment_closed', 'campaign_paused', 'administrative_restriction', 'membership_required', 'membership_expired', 'category_excluded', 'already_enrolled',
   'already_rewarded', 'campaign_full', 'eligible']);
 
 /**
@@ -890,6 +939,9 @@ export function memberEligibility(f) {
   if (!f.enablement?.enabled || !f.enablement?.stampsEnabled || !f.gymAllowed) return out('gym_unavailable');
   if (!c || !f.terms || ['draft', 'pending_approval', 'cancelled'].includes(c.status)) return out('campaign_unavailable');
   if (['closing', 'completed'].includes(c.status) || ms(now) >= ms(c.endsAt)) return out('campaign_expired');
+  // M7-1E (D-R104, D-R107): enrolment closed for good. Members already in keep their card (already_enrolled below);
+  // nobody new joins and nobody who left rejoins. Checked before the pause, which is temporary.
+  if (c.enrolmentClosedAt && !f.openEnrolment) return out('enrolment_closed');
   if (c.status === 'paused') return out(c.holdBy === 'owner' ? 'campaign_paused' : 'administrative_restriction');
   if (c.status !== 'active') return out('campaign_unavailable');
   // Also a member FitFlex removed from this campaign, or with an open fraud investigation (D-R27): no way back by rejoining.
@@ -922,7 +974,7 @@ export function memberEligibility(f) {
 /** Enrolment-attempt outcome for an eligibility reason (LoyaltyEnrolmentAttempt.outcome). */
 export const ATTEMPT_OUTCOME_OF = Object.freeze({
   programme_unavailable: 'programme_unavailable', gym_unavailable: 'gym_unavailable', campaign_unavailable: 'campaign_not_open',
-  campaign_expired: 'campaign_expired', campaign_paused: 'campaign_paused', administrative_restriction: 'administrative_restriction',
+  campaign_expired: 'campaign_expired', enrolment_closed: 'enrolment_closed', campaign_paused: 'campaign_paused', administrative_restriction: 'administrative_restriction',
   membership_required: 'membership_required', membership_expired: 'membership_expired', category_excluded: 'category_excluded',
   visits_required: 'membership_required',
   already_enrolled: 'already_enrolled', already_rewarded: 'already_rewarded', campaign_full: 'capacity_full', eligible: 'enrolled',
@@ -1067,4 +1119,386 @@ export function referenceFrom(bytes) {
   let out = '';
   for (let i = 0; i < 6; i += 1) out += REFERENCE_ALPHABET[bytes[i] % REFERENCE_ALPHABET.length];
   return `FFR-${out}`;
+}
+
+// ══ M7-1B — governance and terms (G2 reviewer privacy, G8 objective, G11 / D-R101 FitFlex Pass exposure) ═══════════
+
+/** D-R87: what a campaign is mainly for. A label only: no eligibility, stamp, inventory or money rule reads it. */
+export const CAMPAIGN_OBJECTIVES = Object.freeze(['new_customers', 'retention', 'attendance', 'pass_conversion',
+  'service_discovery', 'member_loyalty']);
+
+/** Fields a reviewer may point a required change at (partner-visible). */
+export const REVIEW_FIELDS = Object.freeze(['name', 'description', 'rewardName', 'rewardDescription', 'terms', 'rewardImageUrl',
+  'qualifyingSources', 'eligibleCategories', 'stampsRequired', 'rewardValidityDays', 'estimatedCostTzs', 'visibility',
+  'passVisitsRequired', 'passWindowDays', 'welcomeCredits', 'objective', 'startsAt', 'endsAt', 'inventoryTotal']);
+export const REVIEW_LIMITS = Object.freeze({ requiredChangesMax: 10, messageMin: 3, messageMax: 300, internalNoteMax: 2000, exposureNoteMin: 3, exposureNoteMax: 1000 });
+
+/**
+ * G2: a FitFlex decision's partner-facing required changes and its internal note (FitFlex only).
+ * → { value: { requiredChanges, internalNote } } | { fields }.
+ */
+export function checkReviewInput(body) {
+  const fields = [];
+  const L = REVIEW_LIMITS;
+  let requiredChanges = null;
+  const rc = body?.requiredChanges;
+  if (rc !== undefined && rc !== null) {
+    if (!Array.isArray(rc) || rc.length > L.requiredChangesMax) fields.push({ path: 'requiredChanges', code: 'invalid' });
+    else {
+      requiredChanges = [];
+      rc.forEach((item, i) => {
+        const msg = typeof item?.message === 'string' ? item.message.trim() : '';
+        if (msg.length < L.messageMin || msg.length > L.messageMax) fields.push({ path: `requiredChanges.${i}.message`, code: 'length' });
+        if (item?.field != null && !REVIEW_FIELDS.includes(item.field)) fields.push({ path: `requiredChanges.${i}.field`, code: 'invalid' });
+        requiredChanges.push({ ...(item?.field != null ? { field: item.field } : {}), message: msg });
+      });
+      if (!requiredChanges.length) requiredChanges = null;
+    }
+  }
+  let internalNote = null;
+  const n = body?.internalNote;
+  if (n !== undefined && n !== null) {
+    const t = typeof n === 'string' ? n.trim() : null;
+    if (t === null || t.length > L.internalNoteMax) fields.push({ path: 'internalNote', code: t === null ? 'invalid' : 'too_long' });
+    else internalNote = t || null;
+  }
+  return fields.length ? { fields } : { value: { requiredChanges, internalNote } };
+}
+
+/** Does this terms version reach FitFlex Pass visitors? */
+export const reachesPassVisitors = terms => Array.isArray(terms?.eligibleCategories) && terms.eligibleCategories.includes('platform_pass');
+
+/**
+ * G11 / D-R101: approving terms that reach FitFlex Pass visitors needs the reviewer's acknowledgement and an
+ * internal note (3–1000). → { value: { note } } | { fields }.
+ */
+export function checkPassExposureAck(body) {
+  const fields = [];
+  if (body?.passExposureAcknowledged !== true) fields.push({ path: 'passExposureAcknowledged', code: 'required' });
+  const t = typeof body?.passExposureNote === 'string' ? body.passExposureNote.trim() : '';
+  if (t.length < REVIEW_LIMITS.exposureNoteMin || t.length > REVIEW_LIMITS.exposureNoteMax) fields.push({ path: 'passExposureNote', code: t ? 'length' : 'required' });
+  return fields.length ? { fields } : { value: { note: t } };
+}
+
+/** D-R101: what an exposure review covered (no money figure: payouts are never computed here). */
+export function passExposureScope(terms, campaign) {
+  return {
+    inventoryTotal: campaign.inventoryTotal, eligibleCategories: terms.eligibleCategories, passVisitsRequired: terms.passVisitsRequired,
+    passWindowDays: terms.passWindowDays, stampsRequired: terms.stampsRequired, welcomeCredits: terms.welcomeCredits,
+    startsAt: campaign.startsAt instanceof Date ? campaign.startsAt.toISOString() : campaign.startsAt,
+    endsAt: (terms.proposedEndsAt ?? campaign.endsAt) instanceof Date ? (terms.proposedEndsAt ?? campaign.endsAt).toISOString() : (terms.proposedEndsAt ?? campaign.endsAt),
+  };
+}
+
+/**
+ * D-R101: an inventory increase on a campaign whose approved terms reach Pass visitors may not go beyond the inventory
+ * the latest exposure review covered. Compared with the reviewed ceiling (not the previous total), so repeated small
+ * increases cannot add up past it. → { ok } | { ok: false, error, reviewedInventory }.
+ */
+export function checkExposureCeiling({ approvedTerms, reviewedInventory, next }) {
+  if (!reachesPassVisitors(approvedTerms)) return { ok: true };
+  if (!Number.isInteger(reviewedInventory) || next > reviewedInventory) return { ok: false, error: 'pass_exposure_review_required', reviewedInventory: reviewedInventory ?? null };
+  return { ok: true };
+}
+
+/** D-R96: how a person appears to the gym in campaign history. Never a raw id, contact or note. */
+export const ACTOR_KINDS = Object.freeze(['gym_user', 'fitflex_team', 'fitflex_system', 'member']);
+
+// ══ M7-1C — overview, previews, settings, error contract (G1, G4, G5, G6, G12, D-R95 levels, D-R102, D-R103) ══════════
+
+export const PASS_VISIT_TYPES = Object.freeze(['platform_pass', 'roaming_topup']);
+
+/**
+ * D-R37 / D-R102: the member's qualifying FitFlex Pass visit days at this gym. The SAME function the enrolment service
+ * uses on the check-ins it loads, and the member preview uses on hypothetical visits. A visit counts when it is valid,
+ * made with a pass, from a source the terms accept, and inside [at − windowDays, at]; several visits on one EAT day
+ * count once. → { count, days: [EAT day, newest first], picked: [visit] }
+ */
+export function passVisitDays(visits, { at = new Date(), windowDays = PASS_DEFAULTS.windowDays, sources = VERIFIED_SOURCES, passTypes = PASS_VISIT_TYPES } = {}) {
+  const since = ms(at) - Number(windowDays) * 86_400_000;
+  const ok = (visits || [])
+    .filter(v => (v.status ?? 'valid') === 'valid' && passTypes.includes(v.subscriptionType) && sources.includes(v.source))
+    .filter(v => ms(v.timestamp) >= since && ms(v.timestamp) <= ms(at))
+    .sort((a, b) => ms(b.timestamp) - ms(a.timestamp));
+  const days = new Map();
+  for (const v of ok) { const d = v.businessDate || eatDay(v.timestamp); if (!days.has(d)) days.set(d, v); }
+  return { count: days.size, days: [...days.keys()], picked: [...days.values()] };
+}
+
+/** D-R41/D-R44: the most welcome credits a FIRST enrolment can receive (never on a rejoin; one below the target). */
+export function welcomeCreditCap({ terms, env = {} }) {
+  if (!env.welcomeCredits) return 0;
+  return Math.max(0, Math.min(Number(terms?.welcomeCredits || 0), WELCOME_MAX, Number(terms?.stampsRequired || 0) - 1));
+}
+
+/** What a member sees of the terms (no partner cost, no inventory figures). Shared by member discovery and the preview. */
+export function memberTermsView(terms) {
+  if (!terms) return null;
+  return {
+    id: terms.id ?? null, version: terms.version ?? null, name: terms.name, description: terms.description, rewardName: terms.rewardName,
+    rewardDescription: terms.rewardDescription, rewardImageUrl: terms.rewardImageUrl ?? null, terms: terms.terms, stampsRequired: terms.stampsRequired,
+    rewardValidityDays: terms.rewardValidityDays, maxStampsPerDay: terms.maxStampsPerDay ?? 1, rewardsPerMember: terms.rewardsPerMember ?? 1,
+    qualifyingSources: terms.qualifyingSources, eligibleCategories: terms.eligibleCategories,
+    passVisitsRequired: terms.passVisitsRequired ?? PASS_DEFAULTS.visits, passWindowDays: terms.passWindowDays ?? PASS_DEFAULTS.windowDays,
+    welcomeCredits: terms.welcomeCredits ?? 0,
+  };
+}
+
+/**
+ * G12 / D-R89 / D-R102: the bilingual member preview of a campaign's terms, and what given member situations would
+ * get, judged by memberEligibility (the join rule) and passVisitDays (the visit counting) as if the campaign were
+ * running now with room left. Pure: it reads nothing and writes nothing; no partner cost or inventory figure.
+ * scenario: { id, memberships: [{ type, status, homeGymId? }], visits: [{ daysAgo | timestamp, subscriptionType?, source?, status? }],
+ *             previouslyEnrolled?, openEnrolment? }
+ * → { member: memberTermsView, routes, rules: [codes], scenarios: [{ id, reason, eligible, route, passVisitsCounted,
+ *     passVisitsRequired, welcomeCreditsUpTo }] }
+ */
+export function memberPreview({ campaign, terms, enablement, env = {}, scenarios = [], now = new Date() }) {
+  const aud = audienceOf({ env, enablement, terms });
+  const need = Number(terms.passVisitsRequired ?? PASS_DEFAULTS.visits);
+  const windowDays = Number(terms.passWindowDays ?? PASS_DEFAULTS.windowDays);
+  const cap = welcomeCreditCap({ terms, env });
+  const rules = ['stamp.one_per_eat_day', 'stamp.verified_visits_only', 'reward.one_per_member', 'reward.no_cash_value',
+    `reward.valid_days:${terms.rewardValidityDays}`, `target.stamps:${terms.stampsRequired}`, 'inventory.limited_places'];
+  if (aud.direct) rules.push('route.direct_membership_here');
+  if (aud.pass) rules.push(`route.pass_visits:${need}_in_${windowDays}_days`, 'route.pass_keeps_place_when_visits_age_out', 'stamp.pass_must_be_active_at_visit');
+  if (cap > 0) rules.push(`welcome.up_to:${cap}`, 'welcome.first_enrolment_only', 'welcome.never_completes_card');
+  const running = { ...campaign, status: 'active', holdBy: null, committedCount: 0,
+    inventoryTotal: Math.max(1, Number(campaign.inventoryTotal) || 1), endsAt: new Date(Math.max(ms(campaign.endsAt), ms(now) + 86_400_000)) };
+  const out = scenarios.slice(0, 20).map((s, i) => {
+    const visits = (Array.isArray(s.visits) ? s.visits : []).slice(0, 200).map(v => ({
+      timestamp: v.timestamp ? new Date(v.timestamp) : new Date(ms(now) - Number(v.daysAgo ?? 0) * 86_400_000),
+      subscriptionType: v.subscriptionType ?? 'platform_pass', source: v.source ?? VERIFIED_SOURCES[0], status: v.status ?? 'valid',
+    }));
+    const counted = passVisitDays(visits, { at: now, windowDays, sources: terms.qualifyingSources || VERIFIED_SOURCES });
+    const memberships = (Array.isArray(s.memberships) ? s.memberships : []).map(m => ({ type: m.type, status: m.status ?? 'active',
+      homeGymId: m.homeGymId ?? (m.type === 'direct_sub' ? campaign.gymId : null), startedAt: null, expiresAt: null }));
+    const verdict = memberEligibility({ campaign: running, terms, enablement, gymAllowed: true, availability: 'eligible', now,
+      memberships, passVisits: counted.count, openEnrolment: s.openEnrolment ? { status: 'active' } : null, rewards: [], completions: [],
+      env: { ...env, loyalty: true } });
+    const directNow = aud.direct && memberships.some(m => m.type === 'direct_sub' && m.status === 'active' && m.homeGymId === campaign.gymId);
+    const route = !verdict.eligible ? null : directNow && aud.pass && counted.count >= need ? 'both' : directNow ? 'direct' : 'pass';
+    // Welcome credits are worked out at joining from verified visits since the campaign started; the preview gives the ceiling.
+    const welcome = verdict.eligible && !s.previouslyEnrolled ? Math.min(cap, counted.count) : 0;
+    return { id: typeof s.id === 'string' ? s.id.slice(0, 40) : `s${i + 1}`, reason: verdict.reason, eligible: verdict.eligible, route,
+      passVisitsCounted: counted.count, passVisitsRequired: aud.pass ? need : null, welcomeCreditsUpTo: welcome };
+  });
+  return { member: memberTermsView(terms), routes: { direct: aud.direct, pass: aud.pass, passVisitsRequired: aud.pass ? need : null,
+    passWindowDays: aud.pass ? windowDays : null, welcomeCreditsUpTo: cap }, rules, scenarios: out };
+}
+
+/** D-R102 worked examples, as preview scenarios for this campaign's own N and window. */
+export function standardPreviewScenarios(terms) {
+  const n = Number(terms.passVisitsRequired ?? PASS_DEFAULTS.visits);
+  const w = Number(terms.passWindowDays ?? PASS_DEFAULTS.windowDays);
+  const inWin = k => Array.from({ length: k }, (_, i) => ({ daysAgo: 1 + i }));
+  return [
+    { id: 'E1_pass_visits_in_window', memberships: [{ type: 'platform_pass', status: 'active' }], visits: inWin(n) },
+    { id: 'E2_pass_ended_visits_in_window', memberships: [{ type: 'platform_pass', status: 'expired' }], visits: inWin(n) },
+    { id: 'E3_direct_member', memberships: [{ type: 'direct_sub', status: 'active' }], visits: [] },
+    { id: 'E4_direct_and_pass', memberships: [{ type: 'direct_sub', status: 'active' }, { type: 'platform_pass', status: 'active' }], visits: inWin(n) },
+    { id: 'E5_old_visits_only', memberships: [{ type: 'platform_pass', status: 'active' }], visits: Array.from({ length: n }, (_, i) => ({ daysAgo: w + 15 + i })) },
+    { id: 'E5b_old_visits_plus_one_new', memberships: [{ type: 'platform_pass', status: 'active' }], visits: [...Array.from({ length: n }, (_, i) => ({ daysAgo: w + 15 + i })), { daysAgo: 1 }] },
+    { id: 'E6_rejoin', memberships: [{ type: 'platform_pass', status: 'active' }], visits: inWin(n), previouslyEnrolled: true },
+  ];
+}
+
+/**
+ * G5 / D-R90: what cancelling NOW does under the CURRENT rules (subject to the M7-1E closure decision). Pure.
+ * → { outcome: 'cancelled_now' | 'closing' | 'not_allowed', effects: [codes] }
+ */
+export function cancellationEffects(c, inv) {
+  if (['cancelled', 'completed', 'closing'].includes(c.status)) return { outcome: 'not_allowed', effects: [`already_${c.status}`] };
+  const direct = ['draft', 'pending_approval'].includes(c.status) || (c.status === 'scheduled' && Number(c.committedCount) === 0);
+  if (direct) return { outcome: 'cancelled_now', effects: ['campaign_ends_now', 'open_terms_withdrawn', 'no_member_affected'] };
+  // M7-1E (D-R104): a running campaign with member commitments is never cut short by the gym. The owner closes enrolment
+  // instead (members keep earning until the end date); only FitFlex (two administrators, D-R106) can end it early.
+  if (hasMemberCommitments(c)) return { outcome: 'use_close_enrolment', effects: ['cancellation_not_available_members_committed', c.enrolmentClosedAt ? 'enrolment_already_closed' : 'close_enrolment_instead'] };
+  const effects = ['new_enrolments_stop_now', 'visits_after_now_earn_no_stamp', 'open_terms_withdrawn', 'campaign_closes_after_reconciliation'];
+  if (inv.reservedProgressing) effects.push('progressing_cards_keep_reservation_until_finalised');
+  if (inv.issuedOutstanding) effects.push('issued_rewards_stay_redeemable_until_expiry');
+  if (inv.underReview) effects.push('under_review_rewards_continue_review');
+  if (inv.redeemed) effects.push('redeemed_rewards_unchanged');
+  effects.push('nothing_released_early');
+  return { outcome: 'closing', effects };
+}
+
+/** D-R103: cost impact of an inventory increase, from the partner's own estimate. Informational; never a FitFlex charge. */
+export function inventoryCostImpact({ inventoryTotal, next, estimatedCostTzs }) {
+  const per = Number.isInteger(estimatedCostTzs) ? estimatedCostTzs : null;
+  const add = Math.max(0, next - inventoryTotal);
+  return { existingInventory: inventoryTotal, additional: add, revisedInventory: next, estimatedCostPerRewardTzs: per,
+    existingMaxCostTzs: per === null ? null : inventoryTotal * per, incrementalMaxCostTzs: per === null ? null : add * per,
+    revisedMaxCostTzs: per === null ? null : next * per, basis: 'partner_estimate_not_a_fitflex_charge' };
+}
+
+/**
+ * D-R95: inventory warning level of COMMITTED inventory, exact integer arithmetic (committed × 100 ≥ total × pct), the
+ * highest level only. → null | 'low' (80%) | 'critical' (95%) | 'full' (100%)
+ */
+export const INVENTORY_WARNING_LEVELS = Object.freeze([['full', 100], ['critical', 95], ['low', 80]]);
+export function inventoryWarningLevel({ committed, total }) {
+  const c = Number(committed); const t = Number(total);
+  if (!Number.isInteger(c) || !Number.isInteger(t) || t <= 0) return null;
+  for (const [level, pct] of INVENTORY_WARNING_LEVELS) if (c * 100 >= t * pct) return level;
+  return null;
+}
+export const warningRank = level => ({ low: 1, critical: 2, full: 3 })[level] ?? 0;
+
+/**
+ * G4: the partner campaign API's error contract — every error code the partner and admin campaign routes answer, with
+ * its HTTP status. Clients key their wording on these codes (localisation register). A spec checks the service source
+ * against this table and drives each code through the API.
+ */
+export const CAMPAIGN_ERROR_CODES = Object.freeze({
+  validation_failed: 422, no_changes: 422, pass_exposure_ack_required: 422,
+  acl_forbidden: 403, owner_required: 403, role_not_allowed: 403, self_approval: 403, not_your_gym: 403,
+  campaign_not_found: 404, gym_not_found: 404, feature_disabled: 404,
+  version_conflict: 409, invalid_transition: 409, active_campaign_exists: 409, nothing_pending: 409, no_draft: 409,
+  revision_open: 409, not_an_increase: 409, below_committed: 409, window_passed: 409, gym_not_eligible: 409, gym_not_enabled: 409,
+  notice_not_found: 404, not_acknowledgeable: 409, no_handover: 409, handover_stale: 409, validation_blocked: 409,
+  enrolment_closed: 409, use_close_enrolment: 409, use_emergency_termination: 409, confirmation_required: 422, nothing_to_close: 409,
+  not_suspended: 409, campaign_ended: 409, closure_permanent: 409, admin_hold: 403, system_hold: 403, pass_exposure_review_required: 409, not_pass_audience: 409, preview_stale: 409,
+  loyalty_unavailable: 503,
+});
+
+// ══ M7-1D — handover and notices (D-R94, D-R95, D-R99, D-R100) ═══════════════════════════════════════════════════════
+
+/**
+ * Notice kinds: who sees them, whether they ask for an action, and which resolutions a reader may give by hand
+ * (the others are resolved by what happens: submit, edit, resume, inventory increase…). Reading never resolves.
+ */
+export const NOTICE_KINDS = Object.freeze({
+  handover_ready: { audience: 'owner', action: true, acknowledge: false },      // D-R99: owner submits, edits or returns
+  handover_returned: { audience: 'person', action: true, acknowledge: true },   // D-R99: to the manager who prepared it
+  manager_pause: { audience: 'owner', action: true, acknowledge: true },        // D-R94: owner reviews a manager's pause
+  inventory_low: { audience: 'gym', action: false, acknowledge: false },        // D-R95 80%
+  inventory_critical: { audience: 'gym', action: false, acknowledge: false },   // D-R95 95%
+  inventory_full: { audience: 'owner', action: true, acknowledge: true },       // D-R95 100%: only the owner can add
+  enrolment_closed: { audience: 'gym', action: false, acknowledge: false },     // M7-1E (D-R104): owner closed enrolment
+});
+export const NOTICE_RESOLUTIONS = Object.freeze(['acknowledged', 'submitted', 'returned', 'invalidated', 'withdrawn', 'resumed', 'rearmed', 'superseded']);
+
+/** May this reader (current gym role, user id) see a notice? */
+export function noticeVisibleTo(n, { role, userId }) {
+  if (!['owner', 'manager'].includes(role)) return false;
+  if (n.audience === 'owner') return role === 'owner';
+  if (n.audience === 'person') return n.recipientUserId === userId;
+  return n.audience === 'gym';
+}
+
+/**
+ * D-R95 warning step: from the state (level raised in this epoch) and the level now, what to do. Pure.
+ * → { raise: level | null, epoch, level, rearmed: boolean, resolveAbove: rank | null }
+ *   - higher than before → raise ONLY the new highest level (several thresholds crossed at once give one notice);
+ *   - lower than before (inventory increased or reservations released) → re-arm: a new epoch, open higher warnings
+ *     are resolved ('rearmed'), and crossing again later raises again;
+ *   - same → nothing (repeated and concurrent runs change nothing twice).
+ */
+export function inventoryWarningStep({ state, now: level }) {
+  const was = state?.level ?? null;
+  const epoch = Number(state?.epoch ?? 0);
+  if (warningRank(level) > warningRank(was)) return { raise: level, epoch, level, rearmed: false, resolveAbove: null };
+  if (warningRank(level) < warningRank(was)) return { raise: null, epoch: epoch + 1, level, rearmed: true, resolveAbove: warningRank(level) };
+  return { raise: null, epoch, level: was, rearmed: false, resolveAbove: null };
+}
+
+// ══ M7-1E — controlled enrolment closure (D-R104, D-R105, D-R107, D-R108, D-R109) ═════════════════════════════════════
+
+/** Running campaigns whose members hold commitments (a reservation, an issued, under-review or redeemed reward). */
+export function hasMemberCommitments(c) {
+  return ['active', 'paused'].includes(c?.status) && Number(c?.committedCount) > 0;
+}
+
+/**
+ * Why an owner closes enrolment (D-R110, founder 2026-12-23). The free-text explanation (3–500) says the rest;
+ * `other` needs a meaningful one (at least CLOSURE_OTHER_MIN_EXPLANATION characters and words).
+ */
+export const CLOSURE_REASON_CATEGORIES = Object.freeze(['reward_supply_ending', 'budget_limit', 'business_change', 'campaign_review',
+  'temporary_operational_constraints', 'campaign_objective_achieved', 'other']);
+/** D-R110: a temporary constraint is what pause is for; closure with it needs the owner to say pause was considered. */
+export const CLOSURE_PAUSE_RECOMMENDED = Object.freeze(['temporary_operational_constraints']);
+export const CLOSURE_OTHER_MIN_EXPLANATION = 20;
+
+/** D-R104/D-R107/D-R110: body of close-enrolment → { value: { category, explanation } } | { fields }. Confirmation is explicit. */
+export function checkClosureInput(body) {
+  const fields = [];
+  const category = body?.reasonCategory;
+  if (!CLOSURE_REASON_CATEGORIES.includes(category)) fields.push({ path: 'reasonCategory', code: 'invalid' });
+  const r = typeof body?.reason === 'string' ? body.reason.trim().replace(/\s+/g, ' ') : '';
+  if (!r) fields.push({ path: 'reason', code: 'required' });
+  else if (r.length < 3 || r.length > 500) fields.push({ path: 'reason', code: 'length' });
+  else if (category === 'other' && (r.length < CLOSURE_OTHER_MIN_EXPLANATION || r.split(' ').filter(x => /\p{L}{2,}/u.test(x)).length < 3)) {
+    fields.push({ path: 'reason', code: 'explanation_required' });
+  }
+  if (CLOSURE_PAUSE_RECOMMENDED.includes(category) && body?.pauseConsidered !== true) fields.push({ path: 'pauseConsidered', code: 'pause_recommended' });
+  if (fields.length) return { fields };
+  return { value: { category, explanation: r } };
+}
+
+/**
+ * The members' cards of one campaign, sorted into what closure (or termination) means for each. Pure.
+ * cards: [{ status (enrolment), live, welcomeOnly, completion, reward }] for ACTIVE enrolments, plus rewards of the
+ * campaign (any enrolment) and open cases. `required` = stamps to complete.
+ */
+export function cardBuckets({ cards = [], rewards = [], openCases = 0, openCorrections = 0, required }) {
+  const need = Number(required);
+  const out = { activeEnrolments: 0, zeroProgress: 0, welcomeCreditOnly: 0, partialProgress: 0, nearTarget: 0, completedAwaitingIssue: 0,
+    issuedOutstanding: 0, underReview: 0, redeemed: 0, openCases: Number(openCases) || 0, openCorrections: Number(openCorrections) || 0 };
+  for (const k of cards) {
+    out.activeEnrolments += 1;
+    const live = Number(k.live) || 0;
+    if (k.completion === 'pending_issuance') out.completedAwaitingIssue += 1;
+    else if (live <= 0) out.zeroProgress += 1;
+    else if (k.welcomeOnly) out.welcomeCreditOnly += 1;
+    else if (Number.isInteger(need) && live >= need - 1) out.nearTarget += 1;
+    else out.partialProgress += 1;
+  }
+  for (const r of rewards) {
+    if (r.status === 'issued') out.issuedOutstanding += 1;
+    else if (r.status === 'under_review') out.underReview += 1;
+    else if (r.status === 'redeemed') out.redeemed += 1;
+  }
+  return out;
+}
+
+/**
+ * D-R104/D-R107: what closing enrolment NOW does. Pure. → { allowed, refusal, outcome, effects, earningEndsAt }
+ * Nothing is released, removed or cut short: every existing card keeps earning until the agreed end date.
+ */
+export function closureEffects(c, buckets = {}) {
+  const base = { earningEndsAt: c?.endsAt ? new Date(c.endsAt).toISOString() : null };
+  if (c?.enrolmentClosedAt) return { ...base, allowed: false, refusal: 'enrolment_closed', outcome: 'already_closed', effects: [] };
+  if (!['active', 'paused'].includes(c?.status)) {
+    return { ...base, allowed: false, refusal: c?.status === 'scheduled' ? 'use_cancel' : 'invalid_transition', outcome: 'not_allowed', effects: [] };
+  }
+  const effects = ['new_enrolments_stop_now', 'rejoining_refused', 'existing_cards_keep_earning_until_end_date', 'end_date_cannot_be_extended',
+    'inventory_cannot_be_increased', 'open_revisions_withdrawn', 'cannot_be_reopened'];
+  if (buckets.zeroProgress) effects.push('zero_progress_cards_protected');
+  if (buckets.welcomeCreditOnly) effects.push('welcome_credit_cards_protected');
+  if (buckets.partialProgress || buckets.nearTarget) effects.push('partial_cards_protected');
+  if (buckets.completedAwaitingIssue || buckets.issuedOutstanding) effects.push('earned_rewards_kept');
+  if (buckets.underReview) effects.push('under_review_rewards_continue_review');
+  if (buckets.openCases || buckets.openCorrections) effects.push('open_cases_continue');
+  if (c.status === 'paused') effects.push(c.holdBy === 'owner' ? 'your_pause_continues' : 'fitflex_hold_continues');
+  effects.push('unfinished_reservations_released_only_after_final_reconciliation');
+  return { ...base, allowed: true, refusal: null, outcome: 'enrolment_closed', effects };
+}
+
+/**
+ * D-R109: the campaign situation a member's card shows, from persisted state only (no push needed). Pure.
+ * → null | { code, since, earningEndsAt, remainingStamps, rewardKept, support: 'help_centre' }
+ * codes: enrolment_closed | emergency_suspension | termination_under_review | terminated
+ */
+export function memberCampaignStatus({ campaign: c, termination = null, live = null, required = null, reward = null }) {
+  if (!c) return null;
+  const remaining = Number.isInteger(required) && Number.isFinite(Number(live)) ? Math.max(0, required - Number(live)) : null;
+  const rewardKept = ['issued', 'under_review', 'redeemed'].includes(reward?.status) || reward?.completion === 'pending_issuance';
+  const out = (code, since, extra = {}) => ({ code, since: since ? new Date(since).toISOString() : null, earningEndsAt: c.endsAt ? new Date(c.endsAt).toISOString() : null,
+    remainingStamps: remaining, rewardKept, support: 'help_centre', ...extra });
+  if (c.terminatedAt) return out('terminated', c.terminatedAt, { earningEndsAt: c.attendanceCutoffAt ? new Date(c.attendanceCutoffAt).toISOString() : null });
+  if (termination?.status === 'proposed') return out('termination_under_review', termination.initiatedAt);
+  if (c.status === 'paused' && c.holdBy === 'admin' && holdBlocksRedemption(c.holdKind)) return out('emergency_suspension', c.updatedAt);
+  if (c.enrolmentClosedAt && ['active', 'paused'].includes(c.status)) return out('enrolment_closed', c.enrolmentClosedAt);
+  return null;
 }
