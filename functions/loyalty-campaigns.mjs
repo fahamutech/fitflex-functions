@@ -43,7 +43,9 @@ async function answer(req, res, work, okStatus) {
   try {
     const actor = await actorOf(req);
     if (!actor.role || actor.role === 'staff') return res.status(403).json({ error: 'acl_forbidden', requiredScope: STAFF_SCOPE_MANAGE });
-    return send(res, await work(actor, req.params, req.body || {}), okStatus);
+    // G2 / D-R96: every partner answer is rebuilt from allow-lists (no reviewer identity, internal note, exposure note,
+    // raw actor id or member information).
+    return send(res, await svc.partnerize(await work(actor, req.params, req.body || {}), { viewerId: actor.id }), okStatus);
   } catch (err) {
     console.error('[loyalty-campaigns] failed:', err?.message);
     return res.status(503).json({ error: 'loyalty_unavailable' });
@@ -109,7 +111,7 @@ export const ownerLoyaltyCampaignDiscard = route('post', `${ONE}/discard`, 'disc
   ({ actor, gymId, campaignId, body }) => svc.discard({ actor, gymId, campaignId, body }));
 
 export const ownerLoyaltyCampaignHistory = route('get', `${ONE}/history`, 'history',
-  'Everything that happened to this campaign and its terms, oldest first → { history: [{ at, entityType, entityId, termsId, from, to, actorId, actorRole, reason, requestId, data }] }.',
+  'What happened to this campaign and its terms, oldest first → { history: [{ at, entityType (campaign | terms | interruption), termsId, from, to, actor: { kind: gym_user | fitflex_team | fitflex_system, name }, reason, data }] }. Gym staff by display name; FitFlex decisions as "FitFlex Team"; automation as "FitFlex System". No raw actor ids, request ids, member events or internal notes (D-R96).',
   ({ actor, gymId, campaignId }) => svc.history({ actor, gymId, campaignId }));
 
 export const ownerLoyaltyCampaignInventoryView = route('get', `${ONE}/inventory`, 'inventoryView',
