@@ -10,6 +10,17 @@ Every response is TEST data. Nothing on this page restricts any partner capabili
 |---|---|---|
 | `PARTNER_COMMERCIAL_CENTRE` | `PARTNER_PLANS` (+ `PARTNER_COMMERCIAL`) | Turns on every `/partner/centre/*` route and the admin enquiry routes. While off, they answer 404 `feature_disabled` before sign-in is checked. |
 | `PARTNER_SUBSCRIPTION_SELF_SERVICE` | the centre switch + `PARTNER_BILLING` | Turns on the subscription actions. While off, they answer 409 `self_service_disabled`. |
+| `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (P6.1 §5) | `PARTNER_BILLING_INVOICING` | A partner's own STANDARD plan or add-on request is issued at once (numbered, taxed, due date) through the existing issue path. Anything discretionary stays a draft for finance. Off: every request waits for a person, as before. |
+
+Support limits (P6.1 §7) are configuration, not switches. Approved TEST defaults (23 Dec 2026); an unset or invalid value (not an integer from 1 to 1000) uses the default:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PARTNER_ENQUIRY_MAX_CONSECUTIVE` | 3 | partner messages in a row before FitFlex replies |
+| `PARTNER_ENQUIRY_MAX_MESSAGES` | 50 | messages in one enquiry |
+| `PARTNER_ENQUIRY_MAX_OPEN` | 5 | open ordinary enquiries per account |
+| `PARTNER_ENQUIRY_MAX_OPEN_FINANCIAL` | 10 | open payment/invoice enquiries per account (a separate, higher safeguard) |
+| `PARTNER_PLAN_REQUESTS_PER_DAY` | 10 | self-service subscribe/trial requests per account in 24 h |
 
 The client switches only show the entry point. They grant nothing:
 - portal: `NEXT_PUBLIC_PARTNER_COMMERCIAL_CENTRE`
@@ -30,6 +41,32 @@ The client switches only show the entry point. They grant nothing:
 
 - Staff never get billing or purchasing authority from employment, affiliation, gym ownership or payout relationships.
 - The billing owner is resolved by the existing `subjectOf`.
+
+### 2a. Explicit billing authority (P6.1 §3, owner decision 23 Dec 2026)
+
+Billing authority is explicitly designated and independent of payout authority.
+
+| Role | Can buy / change plans, add-ons, overage | Reads |
+|---|---|---|
+| Trainer, vendor | yes: their own account | own account |
+| Gym owner designated as the gym's billing owner (`PartnerGymBillingOwner`, two-person `billing_owner_set`) | yes | own account |
+| Gym owner not designated (co-owner, payout owner, oldest owner, no designation yet) | **no**: 409 `billed_to_another_owner` (someone else is designated) or `billing_owner_not_designated` (nobody is) | own account read-only: invoices, payments of their own issued invoices, enquiries, usage disputes, billing details |
+| Gym staff, vendor staff | never (403) | plan and what it allows |
+
+- A designation counts only while that person is still an open owner of the gym.
+- `billingOwnerOfGym` (designated → payout owner → oldest owner) is unchanged and is used only for **attribution**: whose existing plan the gym's staff read, and whose account usage is recorded against. It is never authority.
+- Nothing is moved when a designation is set or changed: subscriptions, invoices, credits, add-ons, usage obligations, arrangements and history stay with the account that holds them.
+- Operational access and existing benefits are unaffected by a missing designation.
+- Resolution workflow: Admin → Commercial → billing owner (`GET /admin/partner-commercial/gyms/:gymId/billing-owner`, request kind `billing_owner_set`, maker + checker).
+- Overview `viewer.billingAuthority`: `own_account` | `designated` | `billed_to_another_owner` | `billing_owner_not_designated`.
+- Impact assessment before any production enablement: `node scripts/partner-billing-ownership-impact.mjs` (READ ONLY; refuses non-test databases without the owner's approval flag).
+
+### 2b. Partner response contracts (P6.1 §4)
+
+Every partner answer from the centre, plans, billing, add-on, usage and provider-payment routes passes `src/shared/partner-response-contract.mjs`:
+- a deny-list removes, at any depth: staff and approver ids, request/decision/arrangement/case/charge/price ids, tax policy references, evidence, review/verification/fulfilment/internal/finance/decision notes, billing-account and subject ids, provider references and transaction ids, raw payloads, callbacks, signatures, phone numbers and fingerprints;
+- add-on answers are built from allow-lists (`partnerAddOnOffers`, `partnerAddOnHeld`, `partnerAddOnPreview`).
+Admin routes are unchanged and keep their audit detail.
 
 ## 3. Reads
 
@@ -114,7 +151,10 @@ New tables: `PartnerBillingEnquiry` and `PartnerBillingEnquiryMessage`, added by
 - `GET /partner/centre/enquiries`, `POST /partner/centre/enquiries`, `GET /partner/centre/enquiries/:id`, `POST /partner/centre/enquiries/:id/messages`.
 - An enquiry may reference a related record of type `invoice`, `payment_attempt`, `payment_notice`, `addon`, `subscription` or `usage_event`.
 - The related record must be the caller's own; any other reads as 404.
-- At most 5 enquiries may be open at once.
+- Limits (P6.1 §7, configurable, see §1): 5 open ordinary enquiries, 50 messages per enquiry, 3 partner messages in a row.
+- Payment and invoice problems (`unrecognised_payment`, `payment_not_confirmed`, `invoice_discrepancy`) are never stopped by the ordinary limit: they have their own cap (10, 409 `too_many_open_financial_enquiries`). The ordinary refusal lists them in `financialCategoriesStillOpen`.
+- The same category about the same record (or with no record) while one is open: 409 `duplicate_enquiry` with `enquiryId` and `reference` of the existing case, so history is never hidden.
+- Each enquiry carries `queue`: `finance` (payment/invoice) or `support`. The admin list shows open `finance` enquiries first.
 - FitFlex replies show as `fitflex`, never as a staff name.
 
 **Admin routes:**
@@ -123,7 +163,40 @@ New tables: `PartnerBillingEnquiry` and `PartnerBillingEnquiryMessage`, added by
 
 An enquiry changes no invoice, payment, credit, case, subscription or add-on. Finance acts through the existing two-person requests. Usage disputes keep their own P4c route, `POST /partner/usage/disputes`.
 
+## 6a. Billing details (setup) (P6.1 §6)
+
+New table `PartnerBillingSetup` (migration `20270501091000`; refuses rollback while rows exist; `isTest = true`, country `TZ`; one open submission per account).
+
+States: `not_started` → `pending_review` → `correction_required` → (resubmit) `pending_review` → `approved`. A resubmission marks the earlier row `superseded`; nothing is deleted.
+
+**Partner (account owner; a gym owner without a designation may submit, it is information, not a purchase):**
+- `GET /partner/centre/billing-setup` → `{ state, current, approved, taxConfigured, jurisdictions, operationalAccess: 'unchanged', canSubmit }`.
+- `POST /partner/centre/billing-setup` `{ legalName, tradingName?, tin? (9 digits), vrn?, addressLine, region, requestedJurisdiction? }`. `requestedJurisdiction` must be an approved tax configuration or omitted ("not sure"). Refusals: 400 `invalid_field`, 409 `setup_under_review`, 409 `billing_not_available`.
+
+**Finance:**
+- `GET /admin/partner-billing/setups?status=submitted|correction_required|approved|superseded|all` (`partner_billing` or `partner_finance_view`).
+- `POST /admin/partner-billing/setups/:id/correction` `{ reason }` (`partner_billing`; the reason is shown to the partner).
+- `POST /admin/partner-billing/setups/:id/approve` (`partner_billing`). The reviewer must differ from the submitter (409 `reviewer_must_differ`). If a requested tax configuration differs from the account's, approval FILES the existing two-person `tax_jurisdiction_change` request (this reviewer is its maker); the first-jurisdiction and later-change controls are unchanged. Nothing is inferred from location; no new rate is introduced.
+
+The overview carries `billingSetup: { state, taxConfigured }`. Operational access never depends on it.
+
+## 6b. Standard invoice issuance (P6.1 §5)
+
+Why self-service requests were drafts until P6.1: in P4 only the scheduled renewal run issued invoices automatically (`issueIn` under `PARTNER_BILLING_INVOICING`); a first request from the centre or an add-on order made a draft and waited for finance's `POST /admin/partner-billing/invoices/:id/issue`.
+
+With `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (off), `issueIfStandard` issues the draft of a partner's own request at once when **every** charge on it is standard: decided `charge` with reason `standard`, no discount, no request reference, not a replacement, pending. The same numbering series, tax, due date, event, audit and notice as a manual issue are used. Discounts, exemptions, commitments, held charges, admin-made subscriptions and negotiated arrangements stay drafts for a person (maker-checker unchanged). Renewals already issue this way under `PARTNER_BILLING_INVOICING`. Approved packs follow the add-on order path. The partner answer then says `awaiting: 'payment'` with the issued invoice's number, total, balance and due date; otherwise `awaiting: 'invoice_issue'`.
+
 ## 7. Endpoint signatures (CONTRIBUTING rule 6)
+
+**P6.1 (23 Dec 2026):**
+- New routes: `GET|POST /partner/centre/billing-setup`, `GET /admin/partner-billing/setups`, `POST /admin/partner-billing/setups/:id/correction`, `POST /admin/partner-billing/setups/:id/approve`.
+- New refusals: `billing_owner_not_designated` (409) on plan self-service, add-on order/cancel/resume/renew and overage requests; `duplicate_enquiry`, `too_many_open_financial_enquiries` (409); `setup_under_review`, `setup_not_under_review`, `reviewer_must_differ` (409).
+- Changed partner responses (fields removed, P6.1 §4): add-on offers/mine/order/preview/cancel/resume/renew no longer carry `billingAccountId`, `implementationStatus`, request/approver ids, charge rows or the simulator's internal steps; payment-methods no longer carries `verifiedBy`; usage events no longer carry `billingAccountId`; payment notices no longer carry `billingAccountId`. No portal or mobile screen read these.
+- Changed partner response (fields added): centre `viewer.billingAuthority`, `viewer.billingOwnerNotDesignated`, `billingSetup`; subscribe answer `autoIssue` and, when issued, `invoice`; enquiry `queue`.
+- Behaviour change: a gym owner needs an explicit designation to buy (see §2a). Trainers and vendors are unchanged.
+- No change to pricing constants, payout engine, settlement, check-in logic or `src/auth/*`.
+
+**P6:**
 
 - New routes: as listed above.
 - Changed internal signature: `lifecycle.subscribe` and `lifecycle.startTrial` accept an optional `source` (`'self'`). The default is unchanged (`'admin'`), so admin routes behave exactly as before.
