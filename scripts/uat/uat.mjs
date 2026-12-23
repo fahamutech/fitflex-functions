@@ -205,7 +205,16 @@ async function health() {
   if (lan) check('Plain-HTTP backend NOT reachable from the network', await portFree(PORTS.backendInternal, lan), `${lan}:${PORTS.backendInternal}`);
   const caPem = fs.readFileSync(P.caCert);
   const host = lan || '127.0.0.1';
-  check('HTTPS backend through the gateway', (await localGet(`https://${host}:${PORTS.api}/health`, { ca: caPem })).status === 200, `https://${host}:${PORTS.api}`);
+  const viaGateway = await localGet(`https://${host}:${PORTS.api}/health`, { ca: caPem });
+  check('HTTPS backend through the gateway', viaGateway.status === 200, `https://${host}:${PORTS.api}`);
+  // D-R76 (amended): what the UAT apps check before they start — the backend's own proof of isolation, not a label.
+  let declared = {}; try { declared = JSON.parse(viaGateway.body || '{}'); } catch { /* reported below */ }
+  check('Backend proves it is an isolated UAT backend (/health)', declared.environment === 'uat' && declared.uat?.databaseVerified === true
+    && declared.uat?.integrations === 'none' && declared.uat?.data === 'synthetic', declared.uatProblem ? `uatProblem: ${declared.uatProblem}` : JSON.stringify(declared.uat ?? null));
+  if (s.UAT_REWARDS === 'true') {
+    const flags = String(spawnSync('ps', ['eww', '-o', 'command=', '-p', String(st.backend?.pid ?? 0)], { encoding: 'utf8' }).stdout || '');
+    check('Rewards UAT switches on in the backend', ['LOYALTY', 'LOYALTY_REDEEM', 'LOYALTY_ISSUANCE'].every(f => flags.includes(` ${f}=true`)), 'UAT_REWARDS=true');
+  }
   const page = await localGet(`https://${host}:${PORTS.portal}/uat-sign-in/`, { ca: caPem });
   check('HTTPS portal sign-in page', page.status === 200, `https://${host}:${PORTS.portal}/uat-sign-in/`);
   const redeem = await new Promise(resolve => {
