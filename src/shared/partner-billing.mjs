@@ -18,6 +18,8 @@ export const FINANCIAL_REQUEST_KINDS = Object.freeze(['billing_policy_publish', 
   'refund_request', 'payment_reversal', 'trial_extension', 'subscription_period_correction',
   'addon_version_publish', 'addon_version_retire', 'addon_price_set', 'addon_grant', 'addon_end', 'addon_extend', 'unapplied_resolve', 'reversal_reconcile', 'tax_jurisdiction_change', 'usage_meter_version_publish', 'usage_meter_version_retire', 'usage_rate_set', 'usage_allowance_set', 'usage_allowance_end', 'usage_overage_authorize', 'usage_budget_set', 'usage_correction', 'usage_late_review', 'usage_held_release', 'usage_overage_use_repair', 'cost_rate_publish', 'cost_rate_retire', 'cost_reconciliation_resolve',
   // P5b: capture resume, dead-letter replay, retention (two-person; financial-adjustment scopes)
+  // P5c: closing a held provider payment (two people; maker partner_billing_reconcile, checker partner_finance_approve)
+  'provider_payment_resolve',
   'usage_capture_resume', 'usage_outbox_replay', 'retention_policy_set', 'legal_hold_place', 'legal_hold_release', 'retention_archive_approve',
   // P5b: observation runs (two-person approval and resume)
   'observation_run_approve', 'observation_run_resume', 'observation_removal']);
@@ -267,7 +269,9 @@ export function ageingBucket(dueAt, at = new Date()) {
 export const NOTIFICATION_TEMPLATES = Object.freeze(['trial_ending', 'renewal_approaching', 'invoice_issued', 'payment_notice_received', 'payment_verified',
   'payment_rejected', 'payment_due', 'grace_ending', 'subscription_expired', 'subscription_changed',
   // P5a BL-42: prepared (or suppressed), deduplicated, never sent in this phase.
-  'usage_budget_warning', 'usage_pack_warning']);
+  'usage_budget_warning', 'usage_pack_warning',
+  // P5c provider payments: prepared (or suppressed), deduplicated, never sent in this phase.
+  'provider_payment_received', 'provider_payment_failed', 'provider_payment_held', 'provider_payment_credit']);
 
 /** P4c slice 0 (BL-38): how a paid-but-unapplied case can be closed. Never a refund. */
 export const UNAPPLIED_RESOLUTIONS = Object.freeze(['retry_activation', 'alternative_fulfilment', 'account_credit']);

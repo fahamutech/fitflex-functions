@@ -59,6 +59,8 @@ const READERS = {
   'src/infra/account-erasure-store-pg.mjs': 'all_products_on_purpose',
   // The partner billing module itself.
   'src/services/partner-billing-service.mjs': 'partner_billing',
+  // P5c: writes the decided PARTNER_BILLING request of a provider-verified notice (partnerNoticeId set); reads none.
+  'src/services/partner-provider-payment-service.mjs': 'partner_billing',
   // Wiring and definitions; no query of their own.
   'src/bootstrap/collections.mjs': 'infrastructure',
   'src/bootstrap/services.mjs': 'infrastructure',
