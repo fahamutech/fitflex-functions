@@ -142,3 +142,62 @@ export async function verifyUatAtStartup(connectionString, expected) {
     await client.end().catch(() => {});
   }
 }
+
+// ── What /health may declare (D-R76 as amended 2026-12-22, founder M6f brief Part B) ─────────────────────────
+// A label alone is never proof. /health says environment "uat" only when ALL of these hold at the moment it answers:
+//   1. FITFLEX_ENV=uat, and every pre-connection check above still passes for the running settings (local
+//      fitflex_uat_* database through a fitflex_uat_* account, no CI switch, no NODE_ENV=production, a UAT-only
+//      JWT secret, and no production integration: Firebase, SMS, email, AzamPay/Selcom, WhatsApp, alerts);
+//   2. the start-up verification of the real connection succeeded (markUatVerified);
+//   3. a live connection, judged again now, is still that database through that account with no extra rights;
+//   4. the data is synthetic: every account e-mail is empty or at a reserved test domain (RFC 2606/6761: .test,
+//      .invalid, .example, .localhost, example.com/.net/.org). One real-looking address and nothing is declared.
+// Otherwise the answer carries no environment, only `uatProblem: <code>`, and the UAT app refuses to start.
+// Outside UAT nothing here runs and the production answer is unchanged.
+
+let startupVerified = null;
+/** Called once the start-up connection check has passed (knex-store). */
+export function markUatVerified(database) { startupVerified = { database, at: new Date().toISOString() }; }
+/** For tests only. */
+export function resetUatVerification() { startupVerified = null; }
+export const uatStartupVerification = () => startupVerified;
+
+/** Reserved test domains (RFC 2606 / RFC 6761). */
+export const SYNTHETIC_EMAIL = /@(?:[a-z0-9-]+\.)*(?:test|invalid|example|localhost)$|@(?:[a-z0-9-]+\.)*example\.(?:com|net|org)$/i;
+/** Accounts whose e-mail is not at a reserved test domain (SQL; Postgres regex mirrors SYNTHETIC_EMAIL). */
+export const NON_SYNTHETIC_ACCOUNTS_SQL = `
+  select count(*)::int as n from "User"
+   where coalesce(btrim(email), '') <> ''
+     and email !~* '@([a-z0-9-]+\\.)*(test|invalid|example|localhost)$'
+     and email !~* '@([a-z0-9-]+\\.)*example\\.(com|net|org)$'`;
+
+/**
+ * Pure: may this backend declare itself UAT now? → { ok: true, declaration } | { ok: false, code }.
+ * @param {{ env: object, connectionString: string, verified: { database: string } | null,
+ *           connection: object | null, nonSyntheticAccounts: number | null }} facts
+ */
+export function uatDeclaration({ env, connectionString, verified, connection, nonSyntheticAccounts }) {
+  if (!isUatMode(env)) return { ok: false, code: 'not_uat' };
+  const settings = checkUatSettings(env, connectionString);
+  if (!settings.ok) return { ok: false, code: settings.code };
+  if (!verified || verified.database !== settings.database) return { ok: false, code: 'database_not_verified' };
+  const live = judgeConnection(connection, settings.database);
+  if (!live.ok) return { ok: false, code: live.code };
+  if (!Number.isInteger(nonSyntheticAccounts)) return { ok: false, code: 'data_unchecked' };
+  if (nonSyntheticAccounts > 0) return { ok: false, code: 'non_synthetic_accounts' };
+  return {
+    ok: true,
+    declaration: { environment: UAT_ENV, uat: { database: settings.database, databaseVerified: true, integrations: 'none', data: 'synthetic' } },
+  };
+}
+
+/** Facts for uatDeclaration from a live database (`query(sql)` → rows). Errors become a refusal, never a declaration. */
+export async function readUatFacts(query) {
+  try {
+    const [facts] = await query(CONNECTION_FACTS);
+    const [{ n }] = await query(NON_SYNTHETIC_ACCOUNTS_SQL);
+    return { connection: facts ?? null, nonSyntheticAccounts: Number.isInteger(n) ? n : null };
+  } catch {
+    return { connection: null, nonSyntheticAccounts: null };
+  }
+}

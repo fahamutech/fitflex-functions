@@ -172,3 +172,22 @@ test('the operator refuses links outside a starting session, resets without --ye
   assert.match(reset.stderr, /--yes/);
   assert.equal(run('deploy').status, 2);
 });
+
+// M6f (2026-12-22): Rewards device UAT switches only when the owner turns them on, with a UAT-only code key.
+test('Rewards UAT: off by default; on only with UAT_REWARDS=true and a well-formed UAT key', async () => {
+  const { backendEnv, rewardsEnv, REWARDS_UAT_FLAGS } = await import('../scripts/uat/uat-lib.mjs');
+  const uat = { UAT_DB_ROLE: 'fitflex_uat_app', UAT_DB_PASSWORD: 'p', FITFLEX_EXPECTED_DB: 'fitflex_uat_gymdir', JWT_SECRET: 'j' };
+  const off = backendEnv({ uat, baseEnv: { PATH: '/bin' } });
+  for (const f of REWARDS_UAT_FLAGS) assert.equal(off[f], undefined, f);
+  assert.equal(off.LOYALTY_CODE_HMAC_KEYS, undefined);
+  const key = `uat1:${'a'.repeat(64)}`;
+  const on = backendEnv({ uat: { ...uat, UAT_REWARDS: 'true', UAT_LOYALTY_CODE_HMAC_KEYS: key }, baseEnv: { PATH: '/bin' } });
+  for (const f of REWARDS_UAT_FLAGS) assert.equal(on[f], 'true', f);
+  assert.equal(on.LOYALTY_CODE_HMAC_KEYS, key);
+  assert.equal(on.FITFLEX_ENV, 'uat');
+  for (const bad of [undefined, '', 'prod:abc', `uat1:${'z'.repeat(64)}`]) {
+    assert.throws(() => rewardsEnv({ UAT_REWARDS: 'true', UAT_LOYALTY_CODE_HMAC_KEYS: bad }), /UAT-only key/);
+  }
+  // No production integration ever comes in through this profile.
+  assert.ok(!Object.keys(on).some(k => /^(FIREBASE_|AZAMPAY_|SELCOM_|BEEM_|WHATSAPP_|SMTP_|MAILGUN_|SENDGRID_)/.test(k)));
+});
