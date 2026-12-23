@@ -22,6 +22,7 @@ const m71a = require('../db/migrations/20270425090000-loyalty-campaign-pause-rea
 const m71b = require('../db/migrations/20270426090000-loyalty-campaign-governance.cjs');
 const m71d = require('../db/migrations/20270427090000-loyalty-campaign-handover-notices.cjs');
 const m71e1 = require('../db/migrations/20270428090000-loyalty-campaign-enrolment-closure.cjs');
+const m71e2 = require('../db/migrations/20270429090000-loyalty-campaign-termination.cjs');
 
 assert.equal(process.env.FITFLEX_USE_CI_DB, '1', 'loyalty schema specs run only with FITFLEX_USE_CI_DB=1');
 
@@ -135,6 +136,7 @@ test('migration: ten Loyalty tables; down drops them all when empty and up recre
     }
     for (const t of ['LoyaltyCampaignNoticeReceipt', 'LoyaltyCampaignNotice', 'LoyaltyCampaignHandover', 'LoyaltyInventoryWarning']) await trx(t).del(); // M7-1D's
     await trx.raw('SET LOCAL session_replication_role = origin');
+    await m71e2.down(trx); // M7-1E-2 adds the termination table and notice kinds
     await m71e1.down(trx); // M7-1E-1 extends the campaign, terms, attempt and notice tables
     await m71d.down(trx); // M7-1D builds on the campaign and terms tables
     await m71b.down(trx); // M7-1B rewrites M2's terms guard
@@ -162,6 +164,7 @@ test('migration: ten Loyalty tables; down drops them all when empty and up recre
     await m71b.up(trx);
     await m71d.up(trx);
     await m71e1.up(trx);
+    await m71e2.up(trx);
     for (const t of m3migration.TABLES) assert.equal(await trx.schema.hasTable(t), true, `${t} recreated`);
   });
   for (const t of migration.TABLES) assert.ok(await db.schema.hasTable(t), `${t} still there after the rollback`);
