@@ -1411,20 +1411,29 @@ export function hasMemberCommitments(c) {
 }
 
 /**
- * Why an owner closes enrolment. A small set for reporting; the free-text explanation (3–500) says the rest.
- * PROPOSED values (M7-1E report §D): the founder brief fixes no taxonomy.
+ * Why an owner closes enrolment (D-R110, founder 2026-12-23). The free-text explanation (3–500) says the rest;
+ * `other` needs a meaningful one (at least CLOSURE_OTHER_MIN_EXPLANATION characters and words).
  */
-export const CLOSURE_REASON_CATEGORIES = Object.freeze(['reward_supply_ending', 'budget_limit', 'business_change', 'campaign_review', 'other']);
+export const CLOSURE_REASON_CATEGORIES = Object.freeze(['reward_supply_ending', 'budget_limit', 'business_change', 'campaign_review',
+  'temporary_operational_constraints', 'campaign_objective_achieved', 'other']);
+/** D-R110: a temporary constraint is what pause is for; closure with it needs the owner to say pause was considered. */
+export const CLOSURE_PAUSE_RECOMMENDED = Object.freeze(['temporary_operational_constraints']);
+export const CLOSURE_OTHER_MIN_EXPLANATION = 20;
 
-/** D-R104/D-R107: body of close-enrolment → { value: { category, explanation } } | { fields }. Confirmation is explicit. */
+/** D-R104/D-R107/D-R110: body of close-enrolment → { value: { category, explanation } } | { fields }. Confirmation is explicit. */
 export function checkClosureInput(body) {
   const fields = [];
-  if (!CLOSURE_REASON_CATEGORIES.includes(body?.reasonCategory)) fields.push({ path: 'reasonCategory', code: 'invalid' });
-  const r = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  const category = body?.reasonCategory;
+  if (!CLOSURE_REASON_CATEGORIES.includes(category)) fields.push({ path: 'reasonCategory', code: 'invalid' });
+  const r = typeof body?.reason === 'string' ? body.reason.trim().replace(/\s+/g, ' ') : '';
   if (!r) fields.push({ path: 'reason', code: 'required' });
   else if (r.length < 3 || r.length > 500) fields.push({ path: 'reason', code: 'length' });
+  else if (category === 'other' && (r.length < CLOSURE_OTHER_MIN_EXPLANATION || r.split(' ').filter(x => /\p{L}{2,}/u.test(x)).length < 3)) {
+    fields.push({ path: 'reason', code: 'explanation_required' });
+  }
+  if (CLOSURE_PAUSE_RECOMMENDED.includes(category) && body?.pauseConsidered !== true) fields.push({ path: 'pauseConsidered', code: 'pause_recommended' });
   if (fields.length) return { fields };
-  return { value: { category: body.reasonCategory, explanation: r } };
+  return { value: { category, explanation: r } };
 }
 
 /**

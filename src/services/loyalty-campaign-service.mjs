@@ -1135,6 +1135,8 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       campaignId: c.id, version: c.version, committed: c.committedCount, asOf: at.toISOString(), freshUntil: new Date(+at + 5 * 60_000).toISOString(),
       canClose: eff.allowed && R.can(found.actor.role, 'campaign.close_enrolment'), outcome: eff.outcome, refusal: eff.refusal, effects: eff.effects,
       earningEndsAt: eff.earningEndsAt, cards: buckets, reasonCategories: R.CLOSURE_REASON_CATEGORIES, confirmationRequired: true, reversible: false,
+      pauseRecommendedFor: R.CLOSURE_PAUSE_RECOMMENDED, otherExplanationMin: R.CLOSURE_OTHER_MIN_EXPLANATION, // D-R110
+      pauseAvailable: c.status === 'active' && R.can(found.actor.role, 'campaign.pause'),
       estimatedOutstandingCostTzs: Number.isInteger(approved?.estimatedCostTzs) ? outstanding * approved.estimatedCostTzs : null,
       costBasis: 'partner_estimate_not_a_fitflex_charge',
     } };

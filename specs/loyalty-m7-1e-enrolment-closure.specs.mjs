@@ -238,7 +238,7 @@ test('rules: closure needs a running campaign, an explicit category and explanat
   assert.equal(R.closureEffects({ ...c, enrolmentClosedAt: new Date() }).refusal, 'enrolment_closed');
   assert.equal(R.closureEffects({ ...c, status: 'closing' }).allowed, false);
   assert.deepEqual(R.checkClosureInput({ reasonCategory: 'nope', reason: 'x' }).fields.map(f => f.path), ['reasonCategory', 'reason']);
-  assert.ok(R.checkClosureInput({ reasonCategory: 'other', reason: 'Enough members' }).value);
+  assert.ok(R.checkClosureInput({ reasonCategory: 'other', reason: 'Enough members have joined for this season' }).value);
   assert.equal(R.hasMemberCommitments(c), true);
   assert.equal(R.hasMemberCommitments({ ...c, committedCount: 0 }), false);
   assert.equal(R.hasMemberCommitments({ ...c, status: 'scheduled' }), false);
@@ -582,4 +582,139 @@ test('migration: existing campaigns keep working unchanged; rollback fails close
   const err = await pgErr(db.transaction(async (trx) => { await m71e1.down(trx); throw new Error('should not get here'); }));
   assert.match(String(err?.message), /fails closed/);
   assert.ok(await db('LoyaltyCampaign').where({ id: w2.c.id }).whereNotNull('enrolmentClosedAt').first(), 'the record is kept');
+});
+
+// ── D-R110: approved categories; pause first for temporary constraints; `other` needs a real explanation ─────────────
+
+test('D-R110: seven closure categories; temporary constraints need pause considered; other needs a meaningful explanation; the preview says so', async () => {
+  assert.deepEqual([...R.CLOSURE_REASON_CATEGORIES], ['reward_supply_ending', 'budget_limit', 'business_change', 'campaign_review',
+    'temporary_operational_constraints', 'campaign_objective_achieved', 'other']);
+  const fieldsOf = b => (R.checkClosureInput(b).fields || []).map(f => `${f.path}:${f.code}`);
+  assert.deepEqual(fieldsOf({ reasonCategory: 'campaign_objective_achieved', reason: 'We reached 200 members' }), []);
+  assert.deepEqual(fieldsOf({ reasonCategory: 'temporary_operational_constraints', reason: 'Renovation for two weeks' }), ['pauseConsidered:pause_recommended']);
+  assert.deepEqual(fieldsOf({ reasonCategory: 'temporary_operational_constraints', reason: 'Renovation for two weeks', pauseConsidered: true }), []);
+  for (const weak of ['Enough members', 'x x x x x x x x x x x x', '...................................', 'aa bb']) {
+    assert.deepEqual(fieldsOf({ reasonCategory: 'other', reason: weak }), ['reason:explanation_required'], weak);
+  }
+  assert.deepEqual(fieldsOf({ reasonCategory: 'other', reason: 'The landlord ends our lease at the end of the month' }), []);
+
+  const w = await world();
+  await w.joined(await w.member(), w.at(0, 8));
+  w.set(w.at(1, 8));
+  const pv = (await w.svc.closurePreview({ actor: w.owner, gymId: w.g, campaignId: w.c.id })).preview;
+  assert.deepEqual([pv.reasonCategories.length, pv.pauseRecommendedFor, pv.otherExplanationMin, pv.pauseAvailable], [7, ['temporary_operational_constraints'], 20, true]);
+  const refused = await w.close(w.owner, { reasonCategory: 'temporary_operational_constraints', reason: 'Pool closed for repairs' });
+  assert.equal(refused.error, 'validation_failed');
+  assert.equal((await w.row()).enrolmentClosedAt, null, 'nothing closed without pause being considered');
+  const ok = await w.close(w.owner, { reasonCategory: 'temporary_operational_constraints', reason: 'Pool closed for repairs', pauseConsidered: true });
+  assert.ok(ok.campaign, JSON.stringify(ok));
+  assert.equal((await w.row()).enrolmentCloseCategory, 'temporary_operational_constraints', 'the database accepts the new category');
+  const w2 = await world();
+  await w2.joined(await w2.member(), w2.at(0, 8));
+  w2.set(w2.at(1, 8));
+  assert.ok((await w2.close(w2.owner, { reasonCategory: 'campaign_objective_achieved', reason: 'Target of 200 members reached' })).campaign);
+});
+
+// ── D-R111: protections survive switching off and on, a restart (fresh services) and a re-deploy (migrations re-run) ─
+
+test('D-R111: after closure, switching campaigns off and on, a restart and a migration re-run never bring back cancellation, reopening or new members', async () => {
+  const w = await world({ inventoryTotal: 6 });
+  const u = await w.member();
+  await w.joined(u, w.at(0, 8));
+  await w.stamp(u, w.at(1));
+  w.set(w.at(2, 8));
+  assert.ok((await w.close()).campaign);
+  const closedRow = await w.row();
+  const U = s => `/owner/loyalty/gyms/${w.g}/campaigns/${w.c.id}${s}`;
+  const states = [];
+  for (const flags of [ALL_ON.filter(f => f !== 'LOYALTY_CAMPAIGNS'), ALL_ON.filter(f => f !== 'LOYALTY'), ALL_ON]) {
+    flagsOn(flags);
+    const v = { version: (await w.row()).version };
+    const cancel = await hit('POST', U('/cancel'), w.claims.owner, { ...v, reason: 'Stop it now please' });
+    const revise = await hit('POST', U('/revisions'), w.claims.owner, { ...v, endsAt: R.eatDay(new Date(+w.end + 10 * DAY)) });
+    const inv = await hit('POST', U('/inventory'), w.claims.owner, { ...v, inventoryTotal: 50 });
+    states.push([cancel.status, revise.status, inv.status]);
+    if (flags.includes('LOYALTY_CAMPAIGNS') && flags.includes('LOYALTY')) {
+      assert.equal(cancel.body.error, 'use_close_enrolment', 'cancel is still refused after switching back on');
+      for (const r of [revise, inv]) assert.ok(r.status >= 400, JSON.stringify(r.body));
+    } else {
+      for (const r of [cancel, revise, inv]) assert.equal(r.status, 404, 'switched off: the routes are not there at all');
+    }
+  }
+  // a restart: brand-new service instances read the stored state
+  flagsOn();
+  const fresh = createLoyaltyCampaignService({ db, gymGate, flags: loyaltyFlags, now: w.now });
+  const freshEnrol = createLoyaltyEnrolmentService({ db, gymGate, flags: loyaltyFlags, now: w.now });
+  const cur = await w.row();
+  assert.equal((await fresh.cancel({ actor: w.owner, gymId: w.g, campaignId: w.c.id, body: { version: cur.version, reason: 'After a restart' } })).error, 'use_close_enrolment');
+  assert.equal((await fresh.cancel({ actor: { id: C.adminId, role: 'admin' }, gymId: null, campaignId: w.c.id, body: { version: cur.version, reason: 'FitFlex after restart' } })).error, 'use_emergency_termination');
+  assert.equal((await fresh.closeEnrolment({ actor: w.owner, gymId: w.g, campaignId: w.c.id, body: { version: cur.version, previewCommitted: cur.committedCount, ...CLOSE } })).error, 'enrolment_closed');
+  const newcomer = await w.member();
+  const join = await freshEnrol.enrol({ actor: { id: newcomer, role: 'member' }, campaignId: w.c.id, body: { termsId: w.termsId, acceptTerms: true, consentVersion: R.LOYALTY_CONSENT_VERSION, idempotencyKey: uid('join') } });
+  assert.ok(join.error, 'a newcomer is still refused');
+  // a re-deploy: migrations re-run (latest is a no-op) and the guard triggers are still in place
+  await db.migrate.latest({ directory: path.join(root, 'db/migrations'), loadExtensions: ['.cjs'] });
+  const { rows } = await db.raw(`SELECT tgname FROM pg_trigger WHERE tgname IN ('loyaltycampaign_closure_guard', 'loyaltyterms_closure_guard') ORDER BY 1`);
+  assert.deepEqual(rows.map(r => r.tgname), ['loyaltycampaign_closure_guard', 'loyaltyterms_closure_guard']);
+  const reopen = await pgErr(db('LoyaltyCampaign').where({ id: w.c.id }).update({ enrolmentClosedAt: null, enrolmentClosedBy: null, enrolmentCloseCategory: null, enrolmentCloseReason: null }));
+  assert.ok(reopen, 'the database still refuses reopening');
+  const after = await w.row();
+  assert.deepEqual([after.enrolmentClosedAt?.toISOString(), after.endsAt.toISOString(), after.inventoryTotal, after.status],
+    [closedRow.enrolmentClosedAt.toISOString(), closedRow.endsAt.toISOString(), closedRow.inventoryTotal, closedRow.status], 'nothing about the closure changed');
+});
+
+// ── D-R115 (closure part): 9/10, closure, the final visit before the deadline processed after it, reconciliation in between ─
+
+test('D-R115: a member at 9/10 completes after closure with a visit before the deadline processed after it — exactly one reward, one redemption, no money', async () => {
+  const w = await world({ stampsRequired: 10, days: 12, inventoryTotal: 5 });
+  const [a, b] = [await w.member(), await w.member()];
+  const ea = await w.joined(a, w.at(0, 8)); const eb = await w.joined(b, w.at(0, 8));
+  for (let d = 1; d <= 9; d += 1) { await w.stamp(a, w.at(d)); await w.stamp(b, w.at(d, 10)); }
+  assert.deepEqual([await live(ea), await live(eb)], [9, 9], 'both at 9/10');
+  w.set(w.at(10, 8));
+  assert.ok((await w.close()).campaign, 'owner closes enrolment');
+  const finalA = await visit(a, w.g, w.at(11, 23, 50));   // before the deadline (last day, 23:50 EAT)
+  const finalB = await visit(b, w.g, w.at(12, 0, 10));    // after the cutoff (00:10 EAT the next day)
+  const money = await moneyCounts(); // every visit of this test is now in Checkin; from here nothing may change
+  // the deadline passes; lifecycle moves the campaign to closing while the visits are still unprocessed
+  process.env.LOYALTY_LIFECYCLE = 'true';
+  const savedRec = process.env.LOYALTY_RECONCILIATION; delete process.env.LOYALTY_RECONCILIATION;
+  w.set(new Date(+w.end + 20 * 60_000));
+  await w.life.run();
+  process.env.LOYALTY_RECONCILIATION = savedRec;
+  assert.equal((await w.row()).status, 'closing');
+  // a reconciliation runs in the interval, then the stamp processor catches up — twice (a duplicate retry)
+  w.set(new Date(+w.end + 40 * 60_000));
+  await w.rec.reconcileCampaign({ campaignId: w.c.id });
+  w.set(new Date(+w.end + 50 * 60_000));
+  for (let i = 0; i < 2; i += 1) { await w.stamps.syncCheckin(finalA); await w.stamps.syncCheckin(finalB); }
+  assert.deepEqual([await live(ea), await live(eb)], [10, 9], 'judged at visit time: 23:50 counts once, 00:10 never');
+  assert.equal(await db('LoyaltyStampEntry').where({ enrolmentId: ea, entryType: 'earn' }).count({ n: '*' }).first().then(r => Number(r.n)), 10);
+  // issuance: exactly one reward, even when asked twice
+  const i1 = await w.red.issueEnrolment(ea); const i2 = await w.red.issueEnrolment(ea);
+  assert.equal(i1.issued, true, JSON.stringify(i1));
+  assert.notEqual(i2.issued, true, 'a second issue does nothing');
+  assert.equal(await db('LoyaltyReward').where({ enrolmentId: ea }).count({ n: '*' }).first().then(r => Number(r.n)), 1);
+  assert.equal((await rewardOf(ea)).status, 'issued');
+  assert.notEqual((await w.red.issueEnrolment(eb)).issued, true, 'b did not complete: nothing issued');
+  // finalisation releases b's unfinished reservation only
+  const fin = await w.life.run();
+  assert.ok(fin.finalised.includes(w.c.id), JSON.stringify(fin));
+  assert.deepEqual([(await rewardOf(ea)).status, (await rewardOf(eb)).status], ['issued', 'released']);
+  // one redemption; a duplicate confirm and a second credential are refused
+  w.set(new Date(+w.end + 2 * DAY));
+  const cred = await w.red.createCredential({ actor: { id: a, role: 'member' }, rewardId: (await rewardOf(ea)).id });
+  assert.ok(cred.credential, JSON.stringify(cred));
+  const v = await w.red.validate({ actor: { id: w.staffId }, gymId: w.g, body: { token: cred.credential.token } });
+  const validationId = v.validation.validationId ?? v.validation.id;
+  const key = uid('idem');
+  const c1 = await w.red.confirm({ actor: { id: w.staffId }, gymId: w.g, body: { validationId, idempotencyKey: key } });
+  assert.ok(!c1.error, JSON.stringify(c1));
+  const c2 = await w.red.confirm({ actor: { id: w.staffId }, gymId: w.g, body: { validationId, idempotencyKey: uid('idem') } });
+  assert.equal(c2.redemption?.reference, c1.redemption.reference, 'a repeated confirmation returns the same redemption, never a second one');
+  assert.ok((await w.red.createCredential({ actor: { id: a, role: 'member' }, rewardId: (await rewardOf(ea)).id })).error, 'a redeemed reward gets no new code');
+  assert.equal(await db('LoyaltyRedemption').where({ rewardId: (await rewardOf(ea)).id }).count({ n: '*' }).first().then(r => Number(r.n)), 1);
+  assert.equal((await rewardOf(ea)).status, 'redeemed');
+  delete process.env.LOYALTY_LIFECYCLE;
+  assert.deepEqual(await moneyCounts(), money, 'no payment, subscription, settlement, payout, wallet or check-in row changed');
 });
