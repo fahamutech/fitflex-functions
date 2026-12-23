@@ -13,6 +13,11 @@
 //   node scripts/uat/uat.mjs build-portal     rebuild the UAT portal (only after the portal code changes)
 //   node scripts/uat/uat.mjs ca               show the test certificate's fingerprint and where phones download it
 //   node scripts/uat/uat.mjs stop             stop the backend and the gateway
+//   node scripts/uat/uat.mjs teardown --yes   named instance only: stop, drop its database and account, delete its folder
+//
+// A second, independent stack on the same Mac (M6f, 2026-12-23): give every command FITFLEX_UAT_INSTANCE=<name>, and
+// at setup also FITFLEX_UAT_PORT_BASE=<port> and its own portal checkout. See uat-lib.mjs "Instances". Without
+// FITFLEX_UAT_INSTANCE nothing changes.
 //
 // Everything private (CA key, server key, signing secret, database password, logs) lives in ~/.fitflex-uat
 // (FITFLEX_UAT_HOME), never in a repository. The backend gets an environment built from an allow-list (uat-lib
@@ -26,25 +31,35 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import pg from 'pg';
 import {
-  API_PLACEHOLDER, PORTS, UAT_DB, UAT_ROLE, backendEnv, bonjourName, certificateFacts, createCa, homePaths, insideRepository,
-  issueServerCert, localAddresses, newUatEnv, readEnvFile, serverNames, uatHome,
+  API_PLACEHOLDER, PORTS, UAT_DB, backendEnv, bonjourName, certificateFacts, createCa, defaultDbFor, homePaths, insideRepository,
+  instanceConflict, instanceOf, issueServerCert, localAddresses, newUatEnv, otherInstances, portsFor, readEnvFile, roleFor, serverNames, uatHome,
 } from './uat-lib.mjs';
 
 const FUNCTIONS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const P = homePaths(uatHome());
 const args = process.argv.slice(2);
 const command = args[0];
 const opt = (k) => args.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const flag = (k) => args.includes(`--${k}`);
 const say = (s = '') => console.log(s);
 const fail = (s, code = 1) => { console.error(`✗ ${s}`); process.exit(code); };
+let INSTANCE = '';
+try { INSTANCE = instanceOf(); } catch (e) { fail(e.message, 2); }
+const P = homePaths(uatHome());
+const ROLE = roleFor(INSTANCE);
+const WHO = INSTANCE ? `UAT instance "${INSTANCE}"` : 'the default UAT stack';
+/** This instance's ports: PORTS for the default stack, the saved base for a named one (set by loadSettings). */
+let PT = PORTS;
 
 // ── settings ───────────────────────────────────────────────────────────────────────────────────────────────
 function loadSettings() {
   if (!fs.existsSync(P.env)) fail(`No UAT settings at ${P.env}. Run: node scripts/uat/uat.mjs setup --portal-repo=<portal checkout>`);
   const s = readEnvFile(P.env);
   if (!UAT_DB.test(s.FITFLEX_EXPECTED_DB || '')) fail(`${P.env}: FITFLEX_EXPECTED_DB must be a fitflex_uat_* database.`);
-  if (s.UAT_DB_ROLE !== UAT_ROLE) fail(`${P.env}: UAT_DB_ROLE must be ${UAT_ROLE}.`);
+  if (s.UAT_DB_ROLE !== ROLE) fail(`${P.env}: UAT_DB_ROLE must be ${ROLE} for ${WHO}.`);
+  if ((s.UAT_INSTANCE || '') !== INSTANCE) fail(`${P.env} belongs to ${s.UAT_INSTANCE ? `instance "${s.UAT_INSTANCE}"` : 'the default UAT stack'}, not ${WHO}. Check FITFLEX_UAT_INSTANCE and FITFLEX_UAT_HOME.`);
+  try { PT = portsFor(INSTANCE, s.UAT_PORT_BASE); } catch (e) { fail(`${P.env}: ${e.message}`); }
+  const clash = instanceConflict({ database: s.FITFLEX_EXPECTED_DB, portalRepo: s.PORTAL_REPO, ports: PT }, otherInstances(P.home));
+  if (clash) fail(`${WHO} cannot run: ${clash}.`);
   return s;
 }
 const readState = () => { try { return JSON.parse(fs.readFileSync(P.state, 'utf8')); } catch { return {}; } };
@@ -52,6 +67,8 @@ const writeState = (s) => fs.writeFileSync(P.state, JSON.stringify(s, null, 2), 
 const alive = (pid) => { try { return !!pid && process.kill(pid, 0); } catch { return false; } };
 const adminUrl = () => process.env.FITFLEX_UAT_ADMIN_URL || 'postgresql://127.0.0.1:5432/postgres';
 const portalOut = (s) => path.join(s.PORTAL_REPO, 'out');
+/** The member web build (Safari route), when configured with setup --member-web=<build/web>; else null. */
+const memberOut = (s) => (s.MEMBER_WEB_OUT ? path.resolve(s.MEMBER_WEB_OUT) : null);
 const currentNames = () => serverNames({ addresses: localAddresses(), bonjour: bonjourName() });
 const primaryIp = () => localAddresses()[0] || '127.0.0.1';
 
@@ -135,28 +152,34 @@ async function start() {
   const marker = path.join(portalOut(s), '.fitflex-uat-build.json');
   if (!fs.existsSync(marker) || !fs.readFileSync(marker, 'utf8').includes(API_PLACEHOLDER)) fail('The portal in out/ was not built for this UAT gateway. Run: node scripts/uat/uat.mjs build-portal');
   stopAll({ quiet: true });
-  for (const port of [PORTS.api, PORTS.portal, PORTS.caDownload, PORTS.backendInternal]) {
+  if (memberOut(s)) {
+    const main = path.join(memberOut(s), 'main.dart.js');
+    if (!fs.existsSync(main) || !fs.readFileSync(main, 'utf8').includes(API_PLACEHOLDER)) fail(`The member web build in ${memberOut(s)} was not made for this UAT gateway (no ${API_PLACEHOLDER} in main.dart.js). See docs: Safari member web.`);
+  }
+  for (const port of [PT.api, PT.portal, PT.caDownload, ...(memberOut(s) ? [PT.member] : []), PT.backendInternal]) {
     if (!(await portFree(port))) fail(`Port ${port} is in use by another program. Stop it first (lsof -nP -iTCP:${port} -sTCP:LISTEN).`);
   }
   const names = ensureCertificates();
-  const env = backendEnv({ uat: s, extra: { PORT: String(PORTS.backendInternal), FITFLEX_UAT_BIND_LOCAL: '1', NODE_OPTIONS: `--import=${pathToFileURL(path.join(FUNCTIONS, 'scripts/uat/local-bind.mjs')).href}` } });
-  const backend = spawnLogged('backend', 'bfast', ['fs', 'serve', '--port', String(PORTS.backendInternal), '--static'], { env, cwd: FUNCTIONS });
+  const env = backendEnv({ uat: s, extra: { PORT: String(PT.backendInternal), FITFLEX_UAT_BIND_LOCAL: '1', NODE_OPTIONS: `--import=${pathToFileURL(path.join(FUNCTIONS, 'scripts/uat/local-bind.mjs')).href}` } });
+  const backend = spawnLogged('backend', 'bfast', ['fs', 'serve', '--port', String(PT.backendInternal), '--static'], { env, cwd: FUNCTIONS });
   say(`• Backend starting (pid ${backend.pid}), log ${backend.log}`);
-  const up = await waitFor(async () => (await localGet(`http://127.0.0.1:${PORTS.backendInternal}/health`)).status === 200, { pid: backend.pid, log: backend.log });
+  const up = await waitFor(async () => (await localGet(`http://127.0.0.1:${PT.backendInternal}/health`)).status === 200, { pid: backend.pid, log: backend.log });
   if (!up) { stopAll({ quiet: true }); fail('The backend did not start (its last log lines are above). Nothing is running.'); }
   const fingerprint = certificateFacts(P.caCert).fingerprint;
   const gateway = spawnLogged('gateway', process.execPath, [path.join(FUNCTIONS, 'scripts/uat/https-gateway.mjs')], {
-    cwd: FUNCTIONS, env: { PATH: process.env.PATH, HOME: process.env.HOME, FITFLEX_UAT_HOME: P.home, FITFLEX_UAT_PORTAL_OUT: portalOut(s), FITFLEX_UAT_CA_FINGERPRINT: fingerprint },
+    cwd: FUNCTIONS, env: { PATH: process.env.PATH, HOME: process.env.HOME, FITFLEX_UAT_HOME: P.home, FITFLEX_UAT_PORTAL_OUT: portalOut(s), FITFLEX_UAT_CA_FINGERPRINT: fingerprint,
+      FITFLEX_UAT_PORTS: [PT.api, PT.portal, PT.caDownload, PT.member, PT.backendInternal].join(','), ...(memberOut(s) ? { FITFLEX_UAT_MEMBER_OUT: memberOut(s) } : {}) },
   });
   writeState({ backend, gateway, names, startedAt: new Date().toISOString(), functions: FUNCTIONS });
-  const gwUp = await waitFor(async () => (await localGet(`https://127.0.0.1:${PORTS.api}/health`, { ca: fs.readFileSync(P.caCert) })).status === 200, { seconds: 20, pid: gateway.pid, log: gateway.log });
+  const gwUp = await waitFor(async () => (await localGet(`https://127.0.0.1:${PT.api}/health`, { ca: fs.readFileSync(P.caCert) })).status === 200, { seconds: 20, pid: gateway.pid, log: gateway.log });
   if (!gwUp) { stopAll({ quiet: true }); fail('The HTTPS gateway did not start (log above). Nothing is running.'); }
   const ok = await health();
   say('');
-  say(`Phones on the same Wi-Fi open:  https://${names.ips[0]}:${PORTS.portal}/`);
-  if (names.dns[1]) say(`  (iPhone may also use https://${names.dns[1]}:${PORTS.portal}/)`);
-  say(`Certificate for phones:          http://${names.ips[0]}:${PORTS.caDownload}/   fingerprint ${fingerprint}`);
-  say('Sign-in links: only when the session is starting:  node scripts/uat/uat.mjs links --session-starting');
+  say(`Phones on the same Wi-Fi open:  https://${names.ips[0]}:${PT.portal}/`);
+  if (names.dns[1]) say(`  (iPhone may also use https://${names.dns[1]}:${PT.portal}/)`);
+  if (memberOut(s)) say(`Member web app (iPhone Safari):  https://${names.ips[0]}:${PT.member}/`);
+  say(`Certificate for phones:          http://${names.ips[0]}:${PT.caDownload}/   fingerprint ${fingerprint}`);
+  say(`Sign-in links: only when the session is starting:  ${INSTANCE ? `FITFLEX_UAT_INSTANCE=${INSTANCE} ` : ''}node scripts/uat/uat.mjs links --session-starting`);
   process.exitCode = ok ? 0 : 1;
 }
 
@@ -194,33 +217,48 @@ async function health() {
 
   check('Backend running', alive(st.backend?.pid), st.backend?.pid ? `pid ${st.backend.pid}` : 'not started');
   const log = st.backend?.log && fs.existsSync(st.backend.log) ? fs.readFileSync(st.backend.log, 'utf8') : '';
-  check('Backend verified its own database at start-up (guard)', log.includes(`[uat-guard] UAT database verified: ${s.FITFLEX_EXPECTED_DB} as ${UAT_ROLE}`));
+  check('Backend verified its own database at start-up (guard)', log.includes(`[uat-guard] UAT database verified: ${s.FITFLEX_EXPECTED_DB} as ${ROLE}`));
   if (alive(st.backend?.pid)) {
     const envKeys = String(spawnSync('ps', ['eww', '-o', 'command=', '-p', String(st.backend.pid)], { encoding: 'utf8' }).stdout || '').match(/\b[A-Z][A-Z0-9_]+(?==)/g) || [];
     const bad = envKeys.filter(k => /^(FIREBASE_|GOOGLE_APPLICATION_CREDENTIALS|SMS_PROVIDER|BEEM_|MAILGUN_|SENDGRID_|SMTP_|AZAMPAY_|SELCOM_|WHATSAPP_|META_|AFRICAS_TALKING_|OPS_ALERT_EMAILS|FITFLEX_USE_CI_DB|DATABASE_URL_CI)/.test(k));
     check('No production integration settings in the backend', bad.length === 0, bad.length ? `found ${[...new Set(bad)].join(', ')}` : 'allow-listed environment');
   }
-  check('Backend answers on this Mac', (await localGet(`http://127.0.0.1:${PORTS.backendInternal}/health`)).status === 200);
+  check('Backend answers on this Mac', (await localGet(`http://127.0.0.1:${PT.backendInternal}/health`)).status === 200);
   const lan = names.ips.find(ip => ip !== '127.0.0.1');
-  if (lan) check('Plain-HTTP backend NOT reachable from the network', await portFree(PORTS.backendInternal, lan), `${lan}:${PORTS.backendInternal}`);
+  if (lan) check('Plain-HTTP backend NOT reachable from the network', await portFree(PT.backendInternal, lan), `${lan}:${PT.backendInternal}`);
   const caPem = fs.readFileSync(P.caCert);
   const host = lan || '127.0.0.1';
-  check('HTTPS backend through the gateway', (await localGet(`https://${host}:${PORTS.api}/health`, { ca: caPem })).status === 200, `https://${host}:${PORTS.api}`);
-  const page = await localGet(`https://${host}:${PORTS.portal}/uat-sign-in/`, { ca: caPem });
-  check('HTTPS portal sign-in page', page.status === 200, `https://${host}:${PORTS.portal}/uat-sign-in/`);
+  const viaGateway = await localGet(`https://${host}:${PT.api}/health`, { ca: caPem });
+  check('HTTPS backend through the gateway', viaGateway.status === 200, `https://${host}:${PT.api}`);
+  // D-R76 (amended): what the UAT apps check before they start — the backend's own proof of isolation, not a label.
+  let declared = {}; try { declared = JSON.parse(viaGateway.body || '{}'); } catch { /* reported below */ }
+  check('Backend proves it is an isolated UAT backend (/health)', declared.environment === 'uat' && declared.uat?.databaseVerified === true
+    && declared.uat?.integrations === 'none' && declared.uat?.data === 'synthetic', declared.uatProblem ? `uatProblem: ${declared.uatProblem}` : JSON.stringify(declared.uat ?? null));
+  if (s.UAT_REWARDS === 'true') {
+    const flags = String(spawnSync('ps', ['eww', '-o', 'command=', '-p', String(st.backend?.pid ?? 0)], { encoding: 'utf8' }).stdout || '');
+    check('Rewards UAT switches on in the backend', ['LOYALTY', 'LOYALTY_REDEEM', 'LOYALTY_ISSUANCE'].every(f => flags.includes(` ${f}=true`)), 'UAT_REWARDS=true');
+  }
+  const page = await localGet(`https://${host}:${PT.portal}/uat-sign-in/`, { ca: caPem });
+  check('HTTPS portal sign-in page', page.status === 200, `https://${host}:${PT.portal}/uat-sign-in/`);
   const redeem = await new Promise(resolve => {
-    const r = https.request(`https://${host}:${PORTS.api}/auth/uat/redeem`, { method: 'POST', ca: caPem, headers: { 'content-type': 'application/json' } }, res => { res.resume(); resolve(res.statusCode); });
+    const r = https.request(`https://${host}:${PT.api}/auth/uat/redeem`, { method: 'POST', ca: caPem, headers: { 'content-type': 'application/json' } }, res => { res.resume(); resolve(res.statusCode); });
     r.on('error', () => resolve(0)); r.end('{"code":"x"}');
   });
   check('Test sign-in available on this UAT backend', redeem === 400, `redeem answered ${redeem} to a malformed code (404 would mean not UAT)`);
   const chunks = (page.body.match(/\/_next\/static\/[^"']+\.js/g) || []).slice(0, 40);
   let placeholder = false; let pointsHere = false;
   for (const ch of chunks) {
-    const r = await localGet(`https://${host}:${PORTS.portal}${ch}`, { ca: caPem });
+    const r = await localGet(`https://${host}:${PT.portal}${ch}`, { ca: caPem });
     if (r.body.includes('fitflex.invalid')) placeholder = true;
-    if (r.body.includes(`https://${host}:${PORTS.api}`)) pointsHere = true;
+    if (r.body.includes(`https://${host}:${PT.api}`)) pointsHere = true;
   }
-  check('Portal points at this Mac\'s HTTPS backend (no mixed content)', !placeholder && pointsHere, `https://${host}:${PORTS.api}`);
+  check('Portal points at this Mac\'s HTTPS backend (no mixed content)', !placeholder && pointsHere, `https://${host}:${PT.api}`);
+  if (memberOut(s)) {
+    const m = await localGet(`https://${host}:${PT.member}/`, { ca: caPem });
+    check('HTTPS member web app (Safari route)', m.status === 200, `https://${host}:${PT.member}/`);
+    const js = await localGet(`https://${host}:${PT.member}/main.dart.js`, { ca: caPem });
+    check('Member web app points at this Mac\'s HTTPS backend', js.status === 200 && !js.body.includes('fitflex.invalid') && js.body.includes(`https://${host}:${PT.api}`), `https://${host}:${PT.api}`);
+  }
   const failed = results.filter(r => !r.pass).length;
   say(failed ? `\n${failed} check(s) FAILED. Do not start testing.` : '\nAll checks passed.');
   return failed === 0;
@@ -236,10 +274,11 @@ async function ensureRole(s) {
   const c = new pg.Client({ connectionString: adminUrl() });
   await c.connect();
   try {
-    const exists = (await c.query('select 1 from pg_roles where rolname = $1', [UAT_ROLE])).rowCount;
+    if (!/^fitflex_uat_[a-z0-9_]+$/.test(ROLE)) fail(`refused: ${ROLE} is not a UAT account name.`);
+    const exists = (await c.query('select 1 from pg_roles where rolname = $1', [ROLE])).rowCount;
     const pw = s.UAT_DB_PASSWORD.replace(/'/g, "''");
-    await c.query(`${exists ? 'alter' : 'create'} role ${UAT_ROLE} login nosuperuser nocreatedb nocreaterole noreplication nobypassrls noinherit password '${pw}'`);
-    say(`• Database account ${UAT_ROLE} ${exists ? 'checked' : 'created'} (no superuser, no create-database, no create-role).`);
+    await c.query(`${exists ? 'alter' : 'create'} role ${ROLE} login nosuperuser nocreatedb nocreaterole noreplication nobypassrls noinherit password '${pw}'`);
+    say(`• Database account ${ROLE} ${exists ? 'checked' : 'created'} (no superuser, no create-database, no create-role).`);
   } finally { await c.end(); }
 }
 
@@ -255,8 +294,8 @@ async function reset() {
   await c.connect();
   try {
     await c.query(`drop database if exists "${db}" with (force)`);
-    await c.query(`create database "${db}" owner ${UAT_ROLE}`);
-    say(`• ${db} recreated, owned by ${UAT_ROLE}.`);
+    await c.query(`create database "${db}" owner ${ROLE}`);
+    say(`• ${db} recreated, owned by ${ROLE}.`);
   } finally { await c.end(); }
   runAsUat(s, 'scripts/migrate.mjs', []);
   runAsUat(s, 'scripts/seed.mjs', []);
@@ -274,7 +313,7 @@ function staff(sub) {
     const ip = primaryIp();
     const st = readState();
     if (!alive(st.gateway?.pid)) fail('The gateway is not running. Run start first.');
-    pass.push(`--portal=https://${ip}:${PORTS.portal}`);
+    pass.push(`--portal=https://${ip}:${PT.portal}`);
   }
   runAsUat(s, 'scripts/uat-staff.mjs', [sub, `--expect-db=${s.FITFLEX_EXPECTED_DB}`, ...pass]);
 }
@@ -289,6 +328,8 @@ function buildPortal() {
   const env = {
     PATH: process.env.PATH, HOME: process.env.HOME, NEXT_TELEMETRY_DISABLED: '1',
     NEXT_PUBLIC_API_BASE: API_PLACEHOLDER, NEXT_PUBLIC_FITFLEX_ENV: 'uat', NEXT_PUBLIC_GYM_DIRECTORY: 'true',
+    // M6f: the partner Rewards screens (M6e) only in a Rewards UAT build; production builds never read uat.env.
+    ...(s.UAT_REWARDS === 'true' ? { NEXT_PUBLIC_LOYALTY_PARTNER_REDEMPTION: 'true' } : {}),
   };
   say(`• Building the UAT portal in ${repo} (a few minutes)…`);
   const r = spawnSync('npx', ['next', 'build'], { cwd: repo, env, stdio: 'inherit' });
@@ -307,9 +348,30 @@ async function setup() {
   fs.chmodSync(P.home, 0o700);
   if (!fs.existsSync(P.env)) {
     if (!repo) fail('First setup needs --portal-repo=<fitflex-portal release-candidate checkout>.');
-    fs.writeFileSync(P.env, `${newUatEnv()}PORTAL_REPO=${repo}\n`, { mode: 0o600 });
-    say(`• UAT settings created: ${P.env} (private; the secret and password are never printed).`);
-  } else if (repo) {
+    const database = opt('database') || defaultDbFor(INSTANCE);
+    if (!UAT_DB.test(database)) fail('--database must be a fitflex_uat_* name (lower-case letters, digits, _).', 2);
+    let portBase = null; let ports = PORTS;
+    if (INSTANCE) {
+      portBase = process.env.FITFLEX_UAT_PORT_BASE;
+      if (!portBase) fail(`${WHO} needs FITFLEX_UAT_PORT_BASE at setup (for example 4330: api 4330, portal 4331, certificate 4332, backend 4340).`, 2);
+      try { ports = portsFor(INSTANCE, portBase); } catch (e) { fail(e.message, 2); }
+    }
+    // Before anything is written: never share a database, a served portal folder or a port with another instance.
+    const clash = instanceConflict({ database, portalRepo: repo, ports }, otherInstances(P.home));
+    if (clash) { try { fs.rmdirSync(P.home); } catch { /* not empty: keep it */ } fail(`refused: ${clash}.`, 2); }
+    fs.writeFileSync(P.env, `${newUatEnv({ database, role: ROLE, instance: INSTANCE, portBase })}PORTAL_REPO=${repo}\n`, { mode: 0o600 });
+    say(`• UAT settings created for ${WHO}: ${P.env} (private; the secret and password are never printed).`);
+  }
+  if (opt('member-web')) {
+    const dir = path.resolve(opt('member-web'));
+    if (!fs.existsSync(path.join(dir, 'index.html'))) fail(`--member-web=${dir} is not a Flutter web build (no index.html).`, 2);
+    const text = fs.readFileSync(P.env, 'utf8').replace(/^MEMBER_WEB_OUT=.*\n?/m, '');
+    fs.writeFileSync(P.env, `${text}${text.endsWith('\n') ? '' : '\n'}MEMBER_WEB_OUT=${dir}\n`, { mode: 0o600 });
+    say(`• Member web app (Safari route) will be served from ${dir}.`);
+  }
+  if (repo && fs.existsSync(P.env) && readEnvFile(P.env).PORTAL_REPO !== repo) {
+    const clash = instanceConflict({ portalRepo: repo }, otherInstances(P.home));
+    if (clash) fail(`refused: ${clash}.`, 2);
     const text = fs.readFileSync(P.env, 'utf8').replace(/^PORTAL_REPO=.*$/m, `PORTAL_REPO=${repo}`);
     fs.writeFileSync(P.env, text.includes('PORTAL_REPO=') ? text : `${text}PORTAL_REPO=${repo}\n`, { mode: 0o600 });
   }
@@ -327,11 +389,36 @@ async function setup() {
 }
 
 function caInfo() {
+  if (fs.existsSync(P.env)) loadSettings();
   const f = certificateFacts(P.caCert);
   const ip = primaryIp();
-  say(`Test CA: ${P.caCert}\n  SHA-256 fingerprint: ${f.fingerprint}\n  valid until ${f.notAfter?.toISOString().slice(0, 10)}\n  phones download it (while started) from http://${ip}:${PORTS.caDownload}/`);
+  say(`Test CA: ${P.caCert}\n  SHA-256 fingerprint: ${f.fingerprint}\n  valid until ${f.notAfter?.toISOString().slice(0, 10)}\n  phones download it (while started) from http://${ip}:${PT.caDownload}/`);
 }
 
-const COMMANDS = { setup, start, health: async () => { process.exitCode = (await health()) ? 0 : 1; }, links: () => staff('links'), revoke: () => staff('revoke'), list: () => staff('list'), reset, 'build-portal': buildPortal, ca: caInfo, stop: () => { stopAll(); say('Stopped.'); } };
+// ── teardown (named instances only) ───────────────────────────────────────────────────────────────────────────
+// Stops this instance, drops its database and its database account, and deletes its private folder. Never for the
+// default stack (another session may be using it); never anything another instance uses (loadSettings checks).
+async function teardown() {
+  if (!INSTANCE) fail('teardown is only for a named instance (FITFLEX_UAT_INSTANCE). The default stack is stopped with: stop.', 2);
+  if (!flag('yes')) fail(`teardown deletes ${WHO}: its database, its database account ${ROLE} and ${P.home}. Run again with --yes.`, 2);
+  const s = loadSettings();
+  const db = s.FITFLEX_EXPECTED_DB;
+  if (!UAT_DB.test(db) || !/^fitflex_uat_app_[a-z][a-z0-9]{0,11}$/.test(ROLE)) fail('refused: not a UAT instance database or account.');
+  stopAll();
+  const c = new pg.Client({ connectionString: adminUrl() });
+  await c.connect();
+  try {
+    await c.query(`drop database if exists "${db}" with (force)`);
+    say(`• Database ${db} dropped.`);
+    await c.query(`drop role if exists ${ROLE}`);
+    say(`• Database account ${ROLE} dropped.`);
+  } finally { await c.end(); }
+  if (path.basename(P.home) === `.fitflex-uat-${INSTANCE}` && !insideRepository(P.home)) {
+    fs.rmSync(P.home, { recursive: true, force: true });
+    say(`• ${P.home} deleted (keys, certificates, settings, logs). Phones that trusted this test CA can remove it now.`);
+  } else say(`• ${P.home} kept: it is not the instance's own folder (FITFLEX_UAT_HOME). Delete it by hand if it holds nothing else.`);
+}
+
+const COMMANDS = { setup, start, teardown, health: async () => { process.exitCode = (await health()) ? 0 : 1; }, links: () => staff('links'), revoke: () => staff('revoke'), list: () => staff('list'), reset, 'build-portal': buildPortal, ca: caInfo, stop: () => { stopAll(); say('Stopped.'); } };
 if (!COMMANDS[command]) fail(`Say what to do: ${Object.keys(COMMANDS).join(', ')}.`, 2);
 await COMMANDS[command]();

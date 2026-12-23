@@ -784,6 +784,13 @@ export function createPartnerBillingService({
         const payable = ['issued', 'partially_paid'].includes(invoice.status) && !invoice.lapsedAt;
         // Money that really arrived for a void, lapsed or paid invoice is still recorded (by staff) so it is never lost.
         if (!payable && role !== 'admin') refuse('invoice_not_payable', 409, { invoiceStatus: invoice.status, lapsed: Boolean(invoice.lapsedAt) });
+        // P5c: while an AzamPay payment for this invoice is waiting or held, a partner's own "I have paid" would very likely pay
+        // twice. Staff can still record money that really arrived (it is never lost).
+        if (role !== 'admin' && await trx('PartnerPaymentAttempt').where({ invoiceId }).whereIn('status', ['created', 'initiating', 'pending_provider', 'verification_pending', 'verified', 'reconciliation_required']).first('id')) {
+          refuse('provider_payment_pending', 409);
+        }
+        // P5c.1 §5: an AzamPay attempt whose outcome is still unknown (no answer by its deadline) may have collected money.
+        if (role !== 'admin' && await trx('PartnerProviderCase').where({ invoiceId, status: 'open' }).first('id')) refuse('provider_payment_pending', 409);
         const account = await trx('PartnerBillingAccount').where({ id: invoice.billingAccountId }).first();
         const id = uid('ppn');
         const requestId = uid('pay');
@@ -909,31 +916,7 @@ export function createPartnerBillingService({
         if (notice.status !== 'verified') refuse('verification_required', 409);
         if (notice.verifiedBy === actor) refuse('cannot_approve_own_verification', 403);
         if (notice.submittedBy === actor) refuse('cannot_approve_own_notice', 403);
-        const already = await trx('PartnerPaymentAllocation').where({ noticeId: notice.id }).first();
-        if (already) refuse('already_allocated', 409);
-        const invoice = await trx('PartnerInvoice').where({ id: notice.invoiceId }).forUpdate().first();
-        const amount = n(notice.amountTzs);
-        const parts = allocatePayment(amount, { ...invoice, totalTzs: n(invoice.totalTzs), paidTzs: n(invoice.paidTzs), creditedTzs: n(invoice.creditedTzs) });
-        if (parts.reduce((s, p) => s + p.amountTzs, 0) !== amount) throw new Error('allocation does not add up to the payment');
-        let settled = invoice;
-        for (const p of parts) {
-          if (p.amountTzs <= 0) continue;
-          await trx('PartnerPaymentAllocation').insert({ id: uid('ppa'), noticeId: notice.id, billingAccountId: notice.billingAccountId, target: p.target, invoiceId: p.target === 'invoice' ? invoice.id : null, amountTzs: p.amountTzs, reason: p.reason, createdBy: actor, createdAt: at });
-          if (p.target === 'invoice') {
-            const next = { ...invoice, paidTzs: n(invoice.paidTzs) + p.amountTzs };
-            [settled] = await trx('PartnerInvoice').where({ id: invoice.id }).update({ paidTzs: next.paidTzs, status: settledStatus(next), updatedAt: at }).returning('*');
-          } else {
-            await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: notice.billingAccountId, amountTzs: p.amountTzs, sourceType: 'overpayment', sourceId: notice.id, invoiceId: invoice.id, note: p.reason, createdBy: actor, createdAt: at });
-            if (p.reason !== 'overpayment') {
-              await event(trx, { kind: 'payment_needs_review', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor: SYSTEM, data: { reason: p.reason, amountTzs: p.amountTzs, invoiceId: invoice.id } });
-            }
-          }
-        }
-        await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ status: 'approved', decidedBy: actor, decidedAt: at, updatedAt: at });
-        await event(trx, { kind: 'payment_notice_approved', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor, data: { amountTzs: amount, allocation: parts, invoiceStatus: settled.status } });
-        await audit(trx, { actor, action: 'partner_payment_notice_approved', target: notice.id, before: { status: 'verified', invoiceStatus: invoice.status }, after: { status: 'approved', invoiceStatus: settled.status, allocation: parts } });
-        if (settled.status === 'paid' && invoice.status !== 'paid') await settleSafely(trx, settled, actor, notice.id);
-        else await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ activationStatus: 'not_applicable' });
+        await allocateNotice(trx, notice, actor, at);
         return updated;
       });
     } catch (err) {
@@ -941,6 +924,41 @@ export function createPartnerBillingService({
       if (err?.code === '23505' && err.constraint === 'paymentrequest_cross_product_reference') return { error: 'reference_used_by_another_payment', status: 409 };
       throw err;
     }
+  }
+  /**
+   * The money of one notice that is being approved now, on the P4 rules: allocation (exact / partial / overpayment / not
+   * payable → non-cash credit), invoice, events, audit, activation in a savepoint. Shared by the two-person decision above and
+   * by P5c provider payments (an AzamPay transaction verified by its signed callback). Caller holds the transaction; the
+   * notice is marked approved here. → { parts, invoiceStatus, activation }
+   */
+  async function allocateNotice(trx, notice, actor, at = now()) {
+    const already = await trx('PartnerPaymentAllocation').where({ noticeId: notice.id }).first();
+    if (already) refuse('already_allocated', 409);
+    const invoice = await trx('PartnerInvoice').where({ id: notice.invoiceId }).forUpdate().first();
+    const amount = n(notice.amountTzs);
+    const parts = allocatePayment(amount, { ...invoice, totalTzs: n(invoice.totalTzs), paidTzs: n(invoice.paidTzs), creditedTzs: n(invoice.creditedTzs) });
+    if (parts.reduce((s, p) => s + p.amountTzs, 0) !== amount) throw new Error('allocation does not add up to the payment');
+    let settled = invoice;
+    for (const p of parts) {
+      if (p.amountTzs <= 0) continue;
+      await trx('PartnerPaymentAllocation').insert({ id: uid('ppa'), noticeId: notice.id, billingAccountId: notice.billingAccountId, target: p.target, invoiceId: p.target === 'invoice' ? invoice.id : null, amountTzs: p.amountTzs, reason: p.reason, createdBy: actor, createdAt: at });
+      if (p.target === 'invoice') {
+        const next = { ...invoice, paidTzs: n(invoice.paidTzs) + p.amountTzs };
+        [settled] = await trx('PartnerInvoice').where({ id: invoice.id }).update({ paidTzs: next.paidTzs, status: settledStatus(next), updatedAt: at }).returning('*');
+      } else {
+        await trx('PartnerCreditEntry').insert({ id: uid('pce'), billingAccountId: notice.billingAccountId, amountTzs: p.amountTzs, sourceType: 'overpayment', sourceId: notice.id, invoiceId: invoice.id, note: p.reason, createdBy: actor, createdAt: at });
+        if (p.reason !== 'overpayment') {
+          await event(trx, { kind: 'payment_needs_review', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor: SYSTEM, data: { reason: p.reason, amountTzs: p.amountTzs, invoiceId: invoice.id } });
+        }
+      }
+    }
+    await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ status: 'approved', decidedBy: actor, decidedAt: at, updatedAt: at });
+    await event(trx, { kind: 'payment_notice_approved', billingAccountId: notice.billingAccountId, refType: 'payment_notice', refId: notice.id, actor, data: { amountTzs: amount, allocation: parts, invoiceStatus: settled.status } });
+    await audit(trx, { actor, action: 'partner_payment_notice_approved', target: notice.id, before: { status: 'verified', invoiceStatus: invoice.status }, after: { status: 'approved', invoiceStatus: settled.status, allocation: parts } });
+    let activation = 'not_applicable';
+    if (settled.status === 'paid' && invoice.status !== 'paid') activation = (await settleSafely(trx, settled, actor, notice.id)).activation;
+    else await trx('PartnerPaymentNotice').where({ id: notice.id }).update({ activationStatus: 'not_applicable' });
+    return { parts, invoiceStatus: settled.status, activation };
   }
   /** P5c gate (R-13): an approved member, shop or event payment already holds this provider transaction (letters+digits key). */
   async function providerTransactionTaken(q, key) {
@@ -1645,7 +1663,7 @@ export function createPartnerBillingService({
   return {
     // wiring for the payment path and the lifecycle
     beforePaymentDecision, writePaymentDecision, registerRequestKinds,
-    internals: { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, jurisdictionAt, syncDueJurisdictions, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
+    internals: { allocateNotice, settledStatus, event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, jurisdictionAt, syncDueJurisdictions, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
     shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
     configuration, switches,
     draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation, unappliedCases, unappliedCase,
