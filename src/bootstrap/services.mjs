@@ -3,7 +3,7 @@
 import { createPartnerCentreService } from '../services/partner-centre-service.mjs';
 import { partnerCentreOn, partnerSubscriptionSelfServiceOn, partnerBillingOn as pcBillingOn, partnerAddOnsOn as pcAddOnsOn, partnerAddOnsSelfServiceOn as pcAddOnsSelfServiceOn, partnerUsageOn as pcUsageOn, partnerBillingPaymentsOn as pcPaymentsOn } from '../shared/feature-flags.mjs';
 import { createMobileMoneyService } from '../services/mobile-money-service.mjs';
-import { createAzamPayClient, azampaySettings, azampayConfigProblem } from '../integrations/payments/azampay.mjs';
+import { createAzamPayClient, azampaySettings, azampayConfigProblem, sameSecret } from '../integrations/payments/azampay.mjs';
 import { pageReturnTargets, pageReturnUrls } from '../shared/azampay-return.mjs';
 import { promoteStartedSubscriptions } from '../shared/subscription-status.mjs';
 import { sign as signJwt, verify as verifyJwt, registerAccountStatusLookup, signPurpose, verifyPurpose, invalidateAccountStatus, signSession } from '../auth/jwt.mjs';
@@ -23,6 +23,7 @@ import { createCheckInService } from '../services/check-in-service.mjs';
 import { createSettlementConfigService } from '../services/settlement-config-service.mjs';
 import { createSettlementService } from '../services/settlement-service.mjs';
 import { createSettlementWorkflowService } from '../services/settlement-workflow-service.mjs';
+import { createPayoutTransferService, DEFAULT_MAX_TZS } from '../services/payout-transfer-service.mjs';
 import { createPayoutEligibility } from '../services/payout-eligibility.mjs';
 import { createGymPayoutOwner } from '../services/gym-payout-owner.mjs';
 import { createSettlementViewService } from '../services/settlement-view-service.mjs';
@@ -42,7 +43,7 @@ import { createInvitationService } from '../services/invitation-service.mjs';
 import { createIdentifierService } from '../services/identifier-service.mjs';
 import { createHrOrgConversionService } from '../services/hr-org-conversion-service.mjs';
 import { partnerBillingProviderOn, partnerProviderInitiationOn, partnerProviderCheckoutOn, partnerProviderAdminOn, partnerProviderReconcileOn, partnerProviderAmountAttestedOn, partnerProviderAllocationPaused } from '../shared/feature-flags.mjs';
-import { azampayPaymentsOn, azampayTrainerProductsOn, azampayShopOrdersOn, azampaySandboxSettlesOn, azampaySandboxUnsignedCallbacksOn, azampayBankCheckoutOn, azampayCheckoutPageOn, scheduledRenewalsOn } from '../shared/feature-flags.mjs';
+import { azampayPaymentsOn, azampayTrainerProductsOn, azampayShopOrdersOn, azampaySandboxSettlesOn, azampaySandboxUnsignedCallbacksOn, azampayBankCheckoutOn, azampayCheckoutPageOn, azampayPayoutsOn, azampaySandboxPayoutsOn, scheduledRenewalsOn } from '../shared/feature-flags.mjs';
 import { orgOnlySponsorsOn, identityFlag, trainerSessionOutcomesOn, vendorVatOn, eventsModuleOn } from '../shared/feature-flags.mjs';
 import { createPgEventStore } from '../infra/event-store-pg.mjs';
 import { createPaymentReferenceStore } from '../infra/payment-reference-store.mjs';
@@ -1121,6 +1122,22 @@ export const vendorSettlementService = createVendorSettlementService({
 });
 export const settlementWorkflowService = createSettlementWorkflowService({
   payoutEligibility, onStep: (statement, action) => partnerNotifier.gymStatement(statement, action),
+});
+// Statements paid through AzamPay (AZAMPAY_PAYOUTS, off): money goes once, and a statement is paid only when AzamPay says so.
+const payoutCallbackSecret = () => (process.env.AZAMPAY_DISBURSE_CALLBACK_SECRET || '').trim();
+/** Short secrets don't count: this is all that protects the payout callback. */
+const payoutCallbackReady = () => payoutCallbackSecret().length >= 32;
+export const payoutCallbackAllowed = (given) => payoutCallbackReady() && sameSecret(given, payoutCallbackSecret());
+export const payoutTransferService = createPayoutTransferService({
+  db, client: azampayClient, environment: azampayConfig?.environment ?? 'sandbox', eligibility: payoutEligibility, accounts: partnerSettlementAccounts, ops: opsService,
+  workflows: { gym: settlementWorkflowService, trainer: trainerSettlementService, vendor: vendorSettlementService },
+  enabled: azampayPayoutsOn, sandboxAllowed: azampaySandboxPayoutsOn, callbackReady: payoutCallbackReady,
+  maxTzs: () => { const n = Number(process.env.AZAMPAY_PAYOUT_MAX_TZS); return Number.isSafeInteger(n) && n > 0 ? n : DEFAULT_MAX_TZS; },
+});
+opsService.register({
+  name: 'payout-transfers', hidden: () => !azampayPayoutsOn(), title: 'AzamPay payouts', schedule: { type: 'every', minutes: 5 }, quiet: true, domain: 'finance',
+  description: 'Asks AzamPay how sent payouts ended, marks their statements paid, and raises an exception for any with no clear answer. Never sends money. Does nothing when there are none; it keeps following payouts already sent if AZAMPAY_PAYOUTS is switched off.',
+  run: () => payoutTransferService.sweep(),
 });
 export const settlementViewService = createSettlementViewService({ gyms, users, publicUserId, gymPayoutOwner });
 // Recalculates a settled member cycle when one of its check-ins is voided and
