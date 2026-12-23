@@ -523,3 +523,49 @@ test('D-R111: a terminated campaign stays terminated through switch transitions,
   const after = await w.row();
   assert.deepEqual([after.status, after.endReason, +after.terminatedAt, +after.attendanceCutoffAt], [ended.status, ended.endReason, +ended.terminatedAt, +ended.attendanceCutoffAt]);
 });
+
+// ── F-1 regression (D-R112): two-person termination is unchanged after a reject / correct / same-reviewer approve cycle ──
+
+test('F-1: the reviewer who rejected and then approved the corrected terms may propose termination, never approve it; an independent second admin does', async () => {
+  const g = await gym();
+  const ownerId = await user('gym_operator', { gymIds: [g] });
+  const owner = { id: ownerId, role: 'owner', gymIds: [g] };
+  const [x, y] = [await admin(), await admin()];
+  const startDay = R.eatDay(new Date(Date.now() + DAY));
+  const T0 = R.eatDayBounds(startDay).start;
+  let now = new Date();
+  const clock = () => now;
+  const svc = createLoyaltyCampaignService({ db, gymGate, flags: loyaltyFlags, now: clock });
+  const enrol = createLoyaltyEnrolmentService({ db, gymGate, flags: loyaltyFlags, now: clock });
+  const rec = createLoyaltyReconcileService({ db, stamps: createLoyaltyStampService({ db, flags: loyaltyFlags, now: clock, log: silent }), flags: loyaltyFlags, now: clock, log: silent });
+  const life = createLoyaltyLifecycleService({ db, gymGate, flags: loyaltyFlags, now: clock, reconciler: rec });
+  let c = (await svc.createDraft({ actor: owner, gymId: g, body: {
+    name: bi('Visit 3 times'), description: bi('A stamp per visit'), rewardName: bi('Gym towel'), rewardDescription: bi('One towel'), terms: bi('One reward per member.'),
+    stampsRequired: 3, rewardValidityDays: 30, inventoryTotal: 10, estimatedCostTzs: 15000, startsAt: startDay, endsAt: R.eatDay(new Date(+T0 + 19 * DAY + 12 * HOUR)), welcomeCredits: 0, passWindowDays: 30 } })).campaign;
+  c = (await svc.submit({ actor: owner, gymId: g, campaignId: c.id, body: { version: c.version } })).campaign;
+  const rj = await svc.reject({ actor: x.actor, campaignId: c.id, body: { version: c.version, reason: 'The reward terms need one change',
+    requiredChanges: [{ field: 'terms', message: 'State one reward per member' }] } });
+  assert.ok(rj.campaign, JSON.stringify(rj));
+  const ed = await svc.editDraft({ actor: owner, gymId: g, campaignId: c.id, body: { version: rj.campaign.version, terms: bi('One reward per member. Not transferable.') } });
+  assert.ok(ed.campaign, JSON.stringify(ed));
+  c = (await svc.submit({ actor: owner, gymId: g, campaignId: c.id, body: { version: ed.campaign.version } })).campaign;
+  const ap = await svc.approve({ actor: x.actor, campaignId: c.id, body: { version: c.version } });
+  assert.ok(ap.campaign, `the same independent reviewer approves the corrected terms: ${JSON.stringify(ap)}`);
+  now = new Date(+T0 + 60_000);
+  process.env.LOYALTY_LIFECYCLE = 'true'; await life.run(); delete process.env.LOYALTY_LIFECYCLE;
+  const approved = await db('LoyaltyCampaignTerms').where({ campaignId: c.id, status: 'approved' }).first();
+  const u = await user('member');
+  await db('Subscription').insert({ id: uid('sub'), memberId: u, type: 'direct_sub', tier: 'standard', status: 'active', startedAt: new Date(+T0 - 5 * DAY), cycleStartedAt: new Date(+T0 - 5 * DAY),
+    renewsAt: new Date(+T0 + 60 * DAY), expiresAt: new Date(+T0 + 60 * DAY), homeGymId: g, createdAt: new Date(+T0 - 5 * DAY) });
+  const j = await enrol.enrol({ actor: { id: u, role: 'member' }, campaignId: c.id, body: { termsId: approved.id, acceptTerms: true, consentVersion: R.LOYALTY_CONSENT_VERSION, idempotencyKey: uid('join') } });
+  assert.ok(j.enrolment, JSON.stringify(j));
+  const w = { c, svc, row: () => db('LoyaltyCampaign').where({ id: c.id }).first() };
+  const t = (await propose(w, x)).termination;
+  assert.ok(t, 'the earlier reviewer may propose');
+  assert.ok((await approve(w, x, t)).error, 'never approves their own proposal');
+  const ok = await approve(w, y, t);
+  assert.ok(ok.campaign, JSON.stringify(ok));
+  assert.ok((await w.row()).terminatedAt);
+  const fin = await db('LoyaltyCampaignTerms').where({ id: approved.id }).first();
+  assert.deepEqual([fin.createdBy, fin.submittedBy, fin.decidedBy], [ownerId, ownerId, x.id], 'author, submitter and approving reviewer kept through the termination');
+});
