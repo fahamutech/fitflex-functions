@@ -101,6 +101,8 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
       id: c.id, gymId: c.gymId, gymName: gymName ?? null, gymImage, status: c.status, startsAt: c.startsAt, endsAt: c.endsAt,
       full: Number(c.committedCount) >= Number(c.inventoryTotal),
       terms: R.memberTermsView(terms), // M7-1C: shared with the partner's member preview (G12)
+      enrolmentClosed: Boolean(c.enrolmentClosedAt), // M7-1E: nobody new can join
+      situation: R.memberCampaignStatus({ campaign: c }),
       consentVersion: R.LOYALTY_CONSENT_VERSION,
     };
   }
@@ -392,6 +394,9 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
       stamps: live, stampsRequired: required, remaining: Math.max(0, required - live), lastQualifyingVisitAt: lastEarn?.occurredAt ?? null,
       completed: completion?.status === 'pending_issuance' || completion?.status === 'issued', completedAt: completion?.completedAt ?? null,
       reward: reward ? { status: reward.status, issuedAt: reward.issuedAt ?? null, expiresAt: reward.expiresAt ?? null } : null,
+      // M7-1E (D-R109): the campaign's situation (enrolment closed, suspension, termination), from stored state only.
+      situation: R.memberCampaignStatus({ campaign: plain(c), termination: null, live, required,
+        reward: reward ? { status: reward.status, completion: completion?.status ?? null } : null }),
     };
   }
 

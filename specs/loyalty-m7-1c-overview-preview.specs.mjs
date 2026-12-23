@@ -183,11 +183,11 @@ test('G6 settings: gym limits, categories and the caller\'s own capabilities', a
 
 // ── G5 cancellation preview ──────────────────────────────────────────────────
 
-test('G5: the preview describes current cancellation, is marked subject to M7-1E, and a stale preview is refused at cancel', async () => {
+test('G5: the preview describes cancellation (M7-1E rules: scheduled campaigns here), and a stale preview is refused at cancel', async () => {
   const w = await world();
   const draft = (await create(w.owner, w.g)).body.campaign;
   const dp = (await hit('GET', U(draft, '/cancel-preview'), w.manager)).body.preview;
-  assert.deepEqual([dp.outcome, dp.subjectTo, dp.canCancel], ['cancelled_now', 'M7-1E', false], 'a manager may look, not cancel');
+  assert.deepEqual([dp.outcome, dp.subjectTo, dp.canCancel], ['cancelled_now', undefined, false], 'a manager may look, not cancel (M7-1E: no longer provisional)');
   const live = await approved(w.owner, W.admin, w.g);
   const before = await writeCounts();
   const lp = (await hit('GET', U(live, '/cancel-preview'), w.owner)).body.preview;

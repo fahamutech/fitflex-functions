@@ -103,8 +103,19 @@ export const ownerLoyaltyCampaignInventory = route('post', `${ONE}/inventory`, '
   ({ actor, gymId, campaignId, body }) => svc.increaseInventory({ actor, gymId, campaignId, body }));
 
 export const ownerLoyaltyCampaignCancel = route('post', `${ONE}/cancel`, 'cancel',
-  'Cancel (owner only; managers get 403 role_not_allowed). Body { version, reason 3–500, previewCommitted? (G5: 409 preview_stale if the committed count moved since the preview) }. Nothing committed: cancelled now. Otherwise closing: attendance stops now, reservations and issued rewards are kept until FitFlex reconciles the window. → { campaign }.',
+  'Cancel (owner only; managers get 403 role_not_allowed). Body { version, reason 3–500, previewCommitted? (G5: 409 preview_stale if the committed count moved since the preview) }. Only a campaign with NO member commitments: draft, awaiting approval, scheduled, or running with nothing committed (M7-1E, D-R104). A running campaign with commitments answers 409 use_close_enrolment (close enrolment instead). → { campaign }.',
   ({ actor, gymId, campaignId, body }) => svc.cancel({ actor, gymId, campaignId, body }));
+
+// ── M7-1E controlled enrolment closure (D-R104, D-R105, D-R107, D-R108) ────────
+
+export const ownerLoyaltyCampaignClosurePreview = route('get', `${ONE}/closure-preview`, 'closurePreview',
+  'D-R107: what closing enrolment now would do → { preview: { version, committed, asOf, freshUntil, canClose, outcome: enrolment_closed | already_closed | not_allowed, refusal, effects: [codes], earningEndsAt, cards: { activeEnrolments, zeroProgress, welcomeCreditOnly, partialProgress, nearTarget, completedAwaitingIssue, issuedOutstanding, underReview, redeemed, openCases, openCorrections }, reasonCategories, confirmationRequired: true, reversible: false, estimatedOutstandingCostTzs (partner estimate) } }. Counts only, no member data. Owner and manager may read.',
+  ({ actor, gymId, campaignId }) => svc.closurePreview({ actor, gymId, campaignId }));
+
+export const ownerLoyaltyCampaignCloseEnrolment = route('post', `${ONE}/close-enrolment`, 'closeEnrolment',
+  'D-R104/D-R107 (owner only; 403 owner_required): close enrolment for good on a running (active or paused) campaign. Body { version, previewCommitted (from closure-preview), confirm: true, reasonCategory, reason 3–500 }. Nobody new joins and nobody rejoins (eligibility enrolment_closed); every existing card keeps earning until the agreed end date; nothing is released early; open revisions are withdrawn; the end date and inventory can no longer change (D-R108); it cannot be reopened. 422 confirmation_required | validation_failed; 409 version_conflict | preview_stale | enrolment_closed | invalid_transition (scheduled: cancel instead) | campaign_ended. → { campaign, closure: { cards, effects } }.',
+  ({ actor, gymId, campaignId, body }) => svc.closeEnrolment({ actor, gymId, campaignId, body }), 200,
+  { version: 7, previewCommitted: 12, confirm: true, reasonCategory: 'reward_supply_ending', reason: 'Towel supplier stops in January' });
 
 export const ownerLoyaltyCampaignDiscard = route('post', `${ONE}/discard`, 'discard',
   'Discard the open draft (D-R93). Body { version }. A new campaign\'s draft cancels it (endReason discarded); a revision draft is withdrawn and the running campaign is unchanged. Owners: any draft. Managers: only an original draft they created that was never submitted (403 owner_required with rule revision | not_creator | submission_history). The discarded terms are kept and audited. → { campaign }. 409 no_draft | version_conflict.',
@@ -130,7 +141,7 @@ export const ownerLoyaltyCampaignSettings = route('get', `${GYM}/campaign-settin
   ({ actor, gymId }) => svc.settings({ actor, gymId }));
 
 export const ownerLoyaltyCampaignCancelPreview = route('get', `${ONE}/cancel-preview`, 'cancelPreview',
-  'G5: what cancelling now would do under the CURRENT rules (subject to the M7-1E closure decision) → { preview: { version, committed, asOf, freshUntil, subjectTo, canCancel, outcome: cancelled_now | closing | not_allowed, effects: [codes], inventory, outstandingRewards, estimatedOutstandingCostTzs (partner estimate) } }. Send { version, previewCommitted } with cancel: 409 version_conflict / preview_stale if either moved.',
+  'G5: what cancelling now would do under the current rules (M7-1E) → { preview: { version, committed, asOf, freshUntil, canCancel, outcome: cancelled_now | closing | use_close_enrolment (M7-1E: running with commitments) | not_allowed, alternative, effects: [codes], inventory, outstandingRewards, estimatedOutstandingCostTzs (partner estimate) } }. Send { version, previewCommitted } with cancel: 409 version_conflict / preview_stale if either moved.',
   ({ actor, gymId, campaignId }) => svc.cancelPreview({ actor, gymId, campaignId }));
 
 export const ownerLoyaltyCampaignMemberPreview = route('post', `${ONE}/member-preview`, 'memberPreview',
