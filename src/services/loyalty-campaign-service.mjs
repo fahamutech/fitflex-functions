@@ -82,6 +82,9 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       endReason: c.endReason, startsAt: iso(c.startsAt), endsAt: iso(c.endsAt), attendanceCutoffAt: iso(c.attendanceCutoffAt),
       finalisedAt: iso(c.finalisedAt), inventoryTotal: c.inventoryTotal, committedCount: c.committedCount, fundedBy: c.fundedBy,
       passExposureReviewedInventory: c.passExposureReviewedInventory ?? null,
+      // M7-1E (D-R104): enrolment closure. The explanation and who closed stay internal; the category is shown.
+      enrolmentClosed: Boolean(c.enrolmentClosedAt), enrolmentClosedAt: iso(c.enrolmentClosedAt), enrolmentCloseCategory: c.enrolmentCloseCategory ?? null,
+      enrolmentCloseReason: c.enrolmentCloseReason ?? null, enrolmentClosedBy: c.enrolmentClosedBy ?? null,
       createdBy: c.createdBy, createdAt: iso(c.createdAt), updatedAt: iso(c.updatedAt), version: c.version,
       currentTerms: termsView(approved), openTerms: termsView(open),
       openChanges: open && approved ? R.materialChanges(approved, { ...open, endsAt: open.proposedEndsAt }) : [],
@@ -140,7 +143,8 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     'welcomeCredits', 'objective', 'createdAt', 'submittedAt', 'decidedAt', 'decisionReason', 'requiredChanges'];
   const CAMPAIGN_PUBLIC = ['id', 'gymId', 'status', 'displayStatus', 'holdBy', 'holdKind', 'holdReason', 'holdReasonCategory',
     'redemptionWhileHeld', 'endReason', 'startsAt', 'endsAt', 'attendanceCutoffAt', 'finalisedAt', 'inventoryTotal', 'committedCount',
-    'fundedBy', 'passExposureReviewedInventory', 'createdAt', 'updatedAt', 'version', 'openChanges', 'inventory'];
+    'fundedBy', 'passExposureReviewedInventory', 'enrolmentClosed', 'enrolmentClosedAt', 'enrolmentCloseCategory', 'enrolmentCloseReason',
+    'createdAt', 'updatedAt', 'version', 'openChanges', 'inventory'];
   const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
   function partnerTerms(t, people) {
     if (!t) return null;
@@ -153,13 +157,15 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   function partnerCampaign(c, people, viewerId) {
     const out = { ...pick(c, CAMPAIGN_PUBLIC), currentTerms: partnerTerms(c.currentTerms, people), openTerms: partnerTerms(c.openTerms, people),
       createdByActor: actorLabel(people, c.createdBy), createdByYou: Boolean(viewerId) && c.createdBy === viewerId };
+    if (c.enrolmentClosedBy) out.enrolmentClosedByActor = actorLabel(people, c.enrolmentClosedBy);
     if (Array.isArray(c.termsVersions)) out.termsVersions = c.termsVersions.map(t => partnerTerms(t, people));
     if (c.changed !== undefined) out.changed = c.changed;
     return out;
   }
   // Event data a gym may see (everything else in LoyaltyEvent.data stays internal).
   const HISTORY_DATA = ['revision', 'material', 'changed', 'edited', 'reasonCategory', 'ownerReviewRequired', 'inventoryFrom', 'inventoryTo',
-    'holdBy', 'holdKind', 'liftedHold', 'endsAtFrom', 'endsAtTo', 'discarded', 'attendanceCutoffAt', 'redemption', 'handover', 'termsVersion'];
+    'holdBy', 'holdKind', 'liftedHold', 'endsAtFrom', 'endsAtTo', 'discarded', 'attendanceCutoffAt', 'redemption', 'handover', 'termsVersion',
+    'enrolmentClosed', 'closeCategory', 'earningEndsAt'];
   const PARTNER_HISTORY_ENTITIES = ['campaign', 'terms', 'interruption'];
   function partnerHistory(rows, people) {
     return rows.filter(e => PARTNER_HISTORY_ENTITIES.includes(e.entityType)).map(e => ({
@@ -174,7 +180,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     const ids = [];
     const collect = c => {
       if (!c) return;
-      ids.push(c.createdBy);
+      ids.push(c.createdBy, c.enrolmentClosedBy);
       for (const t of [c.currentTerms, c.openTerms, ...(c.termsVersions || [])]) if (t) ids.push(t.createdBy, t.submittedBy, t.decidedBy);
     };
     if (out.campaign) collect(out.campaign);
@@ -375,6 +381,12 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       await closeHandover(trx, { c, status: 'withdrawn', by, at, reason: op, resolution: 'withdrawn' });
       await resolveNotices(trx, { campaignId: c.id, kinds: ['handover_returned'], resolution: 'withdrawn', by, at });
       if (op === 'cancel') await resolveNotices(trx, { campaignId: c.id, kinds: ['manager_pause', 'inventory_full'], resolution: 'withdrawn', by, at });
+    } else if (op === 'closeEnrolment') {
+      // M7-1E: a revision handover can no longer be submitted; everyone at the gym sees that enrolment closed.
+      await closeHandover(trx, { c, status: 'withdrawn', by, at, reason: 'enrolment_closed', resolution: 'withdrawn' });
+      await resolveNotices(trx, { campaignId: c.id, kinds: ['handover_returned', 'inventory_full'], resolution: 'withdrawn', by, at });
+      await addNotice(trx, { c: now2, kind: 'enrolment_closed', dedupeKey: `enrolment-closed:${c.id}`, createdBy: by, at,
+        data: { closeCategory: now2.enrolmentCloseCategory, earningEndsAt: iso(now2.endsAt) } });
     } else if (op === 'pause' && actor.role === 'manager') {
       // D-R94: a manager's pause asks the owner to review it (one item per pause).
       await addNotice(trx, { c: now2, kind: 'manager_pause', dedupeKey: `pause:${c.id}:${now2.version}`, createdBy: by, at,
@@ -394,7 +406,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   async function evaluateWarning(trx, c, { at, by = 'system:loyalty-warnings' }) {
     await trx('LoyaltyInventoryWarning').insert({ campaignId: c.id, level: null, epoch: 0, updatedAt: at }).onConflict('campaignId').ignore();
     const state = plain(await trx('LoyaltyInventoryWarning').where({ campaignId: c.id }).forUpdate().first());
-    const live = ['scheduled', 'active', 'paused'].includes(c.status);
+    const live = ['scheduled', 'active', 'paused'].includes(c.status) && !c.enrolmentClosedAt; // M7-1E: no new members, nothing to warn about
     const level = live ? R.inventoryWarningLevel({ committed: c.committedCount, total: c.inventoryTotal }) : null;
     const step = R.inventoryWarningStep({ state, now: level });
     let raised = false;
@@ -621,7 +633,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       const open = mine.find(x => OPEN_TERMS.includes(x.status));
       const lastRejected = [...mine].reverse().find(x => x.status === 'rejected');
       // D-R95: judged on the database counter (committedCount), the figure that refuses new reservations at 100%.
-      const warning = ['scheduled', 'active', 'paused'].includes(c.status) ? R.inventoryWarningLevel({ committed: c.committedCount, total: c.inventoryTotal }) : null;
+      const warning = ['scheduled', 'active', 'paused'].includes(c.status) && !c.enrolmentClosedAt ? R.inventoryWarningLevel({ committed: c.committedCount, total: c.inventoryTotal }) : null;
       const attention = [];
       if (open?.status === 'draft' && c.status === 'draft' && lastRejected) attention.push('changes_requested');
       else if (open?.status === 'draft') attention.push(c.status === 'draft' ? 'draft_not_submitted' : 'revision_not_submitted');
@@ -629,6 +641,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       if (c.status === 'paused') attention.push(c.holdBy === 'owner' ? 'paused_by_gym' : 'held_by_fitflex');
       if (warning) attention.push(`inventory_${warning}`);
       if (c.status === 'closing') attention.push('closing');
+      if (c.enrolmentClosedAt && ['active', 'paused'].includes(c.status)) attention.push('enrolment_closed');
       const activeMembers = Number(enrolRows.find(r => r.campaignId === c.id)?.n || 0);
       if (['scheduled', 'active', 'paused', 'pending_approval'].includes(c.status)) totals.live += 1;
       if (attention.length) totals.needsAttention += 1;
@@ -636,7 +649,8 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       if (['scheduled', 'active', 'paused'].includes(c.status)) totals.available += inv.available;
       return { id: c.id, status: c.status, displayStatus: v.displayStatus, name: t?.name ?? null, rewardName: t?.rewardName ?? null, objective: t?.objective ?? null,
         startsAt: v.startsAt, endsAt: v.endsAt, holdBy: c.holdBy ?? null, holdKind: c.holdKind ?? null, holdReasonCategory: c.holdReasonCategory ?? null,
-        version: c.version, termsVersion: t?.version ?? null, openChange: open?.status ?? null, activeMembers, inventory: inv, inventoryWarning: warning, attention };
+        version: c.version, termsVersion: t?.version ?? null, openChange: open?.status ?? null, activeMembers, inventory: inv, inventoryWarning: warning, attention,
+        enrolmentClosed: Boolean(c.enrolmentClosedAt), enrolmentClosedAt: iso(c.enrolmentClosedAt) };
     });
     // Nested (not a top-level `campaigns`): these are summaries already free of people ids, not full campaign views.
     return { overview: { gymId, asOf: at.toISOString(), totals, campaigns } };
@@ -675,9 +689,11 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     const eff = R.cancellationEffects(c, inv);
     const approved = (await loadTerms(db, c.id)).find(t => t.status === 'approved');
     const outstanding = inv.reservedProgressing + inv.issuedOutstanding + inv.underReview;
+    // M7-1E: for a running campaign with commitments the answer points to the closure preview (same figures).
     return { preview: {
       campaignId: c.id, version: c.version, committed: c.committedCount, asOf: at.toISOString(), freshUntil: new Date(+at + 5 * 60_000).toISOString(),
-      subjectTo: 'M7-1E', canCancel: R.can(found.actor.role, 'campaign.cancel') && eff.outcome !== 'not_allowed', outcome: eff.outcome, effects: eff.effects,
+      canCancel: R.can(found.actor.role, 'campaign.cancel') && ['cancelled_now', 'closing'].includes(eff.outcome), outcome: eff.outcome, effects: eff.effects,
+      alternative: eff.outcome === 'use_close_enrolment' ? (c.enrolmentClosedAt ? null : 'close_enrolment') : null,
       inventory: inv, outstandingRewards: outstanding,
       estimatedOutstandingCostTzs: Number.isInteger(approved?.estimatedCostTzs) ? outstanding * approved.estimatedCostTzs : null,
       costBasis: 'partner_estimate_not_a_fitflex_charge',
@@ -708,7 +724,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     if (!Number.isInteger(next) || next < 1 || next > R.TERMS_LIMITS.inventoryTotal[1]) return fail('validation_failed', 422, { fields: [{ path: 'inventoryTotal', code: 'out_of_range' }] });
     const approved = (await loadTerms(db, c.id)).find(t => t.status === 'approved') ?? (await loadTerms(db, c.id)).find(t => OPEN_TERMS.includes(t.status));
     const impact = R.inventoryCostImpact({ inventoryTotal: c.inventoryTotal, next, estimatedCostTzs: approved?.estimatedCostTzs });
-    const refusal = next <= c.inventoryTotal ? 'not_an_increase'
+    const refusal = c.enrolmentClosedAt ? 'enrolment_closed' : next <= c.inventoryTotal ? 'not_an_increase'
       : !R.checkExposureCeiling({ approvedTerms: approved?.status === 'approved' ? approved : null, reviewedInventory: c.passExposureReviewedInventory, next }).ok ? 'pass_exposure_review_required'
         : !R.can(found.actor.role, 'campaign.inventory') ? 'owner_required' : null;
     return { preview: { campaignId: c.id, version: c.version, ...impact, allowed: !refusal, refusal } };
@@ -756,6 +772,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       actor = found.actor;
       if (!R.can(actor.role, 'campaign.manage')) return fail('role_not_allowed', 403);
       const stale = versionOk(c, body); if (stale) return stale;
+      if (c.enrolmentClosedAt) return fail('enrolment_closed', 409); // M7-1E: no revision of a closed campaign
       const terms = await loadTerms(trx, c.id);
       const draft = terms.find(t => t.status === 'draft');
       if (!draft) return fail('no_draft', 409, { status: c.status });
@@ -811,6 +828,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       actor = found.actor;
       const denied = ownerOnly(actor, 'campaign.submit'); if (denied) return denied; // D-R81: new campaigns and revisions
       const stale = versionOk(c, body); if (stale) return stale;
+      if (c.enrolmentClosedAt) return fail('enrolment_closed', 409); // M7-1E
       const draft = (await loadTerms(trx, c.id)).find(t => t.status === 'draft');
       if (!draft) return fail('no_draft', 409, { status: c.status });
       if (c.status !== 'draft' && !REVISABLE.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
@@ -884,6 +902,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       if (!R.can(actor.role, 'campaign.manage')) return fail('role_not_allowed', 403);
       const stale = versionOk(c, body); if (stale) return stale;
       if (!REVISABLE.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
+      if (c.enrolmentClosedAt) return fail('enrolment_closed', 409); // M7-1E (D-R107, D-R108): no reopening or extension by revision
       const terms = await loadTerms(trx, c.id);
       if (terms.some(t => OPEN_TERMS.includes(t.status))) return fail('revision_open', 409);
       const approved = terms.find(t => t.status === 'approved');
@@ -977,6 +996,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       const denied = ownerOnly(actor, 'campaign.inventory'); if (denied) return denied; // D-R81
       const stale = versionOk(c, body); if (stale) return stale;
       if (!INVENTORY_STATUSES.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
+      if (c.enrolmentClosedAt) return fail('enrolment_closed', 409); // M7-1E: no new members, so no new inventory
       const next = body?.inventoryTotal;
       const ok = R.checkInventoryChange({ next, committed: c.committedCount });
       if (!ok.ok) return fail(ok.error === 'below_committed' ? 'below_committed' : 'validation_failed', ok.error === 'below_committed' ? 409 : 422,
@@ -1016,6 +1036,12 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       // G5: a client that showed the commitments preview may send the committed count it showed; if it moved, refuse.
       if (body?.previewCommitted !== undefined && Number(body.previewCommitted) !== Number(c.committedCount)) {
         return fail('preview_stale', 409, { committed: c.committedCount, previewCommitted: body.previewCommitted });
+      }
+      // M7-1E (D-R104, D-R106): members' commitments are never cut short by one person. The owner closes enrolment;
+      // FitFlex ends a campaign early only through emergency termination (two administrators).
+      if (R.hasMemberCommitments(c)) {
+        return actor.role === 'admin' ? fail('use_emergency_termination', 409, { committed: c.committedCount })
+          : fail('use_close_enrolment', 409, { committed: c.committedCount, enrolmentClosed: Boolean(c.enrolmentClosedAt) });
       }
       const direct = ['draft', 'pending_approval'].includes(c.status) || (c.status === 'scheduled' && c.committedCount === 0);
       const to = direct ? 'cancelled' : 'closing';
@@ -1074,6 +1100,82 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
         after: { status: next.status, revision: isRevision } });
       await afterChange(trx, { op: 'discard', c, actor, at }); // M7-1D: handover, notices, warnings
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
+    });
+  }
+
+  // ── M7-1E: controlled enrolment closure (D-R104, D-R105, D-R107, D-R108) ────────────────────────────────────────
+
+  /** The members' cards of a campaign in closure buckets (counts only, no member data). */
+  async function closureFacts(q, c) {
+    const approved = (await loadTerms(q, c.id)).find(t => t.status === 'approved') ?? null;
+    const enrolments = (await q('LoyaltyEnrolment').where({ campaignId: c.id, status: 'active' }).select('id')).map(r => r.id);
+    const sums = enrolments.length ? await q('LoyaltyStampEntry').whereIn('enrolmentId', enrolments).groupBy('enrolmentId').select('enrolmentId')
+      .sum({ live: 'delta' }).select(q.raw(`count(*) FILTER (WHERE "entryType" = 'earn' AND via IS DISTINCT FROM 'welcome_credit')::int AS "ownEarns"`)) : [];
+    const completions = enrolments.length ? await q('LoyaltyCompletion').whereIn('enrolmentId', enrolments).where({ status: 'pending_issuance' }).pluck('enrolmentId') : [];
+    const byE = new Map(sums.map(r => [r.enrolmentId, r]));
+    const cards = enrolments.map(id => ({ live: Number(byE.get(id)?.live || 0), welcomeOnly: Number(byE.get(id)?.ownEarns || 0) === 0,
+      completion: completions.includes(id) ? 'pending_issuance' : null }));
+    const rewards = (await q('LoyaltyReward').where({ campaignId: c.id }).whereIn('status', ['issued', 'under_review', 'redeemed']).select('status')).map(plain);
+    const [{ n: openCases }] = await q('LoyaltyRedemptionCase').where({ campaignId: c.id }).whereNot({ status: 'resolved' }).count({ n: '*' });
+    const [{ n: openItems }] = await q('LoyaltyReconcileItem').where({ campaignId: c.id, status: 'open' }).count({ n: '*' });
+    const buckets = R.cardBuckets({ cards, rewards, openCases, openCorrections: openItems, required: approved?.stampsRequired });
+    return { buckets, approved };
+  }
+
+  /** D-R107: what closing enrolment would do now. Owner and manager may read; only the owner may close. Writes nothing. */
+  async function closurePreview({ actor, gymId, campaignId }) {
+    const found = await enter(db, { actor, gymId, campaignId });
+    if (found.error) return found;
+    const c = found.campaign;
+    const at = now();
+    const { buckets, approved } = await closureFacts(db, c);
+    const eff = R.closureEffects(c, buckets);
+    const outstanding = buckets.activeEnrolments + buckets.issuedOutstanding + buckets.underReview;
+    return { preview: {
+      campaignId: c.id, version: c.version, committed: c.committedCount, asOf: at.toISOString(), freshUntil: new Date(+at + 5 * 60_000).toISOString(),
+      canClose: eff.allowed && R.can(found.actor.role, 'campaign.close_enrolment'), outcome: eff.outcome, refusal: eff.refusal, effects: eff.effects,
+      earningEndsAt: eff.earningEndsAt, cards: buckets, reasonCategories: R.CLOSURE_REASON_CATEGORIES, confirmationRequired: true, reversible: false,
+      estimatedOutstandingCostTzs: Number.isInteger(approved?.estimatedCostTzs) ? outstanding * approved.estimatedCostTzs : null,
+      costBasis: 'partner_estimate_not_a_fitflex_charge',
+    } };
+  }
+
+  /**
+   * D-R104/D-R107 (owner): close enrolment for good. Body { version, previewCommitted, confirm: true, reasonCategory, reason }.
+   * New joins and rejoins stop at once; every existing card keeps earning until the agreed end date (stamps are judged at
+   * visit time, so late processing, reversal and reinstatement work as before); nothing is released early; open revisions
+   * are withdrawn; the end date and inventory are frozen (D-R108). The campaign then ends normally at endsAt.
+   */
+  async function closeEnrolment({ actor, gymId, campaignId, body }) {
+    const input = R.checkClosureInput(body);
+    if (input.fields) return fail('validation_failed', 422, { fields: input.fields });
+    if (body?.confirm !== true) return fail('confirmation_required', 422, { fields: [{ path: 'confirm', code: 'must_confirm' }] });
+    if (!Number.isInteger(body?.previewCommitted)) return fail('validation_failed', 422, { fields: [{ path: 'previewCommitted', code: 'required' }] });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      actor = found.actor;
+      const denied = ownerOnly(actor, 'campaign.close_enrolment'); if (denied) return denied;
+      const stale = versionOk(c, body); if (stale) return stale;
+      if (body.previewCommitted !== Number(c.committedCount)) return fail('preview_stale', 409, { committed: c.committedCount, previewCommitted: body.previewCommitted });
+      const { buckets } = await closureFacts(trx, c);
+      const eff = R.closureEffects(c, buckets);
+      if (!eff.allowed) return fail(eff.refusal === 'use_cancel' ? 'invalid_transition' : eff.refusal, 409, { status: c.status, alternative: eff.refusal === 'use_cancel' ? 'cancel' : null });
+      if (+new Date(c.endsAt) <= +at) return fail('campaign_ended', 409);
+      for (const t of (await loadTerms(trx, c.id)).filter(x => OPEN_TERMS.includes(x.status))) {
+        await trx('LoyaltyCampaignTerms').where({ id: t.id }).update({ status: 'withdrawn', updatedAt: at });
+        await record(trx, { actor, at, entityType: 'terms', entityId: t.id, campaign: c, termsId: t.id, fromState: t.status, toState: 'withdrawn', reason: 'enrolment closed' });
+      }
+      const evidence = { asOf: at.toISOString(), committed: c.committedCount, cards: buckets, effects: eff.effects };
+      const next = await bump(trx, c, { enrolmentClosedAt: at, enrolmentClosedBy: actor.id, enrolmentCloseCategory: input.value.category,
+        enrolmentCloseReason: input.value.explanation, enrolmentClosePreview: JSON.stringify(evidence) }, at);
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: c.status, toState: c.status, reason: input.value.explanation,
+        data: { enrolmentClosed: true, closeCategory: input.value.category, earningEndsAt: iso(c.endsAt), cards: buckets }, action: 'loyalty.campaign_enrolment_closed',
+        before: { enrolmentClosed: false, committed: c.committedCount }, after: { enrolmentClosed: true, closeCategory: input.value.category, cards: buckets } });
+      await afterChange(trx, { op: 'closeEnrolment', c, actor, at });
+      return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)), closure: { cards: buckets, effects: eff.effects } };
     });
   }
 
@@ -1149,6 +1251,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       const terms = await loadTerms(trx, c.id);
       const pending = terms.find(t => t.status === 'pending_approval');
       if (!pending) return fail('nothing_pending', 409, { status: c.status });
+      if (c.enrolmentClosedAt) return fail('enrolment_closed', 409); // M7-1E: approval never reopens a closed campaign
       if (await selfInterest(trx, actor.id, c, pending)) return fail('self_approval', 403);
       const ready = await gymReady(trx, c.gymId);
       if (ready.error) return ready;
@@ -1295,6 +1398,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       const c = found.campaign;
       const stale = versionOk(c, body); if (stale) return stale;
       if (!INVENTORY_STATUSES.includes(c.status)) return fail('invalid_transition', 409, { status: c.status });
+      if (c.enrolmentClosedAt) return fail('enrolment_closed', 409); // M7-1E: the reviewed ceiling only matters for new members
       const approvedTerms = (await loadTerms(trx, c.id)).find(t => t.status === 'approved');
       if (!R.reachesPassVisitors(approvedTerms)) return fail('not_pass_audience', 409);
       if (await selfInterest(trx, actor.id, c, approvedTerms)) return fail('self_approval', 403);
@@ -1330,7 +1434,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   }
 
   return {
-    list, detail, createDraft, editDraft, check, submit, withdraw, createRevision, pause, resume, increaseInventory, cancel, discard,
+    list, detail, createDraft, editDraft, check, submit, withdraw, createRevision, pause, resume, increaseInventory, cancel, discard, closurePreview, closeEnrolment,
     history, inventory, overview, settings, cancelPreview, memberPreview, inventoryPreview, adminList,
     prepareHandover, handover, returnHandover, notices, readNotice, resolveNotice, scanInventoryWarnings, approve, reject, suspend, liftSuspension, commitments, reviewPassExposure, partnerize,
   };

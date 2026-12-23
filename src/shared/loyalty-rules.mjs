@@ -764,7 +764,8 @@ export const CAPABILITIES = Object.freeze({
   'campaign.discard': ['owner', 'manager'],          // D-R93: manager only own, never-submitted original drafts
   'campaign.pause': ['owner', 'manager'],            // D-R94: structured reason required
   'campaign.resume': ['owner', 'manager'],           // own (voluntary) pause only
-  'campaign.cancel': ['owner'],
+  'campaign.cancel': ['owner'],                      // M7-1E (D-R104): only campaigns with no member commitments
+  'campaign.close_enrolment': ['owner'],             // M7-1E (D-R104, D-R107): irreversible; preview + confirmation
   'campaign.inventory': ['owner'],                   // D-R81: raise inventory (never below committed)
   'campaign.handover': ['manager'],                  // D-R99: a manager sends prepared terms to the owner
   'campaign.handover.return': ['owner'],             // D-R99: the owner returns them to the manager
@@ -920,7 +921,7 @@ export const LOYALTY_CONSENT_VERSION = 'loyalty-consent-draft-1';
 
 /** Every answer to "may I join this campaign now?", in the order they are checked. */
 export const MEMBER_ELIGIBILITY = Object.freeze(['visits_required', 'programme_unavailable', 'gym_unavailable', 'campaign_unavailable', 'campaign_expired',
-  'campaign_paused', 'administrative_restriction', 'membership_required', 'membership_expired', 'category_excluded', 'already_enrolled',
+  'enrolment_closed', 'campaign_paused', 'administrative_restriction', 'membership_required', 'membership_expired', 'category_excluded', 'already_enrolled',
   'already_rewarded', 'campaign_full', 'eligible']);
 
 /**
@@ -938,6 +939,9 @@ export function memberEligibility(f) {
   if (!f.enablement?.enabled || !f.enablement?.stampsEnabled || !f.gymAllowed) return out('gym_unavailable');
   if (!c || !f.terms || ['draft', 'pending_approval', 'cancelled'].includes(c.status)) return out('campaign_unavailable');
   if (['closing', 'completed'].includes(c.status) || ms(now) >= ms(c.endsAt)) return out('campaign_expired');
+  // M7-1E (D-R104, D-R107): enrolment closed for good. Members already in keep their card (already_enrolled below);
+  // nobody new joins and nobody who left rejoins. Checked before the pause, which is temporary.
+  if (c.enrolmentClosedAt && !f.openEnrolment) return out('enrolment_closed');
   if (c.status === 'paused') return out(c.holdBy === 'owner' ? 'campaign_paused' : 'administrative_restriction');
   if (c.status !== 'active') return out('campaign_unavailable');
   // Also a member FitFlex removed from this campaign, or with an open fraud investigation (D-R27): no way back by rejoining.
@@ -970,7 +974,7 @@ export function memberEligibility(f) {
 /** Enrolment-attempt outcome for an eligibility reason (LoyaltyEnrolmentAttempt.outcome). */
 export const ATTEMPT_OUTCOME_OF = Object.freeze({
   programme_unavailable: 'programme_unavailable', gym_unavailable: 'gym_unavailable', campaign_unavailable: 'campaign_not_open',
-  campaign_expired: 'campaign_expired', campaign_paused: 'campaign_paused', administrative_restriction: 'administrative_restriction',
+  campaign_expired: 'campaign_expired', enrolment_closed: 'enrolment_closed', campaign_paused: 'campaign_paused', administrative_restriction: 'administrative_restriction',
   membership_required: 'membership_required', membership_expired: 'membership_expired', category_excluded: 'category_excluded',
   visits_required: 'membership_required',
   already_enrolled: 'already_enrolled', already_rewarded: 'already_rewarded', campaign_full: 'capacity_full', eligible: 'enrolled',
@@ -1307,6 +1311,9 @@ export function cancellationEffects(c, inv) {
   if (['cancelled', 'completed', 'closing'].includes(c.status)) return { outcome: 'not_allowed', effects: [`already_${c.status}`] };
   const direct = ['draft', 'pending_approval'].includes(c.status) || (c.status === 'scheduled' && Number(c.committedCount) === 0);
   if (direct) return { outcome: 'cancelled_now', effects: ['campaign_ends_now', 'open_terms_withdrawn', 'no_member_affected'] };
+  // M7-1E (D-R104): a running campaign with member commitments is never cut short by the gym. The owner closes enrolment
+  // instead (members keep earning until the end date); only FitFlex (two administrators, D-R106) can end it early.
+  if (hasMemberCommitments(c)) return { outcome: 'use_close_enrolment', effects: ['cancellation_not_available_members_committed', c.enrolmentClosedAt ? 'enrolment_already_closed' : 'close_enrolment_instead'] };
   const effects = ['new_enrolments_stop_now', 'visits_after_now_earn_no_stamp', 'open_terms_withdrawn', 'campaign_closes_after_reconciliation'];
   if (inv.reservedProgressing) effects.push('progressing_cards_keep_reservation_until_finalised');
   if (inv.issuedOutstanding) effects.push('issued_rewards_stay_redeemable_until_expiry');
@@ -1350,6 +1357,7 @@ export const CAMPAIGN_ERROR_CODES = Object.freeze({
   version_conflict: 409, invalid_transition: 409, active_campaign_exists: 409, nothing_pending: 409, no_draft: 409,
   revision_open: 409, not_an_increase: 409, below_committed: 409, window_passed: 409, gym_not_eligible: 409, gym_not_enabled: 409,
   notice_not_found: 404, not_acknowledgeable: 409, no_handover: 409, handover_stale: 409, validation_blocked: 409,
+  enrolment_closed: 409, use_close_enrolment: 409, use_emergency_termination: 409, confirmation_required: 422, nothing_to_close: 409,
   not_suspended: 409, campaign_ended: 409, closure_permanent: 409, admin_hold: 403, system_hold: 403, pass_exposure_review_required: 409, not_pass_audience: 409, preview_stale: 409,
   loyalty_unavailable: 503,
 });
@@ -1367,6 +1375,7 @@ export const NOTICE_KINDS = Object.freeze({
   inventory_low: { audience: 'gym', action: false, acknowledge: false },        // D-R95 80%
   inventory_critical: { audience: 'gym', action: false, acknowledge: false },   // D-R95 95%
   inventory_full: { audience: 'owner', action: true, acknowledge: true },       // D-R95 100%: only the owner can add
+  enrolment_closed: { audience: 'gym', action: false, acknowledge: false },     // M7-1E (D-R104): owner closed enrolment
 });
 export const NOTICE_RESOLUTIONS = Object.freeze(['acknowledged', 'submitted', 'returned', 'invalidated', 'withdrawn', 'resumed', 'rearmed', 'superseded']);
 
@@ -1392,4 +1401,95 @@ export function inventoryWarningStep({ state, now: level }) {
   if (warningRank(level) > warningRank(was)) return { raise: level, epoch, level, rearmed: false, resolveAbove: null };
   if (warningRank(level) < warningRank(was)) return { raise: null, epoch: epoch + 1, level, rearmed: true, resolveAbove: warningRank(level) };
   return { raise: null, epoch, level: was, rearmed: false, resolveAbove: null };
+}
+
+// ══ M7-1E — controlled enrolment closure (D-R104, D-R105, D-R107, D-R108, D-R109) ═════════════════════════════════════
+
+/** Running campaigns whose members hold commitments (a reservation, an issued, under-review or redeemed reward). */
+export function hasMemberCommitments(c) {
+  return ['active', 'paused'].includes(c?.status) && Number(c?.committedCount) > 0;
+}
+
+/**
+ * Why an owner closes enrolment. A small set for reporting; the free-text explanation (3–500) says the rest.
+ * PROPOSED values (M7-1E report §D): the founder brief fixes no taxonomy.
+ */
+export const CLOSURE_REASON_CATEGORIES = Object.freeze(['reward_supply_ending', 'budget_limit', 'business_change', 'campaign_review', 'other']);
+
+/** D-R104/D-R107: body of close-enrolment → { value: { category, explanation } } | { fields }. Confirmation is explicit. */
+export function checkClosureInput(body) {
+  const fields = [];
+  if (!CLOSURE_REASON_CATEGORIES.includes(body?.reasonCategory)) fields.push({ path: 'reasonCategory', code: 'invalid' });
+  const r = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  if (!r) fields.push({ path: 'reason', code: 'required' });
+  else if (r.length < 3 || r.length > 500) fields.push({ path: 'reason', code: 'length' });
+  if (fields.length) return { fields };
+  return { value: { category: body.reasonCategory, explanation: r } };
+}
+
+/**
+ * The members' cards of one campaign, sorted into what closure (or termination) means for each. Pure.
+ * cards: [{ status (enrolment), live, welcomeOnly, completion, reward }] for ACTIVE enrolments, plus rewards of the
+ * campaign (any enrolment) and open cases. `required` = stamps to complete.
+ */
+export function cardBuckets({ cards = [], rewards = [], openCases = 0, openCorrections = 0, required }) {
+  const need = Number(required);
+  const out = { activeEnrolments: 0, zeroProgress: 0, welcomeCreditOnly: 0, partialProgress: 0, nearTarget: 0, completedAwaitingIssue: 0,
+    issuedOutstanding: 0, underReview: 0, redeemed: 0, openCases: Number(openCases) || 0, openCorrections: Number(openCorrections) || 0 };
+  for (const k of cards) {
+    out.activeEnrolments += 1;
+    const live = Number(k.live) || 0;
+    if (k.completion === 'pending_issuance') out.completedAwaitingIssue += 1;
+    else if (live <= 0) out.zeroProgress += 1;
+    else if (k.welcomeOnly) out.welcomeCreditOnly += 1;
+    else if (Number.isInteger(need) && live >= need - 1) out.nearTarget += 1;
+    else out.partialProgress += 1;
+  }
+  for (const r of rewards) {
+    if (r.status === 'issued') out.issuedOutstanding += 1;
+    else if (r.status === 'under_review') out.underReview += 1;
+    else if (r.status === 'redeemed') out.redeemed += 1;
+  }
+  return out;
+}
+
+/**
+ * D-R104/D-R107: what closing enrolment NOW does. Pure. → { allowed, refusal, outcome, effects, earningEndsAt }
+ * Nothing is released, removed or cut short: every existing card keeps earning until the agreed end date.
+ */
+export function closureEffects(c, buckets = {}) {
+  const base = { earningEndsAt: c?.endsAt ? new Date(c.endsAt).toISOString() : null };
+  if (c?.enrolmentClosedAt) return { ...base, allowed: false, refusal: 'enrolment_closed', outcome: 'already_closed', effects: [] };
+  if (!['active', 'paused'].includes(c?.status)) {
+    return { ...base, allowed: false, refusal: c?.status === 'scheduled' ? 'use_cancel' : 'invalid_transition', outcome: 'not_allowed', effects: [] };
+  }
+  const effects = ['new_enrolments_stop_now', 'rejoining_refused', 'existing_cards_keep_earning_until_end_date', 'end_date_cannot_be_extended',
+    'inventory_cannot_be_increased', 'open_revisions_withdrawn', 'cannot_be_reopened'];
+  if (buckets.zeroProgress) effects.push('zero_progress_cards_protected');
+  if (buckets.welcomeCreditOnly) effects.push('welcome_credit_cards_protected');
+  if (buckets.partialProgress || buckets.nearTarget) effects.push('partial_cards_protected');
+  if (buckets.completedAwaitingIssue || buckets.issuedOutstanding) effects.push('earned_rewards_kept');
+  if (buckets.underReview) effects.push('under_review_rewards_continue_review');
+  if (buckets.openCases || buckets.openCorrections) effects.push('open_cases_continue');
+  if (c.status === 'paused') effects.push(c.holdBy === 'owner' ? 'your_pause_continues' : 'fitflex_hold_continues');
+  effects.push('unfinished_reservations_released_only_after_final_reconciliation');
+  return { ...base, allowed: true, refusal: null, outcome: 'enrolment_closed', effects };
+}
+
+/**
+ * D-R109: the campaign situation a member's card shows, from persisted state only (no push needed). Pure.
+ * → null | { code, since, earningEndsAt, remainingStamps, rewardKept, support: 'help_centre' }
+ * codes: enrolment_closed | emergency_suspension | termination_under_review | terminated
+ */
+export function memberCampaignStatus({ campaign: c, termination = null, live = null, required = null, reward = null }) {
+  if (!c) return null;
+  const remaining = Number.isInteger(required) && Number.isFinite(Number(live)) ? Math.max(0, required - Number(live)) : null;
+  const rewardKept = ['issued', 'under_review', 'redeemed'].includes(reward?.status) || reward?.completion === 'pending_issuance';
+  const out = (code, since, extra = {}) => ({ code, since: since ? new Date(since).toISOString() : null, earningEndsAt: c.endsAt ? new Date(c.endsAt).toISOString() : null,
+    remainingStamps: remaining, rewardKept, support: 'help_centre', ...extra });
+  if (c.terminatedAt) return out('terminated', c.terminatedAt, { earningEndsAt: c.attendanceCutoffAt ? new Date(c.attendanceCutoffAt).toISOString() : null });
+  if (termination?.status === 'proposed') return out('termination_under_review', termination.initiatedAt);
+  if (c.status === 'paused' && c.holdBy === 'admin' && holdBlocksRedemption(c.holdKind)) return out('emergency_suspension', c.updatedAt);
+  if (c.enrolmentClosedAt && ['active', 'paused'].includes(c.status)) return out('enrolment_closed', c.enrolmentClosedAt);
+  return null;
 }
