@@ -9,7 +9,7 @@ dotenv.config();
 import knexFactory from 'knex';
 import { redactAuditValue } from '../shared/audit-redact.mjs';
 import pg from 'pg';
-import { checkUatSettings, isUatMode, uatAfterCreate, verifyUatAtStartup } from './uat-database-guard.mjs';
+import { checkUatSettings, isUatMode, markUatVerified, uatAfterCreate, verifyUatAtStartup } from './uat-database-guard.mjs';
 
 // pg returns NUMERIC/DECIMAL as strings to avoid precision loss. Ours are all
 // small measurements (ratings, weightKg, distanceKm — never money), so parse
@@ -52,7 +52,10 @@ export { db };
 // UAT: check the real connection at start-up and stop the process if it is not the expected UAT database.
 if (UAT) {
   verifyUatAtStartup(connectionString, uatSettings.database)
-    .then(() => console.log(`[uat-guard] UAT database verified: ${uatSettings.database} as ${uatSettings.account}.`))
+    .then(() => {
+      markUatVerified(uatSettings.database);
+      console.log(`[uat-guard] UAT database verified: ${uatSettings.database} as ${uatSettings.account}.`);
+    })
     .catch(err => { console.error(`FATAL: ${err.message}`); process.exit(1); });
 }
 

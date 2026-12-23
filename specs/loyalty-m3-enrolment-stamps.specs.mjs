@@ -109,7 +109,7 @@ async function world({ month, stampsRequired = 3, inventoryTotal = 20, allowedCa
   let c = (await svc.createDraft({ actor: owner, gymId: g, body })).campaign;
   assert.ok(c, 'draft created');
   c = (await svc.submit({ actor: owner, gymId: g, campaignId: c.id, body: { version: c.version } })).campaign;
-  c = (await svc.approve({ actor: admin, campaignId: c.id, body: { version: c.version } })).campaign;
+  c = (await svc.approve({ actor: admin, campaignId: c.id, body: { version: c.version, passExposureAcknowledged: true, passExposureNote: 'Spec: Pass exposure checked (M7-1B G11)' } })).campaign;
   now = new Date(+eatDayBounds(`2026-${mm}-02`).start + 60_000);
   process.env.LOYALTY_LIFECYCLE = 'true';
   await life.run();
@@ -427,7 +427,7 @@ test('E2 campaign paused at the visit never qualifies; a later resume does not m
   const e = await joined(w, u, day(w, 2, 8));
   w.set(day(w, 3, 8));
   let c = await db('LoyaltyCampaign').where({ id: w.c.id }).first();
-  const p = await w.svc.pause({ actor: w.owner, gymId: w.g, campaignId: c.id, body: { version: c.version, reason: 'Renovation week' } });
+  const p = await w.svc.pause({ actor: w.owner, gymId: w.g, campaignId: c.id, body: { version: c.version, reasonCategory: 'temporary_closure', reason: 'Renovation week' } });
   assert.ok(p.campaign, JSON.stringify(p));
   const paused = await visit(u, w.g, day(w, 3, 10));
   w.set(day(w, 4, 8));
@@ -787,7 +787,7 @@ test('D-R30: a closing campaign never takes a visit that belongs to the newer ca
   await w.life.run();
   let b = (await w.svc.createDraft({ actor: w.owner, gymId: w.g, body: draftBody({ startsAt: '2026-10-29', endsAt: '2026-11-15' }) })).campaign;
   b = (await w.svc.submit({ actor: w.owner, gymId: w.g, campaignId: b.id, body: { version: b.version } })).campaign;
-  b = (await w.svc.approve({ actor: w.admin, campaignId: b.id, body: { version: b.version } })).campaign;
+  b = (await w.svc.approve({ actor: w.admin, campaignId: b.id, body: { version: b.version, passExposureAcknowledged: true, passExposureNote: 'Spec: Pass exposure checked (M7-1B G11)' } })).campaign;
   w.set(day(w, 29, 1));
   await w.life.run();
   assert.equal((await db('LoyaltyCampaign').where({ id: w.c.id }).first()).status, 'closing');

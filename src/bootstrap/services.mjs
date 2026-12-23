@@ -39,6 +39,7 @@ import { createOrgMembershipService } from '../services/org-membership-service.m
 import { createInvitationService } from '../services/invitation-service.mjs';
 import { createIdentifierService } from '../services/identifier-service.mjs';
 import { createHrOrgConversionService } from '../services/hr-org-conversion-service.mjs';
+import { partnerBillingProviderOn, partnerProviderInitiationOn, partnerProviderCheckoutOn, partnerProviderAdminOn, partnerProviderReconcileOn, partnerProviderAmountAttestedOn } from '../shared/feature-flags.mjs';
 import { azampayPaymentsOn, azampayTrainerProductsOn, azampayShopOrdersOn, azampaySandboxSettlesOn, azampaySandboxUnsignedCallbacksOn, azampayBankCheckoutOn, azampayCheckoutPageOn, scheduledRenewalsOn } from '../shared/feature-flags.mjs';
 import { orgOnlySponsorsOn, identityFlag, trainerSessionOutcomesOn, vendorVatOn, eventsModuleOn } from '../shared/feature-flags.mjs';
 import { createPgEventStore } from '../infra/event-store-pg.mjs';
@@ -175,6 +176,7 @@ import { createPartnerAddOnService } from '../services/partner-addon-service.mjs
 import { createPartnerUsageService } from '../services/partner-usage-service.mjs';
 import { createPartnerCostService } from '../services/partner-cost-service.mjs';
 import { createPartnerRetentionService } from '../services/partner-retention-service.mjs';
+import { createPartnerProviderPaymentService } from '../services/partner-provider-payment-service.mjs';
 import { createPartnerLookupService } from '../services/partner-lookup-service.mjs';
 import { createPartnerObservationService } from '../services/partner-observation-service.mjs';
 import { createPartnerIntelligenceService } from '../services/partner-intelligence-service.mjs';
@@ -207,6 +209,7 @@ import { createShopPreferenceService } from '../services/shop-preference-service
 import { createPgShopPreferenceStore, forgetShopPreference } from '../infra/shop-preference-store-pg.mjs';
 import { signServedToken } from '../auth/promotion-token.mjs';
 import { createPromotionEventsService } from '../services/promotion-events-service.mjs';
+import { createWebsiteIntakeService } from '../services/website-intake-service.mjs';
 import { createPromotionAnalyticsService } from '../services/promotion-analytics-service.mjs';
 import { createZebraDocumentStore, createZebraPublicStore } from '../infra/storage-client.mjs';
 import { createPgEventCatalogueStore } from '../infra/event-catalogue-store-pg.mjs';
@@ -2015,6 +2018,12 @@ export const partnerUsageService = createPartnerUsageService({ db, plans: partne
 export const partnerCostService = createPartnerCostService({ db, billing: partnerBillingService });
 // P5b (PARTNER_USAGE_RETENTION, off): retention policies, legal holds, deletion preview and archival manifests. Never deletes.
 export const partnerRetentionService = createPartnerRetentionService({ db, billing: partnerBillingService });
+// P5c (PARTNER_BILLING_PROVIDER_*, all off): partner invoice payment through the AzamPay SANDBOX. Callbacks for attempts that
+// already exist are processed whatever the switches say (routed inside POST /webhooks/azampay by the "pbk" reference).
+export const partnerProviderPaymentService = createPartnerProviderPaymentService({
+  db, billing: partnerBillingService, client: () => azampayClient,
+  flags: { provider: partnerBillingProviderOn, initiation: partnerProviderInitiationOn, checkout: partnerProviderCheckoutOn, admin: partnerProviderAdminOn, reconcile: partnerProviderReconcileOn, amountAttested: partnerProviderAmountAttestedOn },
+});
 // P5b (PARTNER_BILLING_LOOKUP, off): finance-only billing-account lookup, scope partner_billing_lookup.
 export const partnerLookupService = createPartnerLookupService({ db, billing: partnerBillingService });
 // P5b (PARTNER_USAGE_OBSERVATION, off): isolated observation runs (non-production only) and Commercial Intelligence.
@@ -2090,3 +2099,6 @@ if (loyaltyFlags().loyalty && process.env.FITFLEX_SKIP_LOYALTY_START_RECORD !== 
 // FitFlex Rewards · M6b: partner correction requests, member disputes, FitFlex case decisions and appeals
 // (LOYALTY_REDEMPTION_CORRECTIONS). docs/loyalty-m6b-redemption-cases.md. Dormant; NO job is registered.
 export const loyaltyRedemptionCaseService = createLoyaltyRedemptionCaseService({ db, flags: loyaltyFlags, redemption: loyaltyRedemptionService });
+// Website intake (dormant: routes behind WEBSITE_INTAKE): the public website's lead forms and button counts, moved here
+// from the website's own Supabase project. WEBSITE_INTAKE.md.
+export const websiteIntakeService = createWebsiteIntakeService({ db, sms: smsService });

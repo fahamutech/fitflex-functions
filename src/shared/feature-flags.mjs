@@ -877,6 +877,27 @@ export const partnerBillingNotificationsOn = () => partnerBillingOn() && on('PAR
 export const partnerBillingProviderOn = () => partnerBillingOn() && on('PARTNER_BILLING_PROVIDER');
 
 /**
+ * Partner monetisation · P5c provider payments (AzamPay SANDBOX only; docs/partner-provider-payments-api.md). ALL OFF by
+ * default, each one needs PARTNER_BILLING_PROVIDER (and so PARTNER_BILLING):
+ *   PARTNER_BILLING_PROVIDER_INITIATION  sending a checkout to AzamPay at all (the kill switch for provider calls).
+ *   PARTNER_BILLING_PROVIDER_CHECKOUT    the partner-facing checkout and attempt routes.
+ *   PARTNER_BILLING_PROVIDER_ADMIN       the Revenue Centre provider views and actions.
+ *   PARTNER_BILLING_PROVIDER_RECONCILE   the scheduled recovery and daily reconciliation.
+ * A callback for an attempt that already exists is processed whatever these say: switching off never strands money.
+ */
+export const partnerProviderInitiationOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_INITIATION');
+export const partnerProviderCheckoutOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_CHECKOUT');
+export const partnerProviderAdminOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_ADMIN');
+export const partnerProviderReconcileOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_RECONCILE');
+/**
+ * P5c.1 §3: AzamPay does not sign the callback amount and sends no currency, and its documentation does not guarantee that a
+ * signed success equals the checkout amount. While this is off (default), every signed success is HELD for two-person,
+ * evidenced reconciliation (case amount_not_attested) and nothing is applied automatically. Turn on only after AzamPay confirms
+ * in writing (or signs the amount) that a signed success is for exactly the requested amount and currency.
+ */
+export const partnerProviderAmountAttestedOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED');
+
+/**
  * Partner monetisation · P4b modular add-ons (docs/partner-addons-api.md). Off unless PARTNER_ADDONS is set AND
  * PARTNER_BILLING is on: every add-on route answers 404 feature_disabled, the resolver ignores add-ons, and the
  * lifecycle run leaves them alone. On, add-ons are TEST records like everything in billing; they can only ADD to
@@ -1096,4 +1117,14 @@ export function staffSessionRevocationOn() {
 }
 export function strictGymScopeOn() {
   return on('STRICT_GYM_SCOPE');
+}
+
+/**
+ * Website intake: POST /website/leads and POST /website/events take the public website's lead forms and button counts
+ * (moved from the website's own Supabase project). Off unless WEBSITE_INTAKE is set, so a deploy changes nothing.
+ */
+export const websiteIntakeOn = () => on('WEBSITE_INTAKE');
+export function requireWebsiteIntake(req, res, next) {
+  if (!websiteIntakeOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
 }

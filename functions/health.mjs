@@ -3,20 +3,36 @@ const created = new Date().toISOString();
 
 export const health = {
   created, method: 'get', path: '/health',
-  description: 'Liveness probe',
+  description: 'Liveness probe. In production: { status, service, version } (unchanged). On a UAT backend (FITFLEX_ENV=uat) it '
+    + 'also says environment "uat" with { uat: { database, databaseVerified, integrations: "none", data: "synthetic" } }, '
+    + 'but only when the UAT database guard has verified the database at start-up, a live connection still passes it, '
+    + 'no production integration is set and every account e-mail is at a reserved test domain; otherwise uatProblem: <code>.',
   responseSample: { status: 'ok' },
-  onRequest: (_, res) => res.status(200).json(healthBody()),
+  onRequest: async (_, res) => res.status(200).json(await healthAnswer()),
 };
 
-// D-R76: a non-production backend may declare what it is, so the isolated UAT device build can refuse to start
-// against anything else. Only the fixed label "uat" is ever reported; unset (production) or any other value adds
-// nothing, so the production answer is byte-for-byte unchanged. Nothing about the database or host is exposed.
-export const ENVIRONMENT_LABELS = Object.freeze(['uat']);
-export function healthBody(env = process.env) {
-  const body = { status: 'ok', service: 'fitflex-functions', version: '1.0' };
-  const label = String(env.FITFLEX_ENVIRONMENT_LABEL ?? '').trim().toLowerCase();
-  if (ENVIRONMENT_LABELS.includes(label)) body.environment = label;
-  return body;
+const BASE = Object.freeze({ status: 'ok', service: 'fitflex-functions', version: '1.0' });
+
+// D-R76 (amended 2026-12-22): a label is never proof of isolation. Only FITFLEX_ENV=uat turns this on, and then the
+// UAT database guard decides (src/infra/uat-database-guard.mjs uatDeclaration). Outside UAT nothing is loaded or
+// queried, and the production answer is byte-for-byte what it was.
+/** Pure: the body for the given facts (null = not UAT). */
+export function healthBody(verdict = null) {
+  if (!verdict) return { ...BASE };
+  return verdict.ok ? { ...BASE, ...verdict.declaration } : { ...BASE, uatProblem: verdict.code };
+}
+
+let cached = null; // UAT only: { at, verdict } for a few seconds, so /health never hammers the database
+export async function healthAnswer(env = process.env) {
+  if (env.FITFLEX_ENV !== 'uat') return healthBody(null);
+  if (cached && Date.now() - cached.at < 5000) return healthBody(cached.verdict);
+  const guard = await import('../src/infra/uat-database-guard.mjs');
+  const { db } = await import('../src/infra/knex-store.mjs');
+  const connectionString = env.FITFLEX_USE_CI_DB === '1' ? env.DATABASE_URL_CI : env.DATABASE_URL;
+  const facts = await guard.readUatFacts(async sql => (await db.raw(sql)).rows);
+  const verdict = guard.uatDeclaration({ env, connectionString, verified: guard.uatStartupVerification(), ...facts });
+  cached = { at: Date.now(), verdict };
+  return healthBody(verdict);
 }
 
 const privacyPolicyHtml = `<!doctype html>

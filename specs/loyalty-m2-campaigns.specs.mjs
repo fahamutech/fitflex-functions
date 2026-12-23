@@ -348,7 +348,10 @@ test('withdraw, validate and conflicting updates', async () => {
   assert.deepEqual(rs.map(r => r.status).sort(), [200, 409]);
   const cur = await row(c.id);
   const s = await hit('POST', `${P(C.gymA)}/${c.id}/submit`, C.ownerA, { version: cur.version });
-  const w = await hit('POST', `${P(C.gymA)}/${c.id}/withdraw`, C.managerA, { version: s.body.campaign.version });
+  // M7-1A (D-R92): only the owner withdraws; the manager is refused and nothing changes.
+  const mw = await hit('POST', `${P(C.gymA)}/${c.id}/withdraw`, C.managerA, { version: s.body.campaign.version });
+  assert.deepEqual([mw.status, mw.body.error], [403, 'owner_required']);
+  const w = await hit('POST', `${P(C.gymA)}/${c.id}/withdraw`, C.ownerA, { version: s.body.campaign.version });
   assert.equal(w.body.campaign.status, 'draft');
   assert.equal((await db('LoyaltyCampaignTerms').where({ campaignId: c.id, version: 1 }).first()).status, 'withdrawn');
   assert.equal(w.body.campaign.openTerms.version, 2);
@@ -409,8 +412,8 @@ test('pause and suspension: partner pauses and resumes their own pause; FitFlex 
   const c0 = (await create(owner, g)).body.campaign;
   const s0 = (await hit('POST', `${P(g)}/${c0.id}/submit`, owner, { version: c0.version })).body.campaign;
   let c = (await hit('POST', `${A}/${c0.id}/approve`, C.admin, { version: s0.version })).body.campaign;
-  c = (await hit('POST', `${P(g)}/${c.id}/pause`, owner, { version: c.version, reason: 'Renovation week' })).body.campaign;
-  assert.deepEqual([c.status, c.holdKind, c.redemptionWhileHeld], ['paused', 'voluntary', 'allowed']);
+  c = (await hit('POST', `${P(g)}/${c.id}/pause`, owner, { version: c.version, reasonCategory: 'temporary_closure', reason: 'Renovation week' })).body.campaign;
+  assert.deepEqual([c.status, c.holdKind, c.redemptionWhileHeld, c.holdReasonCategory], ['paused', 'voluntary', 'allowed', 'temporary_closure']);
   c = (await hit('POST', `${P(g)}/${c.id}/resume`, owner, { version: c.version })).body.campaign;
   assert.equal(c.status, 'active');
   const bad = await hit('POST', `${A}/${c.id}/suspend`, C.admin, { version: c.version, reason: 'x', holdKind: 'voluntary' });
@@ -590,7 +593,7 @@ test('financial isolation: a full campaign flow writes no check-in, subscription
   const c0 = (await create(owner, g)).body.campaign;
   const s0 = (await hit('POST', `${P(g)}/${c0.id}/submit`, owner, { version: c0.version })).body.campaign;
   const c = (await hit('POST', `${A}/${c0.id}/approve`, C.admin, { version: s0.version })).body.campaign;
-  const p = (await hit('POST', `${P(g)}/${c.id}/pause`, owner, { version: c.version })).body.campaign;
+  const p = (await hit('POST', `${P(g)}/${c.id}/pause`, owner, { version: c.version, reasonCategory: 'other', reason: 'spec pause' })).body.campaign;
   const s = (await hit('POST', `${A}/${c.id}/suspend`, C.admin, { version: p.version, reason: 'spec', holdKind: 'admin_suspension' })).body.campaign;
   await hit('POST', `${A}/${c.id}/cancel`, C.admin, { version: s.version, reason: 'spec' });
   assert.deepEqual(await moneyCounts(), before);
@@ -606,7 +609,8 @@ test('financial isolation (code): M2 code writes only Loyalty tables and AuditLo
       assert.ok(m[1].startsWith('Loyalty') || m[1] === 'AuditLog', `${f} writes ${m[1]}`);
     }
     for (const m of src.matchAll(/\b(?:db|trx|q)\(\s*['"](\w+)['"]/g)) {
-      assert.ok(m[1].startsWith('Loyalty') || ['AuditLog', 'Gym', 'User', 'OrgMembership'].includes(m[1]), `${f} reads ${m[1]}`);
+      // Person: M7-1E-2 same-person check across accounts (identity only, read-only).
+      assert.ok(m[1].startsWith('Loyalty') || ['AuditLog', 'Gym', 'User', 'OrgMembership', 'Person'].includes(m[1]), `${f} reads ${m[1]}`);
     }
   }
 });

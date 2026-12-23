@@ -1,6 +1,6 @@
 // Payment-provider webhook: AzamPay, the only payment provider (owner decision 2026-11-17).
 import '../src/bootstrap/init.mjs';
-import { mobileMoneyService, azampayClient } from '../src/bootstrap/services.mjs';
+import { mobileMoneyService, azampayClient, partnerProviderPaymentService } from '../src/bootstrap/services.mjs';
 import { azampaySandboxUnsignedCallbacksOn } from '../src/shared/feature-flags.mjs';
 
 const created = new Date().toISOString();
@@ -26,6 +26,19 @@ export const azampayWebhook = {
     if (!check.ok) {
       console.warn('[azampay] callback_refused', JSON.stringify({ ...seen, reason: check.reason }));
       return res.status(403).json({ error: 'forbidden' });
+    }
+    // P5c: a partner-invoice reference ("pbk…") is settled by partner billing only; it never reaches the member flow.
+    let partner;
+    try {
+      partner = await partnerProviderPaymentService.handleCallback(body, { signed: check.signed });
+    } catch (err) {
+      // Nothing was committed: answer 500 so AzamPay sends it again; logged with a code only (no payload, no message).
+      console.error('[azampay] partner_callback_error', JSON.stringify({ ...seen, code: err?.code ? String(err.code).slice(0, 40) : 'unknown' }));
+      return res.status(500).json({ error: 'try_again' });
+    }
+    if (partner) {
+      console.info('[azampay] partner_callback', JSON.stringify({ ...seen, status: partner.status, state: partner.state ?? null, ignored: partner.ignored ?? null, duplicate: Boolean(partner.duplicate), reason: partner.reason ?? null }));
+      return partner.error ? res.status(partner.status).json({ error: partner.error }) : res.status(200).json({ ok: true });
     }
     const result = await mobileMoneyService.handleCallback(body, { signed: check.signed });
     console.info('[azampay] callback', JSON.stringify({
