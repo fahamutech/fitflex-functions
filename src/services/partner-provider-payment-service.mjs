@@ -17,12 +17,13 @@
 // no recurring mandate. Phone numbers: only the last three digits are kept or logged.
 import { createHash } from 'node:crypto';
 import { invoiceBalance, referenceKey, eatDate } from '../shared/partner-billing.mjs';
-import { requestHash, validKey, keyLock } from '../shared/request-idempotency.mjs';
+import { validKey, keyLock } from '../shared/request-idempotency.mjs';
+import { fingerprintKeys, destinationKey, requestFingerprint, fingerprintVersion } from '../shared/partner-payment-fingerprint.mjs';
 import { safeErrorCode } from '../shared/safe-error.mjs';
-import { toMsisdn, networkFor, maybeSent } from '../integrations/payments/azampay.mjs';
+import { toMsisdn, networkFor, maybeSent, AZAMPAY_PROVIDERS } from '../integrations/payments/azampay.mjs';
 import {
   LIVE_ATTEMPT_STATUSES, CLOSED_NO_MONEY, PROMPT_WAIT_MS, MAX_ALLOCATION_TRIES, ALLOCATION_RETRY_AFTER_MS, PROVIDER_MAX_AMOUNT_TZS, STALE_CASE_MS,
-  SYSTEM_VERIFIER, SYSTEM_ALLOCATOR, PROVIDER_CASE_RESOLUTIONS, ATTEMPT_STATUSES,
+  SYSTEM_VERIFIER, SYSTEM_ALLOCATOR, PROVIDER_CASE_RESOLUTIONS, ATTEMPT_STATUSES, SYSTEM_CASE_RESOLUTION, checkoutLimits,
   attemptReference, isAttemptReference, validTransactionId, callbackAmount, stageOf, phoneLast3,
 } from '../shared/partner-provider-payments.mjs';
 
@@ -36,6 +37,7 @@ export function createPartnerProviderPaymentService({
   flags = {},
   logger = console,
   registerKinds = true,
+  env = process.env,
 }) {
   const B = billing.internals;
   const { run, refuse, fail, event, audit, notify, uid, iso, n } = B;
@@ -79,15 +81,24 @@ export function createPartnerProviderPaymentService({
     if (!msisdn) return fail('invalid_field', 400, { field: 'phone' });
     const network = networkFor(msisdn, operator || null);
     if (!network) return fail('invalid_field', 400, { field: 'operator' });
-    // What was asked, hashed: a replay must ask for the same invoice, network and phone ending. Only the last three digits go
-    // into the hash (a full-number hash could be reversed by trying every number with that ending; review finding M2).
-    const rHash = requestHash('partner_invoice_checkout', { invoiceId: String(invoiceId), network, phoneLast3: phoneLast3(msisdn) });
+    // P5c.1 §7: what was asked, as a KEYED fingerprint (HMAC under a server secret) over the material fields: purpose, account,
+    // invoice, network and the destination. Different numbers with the same last digits are different requests; without the
+    // secret the number cannot be recovered by trying every candidate (a plain hash could; review finding M2).
+    const keys = fingerprintKeys(env);
+    if (!keys) return fail('payment_fingerprint_key_missing', 503);
+    const ask = { billingAccountId, invoiceId: String(invoiceId), network, msisdn };
+    const rHash = requestFingerprint(keys, ask);
+    const destKey = destinationKey(keys, msisdn);
+    const limits = checkoutLimits(env);
     const t1 = await run(async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [keyLock('partner_provider_checkout', billingAccountId, idempotencyKey)]);
       const prior = await trx('PartnerPaymentAttempt').where({ billingAccountId, idempotencyKey }).first();
       if (prior) {
-        if (prior.requestHash !== rHash) refuse('idempotency_key_conflict', 409, { attemptId: prior.id });
-        return { status: 200, replayed: true, attempt: prior };
+        // The replay is checked with the key version the original was made with (a rotation never turns a replay into a conflict).
+        const version = prior.fingerprintKeyVersion ?? fingerprintVersion(prior.requestHash);
+        if (!keys.keys.has(version)) refuse('idempotency_fingerprint_unverifiable', 409, { attemptId: prior.id });
+        if (prior.requestHash !== requestFingerprint(keys, ask, version)) refuse('idempotency_key_conflict', 409, { attemptId: prior.id });
+        return { status: 200, replayed: true, attempt: prior }; // a replay is never counted as a new attempt
       }
       const invoice = await trx('PartnerInvoice').where({ id: invoiceId }).forUpdate().first();
       // Someone else's invoice reads as "not found" (no cross-account existence).
@@ -104,13 +115,18 @@ export function createPartnerProviderPaymentService({
       // A manual "I have paid" waiting for finance: a second, automated payment would very likely pay twice.
       const manual = await trx('PartnerPaymentNotice').where({ invoiceId }).whereIn('status', ['submitted', 'verified']).first('id');
       if (manual) refuse('manual_payment_pending', 409);
-      // Money for this invoice is already held for review: a new push could pay twice (review finding L6).
-      if (await trx('PartnerProviderCase').where({ invoiceId, status: 'open' }).first('id')) refuse('provider_payment_under_review', 409);
+      // P5c.1 §5: an earlier attempt whose outcome is unknown may still have collected money: no new push until a signed callback
+      // arrives or two people confirm what happened. Any other open case: money is under review (review finding L6).
+      const openCase = await trx('PartnerProviderCase').where({ invoiceId, status: 'open' }).orderByRaw("kind = 'outcome_unknown' desc").first('id', 'kind', 'attemptId');
+      if (openCase?.kind === 'outcome_unknown') refuse('previous_payment_unresolved', 409, { attemptId: openCase.attemptId });
+      if (openCase) refuse('provider_payment_under_review', 409);
       const at = now();
+      await rateLimit(trx, { billingAccountId, invoiceId, destKey, at, limits });
       const id = uid('pat');
       await trx('PartnerPaymentAttempt').insert({
         id, reference: attemptReference(), billingAccountId, invoiceId, invoiceNumber: invoice.number, amountTzs: amount, currency: 'TZS', provider: 'azampay',
         environment: c.environment, channel: 'mno', operator: network, phoneLast3: phoneLast3(msisdn), initiatedBy: actor, idempotencyKey, requestHash: rHash,
+        fingerprintKeyVersion: keys.current, destinationKey: destKey,
         status: 'initiating', createdAt: at, initiatedAt: at, expiresAt: new Date(+at + PROMPT_WAIT_MS), updatedAt: at, isTest: true,
       });
       await event(trx, { kind: 'provider_checkout_started', billingAccountId, refType: 'payment_attempt', refId: id, actor, data: { invoiceId, amountTzs: amount, operator: network, environment: c.environment } });
@@ -136,6 +152,46 @@ export function createPartnerProviderPaymentService({
     return { status: 201, attempt: attemptShape(after) };
   }
   const safeCode = v => (typeof v === 'string' && /^[a-z0-9_]{1,40}$/i.test(v) ? v.toLowerCase() : 'error');
+
+  /**
+   * P5c.1 §6: distributed, concurrency-safe checkout limits. Counted in the database (every instance sees the same rows) under
+   * transaction-scoped advisory locks on the account and on the keyed destination, always taken in that order (no deadlock:
+   * the destination lock is always the second). Only NEW attempts count: an idempotent replay returns before this point.
+   * Status reads are never limited.
+   */
+  async function rateLimit(trx, { billingAccountId, invoiceId, destKey, at, limits }) {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner_provider_rate:account:${billingAccountId}`]);
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner_provider_rate:destination:${destKey}`]);
+    const HOUR = 3_600_000; const DAY = 24 * HOUR;
+    const windowCheck = async (limit, name, where, span) => {
+      const since = new Date(+at - span);
+      const rows = await trx('PartnerPaymentAttempt').where(where).where('createdAt', '>', since).orderBy('createdAt', 'asc').limit(limit).pluck('createdAt');
+      if (rows.length >= limit) {
+        const retryAfterSeconds = Math.max(1, Math.ceil((+new Date(rows[0]) + span - +at) / 1000));
+        refuse('checkout_rate_limited', 429, { limit: name, max: limit, retryAfterSeconds });
+      }
+    };
+    await windowCheck(limits.INVOICE_PER_HOUR, 'invoice_per_hour', { invoiceId }, HOUR);
+    await windowCheck(limits.ACCOUNT_PER_HOUR, 'account_per_hour', { billingAccountId }, HOUR);
+    await windowCheck(limits.DESTINATION_PER_HOUR, 'destination_per_hour', { destinationKey: destKey }, HOUR);
+    await windowCheck(limits.ACCOUNT_PER_DAY, 'account_per_day', { billingAccountId }, DAY);
+    // A cooldown after a DEFINITIVE failure of this invoice's last attempt (a refusal at initiation or a signed failure).
+    // (Two people confirming that no money arrived is not a provider failure and starts no cooldown.)
+    const lastFailed = await trx('PartnerPaymentAttempt').where({ invoiceId, status: 'failed' }).whereRaw('"failureReason" IS DISTINCT FROM ?', ['resolved_no_funds']).whereNotNull('closedAt').orderBy('closedAt', 'desc').first('closedAt');
+    if (lastFailed) {
+      const left = +new Date(lastFailed.closedAt) + limits.FAILURE_COOLDOWN_SECONDS * 1000 - +at;
+      if (left > 0) refuse('checkout_cooldown', 429, { limit: 'failure_cooldown', retryAfterSeconds: Math.max(1, Math.ceil(left / 1000)) });
+    }
+  }
+
+  /** P5c.1 §5: a signed callback for an attempt makes its unknown outcome known; the open outcome_unknown case is closed by the system. */
+  async function supersedeUnknown(trx, a) {
+    const open = await trx('PartnerProviderCase').where({ attemptId: a.id, kind: 'outcome_unknown', status: 'open' }).pluck('id');
+    for (const id of open) {
+      await trx('PartnerProviderCase').where({ id }).update({ status: 'resolved', resolution: SYSTEM_CASE_RESOLUTION, resolvedBy: SYSTEM_VERIFIER, resolvedAt: now() });
+      await event(trx, { kind: 'provider_outcome_known', billingAccountId: a.billingAccountId, refType: 'provider_case', refId: id, actor: SYSTEM_VERIFIER, data: { attemptId: a.id, invoiceId: a.invoiceId } });
+    }
+  }
 
   // ── Callback ─────────────────────────────────────────────────────────────
   /**
@@ -181,6 +237,15 @@ export function createPartnerProviderPaymentService({
   async function failure(attempt, record, dedupe) {
     return run(async (trx) => {
       const a = await trx('PartnerPaymentAttempt').where({ id: attempt.id }).forUpdate().first();
+      // P5c.1 §5: a SIGNED failure for an attempt that expired without an answer is the definitive outcome: no money moved.
+      if (a.status === 'expired' && await trx('PartnerProviderCase').where({ attemptId: a.id, kind: 'outcome_unknown', status: 'open' }).first('id')) {
+        const e = await record(trx, 'failure_recorded', { dedupe });
+        if (!e) return { status: 200, ok: true, duplicate: true };
+        await trx('PartnerPaymentAttempt').where({ id: a.id }).update({ status: 'failed', failureReason: 'provider_reported_failure', closedAt: now(), updatedAt: now() });
+        await supersedeUnknown(trx, a);
+        await event(trx, { kind: 'provider_payment_failed', billingAccountId: a.billingAccountId, refType: 'payment_attempt', refId: a.id, actor: SYSTEM_VERIFIER, data: { invoiceId: a.invoiceId, late: true } });
+        return { status: 200, ok: true, state: 'failed' };
+      }
       if (!['initiating', 'pending_provider'].includes(a.status)) {
         const e = await record(trx, 'late_failure_ignored', { dedupe });
         return { status: 200, ok: true, ...(e ? { ignored: 'late_failure' } : { duplicate: true }) };
@@ -205,6 +270,7 @@ export function createPartnerProviderPaymentService({
       const hold = async (kind, nextStatus = null) => {
         const e = await record(trx, 'held', { dedupe, detail: kind });
         if (!e) return { status: 200, ok: true, duplicate: true };
+        await supersedeUnknown(trx, a);
         await trx('PartnerProviderCase').insert({ id: uid('ppc'), attemptId: a.id, billingAccountId: a.billingAccountId, invoiceId: a.invoiceId, kind, providerTransactionId: transid,
           reportedAmountTzs: amountTzs, expectedAmountTzs: a.amountTzs, status: 'open', openedAt: now(), isTest: true }).onConflict().ignore();
         if (nextStatus) await trx('PartnerPaymentAttempt').where({ id: a.id }).update({ status: nextStatus, providerTransactionId: a.providerTransactionId ?? transid, verifiedAmountTzs: amountTzs, updatedAt: now() });
@@ -225,12 +291,17 @@ export function createPartnerProviderPaymentService({
         && await trx('PartnerPaymentAttempt').where({ invoiceId: a.invoiceId }).whereNot({ id: a.id }).whereIn('status', LIVE_ATTEMPT_STATUSES).first('id')) {
         return hold('success_for_closed_attempt', 'reconciliation_required');
       }
+      // P5c.1 §3: AzamPay signs the reference and the status, not the amount, sends no currency, and does not document that a
+      // signed success equals the requested amount. Matching an unsigned amount is not independent proof of funds, so until
+      // AzamPay confirms it in writing (PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED), the money is held for two people with evidence.
+      if (!on('amountAttested')) return hold('amount_not_attested', 'reconciliation_required');
       const e = await record(trx, 'verification_recorded', { dedupe });
       if (!e) return { status: 200, ok: true, duplicate: true };
+      await supersedeUnknown(trx, a);
       const at = now();
       const verification = {
         method: 'azampay_signed_callback', signature: 'valid', clientId: 'matched', reference: 'matched_attempt', environment: a.environment,
-        providerStatus: 'success', operator, amount: 'equals_server_snapshot', currency: 'TZS (attempt snapshot; AzamPay sends no currency)',
+        providerStatus: 'success', operator, amount: 'equals_server_snapshot (unsigned; attested by provider confirmation, PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED)', currency: 'TZS (attempt snapshot; AzamPay sends no currency)',
         accountAndInvoice: 'from the attempt, not the callback', eventId: e, lateAfter: CLOSED_NO_MONEY.includes(a.status) ? a.status : null,
       };
       await trx('PartnerPaymentAttempt').where({ id: a.id }).update({ status: 'verification_pending', providerTransactionId: transid, verifiedAmountTzs: amountTzs, verification: JSON.stringify(verification), verifiedAt: at, updatedAt: at });
@@ -249,6 +320,8 @@ export function createPartnerProviderPaymentService({
       const a = await trx('PartnerPaymentAttempt').where({ id: attempt.id }).forUpdate().first();
       const e = await record(trx, 'held', { dedupe, detail: 'unreadable_success' });
       if (!e) return { status: 200, ok: true, duplicate: true };
+      // P5c.1 review M1: the signed (if unreadable) report makes the outcome known; one open case per attempt, not two.
+      await supersedeUnknown(trx, a);
       await trx('PartnerProviderCase').insert({ id: uid('ppc'), attemptId: a.id, billingAccountId: a.billingAccountId, invoiceId: a.invoiceId, kind: 'unreadable_success',
         providerTransactionId: tid, reportedAmountTzs: amountTzs ?? null, expectedAmountTzs: a.amountTzs, status: 'open', openedAt: now(), isTest: true }).onConflict().ignore();
       if (['initiating', 'pending_provider', 'failed', 'expired', 'cancelled'].includes(a.status)) {
@@ -355,9 +428,21 @@ export function createPartnerProviderPaymentService({
       const { rows: [{ ok }] } = await lock.raw('select pg_try_advisory_xact_lock(hashtext(?)) as ok', [RECONCILE_LOCK]);
       if (!ok) { await lock.rollback(); return { status: 200, skipped: 'another_instance' }; }
       await db('JobRun').insert({ id: runId, job: 'partner_provider_reconcile', status: 'running', startedAt: at }).catch(() => {});
-      const expired = await db('PartnerPaymentAttempt').whereIn('status', ['initiating', 'pending_provider']).where('expiresAt', '<', at)
-        .update({ status: 'expired', failureReason: 'no_provider_answer', closedAt: at, updatedAt: at }).returning(['id', 'billingAccountId']);
-      for (const e of expired) await db.transaction(trx => event(trx, { kind: 'provider_payment_expired', billingAccountId: e.billingAccountId, refType: 'payment_attempt', refId: e.id, actor: SYSTEM_ALLOCATOR }));
+      // P5c.1 §5: the deadline passing is NOT a failure: the payer may still have approved the prompt. Each expired attempt gets
+      // an outcome_unknown case, which blocks a new checkout for the invoice until the outcome is known.
+      const expired = [];
+      for (const id of await db('PartnerPaymentAttempt').whereIn('status', ['initiating', 'pending_provider']).where('expiresAt', '<', at).pluck('id')) {
+        const row = await db.transaction(async (trx) => {
+          const [e] = await trx('PartnerPaymentAttempt').where({ id }).whereIn('status', ['initiating', 'pending_provider'])
+            .update({ status: 'expired', failureReason: 'no_provider_answer', closedAt: at, updatedAt: at }).returning(['id', 'billingAccountId', 'invoiceId', 'amountTzs']);
+          if (!e) return null;
+          await trx('PartnerProviderCase').insert({ id: uid('ppc'), attemptId: e.id, billingAccountId: e.billingAccountId, invoiceId: e.invoiceId, kind: 'outcome_unknown',
+            providerTransactionId: null, reportedAmountTzs: null, expectedAmountTzs: e.amountTzs, status: 'open', openedAt: at, isTest: true }).onConflict().ignore();
+          await event(trx, { kind: 'provider_payment_expired', billingAccountId: e.billingAccountId, refType: 'payment_attempt', refId: e.id, actor: SYSTEM_ALLOCATOR, data: { outcome: 'unknown', invoiceId: e.invoiceId } });
+          return e;
+        });
+        if (row) expired.push(row);
+      }
       const due = await db('PartnerPaymentAttempt').whereIn('status', ['verification_pending', 'verified']).where('updatedAt', '<', new Date(+at - ALLOCATION_RETRY_AFTER_MS)).pluck('id');
       const retried = { allocated: 0, failed: 0 };
       for (const id of due) {
@@ -402,7 +487,7 @@ export function createPartnerProviderPaymentService({
       .groupBy('a.id', 'a.verifiedAmountTzs').select('a.id', 'a.verifiedAmountTzs', db.raw('coalesce(sum(l."amountTzs"), 0)::bigint as applied'));
     const mismatches = rows.filter(r => n(r.applied) !== n(r.verifiedAmountTzs)).map(r => r.id);
     const totals = await figures({});
-    const ok = totals.allocatedToInvoicesTzs + totals.creditedTzs <= totals.verifiedTzs;
+    const ok = totals.booksBalanced;
     if (!ok) mismatches.push('totals');
     return { checked: rows.length, mismatches, totalsConsistent: ok };
   }
@@ -422,29 +507,71 @@ export function createPartnerProviderPaymentService({
     if (billingAccountId) q.where(account, billingAccountId);
     return q;
   }
+  /**
+   * P5c.1 §8: one figure per question, each provider transaction counted EXACTLY ONCE through its own payment notice (a
+   * provider notice is one whose PaymentRequest has provider 'azampay'; its reference is single-use, so one transaction can
+   * never have two). A second success resolved through a case has its own notice, so it is counted like any other.
+   *   verified       = every provider notice that reached approval (money AzamPay paid and two-person or automated
+   *                    verification accepted), whatever happened later;
+   *   allocated      = net allocations of those notices to invoices; credited = net allocations to account credit (NOT
+   *                    revenue); reversed = notices later reversed (their allocations net to zero);
+   *   identity       verified = allocated + credited + reversed (checked: booksBalanced);
+   *   unapplied      = allocated money whose benefits are not yet applied (P4 unapplied case open); a label, not more money;
+   *   held           = signed successes AzamPay reported that are waiting in a case (not applied; not verified);
+   *   unverifiedReported = unsigned callbacks naming our references (ignored; never money);
+   *   consumedCreditAfterReversal = credit from reversed provider payments that had already been used (owed, not clawed back);
+   *   outstanding    = what is still owed on the invoices these attempts were for.
+   * Initiated is a count of checkouts asked for: NOT revenue.
+   */
   async function figures(filter) {
-    const sumWhere = async (statuses, col = 'amountTzs') => {
-      const r = await scoped(db('PartnerPaymentAttempt'), filter).whereIn('status', statuses).sum({ t: col }).count({ c: '*' }).first();
-      return { count: Number(r?.c ?? 0), tzs: n(r?.t) };
-    };
-    const initiated = await sumWhere(ATTEMPT_STATUSES);
-    const pending = await sumWhere(['created', 'initiating', 'pending_provider']);
-    const verifiedRows = await sumWhere(['verification_pending', 'verified', 'allocated', 'paid_unapplied', 'reversed'], 'verifiedAmountTzs');
-    const unapplied = await sumWhere(['paid_unapplied'], 'verifiedAmountTzs');
-    const failed = await sumWhere(['failed']); const expired = await sumWhere(['expired']);
-    const alloc = await scoped(db('PartnerPaymentAttempt as a'), { ...filter, column: 'a.createdAt', account: 'a.billingAccountId' }).whereIn('a.status', ['allocated', 'paid_unapplied', 'reversed'])
-      .join('PartnerPaymentAllocation as l', 'l.noticeId', 'a.noticeId').select('l.target').sum({ t: 'l.amountTzs' }).groupBy('l.target');
+    const f = filter || {};
+    const between = (q, col) => { if (f.from) q.where(col, '>=', new Date(f.from)); if (f.to) q.where(col, '<', new Date(f.to)); return q; };
+    const acct = (q, col) => (f.billingAccountId ? q.where(col, f.billingAccountId) : q);
+    const one = async q => { const r = await q.first(); return { count: Number(r?.c ?? 0), tzs: n(r?.t) }; };
+    const attempts = statuses => acct(between(db('PartnerPaymentAttempt'), 'createdAt'), 'billingAccountId').whereIn('status', statuses).sum({ t: 'amountTzs' }).count({ c: '*' });
+    // Provider notices in scope (by when they were approved).
+    const notices = () => acct(between(db('PartnerPaymentNotice as n').join('PaymentRequest as pr', 'pr.id', 'n.paymentRequestId')
+      .where('pr.provider', 'azampay').whereNotNull('pr.partnerNoticeId').whereIn('n.status', ['approved', 'reversed']), 'n.decidedAt'), 'n.billingAccountId');
+    const initiated = await one(attempts(ATTEMPT_STATUSES));
+    const pending = await one(attempts(['created', 'initiating', 'pending_provider']));
+    const failed = await one(attempts(['failed'])); const expired = await one(attempts(['expired']));
+    const verified = await one(notices().sum({ t: 'n.amountTzs' }).count({ c: '*' }));
+    const reversed = await one(notices().where('n.status', 'reversed').sum({ t: 'n.amountTzs' }).count({ c: '*' }));
+    const alloc = await notices().join('PartnerPaymentAllocation as l', 'l.noticeId', 'n.id').select('l.target').sum({ t: 'l.amountTzs' }).groupBy('l.target');
     const by = t => n(alloc.find(r => r.target === t)?.t);
-    const held = await scoped(db('PartnerProviderCase'), { ...filter, column: 'openedAt' }).where({ status: 'open' }).sum({ t: 'reportedAmountTzs' }).count({ c: '*' }).first();
+    const unapplied = await one(notices().join('PartnerUnappliedCase as u', 'u.noticeId', 'n.id').where('u.status', 'open').sum({ t: 'u.paidTzs' }).count({ c: '*' }));
+    const consumed = await notices().join('PartnerReversalReconciliation as rr', 'rr.noticeId', 'n.id').sum({ t: 'rr.consumedCreditTzs' }).first();
+    const automated = await one(notices().where('n.verifiedBy', SYSTEM_VERIFIER).sum({ t: 'n.amountTzs' }).count({ c: '*' }));
+    const verifiedNotAllocated = await one(attempts(['verification_pending', 'verified']));
+    const conflicts = await one(acct(between(db('PartnerProviderCase'), 'openedAt'), 'billingAccountId').where({ status: 'open', kind: 'reference_conflict' }).sum({ t: 'reportedAmountTzs' }).count({ c: '*' }));
+    const held = await one(acct(between(db('PartnerProviderCase'), 'openedAt'), 'billingAccountId').where({ status: 'open' }).whereNot({ kind: 'reference_conflict' }).whereNotNull('reportedAmountTzs').sum({ t: 'reportedAmountTzs' }).count({ c: '*' }));
+    const unknown = await one(acct(between(db('PartnerProviderCase'), 'openedAt'), 'billingAccountId').where({ status: 'open', kind: 'outcome_unknown' }).sum({ t: 'expectedAmountTzs' }).count({ c: '*' }));
+    const unsigned = await one(between(db('PartnerProviderEvent as e'), 'e.receivedAt').where('e.outcome', 'unsigned_ignored').modify(q => {
+      if (f.billingAccountId) q.join('PartnerPaymentAttempt as a', 'a.id', 'e.attemptId').where('a.billingAccountId', f.billingAccountId);
+    }).sum({ t: 'e.amountTzs' }).count({ c: '*' }));
+    const invoices = await acct(between(db('PartnerPaymentAttempt'), 'createdAt'), 'billingAccountId').distinct('invoiceId').pluck('invoiceId');
+    const owed = invoices.length ? (await db('PartnerInvoice').whereIn('id', invoices).whereNotIn('status', ['void', 'draft']).select('totalTzs', 'paidTzs', 'creditedTzs'))
+      .reduce((t, i) => t + Math.max(0, invoiceBalance(i)), 0) : 0;
+    const allocatedToInvoicesTzs = by('invoice'); const creditedTzs = by('account_credit');
     return {
       isTestData: true, currency: 'TZS',
-      initiatedCount: initiated.count, initiatedTzs: initiated.tzs, // asked for; NOT revenue
+      initiatedCount: initiated.count, initiatedTzs: initiated.tzs, // checkouts asked for; NOT revenue
       pendingCount: pending.count, pendingTzs: pending.tzs,
-      verifiedCount: verifiedRows.count, verifiedTzs: verifiedRows.tzs, // provider-verified receipts
-      allocatedToInvoicesTzs: by('invoice'), // receipts applied to invoices
-      creditedTzs: by('account_credit'), // non-cash account credit; NOT revenue
-      paidNotAppliedCount: unapplied.count, paidNotAppliedTzs: unapplied.tzs,
-      heldCount: Number(held?.c ?? 0), heldTzs: n(held?.t), // reported by AzamPay, not applied
+      verifiedCount: verified.count, verifiedTzs: verified.tzs, // each provider transaction once
+      automatedVerifiedCount: automated.count, automatedVerifiedTzs: automated.tzs,
+      twoPersonVerifiedCount: verified.count - automated.count, twoPersonVerifiedTzs: verified.tzs - automated.tzs,
+      allocatedToInvoicesTzs, // applied to invoices (net of reversals)
+      creditedTzs, // non-cash account credit; NOT revenue (net of reversals)
+      reversedCount: reversed.count, reversedTzs: reversed.tzs,
+      booksBalanced: verified.tzs === allocatedToInvoicesTzs + creditedTzs + reversed.tzs,
+      paidNotAppliedCount: unapplied.count, paidNotAppliedTzs: unapplied.tzs, // part of allocated, benefits not yet applied
+      heldCount: held.count, heldTzs: held.tzs, // reported by AzamPay (signed), waiting in a case; not verified, not applied
+      verifiedNotAllocatedCount: verifiedNotAllocated.count, verifiedNotAllocatedTzs: verifiedNotAllocated.tzs, // verified, allocation pending or retrying
+      referenceConflictCount: conflicts.count, referenceConflictTzs: conflicts.tzs, // a transaction already counted for another attempt; not added to held
+      outcomeUnknownCount: unknown.count, outcomeUnknownTzs: unknown.tzs, // asked for, no definitive answer; money may have moved
+      unverifiedReportedCount: unsigned.count, unverifiedReportedTzs: unsigned.tzs, // unsigned callbacks; ignored
+      consumedCreditAfterReversalTzs: n(consumed?.t), // owed back through P4 reversal reconciliation; not clawed back
+      outstandingInvoiceTzs: owed,
       failedCount: failed.count, expiredCount: expired.count,
     };
   }
@@ -491,7 +618,7 @@ export function createPartnerProviderPaymentService({
     const lastOk = await db('JobRun').where({ job: 'partner_provider_reconcile', status: 'ok' }).orderBy('startedAt', 'desc').first();
     return {
       status: 200, isTestData: true,
-      switches: { provider: on('provider'), initiation: on('initiation'), checkout: on('checkout'), admin: on('admin'), reconcile: on('reconcile') },
+      switches: { provider: on('provider'), initiation: on('initiation'), checkout: on('checkout'), admin: on('admin'), reconcile: on('reconcile'), amountAttested: on('amountAttested') },
       provider: { name: 'azampay', configured: Boolean(c), environment: c?.environment ?? null, initiationAllowed: Boolean(c) && c.environment === 'sandbox', collectionStatusQuery: false, statementApi: false },
       job: { lastRunAt: iso(last?.startedAt), lastStatus: last?.status ?? null, lastSuccessAt: iso(lastOk?.finishedAt ?? lastOk?.startedAt), lastError: last?.status === 'failed' ? last.error : null, lastStats: lastOk?.stats ?? null },
       stale: await staleCounts(now()),
@@ -503,12 +630,80 @@ export function createPartnerProviderPaymentService({
     if (!on('checkout')) return off();
     const a = await db('PartnerPaymentAttempt').where({ id }).first();
     if (!a || a.billingAccountId !== billingAccountId) return fail('not_found', 404);
-    return { status: 200, attempt: attemptShape(a) };
+    return { status: 200, attempt: (await withReview([a]))[0] };
   }
   async function ownInvoiceAttempts(billingAccountId, invoiceId) {
     if (!on('checkout')) return off();
     const rows = await db('PartnerPaymentAttempt').where({ billingAccountId, invoiceId }).orderBy('createdAt', 'desc').limit(50);
-    return { status: 200, attempts: rows.map(a => attemptShape(a)) };
+    return { status: 200, attempts: await withReview(rows) };
+  }
+  /**
+   * P5c.1 §10: what the partner may see about reconciliation, without provider internals: 'none', 'under_review' (money is
+   * held for two people) or 'outcome_unknown' (no definitive answer yet; do not pay again).
+   */
+  async function withReview(rows) {
+    const open = rows.length ? await db('PartnerProviderCase').whereIn('attemptId', rows.map(a => a.id)).where({ status: 'open' }).select('attemptId', 'kind') : [];
+    return rows.map(a => {
+      const cs = open.filter(c => c.attemptId === a.id);
+      const reconciliation = cs.some(c => c.kind === 'outcome_unknown') ? 'outcome_unknown' : cs.length || a.status === 'reconciliation_required' ? 'under_review' : 'none';
+      return { ...attemptShape(a), reconciliation };
+    });
+  }
+  /** P5c.1 §10: how the partner can pay. Manual "I have paid" stays available (P5C-2); the provider push only when switched on in sandbox. */
+  async function ownPaymentMethods() {
+    if (!on('checkout')) return off();
+    const c = provider();
+    const push = on('initiation') && Boolean(c) && c.environment === 'sandbox';
+    return {
+      status: 200, isTestData: true, currency: 'TZS',
+      methods: [
+        { method: 'mobile_money_push', provider: 'azampay', environment: c?.environment ?? null, available: push, operators: push ? [...AZAMPAY_PROVIDERS] : [],
+          wholeBalanceOnly: true, maxAmountTzs: PROVIDER_MAX_AMOUNT_TZS, unavailableReason: push ? null : 'provider_initiation_disabled' },
+        { method: 'manual_notice', available: true, verifiedBy: 'two_people', wholeBalanceOnly: false },
+      ],
+    };
+  }
+  /**
+   * P5c.1 §10: the account's payment position in one read: outstanding balance, spendable account credit (not cash, not
+   * refundable automatically), paid-but-not-applied items, and the payment history (attempts with their reconciliation status).
+   */
+  async function ownPayments(billingAccountId, { limit = 50, offset = 0 } = {}) {
+    if (!on('checkout')) return off();
+    const invoices = await db('PartnerInvoice').where({ billingAccountId }).whereIn('status', ['issued', 'partially_paid']).select('id', 'number', 'totalTzs', 'paidTzs', 'creditedTzs', 'dueAt');
+    const outstanding = invoices.map(i => ({ invoiceId: i.id, invoiceNumber: i.number, balanceTzs: Math.max(0, invoiceBalance(i)), dueAt: iso(i.dueAt) })).filter(i => i.balanceTzs > 0);
+    const credit = await B.spendableCredit(billingAccountId);
+    const unapplied = await db('PartnerUnappliedCase').where({ billingAccountId, status: 'open' }).select('invoiceId', 'paidTzs', 'detectedAt');
+    const size = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    const rows = await db('PartnerPaymentAttempt').where({ billingAccountId }).orderBy('createdAt', 'desc').limit(size).offset(Math.max(Number(offset) || 0, 0));
+    return {
+      status: 200, isTestData: true, currency: 'TZS',
+      outstandingTzs: outstanding.reduce((t, i) => t + i.balanceTzs, 0), outstanding,
+      accountCreditTzs: n(credit), // non-cash credit; applied only by a person on request (P5C-4)
+      paidNotApplied: unapplied.map(u => ({ invoiceId: u.invoiceId, paidTzs: n(u.paidTzs), since: iso(u.detectedAt) })),
+      attempts: await withReview(rows),
+    };
+  }
+  /**
+   * P5c.1 §10: a confirmation (TEST; not a fiscal receipt) for one of the caller's own provider payments, once it is verified
+   * and allocated: what was applied to the invoice and what became account credit.
+   */
+  async function ownReceipt(billingAccountId, id) {
+    if (!on('checkout')) return off();
+    const a = await db('PartnerPaymentAttempt').where({ id }).first();
+    if (!a || a.billingAccountId !== billingAccountId) return fail('not_found', 404);
+    if (!a.noticeId || !['allocated', 'paid_unapplied', 'reversed'].includes(a.status)) return fail('receipt_not_available', 409, { stage: stageOf(a.status) });
+    const notice = await db('PartnerPaymentNotice').where({ id: a.noticeId }).first();
+    const rows = await db('PartnerPaymentAllocation').where({ noticeId: a.noticeId }).select('target', 'amountTzs');
+    const sum = t => rows.filter(r => r.target === t).reduce((x, r) => x + n(r.amountTzs), 0);
+    return {
+      status: 200, isTestData: true, fiscalReceipt: false,
+      receipt: {
+        attemptId: a.id, reference: a.reference, invoiceId: a.invoiceId, invoiceNumber: a.invoiceNumber, currency: 'TZS', operator: a.operator, phoneLast3: a.phoneLast3,
+        paidTzs: n(notice.amountTzs), appliedToInvoiceTzs: sum('invoice'), accountCreditTzs: sum('account_credit'),
+        benefits: a.status === 'paid_unapplied' ? 'not_yet_applied' : a.status === 'reversed' ? 'reversed' : 'applied',
+        verifiedAt: iso(a.verifiedAt ?? notice.verifiedAt), allocatedAt: iso(a.allocatedAt), reversed: a.status === 'reversed',
+      },
+    };
   }
 
   // ── Two-person resolution of a held case ─────────────────────────────────
@@ -529,6 +724,8 @@ export function createPartnerProviderPaymentService({
           if (!Number.isInteger(amountTzs) || amountTzs < 1 || amountTzs > PROVIDER_MAX_AMOUNT_TZS) refuse('invalid_field', 400, { field: 'amountTzs' });
           // Never more than AzamPay reported for this case (a typo cannot become credit; review finding L7).
           if (c.reportedAmountTzs != null && amountTzs > n(c.reportedAmountTzs)) refuse('amount_above_reported', 409, { reportedAmountTzs: n(c.reportedAmountTzs) });
+          // Nothing was reported (unknown outcome): never more than the payer was asked to approve.
+          if (c.reportedAmountTzs == null && amountTzs > n(c.expectedAmountTzs)) refuse('amount_above_expected', 409, { expectedAmountTzs: n(c.expectedAmountTzs) });
           // A case without a usable transaction (unreadable callback) needs the id from the AzamPay portal, single-use as always.
           transid = c.providerTransactionId ?? (typeof p.providerTransactionId === 'string' ? p.providerTransactionId.trim() : null);
           if (!transid || !usableTransactionId(transid)) refuse('provider_transaction_required', 409);
@@ -540,6 +737,9 @@ export function createPartnerProviderPaymentService({
       async apply(trx, r, p, actor) {
         const c = await trx('PartnerProviderCase').where({ id: p.caseId }).forUpdate().first();
         const a = await trx('PartnerPaymentAttempt').where({ id: c.attemptId }).forUpdate().first();
+        // P5c.1 review L2: the case may have changed since the proposal (e.g. a signed callback superseded an unknown outcome).
+        if (!c || c.status !== 'open') refuse('case_not_open', 409);
+        if (p.resolution === 'no_funds' && (a.noticeId || !['reconciliation_required', 'expired', 'pending_provider', 'failed', 'cancelled'].includes(a.status))) refuse('case_changed', 409, { attemptStatus: a.status });
         const at = now();
         let noticeId = null; let result = null;
         if (p.resolution === 'allocate') {
@@ -551,11 +751,18 @@ export function createPartnerProviderPaymentService({
           });
           result = await B.allocateNotice(trx, notice, actor, at);
           noticeId = notice.id;
+          // P5c.1: money confirmed for an attempt that had expired (unknown outcome) or failed: it now carries the transaction
+          // and the notice, through reconciliation_required (the only forward path the guard allows).
+          if (['expired', 'failed', 'cancelled'].includes(a.status) && !a.noticeId && !a.providerTransactionId) {
+            await trx('PartnerPaymentAttempt').where({ id: a.id }).update({ status: 'reconciliation_required', updatedAt: at });
+            a.status = 'reconciliation_required';
+          }
           if (a.status === 'reconciliation_required' && !a.noticeId) {
             await trx('PartnerPaymentAttempt').where({ id: a.id }).update({ status: result.activation === 'failed' ? 'paid_unapplied' : 'allocated', noticeId, paymentRequestId: notice.paymentRequestId,
               providerTransactionId: a.providerTransactionId ?? c.providerTransactionId ?? p.providerTransactionId, verifiedAmountTzs: p.amountTzs, allocation: JSON.stringify(result), allocatedAt: at, closedAt: at, updatedAt: at });
           }
-        } else if (a.status === 'reconciliation_required' && !a.noticeId) {
+        } else if (['reconciliation_required', 'expired'].includes(a.status) && !a.noticeId) {
+          // Confirmed absence of funds (P5c.1 §5): the invoice may be paid again.
           await trx('PartnerPaymentAttempt').where({ id: a.id }).update({ status: 'failed', failureReason: 'resolved_no_funds', closedAt: at, updatedAt: at });
         }
         await trx('PartnerProviderCase').where({ id: c.id }).update({ status: 'resolved', resolution: p.resolution, requestId: r.id, noticeId, resolvedBy: actor, resolvedAt: at });
@@ -574,6 +781,6 @@ export function createPartnerProviderPaymentService({
   return {
     checkout, handleCallback, allocateAttempt, reconcile, figures,
     listAttempts, attemptDetail, listCases, unmatchedEvents, summary, health, proposeResolution,
-    ownAttempt, ownInvoiceAttempts, attemptShape,
+    ownAttempt, ownInvoiceAttempts, attemptShape, ownPaymentMethods, ownPayments, ownReceipt,
   };
 }

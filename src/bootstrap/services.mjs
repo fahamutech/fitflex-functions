@@ -39,7 +39,7 @@ import { createOrgMembershipService } from '../services/org-membership-service.m
 import { createInvitationService } from '../services/invitation-service.mjs';
 import { createIdentifierService } from '../services/identifier-service.mjs';
 import { createHrOrgConversionService } from '../services/hr-org-conversion-service.mjs';
-import { partnerBillingProviderOn, partnerProviderInitiationOn, partnerProviderCheckoutOn, partnerProviderAdminOn, partnerProviderReconcileOn } from '../shared/feature-flags.mjs';
+import { partnerBillingProviderOn, partnerProviderInitiationOn, partnerProviderCheckoutOn, partnerProviderAdminOn, partnerProviderReconcileOn, partnerProviderAmountAttestedOn } from '../shared/feature-flags.mjs';
 import { azampayPaymentsOn, azampayTrainerProductsOn, azampayShopOrdersOn, azampaySandboxSettlesOn, azampaySandboxUnsignedCallbacksOn, azampayBankCheckoutOn, azampayCheckoutPageOn, scheduledRenewalsOn } from '../shared/feature-flags.mjs';
 import { orgOnlySponsorsOn, identityFlag, trainerSessionOutcomesOn, vendorVatOn, eventsModuleOn } from '../shared/feature-flags.mjs';
 import { createPgEventStore } from '../infra/event-store-pg.mjs';
@@ -2022,7 +2022,7 @@ export const partnerRetentionService = createPartnerRetentionService({ db, billi
 // already exist are processed whatever the switches say (routed inside POST /webhooks/azampay by the "pbk" reference).
 export const partnerProviderPaymentService = createPartnerProviderPaymentService({
   db, billing: partnerBillingService, client: () => azampayClient,
-  flags: { provider: partnerBillingProviderOn, initiation: partnerProviderInitiationOn, checkout: partnerProviderCheckoutOn, admin: partnerProviderAdminOn, reconcile: partnerProviderReconcileOn },
+  flags: { provider: partnerBillingProviderOn, initiation: partnerProviderInitiationOn, checkout: partnerProviderCheckoutOn, admin: partnerProviderAdminOn, reconcile: partnerProviderReconcileOn, amountAttested: partnerProviderAmountAttestedOn },
 });
 // P5b (PARTNER_BILLING_LOOKUP, off): finance-only billing-account lookup, scope partner_billing_lookup.
 export const partnerLookupService = createPartnerLookupService({ db, billing: partnerBillingService });

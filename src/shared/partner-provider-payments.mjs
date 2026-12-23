@@ -9,8 +9,33 @@ export const ATTEMPT_STATUSES = Object.freeze(['created', 'initiating', 'pending
 export const LIVE_ATTEMPT_STATUSES = Object.freeze(['created', 'initiating', 'pending_provider', 'verification_pending', 'verified']);
 /** Closed without money. A later SIGNED success is still accepted (a timeout is not a failure); after a reported failure it is held. */
 export const CLOSED_NO_MONEY = Object.freeze(['failed', 'expired', 'cancelled']);
-export const PROVIDER_CASE_KINDS = Object.freeze(['amount_mismatch', 'second_success', 'reference_conflict', 'allocation_retries_exhausted', 'success_after_failure', 'success_for_closed_attempt', 'unreadable_success']);
+export const PROVIDER_CASE_KINDS = Object.freeze(['amount_mismatch', 'second_success', 'reference_conflict', 'allocation_retries_exhausted', 'success_after_failure', 'success_for_closed_attempt', 'unreadable_success',
+  // P5c.1 §3: a signed success whose amount AzamPay does not attest (default until written provider confirmation).
+  'amount_not_attested',
+  // P5c.1 §5: no definitive answer by the deadline. Funds may still have been collected: blocks new checkout until a signed
+  // callback arrives (superseded) or two people confirm, with evidence, that money arrived (allocate) or did not (no_funds).
+  'outcome_unknown']);
+/** Two-person resolutions. 'superseded' is not one: the system closes an outcome_unknown case when a signed callback arrives. */
 export const PROVIDER_CASE_RESOLUTIONS = Object.freeze(['allocate', 'no_funds']);
+export const SYSTEM_CASE_RESOLUTION = 'superseded';
+
+/**
+ * P5c.1 §6: checkout rate limits (owner's initial test defaults, 2026-12-23). AzamPay documents no rate limit for MNO checkout
+ * (developer docs read 2026-12-23), so these are FitFlex limits. Each may be overridden by an environment setting of the same
+ * name prefixed PARTNER_CHECKOUT_LIMIT_ (positive integers only; anything else keeps the default).
+ */
+export const CHECKOUT_LIMIT_DEFAULTS = Object.freeze({
+  ACCOUNT_PER_HOUR: 5, INVOICE_PER_HOUR: 3, DESTINATION_PER_HOUR: 5, ACCOUNT_PER_DAY: 20, FAILURE_COOLDOWN_SECONDS: 60,
+});
+export function checkoutLimits(env = process.env) {
+  const out = {};
+  for (const [k, v] of Object.entries(CHECKOUT_LIMIT_DEFAULTS)) {
+    const raw = env[`PARTNER_CHECKOUT_LIMIT_${k}`];
+    const x = raw == null || raw === '' ? NaN : Number(raw);
+    out[k] = Number.isInteger(x) && x > 0 && x <= 100_000 ? x : v;
+  }
+  return out;
+}
 
 /** ASSUMPTION A-4 (the member flow's PROMPT_TTL_MS): an MNO prompt is answered within 10 minutes. */
 export const PROMPT_WAIT_MS = 10 * 60_000;

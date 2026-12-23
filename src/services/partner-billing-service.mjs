@@ -789,6 +789,8 @@ export function createPartnerBillingService({
         if (role !== 'admin' && await trx('PartnerPaymentAttempt').where({ invoiceId }).whereIn('status', ['created', 'initiating', 'pending_provider', 'verification_pending', 'verified', 'reconciliation_required']).first('id')) {
           refuse('provider_payment_pending', 409);
         }
+        // P5c.1 §5: an AzamPay attempt whose outcome is still unknown (no answer by its deadline) may have collected money.
+        if (role !== 'admin' && await trx('PartnerProviderCase').where({ invoiceId, status: 'open' }).first('id')) refuse('provider_payment_pending', 409);
         const account = await trx('PartnerBillingAccount').where({ id: invoice.billingAccountId }).first();
         const id = uid('ppn');
         const requestId = uid('pay');

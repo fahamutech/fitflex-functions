@@ -889,6 +889,13 @@ export const partnerProviderInitiationOn = () => partnerBillingProviderOn() && o
 export const partnerProviderCheckoutOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_CHECKOUT');
 export const partnerProviderAdminOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_ADMIN');
 export const partnerProviderReconcileOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_RECONCILE');
+/**
+ * P5c.1 §3: AzamPay does not sign the callback amount and sends no currency, and its documentation does not guarantee that a
+ * signed success equals the checkout amount. While this is off (default), every signed success is HELD for two-person,
+ * evidenced reconciliation (case amount_not_attested) and nothing is applied automatically. Turn on only after AzamPay confirms
+ * in writing (or signs the amount) that a signed success is for exactly the requested amount and currency.
+ */
+export const partnerProviderAmountAttestedOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED');
 
 /**
  * Partner monetisation · P4b modular add-ons (docs/partner-addons-api.md). Off unless PARTNER_ADDONS is set AND

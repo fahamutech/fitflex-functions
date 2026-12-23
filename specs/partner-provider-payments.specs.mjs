@@ -38,6 +38,13 @@ await new Promise(r => fakeServer.listen(0, '127.0.0.1', r));
 const HOST = `http://127.0.0.1:${fakeServer.address().port}`;
 Object.assign(process.env, { AZAMPAY_APP_NAME: 'spec-app', AZAMPAY_CLIENT_ID: CLIENT_ID, AZAMPAY_CLIENT_SECRET: 'spec-secret-value-xyz', AZAMPAY_AUTH_URL: HOST, AZAMPAY_CHECKOUT_URL: HOST });
 delete process.env.AZAMPAY_ENV; delete process.env.NODE_ENV; delete process.env.AZAMPAY_SANDBOX_UNSIGNED_CALLBACKS;
+// P5c.1 §7: a spec-only fingerprint key (random per run, never a real secret). §6: generous limits for the older tests; the
+// rate-limit tests set the owner's defaults themselves.
+const SPEC_FP_KEY = `s1:${randomUUID()}${randomUUID()}`;
+const LIMIT_ENV = ['ACCOUNT_PER_HOUR', 'INVOICE_PER_HOUR', 'DESTINATION_PER_HOUR', 'ACCOUNT_PER_DAY', 'FAILURE_COOLDOWN_SECONDS'].map(k => `PARTNER_CHECKOUT_LIMIT_${k}`);
+function looseLimits() { for (const k of LIMIT_ENV) process.env[k] = k.endsWith('COOLDOWN_SECONDS') ? '1' : '10000'; }
+process.env.PARTNER_PAYMENT_FINGERPRINT_KEYS = SPEC_FP_KEY;
+looseLimits();
 
 const { ensureInit } = await import('../functions/index.mjs');
 await ensureInit();
@@ -60,7 +67,10 @@ const uid = p => `${p}_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
 const tag = () => randomUUID().replace(/-/g, '').slice(0, 8);
 const BASE_FLAGS = ['PARTNER_PLANS', 'PARTNER_COMMERCIAL', 'PARTNER_BILLING', 'PARTNER_BILLING_INVOICING', 'PARTNER_BILLING_PAYMENTS', 'PARTNER_BILLING_NOTIFICATIONS'];
 const P5C_FLAGS = ['PARTNER_BILLING_PROVIDER', 'PARTNER_BILLING_PROVIDER_INITIATION', 'PARTNER_BILLING_PROVIDER_CHECKOUT', 'PARTNER_BILLING_PROVIDER_ADMIN', 'PARTNER_BILLING_PROVIDER_RECONCILE'];
-const ALL = [...BASE_FLAGS, ...P5C_FLAGS, 'PARTNER_BILLING_JOBS', 'PARTNER_PLANS_ENFORCE', 'AZAMPAY_SANDBOX_UNSIGNED_CALLBACKS'];
+// P5c.1 §3: the older tests exercise automatic allocation, which needs the (default-off) amount attestation switch; the P5c.1
+// tests call on() without it (onHeld) to prove the default holds every success.
+const ATTESTED = 'PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED';
+const ALL = [...BASE_FLAGS, ...P5C_FLAGS, ATTESTED, 'PARTNER_BILLING_JOBS', 'PARTNER_PLANS_ENFORCE', 'AZAMPAY_SANDBOX_UNSIGNED_CALLBACKS'];
 const C = '/admin/partner-commercial'; const B = '/admin/partner-billing'; const PV = '/admin/partner-billing/provider';
 const made = { users: [], plans: [], pays: [] };
 const A = {}; let PLAN; let server; let base;
@@ -75,7 +85,7 @@ async function api(method, url, claims, body, headers = {}) {
   const res = await fetch(`${base}${url}`, { method, headers: { 'content-type': 'application/json', ...(claims ? { authorization: `Bearer ${sign(claims)}` } : {}), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await res.text();
   let parsed = text; try { parsed = JSON.parse(text); } catch { /* not JSON */ }
-  return { status: res.status, body: parsed };
+  return { status: res.status, body: parsed, headers: res.headers };
 }
 const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.body)); return r.body; };
 async function approved(kind, payload, { config = false } = {}) {
@@ -115,13 +125,21 @@ function cb(reference, { status = 'success', amount, transid = txn(), signed = t
     utilityref: reference, amount: String(amount), transid, msisdn: '255712000999', mnoreference: `M${tag()}`, ...extra };
   return api('POST', '/webhooks/azampay', null, signed ? signedBody(b) : b);
 }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 const attemptRow = id => db('PartnerPaymentAttempt').where({ id }).first();
 const invoiceRow = id => db('PartnerInvoice').where({ id }).first();
 const n = v => Number(v ?? 0);
 function on(...extra) {
   for (const f of ALL) delete process.env[f];
-  for (const f of [...BASE_FLAGS, ...P5C_FLAGS, ...extra]) process.env[f] = '1';
+  for (const f of [...BASE_FLAGS, ...P5C_FLAGS, ATTESTED, ...extra]) process.env[f] = '1';
   partnerPlanService.invalidate();
+}
+/** Every switch on EXCEPT amount attestation: the shipped default for P5c.1. */
+function onHeld(...extra) { on(...extra); delete process.env[ATTESTED]; }
+/** Two people close a case: the reconciler proposes, a finance approver decides. */
+async function resolveCase(caseId, { resolution, amountTzs, evidenceRef = 'AzamPay merchant portal entry', providerTransactionId } = {}) {
+  const req = ok(await api('POST', `${PV}/cases/${caseId}/resolve`, A.reconciler, { resolution, amountTzs, evidenceRef, providerTransactionId, reason: 'Spec P5c.1 resolution' }), 201);
+  return ok(await api('POST', `${B}/requests/${req.request.id}/decide`, A.adjApprover, { decision: 'approve' }));
 }
 async function logged(fn) {
   const lines = []; const saved = { log: console.log, warn: console.warn, error: console.error, info: console.info };
@@ -275,7 +293,7 @@ test('exact payment: server amount, push sent once, signed callback verifies and
   assert.equal(a.status, 'allocated');
   assert.equal(a.providerTransactionId, transid);
   assert.equal(a.verification.signature, 'valid');
-  assert.equal(a.verification.amount, 'equals_server_snapshot');
+  assert.match(a.verification.amount, /^equals_server_snapshot/);
   const inv = await invoiceRow(p.invoice.id);
   assert.equal(inv.status, 'paid'); assert.equal(n(inv.paidTzs), 17700);
   assert.equal((await db('PartnerSubscription').where({ id: p.subscription.id }).first()).status, 'active');
@@ -434,6 +452,7 @@ test('a reported failure closes the attempt (no money); a later success for it i
   ok(await cb(r.attempt.reference, { status: 'failure', amount: 17700 }));
   assert.equal((await attemptRow(r.attempt.id)).status, 'failed');
   assert.ok(await db('PartnerBillingNotification').where({ billingAccountId: p.accountId, template: 'provider_payment_failed' }).first());
+  await sleep(1100); // P5c.1 §6 cooldown after a definitive failure (1 s here)
   const again = ok(await checkout(p), 201); // a new attempt is allowed after a failure
   assert.notEqual(again.attempt.id, r.attempt.id);
   ok(await cb(r.attempt.reference, { amount: 17700 }));
@@ -442,7 +461,7 @@ test('a reported failure closes the attempt (no money); a later success for it i
   assert.equal(n((await invoiceRow(p.invoice.id)).paidTzs), 0);
 });
 
-test('timeout is not a failure: outcome unknown, expired by the job after the wait, a late signed success is still accepted', async () => {
+test('timeout is not a failure (P5c.1 §5): outcome unknown, expiry opens an outcome_unknown case that blocks checkout; a late signed success supersedes it and is accepted', async () => {
   const p = await partnerWithInvoice();
   fake.answer = { code: 503, body: { message: 'busy' } };
   const r = ok(await checkout(p), 201);
@@ -453,11 +472,40 @@ test('timeout is not a failure: outcome unknown, expired by the job after the wa
   assert.equal(out.status, 200); assert.ok(out.expired >= 1);
   a = await attemptRow(r.attempt.id);
   assert.equal(a.status, 'expired');
+  const unknown = await db('PartnerProviderCase').where({ attemptId: a.id, kind: 'outcome_unknown' }).first();
+  assert.equal(unknown.status, 'open', 'a missing callback does not establish that no money was collected');
+  const blocked = await checkout(p);
+  assert.equal(blocked.status, 409); assert.equal(blocked.body.error, 'previous_payment_unresolved');
+  assert.equal((await api('POST', `/partner/billing/invoices/${p.invoice.id}/payment-notices`, p.claims, { amountTzs: 17700, method: 'mobile_money', reference: `MANUAL${tag()}`, paidOn: '2026-12-23' })).body.error, 'provider_payment_pending');
+  const mine = ok(await api('GET', `/partner/billing/payment-attempts/${a.id}`, p.claims));
+  assert.equal(mine.attempt.reconciliation, 'outcome_unknown');
   ok(await cb(r.attempt.reference, { amount: 17700 }));
   a = await attemptRow(r.attempt.id);
   assert.equal(a.status, 'allocated');
   assert.equal(a.verification.lateAfter, 'expired');
   assert.equal((await invoiceRow(p.invoice.id)).status, 'paid');
+  const closed = await db('PartnerProviderCase').where({ id: unknown.id }).first();
+  assert.equal(closed.status, 'resolved'); assert.equal(closed.resolution, 'superseded'); assert.equal(closed.resolvedBy, SYSTEM_VERIFIER);
+});
+
+test('review P5c.1 M1/L2: an unreadable signed success for an expired attempt supersedes its unknown outcome (one open case, not two); a decision proposed before that is refused', async () => {
+  const p = await partnerWithInvoice();
+  fake.answer = { code: 503, body: { message: 'busy' } };
+  const r = ok(await checkout(p), 201);
+  await pay.reconcile({ at: new Date(Date.now() + 11 * 60_000) });
+  const unknown = await db('PartnerProviderCase').where({ attemptId: r.attempt.id, kind: 'outcome_unknown', status: 'open' }).first();
+  assert.ok(unknown);
+  // A maker proposes "no funds" on the unknown outcome; before the checker decides, AzamPay's signed (unreadable) success arrives.
+  const stale = ok(await api('POST', `${PV}/cases/${unknown.id}/resolve`, A.reconciler, { resolution: 'no_funds', evidenceRef: 'AzamPay portal: nothing yet', reason: 'Spec stale proposal' }), 201);
+  ok(await cb(r.attempt.reference, { amount: '17700.5', transid: 'a.b' }));
+  const open = await db('PartnerProviderCase').where({ attemptId: r.attempt.id, status: 'open' });
+  assert.deepEqual(open.map(c => c.kind), ['unreadable_success'], 'exactly one open case');
+  const closed = await db('PartnerProviderCase').where({ id: unknown.id }).first();
+  assert.equal(closed.resolution, 'superseded');
+  const d = await api('POST', `${B}/requests/${stale.request.id}/decide`, A.adjApprover, { decision: 'approve' });
+  assert.equal(d.status, 409, JSON.stringify(d.body)); assert.equal(d.body.error, 'case_not_open');
+  const a = await attemptRow(r.attempt.id);
+  assert.equal(a.status, 'reconciliation_required'); assert.notEqual(a.failureReason, 'resolved_no_funds', 'not marked as no funds');
 });
 
 test('a definite provider refusal fails the attempt with a safe code and frees the invoice', async () => {
@@ -469,6 +517,11 @@ test('a definite provider refusal fails the attempt with a safe code and frees t
   assert.match(a.failureReason, /^provider_[a-z0-9_]+$/);
   assert.ok(!JSON.stringify(a).includes('255712000999'));
   fake.answer = null;
+  // P5c.1 §6: a short cooldown after a DEFINITIVE failure (1 s in this spec; 60 s by default), then the invoice is free.
+  const cool = await checkout(p);
+  assert.equal(cool.status, 429); assert.equal(cool.body.error, 'checkout_cooldown'); assert.ok(cool.body.retryAfterSeconds >= 1);
+  assert.equal(cool.headers.get('retry-after'), String(cool.body.retryAfterSeconds));
+  await sleep(1100);
   ok(await checkout(p), 201);
 });
 
@@ -741,33 +794,58 @@ test('consolidated invoice: one provider payment for a recurring add-on and a on
 });
 
 // ── Independent review fixes (H1, M2–M4, L5–L7, case guard) ──────────────────
-test('review H1: a late success for an expired attempt while a newer attempt is waiting is held, not lost; the newer one is untouched', async () => {
+test('review H1 (with P5c.1 §5): after two people confirm no funds for an expired attempt a new checkout may go; a late success for the old attempt is then held, not lost', async () => {
   const p = await partnerWithInvoice();
   const first = ok(await checkout(p), 201);
   await pay.reconcile({ at: new Date(Date.now() + 11 * 60_000), force: true });
   assert.equal((await attemptRow(first.attempt.id)).status, 'expired');
+  assert.equal((await checkout(p)).body.error, 'previous_payment_unresolved');
+  const unknown = await db('PartnerProviderCase').where({ attemptId: first.attempt.id, kind: 'outcome_unknown' }).first();
+  await resolveCase(unknown.id, { resolution: 'no_funds', evidenceRef: 'AzamPay portal: no transaction for reference' });
+  assert.equal((await attemptRow(first.attempt.id)).status, 'failed', 'confirmed absence of funds is definitive');
   const second = ok(await checkout(p), 201);
   const res = await cb(first.attempt.reference, { amount: 17700 });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal((await attemptRow(first.attempt.id)).status, 'reconciliation_required');
-  assert.equal((await db('PartnerProviderCase').where({ attemptId: first.attempt.id }).first()).kind, 'success_for_closed_attempt');
+  assert.equal((await db('PartnerProviderCase').where({ attemptId: first.attempt.id, status: 'open' }).first()).kind, 'success_after_failure');
   assert.equal((await db('PartnerProviderEvent').where({ attemptId: first.attempt.id, outcome: 'held' })).length, 1, 'recorded, not rolled back');
   assert.equal((await attemptRow(second.attempt.id)).status, 'pending_provider');
   assert.equal(n((await invoiceRow(p.invoice.id)).paidTzs), 0, 'nothing applied without two people');
-  // While money for the invoice is held, no further push is sent.
   assert.equal((await checkout(p)).body.error, 'attempt_in_progress');
 });
 
-test('review M2: the stored request hash carries the network and the last three digits only, never a hash of the whole number', async () => {
+test('P5c.1 §7: the request fingerprint is a keyed HMAC over the material fields; same last three digits ≠ same request; replay kept, conflict refused; rotation', async () => {
+  const { requestFingerprint, destinationKey, fingerprintKeys } = await import('../src/shared/partner-payment-fingerprint.mjs');
   const p = await partnerWithInvoice();
   const k = key(); const ph = '0712345678';
   const r = ok(await checkout(p, { k, ph }), 201);
-  const { requestHash } = await import('../src/shared/request-idempotency.mjs');
   const a = await attemptRow(r.attempt.id);
-  assert.equal(a.requestHash, requestHash('partner_invoice_checkout', { invoiceId: p.invoice.id, network: a.operator, phoneLast3: '678' }));
+  const keys = fingerprintKeys();
+  assert.equal(a.fingerprintKeyVersion, 's1');
+  assert.equal(a.requestHash, requestFingerprint(keys, { billingAccountId: p.accountId, invoiceId: p.invoice.id, network: a.operator, msisdn: '255712345678' }));
+  assert.equal(a.destinationKey, destinationKey(keys, '255712345678'));
   assert.equal(a.phoneLast3, '678');
   const row = JSON.stringify(a);
   assert.ok(!row.includes('712345678') && !row.includes('255712345678'), 'no full number anywhere in the row');
+  // Another number ending in the same three digits is a DIFFERENT request.
+  assert.notEqual(requestFingerprint(keys, { billingAccountId: p.accountId, invoiceId: p.invoice.id, network: a.operator, msisdn: '255719999678' }), a.requestHash);
+  const other = await checkout(p, { k, ph: '0719999678' });
+  assert.equal(other.status, 409); assert.equal(other.body.error, 'idempotency_key_conflict');
+  assert.equal(ok(await checkout(p, { k, ph })).replayed, true);
+  // Rotation: a new current key keeps old replays verifiable; removing the old key refuses (never accepts) the replay.
+  const newer = `s2:${randomUUID()}${randomUUID()}`;
+  process.env.PARTNER_PAYMENT_FINGERPRINT_KEYS = `${newer},${SPEC_FP_KEY}`;
+  try {
+    assert.equal(ok(await checkout(p, { k, ph })).replayed, true);
+    process.env.PARTNER_PAYMENT_FINGERPRINT_KEYS = newer;
+    const gone = await checkout(p, { k, ph });
+    assert.equal(gone.status, 409); assert.equal(gone.body.error, 'idempotency_fingerprint_unverifiable');
+    delete process.env.PARTNER_PAYMENT_FINGERPRINT_KEYS;
+    const none = await checkout(p, { k: key(), ph });
+    assert.equal(none.status, 503); assert.equal(none.body.error, 'payment_fingerprint_key_missing');
+    process.env.PARTNER_PAYMENT_FINGERPRINT_KEYS = 's3:short';
+    assert.equal((await checkout(p, { k: key(), ph })).body.error, 'payment_fingerprint_key_missing', 'a weak key is not accepted');
+  } finally { process.env.PARTNER_PAYMENT_FINGERPRINT_KEYS = SPEC_FP_KEY; }
 });
 
 test('review M3/M4: a signed success with an unreadable amount or an unusable transaction id is held for two people, never dropped', async () => {
@@ -837,13 +915,200 @@ test('switch-off with money in flight: new checkouts stop, but a signed success 
   for (const f of ALL) delete process.env[f];
   assert.equal((await checkout(p)).status, 404, 'no new payment while off');
   ok(await cb(r.attempt.reference, { amount: 17700 }));
+  // P5c.1: with the switches off the amount is not attested either, so the money is recorded and HELD for two people (never
+  // left behind, never applied without evidence).
   const a = await attemptRow(r.attempt.id);
-  assert.equal(a.status, 'allocated', 'money already sent is never left behind by a switch');
-  assert.equal((await invoiceRow(p.invoice.id)).status, 'paid');
+  assert.equal(a.status, 'reconciliation_required', 'money already sent is never left behind by a switch');
+  assert.equal((await db('PartnerProviderCase').where({ attemptId: a.id, status: 'open' }).first()).kind, 'amount_not_attested');
+  assert.equal(n((await invoiceRow(p.invoice.id)).paidTzs), 0);
   assert.deepEqual(await pay.reconcile(), { status: 200, skipped: 'switch_off' }, 'the scheduled run waits for the switch; force is for people');
 });
 
 // ── Performance and reliability (Instruction 4 §5). Runs only with P5C_PERF=1: local, isolated, MOCKED provider. ──
+// ── P5c.1 ───────────────────────────────────────────────────────────────────
+test('P5c.1 §3: by default (amount not attested) a signed exact success is held, not applied; two people with evidence apply it, never above what was reported', async () => {
+  onHeld();
+  try {
+    const p = await partnerWithInvoice();
+    const r = ok(await checkout(p), 201);
+    ok(await cb(r.attempt.reference, { amount: 17700 }));
+    const a = await attemptRow(r.attempt.id);
+    assert.equal(a.status, 'reconciliation_required');
+    assert.equal(n((await invoiceRow(p.invoice.id)).paidTzs), 0, 'an unsigned amount is not independent proof of funds');
+    const c = await db('PartnerProviderCase').where({ attemptId: a.id, status: 'open' }).first();
+    assert.equal(c.kind, 'amount_not_attested'); assert.equal(n(c.reportedAmountTzs), 17700); assert.ok(c.providerTransactionId);
+    assert.equal((await checkout(p)).body.error, 'provider_payment_under_review');
+    assert.equal(ok(await api('GET', `/partner/billing/payment-attempts/${a.id}`, p.claims)).attempt.reconciliation, 'under_review');
+    const above = await api('POST', `${PV}/cases/${c.id}/resolve`, A.reconciler, { resolution: 'allocate', amountTzs: 17701, evidenceRef: 'AzamPay portal entry', reason: 'Spec P5c.1 above reported' });
+    assert.equal(above.status, 409); assert.equal(above.body.error, 'amount_above_reported');
+    await resolveCase(c.id, { resolution: 'allocate', amountTzs: 17700, evidenceRef: 'AzamPay merchant portal: transaction seen, TZS 17,700' });
+    const after = await attemptRow(a.id);
+    assert.equal(after.status, 'allocated');
+    assert.equal((await invoiceRow(p.invoice.id)).status, 'paid');
+    const notice = await db('PartnerPaymentNotice').where({ id: after.noticeId }).first();
+    assert.notEqual(notice.verifiedBy, SYSTEM_VERIFIER, 'verified by a person with evidence, not automatically');
+    const h = ok(await api('GET', `${PV}/health`, A.view));
+    assert.equal(h.switches.amountAttested, false);
+  } finally { on(); }
+});
+
+test('P5c.1 §5: process interruption (attempt stuck initiating), missing callback, late signed failure, cooldown, then a new checkout', async () => {
+  const p = await partnerWithInvoice();
+  const { requestFingerprint, destinationKey, fingerprintKeys } = await import('../src/shared/partner-payment-fingerprint.mjs');
+  const keys = fingerprintKeys(); const msisdn = '255712111222';
+  // A process stopped between recording the attempt and calling AzamPay: the push may or may not have left.
+  const id = uid('ppa'); const ref = attemptReference();
+  await db('PartnerPaymentAttempt').insert({ id, reference: ref, billingAccountId: p.accountId, invoiceId: p.invoice.id, invoiceNumber: p.invoice.number, amountTzs: 17700,
+    environment: 'sandbox', operator: 'Tigo', phoneLast3: '222', initiatedBy: p.id, idempotencyKey: key(), status: 'initiating', expiresAt: new Date(Date.now() + 600_000),
+    requestHash: requestFingerprint(keys, { billingAccountId: p.accountId, invoiceId: p.invoice.id, network: 'Tigo', msisdn }), fingerprintKeyVersion: keys.current, destinationKey: destinationKey(keys, msisdn) });
+  assert.equal((await checkout(p)).body.error, 'attempt_in_progress');
+  await pay.reconcile({ at: new Date(Date.now() + 11 * 60_000), force: true });
+  assert.equal((await attemptRow(id)).status, 'expired');
+  const c = await db('PartnerProviderCase').where({ attemptId: id, kind: 'outcome_unknown', status: 'open' }).first();
+  assert.ok(c, 'interrupted + no callback = unknown, never "no money"');
+  assert.equal(n(c.expectedAmountTzs), 17700); assert.equal(c.reportedAmountTzs, null);
+  assert.equal((await checkout(p)).body.error, 'previous_payment_unresolved');
+  // A second run does not open a second case.
+  await pay.reconcile({ at: new Date(Date.now() + 12 * 60_000), force: true });
+  assert.equal((await db('PartnerProviderCase').where({ attemptId: id })).length, 1);
+  // The case cannot be closed by a direct write claiming it was superseded.
+  await assert.rejects(db('PartnerProviderCase').where({ id: c.id }).update({ status: 'resolved', resolution: 'superseded', resolvedBy: SYSTEM_VERIFIER, resolvedAt: new Date() }), /partner_provider_case_superseded/);
+  // AzamPay later reports a signed FAILURE: definitive; the invoice is free after the cooldown.
+  ok(await cb(ref, { status: 'failure', amount: 17700 }));
+  assert.equal((await attemptRow(id)).status, 'failed');
+  assert.equal((await db('PartnerProviderCase').where({ id: c.id }).first()).resolution, 'superseded');
+  assert.equal((await checkout(p)).body.error, 'checkout_cooldown');
+  await sleep(1100);
+  ok(await checkout(p), 201);
+});
+
+test('P5c.1 §5: an unknown outcome resolved by two people as money received (from the AzamPay portal) is applied once, capped at what was asked', async () => {
+  const p = await partnerWithInvoice();
+  fake.answer = { code: 503, body: { message: 'busy' } };
+  const r = ok(await checkout(p), 201);
+  fake.answer = null;
+  await pay.reconcile({ at: new Date(Date.now() + 11 * 60_000), force: true });
+  const c = await db('PartnerProviderCase').where({ attemptId: r.attempt.id, kind: 'outcome_unknown', status: 'open' }).first();
+  const above = await api('POST', `${PV}/cases/${c.id}/resolve`, A.reconciler, { resolution: 'allocate', amountTzs: 17701, providerTransactionId: txn(), evidenceRef: 'AzamPay portal', reason: 'Spec P5c.1 above expected' });
+  assert.equal(above.body.error, 'amount_above_expected');
+  assert.equal((await api('POST', `${PV}/cases/${c.id}/resolve`, A.reconciler, { resolution: 'allocate', amountTzs: 17700, evidenceRef: 'AzamPay portal', reason: 'Spec P5c.1 no transaction' })).body.error, 'provider_transaction_required');
+  const t = txn();
+  await resolveCase(c.id, { resolution: 'allocate', amountTzs: 17700, providerTransactionId: t, evidenceRef: 'AzamPay portal: success for our reference' });
+  const a = await attemptRow(r.attempt.id);
+  assert.equal(a.status, 'allocated'); assert.equal(a.providerTransactionId, t);
+  assert.equal((await invoiceRow(p.invoice.id)).status, 'paid');
+  // The same transaction arriving later by callback cannot pay twice.
+  ok(await cb(r.attempt.reference, { amount: 17700, transid: t }));
+  assert.equal(n((await invoiceRow(p.invoice.id)).paidTzs), 17700);
+});
+
+test('P5c.1 §6: limits are the owner defaults unless configured; account, invoice, destination and daily windows; cooldown; replays and reads are not limited', async () => {
+  const { checkoutLimits, CHECKOUT_LIMIT_DEFAULTS } = await import('../src/shared/partner-provider-payments.mjs');
+  assert.deepEqual(checkoutLimits({}), { ACCOUNT_PER_HOUR: 5, INVOICE_PER_HOUR: 3, DESTINATION_PER_HOUR: 5, ACCOUNT_PER_DAY: 20, FAILURE_COOLDOWN_SECONDS: 60 });
+  assert.deepEqual(checkoutLimits({ PARTNER_CHECKOUT_LIMIT_ACCOUNT_PER_HOUR: '-1', PARTNER_CHECKOUT_LIMIT_INVOICE_PER_HOUR: 'x', PARTNER_CHECKOUT_LIMIT_ACCOUNT_PER_DAY: '7' }), { ...CHECKOUT_LIMIT_DEFAULTS, ACCOUNT_PER_DAY: 7 });
+  const refuseNext = () => { fake.answer = { code: 200, body: { success: false, message: 'Declined' } }; };
+  const set = o => { looseLimits(); for (const [k, v] of Object.entries(o)) process.env[`PARTNER_CHECKOUT_LIMIT_${k}`] = String(v); };
+  try {
+    // Invoice: the owner default of 3 an hour.
+    set({ INVOICE_PER_HOUR: 3 });
+    const p = await partnerWithInvoice();
+    const first = key(); const firstPhone = phone();
+    for (let i = 0; i < 3; i += 1) { refuseNext(); ok(await checkout(p, i === 0 ? { k: first, ph: firstPhone } : {}), 201); await sleep(1050); }
+    fake.answer = null;
+    const lim = await checkout(p);
+    assert.equal(lim.status, 429); assert.equal(lim.body.error, 'checkout_rate_limited'); assert.equal(lim.body.limit, 'invoice_per_hour'); assert.equal(lim.body.max, 3);
+    assert.ok(lim.body.retryAfterSeconds > 3000 && lim.body.retryAfterSeconds <= 3600); assert.equal(lim.headers.get('retry-after'), String(lim.body.retryAfterSeconds));
+    assert.equal(ok(await checkout(p, { k: first, ph: firstPhone })).replayed, true, 'an idempotent retry is not counted and not refused');
+    ok(await api('GET', `/partner/billing/invoices/${p.invoice.id}/payment-attempts`, p.claims));
+    ok(await api('GET', '/partner/billing/payments', p.claims));
+    // Account: 2 an hour (configured), across the account's invoices.
+    set({ ACCOUNT_PER_HOUR: 2 });
+    const q = await partnerWithInvoice();
+    refuseNext(); ok(await checkout(q), 201); await sleep(1050);
+    refuseNext(); ok(await checkout(q), 201); await sleep(1050);
+    fake.answer = null;
+    assert.equal((await checkout(q)).body.limit, 'account_per_hour');
+    // Day: 2 a day (configured) is checked after the hour.
+    set({ ACCOUNT_PER_DAY: 2 });
+    assert.equal((await checkout(q)).body.limit, 'account_per_day');
+    // Destination: the same number used by different accounts, keyed (never the raw number), concurrency-safe.
+    set({ DESTINATION_PER_HOUR: 2 });
+    const many = await Promise.all(Array.from({ length: 5 }, () => partnerWithInvoice()));
+    const shared = phone();
+    const res = await Promise.all(many.map(m => checkout(m, { ph: shared })));
+    assert.equal(res.filter(x => x.status === 201).length, 2, JSON.stringify(res.map(x => x.body.error ?? x.status)));
+    assert.ok(res.filter(x => x.status === 429).every(x => x.body.limit === 'destination_per_hour'));
+    const dk = (await attemptRow(res.find(x => x.status === 201).body.attempt.id)).destinationKey;
+    assert.match(dk, /^s1\.[0-9a-f]{64}$/); assert.ok(!dk.includes(shared.slice(1)));
+  } finally { fake.answer = null; looseLimits(); }
+});
+
+test('P5c.1 §8: figures count each provider transaction once: two successes on one invoice, partial, credit, reversal with consumed credit; books balance', async () => {
+  const p = await partnerWithInvoice();
+  const scope = async () => ok(await api('GET', `${PV}/summary?billingAccountId=${p.accountId}`, A.view));
+  // 1) exact automated success, 2) a second success for the same attempt, resolved by two people → non-cash credit.
+  const r = ok(await checkout(p), 201);
+  ok(await cb(r.attempt.reference, { amount: 17700 }));
+  ok(await cb(r.attempt.reference, { amount: 17700 }));
+  const second = await db('PartnerProviderCase').where({ attemptId: r.attempt.id, status: 'open' }).first();
+  assert.equal(second.kind, 'second_success');
+  let f = await scope();
+  assert.equal(f.verifiedTzs, 17700); assert.equal(f.heldTzs, 17700); assert.equal(f.booksBalanced, true);
+  await resolveCase(second.id, { resolution: 'allocate', amountTzs: 17700, evidenceRef: 'AzamPay portal: second transaction' });
+  f = await scope();
+  assert.equal(f.verifiedCount, 2); assert.equal(f.verifiedTzs, 35400, 'the resolved second success is counted (the P5c gap)');
+  assert.equal(f.automatedVerifiedTzs, 17700); assert.equal(f.twoPersonVerifiedTzs, 17700);
+  assert.equal(f.allocatedToInvoicesTzs, 17700); assert.equal(f.creditedTzs, 17700); assert.equal(f.heldTzs, 0);
+  assert.equal(f.booksBalanced, true); assert.equal(f.outstandingInvoiceTzs, 0);
+  // 3) a second invoice partly settled: part of the credit is used on it, then the credit-creating payment is reversed.
+  await approved('one_time_charge', { subjectType: 'trainer', subjectId: p.id, description: 'TEST P5c.1 extra', unitPriceTzs: 10000 });
+  const inv2 = ok(await api('POST', `${B}/invoices/${ok(await api('POST', `${B}/invoices`, A.billing, { billingAccountId: p.accountId }), 201).invoice.id}/issue`, A.billing)).invoice;
+  ok(await api('POST', `${B}/invoices/${inv2.id}/apply-credit`, A.billing, { amountTzs: 11800 }));
+  const creditNotice = (await db('PartnerProviderCase').where({ id: second.id }).first()).noticeId;
+  await approved('payment_reversal', { noticeId: creditNotice });
+  f = await scope();
+  assert.equal(f.verifiedTzs, 35400); assert.equal(f.reversedTzs, 17700); assert.equal(f.reversedCount, 1);
+  assert.equal(f.allocatedToInvoicesTzs, 17700); assert.equal(f.creditedTzs, 0);
+  assert.equal(f.consumedCreditAfterReversalTzs, 11800, 'used credit is owed, not clawed back');
+  assert.equal(f.booksBalanced, true);
+  // 4) a partial payment on a fresh invoice: allocated part and outstanding balance.
+  const q = await partnerWithInvoice();
+  const rq = ok(await checkout(q), 201);
+  ok(await cb(rq.attempt.reference, { amount: 10000 }));
+  await resolveCase((await db('PartnerProviderCase').where({ attemptId: rq.attempt.id, status: 'open' }).first()).id, { resolution: 'allocate', amountTzs: 10000 });
+  const g = ok(await api('GET', `${PV}/summary?billingAccountId=${q.accountId}`, A.view));
+  assert.equal(g.verifiedTzs, 10000); assert.equal(g.allocatedToInvoicesTzs, 10000); assert.equal(g.outstandingInvoiceTzs, 7700); assert.equal(g.booksBalanced, true);
+  assert.equal(g.initiatedTzs, 17700, 'initiation is not revenue');
+  // Whole book across every account in this database.
+  assert.equal(ok(await api('GET', `${PV}/summary`, A.view)).booksBalanced, true);
+});
+
+test('P5c.1 §10: partner payment methods, payment position and history, receipt after allocation; own account only; no provider internals', async () => {
+  const p = await partnerWithInvoice();
+  const other = await partnerWithInvoice();
+  const m = ok(await api('GET', '/partner/billing/payment-methods', p.claims));
+  const push = m.methods.find(x => x.method === 'mobile_money_push');
+  assert.equal(push.available, true); assert.deepEqual(push.operators, ['Airtel', 'Tigo', 'Halopesa', 'Azampesa', 'Mpesa']); assert.equal(push.wholeBalanceOnly, true);
+  assert.equal(m.methods.find(x => x.method === 'manual_notice').available, true);
+  let pos = ok(await api('GET', '/partner/billing/payments', p.claims));
+  assert.equal(pos.outstandingTzs, 17700); assert.equal(pos.outstanding[0].invoiceId, p.invoice.id); assert.equal(pos.accountCreditTzs, 0);
+  const r = ok(await checkout(p), 201);
+  const early = await api('GET', `/partner/billing/payment-attempts/${r.attempt.id}/receipt`, p.claims);
+  assert.equal(early.status, 409); assert.equal(early.body.error, 'receipt_not_available');
+  ok(await cb(r.attempt.reference, { amount: 17700 }));
+  const rc = ok(await api('GET', `/partner/billing/payment-attempts/${r.attempt.id}/receipt`, p.claims));
+  assert.equal(rc.fiscalReceipt, false); assert.equal(rc.receipt.paidTzs, 17700); assert.equal(rc.receipt.appliedToInvoiceTzs, 17700); assert.equal(rc.receipt.benefits, 'applied');
+  assert.equal((await api('GET', `/partner/billing/payment-attempts/${r.attempt.id}/receipt`, other.claims)).status, 404);
+  pos = ok(await api('GET', '/partner/billing/payments', p.claims));
+  assert.equal(pos.outstandingTzs, 0); assert.equal(pos.attempts[0].stage, 'fulfilled'); assert.equal(pos.attempts[0].reconciliation, 'none');
+  const text = JSON.stringify(pos) + JSON.stringify(rc);
+  for (const bad of ['verification', 'signature', 'msisdn', 'requestHash', 'destinationKey', 'clientId', 'providerTransactionId', 'transid', '255712']) assert.ok(!text.includes(bad), bad);
+  // Staff cannot use the partner routes; switch off → 404.
+  assert.ok([403, 404].includes((await api('GET', '/partner/billing/payments', A.billing)).status), 'staff have no own billing account');
+  delete process.env.PARTNER_BILLING_PROVIDER_CHECKOUT;
+  try { assert.equal((await api('GET', '/partner/billing/payment-methods', p.claims)).status, 404); } finally { on(); }
+});
+
 test('performance: initiation, callbacks, verification, allocation and recovery across many accounts (P5C_PERF=1 only)', { skip: process.env.P5C_PERF !== '1' }, async () => {
   const N = Number(process.env.P5C_PERF_N || 40);
   const pct = (xs, q) => { const v = [...xs].sort((x, y) => x - y); return Math.round(v[Math.min(v.length - 1, Math.floor(q * v.length))]); };
@@ -951,9 +1216,12 @@ test('database: test rows only, status forward only, money fields fixed, one liv
   const p = await partnerWithInvoice();
   const r = ok(await checkout(p), 201);
   await assert.rejects(db('PartnerPaymentAttempt').where({ id: r.attempt.id }).update({ amountTzs: 1 }), /partner_attempt_fixed/);
+  // P5c.1 §7: the fingerprint and the keyed destination are fixed, and only keyed HMAC values are accepted (no plain hash or number).
+  await assert.rejects(db('PartnerPaymentAttempt').where({ id: r.attempt.id }).update({ destinationKey: `s1.${'c'.repeat(64)}` }), /partner_attempt_fixed/);
+  await assert.rejects(db('PartnerPaymentAttempt').insert({ id: uid('pat'), reference: attemptReference(), billingAccountId: p.accountId, invoiceId: p.invoice.id, invoiceNumber: 'X', amountTzs: 1, environment: 'sandbox', operator: 'Tigo', initiatedBy: p.id, idempotencyKey: key(), requestHash: 'h', fingerprintKeyVersion: 's1', destinationKey: '255712345678', status: 'failed' }), /partner_attempt_ck/);
   await assert.rejects(db('PartnerPaymentAttempt').where({ id: r.attempt.id }).update({ status: 'allocated' }), /partner_attempt_status|partner_attempt_ck/);
-  await assert.rejects(db('PartnerPaymentAttempt').insert({ id: uid('pat'), reference: attemptReference(), billingAccountId: p.accountId, invoiceId: p.invoice.id, invoiceNumber: 'X', amountTzs: 1, environment: 'sandbox', operator: 'Tigo', initiatedBy: p.id, idempotencyKey: key(), requestHash: 'h', status: 'initiating', isTest: false }), /partner_attempt_ck/);
-  await assert.rejects(db('PartnerPaymentAttempt').insert({ id: uid('pat'), reference: attemptReference(), billingAccountId: p.accountId, invoiceId: p.invoice.id, invoiceNumber: 'X', amountTzs: 1, environment: 'sandbox', operator: 'Tigo', initiatedBy: p.id, idempotencyKey: key(), requestHash: 'h', status: 'initiating' }), /partner_attempt_live_uq/);
+  await assert.rejects(db('PartnerPaymentAttempt').insert({ id: uid('pat'), reference: attemptReference(), billingAccountId: p.accountId, invoiceId: p.invoice.id, invoiceNumber: 'X', amountTzs: 1, environment: 'sandbox', operator: 'Tigo', initiatedBy: p.id, idempotencyKey: key(), requestHash: `s1.${'a'.repeat(64)}`, fingerprintKeyVersion: 's1', destinationKey: `s1.${'b'.repeat(64)}`, status: 'initiating', isTest: false }), /partner_attempt_ck/);
+  await assert.rejects(db('PartnerPaymentAttempt').insert({ id: uid('pat'), reference: attemptReference(), billingAccountId: p.accountId, invoiceId: p.invoice.id, invoiceNumber: 'X', amountTzs: 1, environment: 'sandbox', operator: 'Tigo', initiatedBy: p.id, idempotencyKey: key(), requestHash: `s1.${'a'.repeat(64)}`, fingerprintKeyVersion: 's1', destinationKey: `s1.${'b'.repeat(64)}`, status: 'initiating' }), /partner_attempt_live_uq/);
   const ev = await db('PartnerProviderEvent').insert({ id: uid('ppe'), signed: true, outcome: 'unmatched', reference: 'pbkzzspec' }).returning('id');
   await assert.rejects(db('PartnerProviderEvent').where({ id: ev[0].id }).update({ outcome: 'applied' }), /append-only/);
   const migration = createRequire(import.meta.url)('../db/migrations/20270430091500-partner-provider-payments.cjs');

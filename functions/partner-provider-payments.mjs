@@ -35,6 +35,8 @@ async function answer(res, work) {
     const out = await work();
     if (out?.error) {
       const { error, status, ...rest } = out;
+      // P5c.1 §6: a rate-limit answer says when to try again (header and body).
+      if (rest.retryAfterSeconds && typeof res.set === 'function') res.set('Retry-After', String(rest.retryAfterSeconds));
       return res.status(status || 400).json({ error, ...rest });
     }
     const { status, ...rest } = out || {};
@@ -79,6 +81,22 @@ export const partnerPaymentAttempt = {
   created, method: 'get', path: '/partner/billing/payment-attempts/:id',
   description: 'P5c. One of the caller\'s own payment attempts (poll after checkout). 404 for anyone else\'s.',
   onGuard: partner('get'), onRequest: own((req, mine) => pay.ownAttempt(mine.id, req.params.id)),
+};
+
+export const partnerPaymentMethods = {
+  created, method: 'get', path: '/partner/billing/payment-methods',
+  description: 'P5c.1 (PARTNER_BILLING_PROVIDER_CHECKOUT). How the caller can pay: AzamPay mobile-money push (whole balance, sandbox, only when initiation is on) and the manual "I have paid" notice (two-person verification).',
+  onGuard: partner('get'), onRequest: own(() => pay.ownPaymentMethods()),
+};
+export const partnerPayments = {
+  created, method: 'get', path: '/partner/billing/payments',
+  description: 'P5c.1. The caller\'s payment position: outstanding balance per invoice, spendable account credit (non-cash), paid-but-not-applied items, and payment attempts with stage and reconciliation status (none | under_review | outcome_unknown). Query: limit (≤200), offset.',
+  onGuard: partner('get'), onRequest: own((req, mine) => pay.ownPayments(mine.id, q(req))),
+};
+export const partnerPaymentReceipt = {
+  created, method: 'get', path: '/partner/billing/payment-attempts/:id/receipt',
+  description: 'P5c.1. Confirmation (TEST, not a fiscal receipt) of one of the caller\'s own verified and allocated provider payments: amount, applied to invoice, account credit, benefits status. 409 receipt_not_available before allocation; 404 for anyone else\'s.',
+  onGuard: partner('get'), onRequest: own((req, mine) => pay.ownReceipt(mine.id, req.params.id)),
 };
 
 // ── Revenue Centre (admin) ──────────────────────────────────────────────────
