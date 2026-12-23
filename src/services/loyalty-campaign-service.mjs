@@ -10,7 +10,7 @@
 // Terms versions (D-R13): the campaign's terms are rows of LoyaltyCampaignTerms. One version may be open (draft or
 // pending_approval) and one approved. Members keep the version they joined under; a new approved version applies to
 // future enrolments only. Every revision needs FitFlex approval; `material` lists what changed that matters.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
 import * as R from '../shared/loyalty-rules.mjs';
 
@@ -159,7 +159,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   }
   // Event data a gym may see (everything else in LoyaltyEvent.data stays internal).
   const HISTORY_DATA = ['revision', 'material', 'changed', 'edited', 'reasonCategory', 'ownerReviewRequired', 'inventoryFrom', 'inventoryTo',
-    'holdBy', 'holdKind', 'liftedHold', 'endsAtFrom', 'endsAtTo', 'discarded', 'attendanceCutoffAt', 'redemption'];
+    'holdBy', 'holdKind', 'liftedHold', 'endsAtFrom', 'endsAtTo', 'discarded', 'attendanceCutoffAt', 'redemption', 'handover', 'termsVersion'];
   const PARTNER_HISTORY_ENTITIES = ['campaign', 'terms', 'interruption'];
   function partnerHistory(rows, people) {
     return rows.filter(e => PARTNER_HISTORY_ENTITIES.includes(e.entityType)).map(e => ({
@@ -326,6 +326,271 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     const rows = (await q).map(plain);
     const terms = rows.length ? (await db('LoyaltyCampaignTerms').whereIn('campaignId', rows.map(r => r.id)).orderBy('version')).map(plain) : [];
     return { campaigns: rows.map(c => view(c, terms.filter(t => t.campaignId === c.id))) };
+  }
+
+  // ── M7-1D: handover (D-R99), notices (D-R100), owner action items (D-R94), inventory warnings (D-R95) ────────────
+  // Nothing here delivers anything (no push, SMS, e-mail or WhatsApp): notices are records the partner screens read.
+
+  /** What a handover covers: every terms field and the campaign window/inventory it would submit. */
+  function termsFingerprint(t, c) {
+    const pickTerms = Object.fromEntries(TERMS_FIELDS.map(k => [k, t[k] ?? null]));
+    const body = JSON.stringify({ ...pickTerms, termsId: t.id, version: t.version, proposedEndsAt: iso(t.proposedEndsAt),
+      startsAt: iso(c.startsAt), endsAt: iso(c.endsAt), inventoryTotal: c.inventoryTotal });
+    return createHash('sha256').update(body).digest('hex').slice(0, 32);
+  }
+  async function addNotice(q, { c, kind, dedupeKey, data = {}, createdBy, recipientUserId = null, at }) {
+    const k = R.NOTICE_KINDS[kind];
+    const rows = await q('LoyaltyCampaignNotice').insert({
+      id: newId('lcn'), gymId: c.gymId, campaignId: c.id, kind, audience: k.audience, recipientUserId: k.audience === 'person' ? recipientUserId : null,
+      actionRequired: k.action, dedupeKey, data: JSON.stringify(data), createdBy, createdAt: at,
+    }).onConflict('dedupeKey').ignore().returning('id');
+    return rows.length > 0;
+  }
+  async function resolveNotices(q, { campaignId, kinds, resolution, by, at, extra = null }) {
+    let b = q('LoyaltyCampaignNotice').where({ campaignId, actionRequired: true }).whereNull('resolvedAt').whereIn('kind', kinds);
+    if (extra) b = extra(b);
+    return b.update({ resolvedAt: at, resolvedBy: by, resolution });
+  }
+  async function closeHandover(q, { c, status, by, at, reason, resolution }) {
+    const h = plain(await q('LoyaltyCampaignHandover').where({ campaignId: c.id, status: 'ready' }).forUpdate().first());
+    if (!h) return null;
+    await q('LoyaltyCampaignHandover').where({ id: h.id }).update({ status, closedBy: by, closedAt: at, closeReason: reason });
+    await resolveNotices(q, { campaignId: c.id, kinds: ['handover_ready'], resolution, by, at });
+    return h;
+  }
+  /** Called inside each partner write, after it succeeded, in the same transaction. */
+  async function afterChange(trx, { op, c, actor, at }) {
+    const by = actor.id;
+    const now2 = plain(await trx('LoyaltyCampaign').where({ id: c.id }).first());
+    if (op === 'editDraft') {
+      const h = plain(await trx('LoyaltyCampaignHandover').where({ campaignId: c.id, status: 'ready' }).forUpdate().first());
+      const draft = (await loadTerms(trx, c.id)).find(t => t.status === 'draft');
+      if (h && (!draft || termsFingerprint(draft, now2) !== h.fingerprint)) {
+        await closeHandover(trx, { c, status: 'stale', by, at, reason: 'terms_changed', resolution: 'invalidated' });
+      }
+    } else if (op === 'submit') {
+      await closeHandover(trx, { c, status: 'submitted', by, at, reason: 'submitted_by_owner', resolution: 'submitted' });
+      await resolveNotices(trx, { campaignId: c.id, kinds: ['handover_returned'], resolution: 'superseded', by, at });
+    } else if (op === 'discard' || op === 'cancel') {
+      await closeHandover(trx, { c, status: 'withdrawn', by, at, reason: op, resolution: 'withdrawn' });
+      await resolveNotices(trx, { campaignId: c.id, kinds: ['handover_returned'], resolution: 'withdrawn', by, at });
+      if (op === 'cancel') await resolveNotices(trx, { campaignId: c.id, kinds: ['manager_pause', 'inventory_full'], resolution: 'withdrawn', by, at });
+    } else if (op === 'pause' && actor.role === 'manager') {
+      // D-R94: a manager's pause asks the owner to review it (one item per pause).
+      await addNotice(trx, { c: now2, kind: 'manager_pause', dedupeKey: `pause:${c.id}:${now2.version}`, createdBy: by, at,
+        data: { reasonCategory: now2.holdReasonCategory, campaignVersion: now2.version } });
+    } else if (op === 'resume') {
+      await resolveNotices(trx, { campaignId: c.id, kinds: ['manager_pause'], resolution: 'resumed', by, at });
+    } else if (op === 'increaseInventory') {
+      await evaluateWarning(trx, now2, { at, by });
+    }
+  }
+
+  /**
+   * D-R95: raise or re-arm the inventory warning of one campaign, under a lock on its warning row. Several thresholds
+   * crossed at once give one notice (the highest); repeated or concurrent runs change nothing twice (dedupe key per
+   * campaign, epoch and level); an increase or release that drops the level re-arms (new epoch).
+   */
+  async function evaluateWarning(trx, c, { at, by = 'system:loyalty-warnings' }) {
+    await trx('LoyaltyInventoryWarning').insert({ campaignId: c.id, level: null, epoch: 0, updatedAt: at }).onConflict('campaignId').ignore();
+    const state = plain(await trx('LoyaltyInventoryWarning').where({ campaignId: c.id }).forUpdate().first());
+    const live = ['scheduled', 'active', 'paused'].includes(c.status);
+    const level = live ? R.inventoryWarningLevel({ committed: c.committedCount, total: c.inventoryTotal }) : null;
+    const step = R.inventoryWarningStep({ state, now: level });
+    let raised = false;
+    if (step.raise) {
+      raised = await addNotice(trx, { c, kind: `inventory_${step.raise}`, dedupeKey: `inv:${c.id}:${step.epoch}:${step.raise}`, createdBy: by, at,
+        data: { level: step.raise, committed: c.committedCount, total: c.inventoryTotal } });
+      // A lower warning still open is superseded by the higher one (only inventory_full asks for action).
+    }
+    if (step.rearmed) {
+      const above = Object.entries({ low: 1, critical: 2, full: 3 }).filter(([, r]) => r > step.resolveAbove).map(([l]) => `inventory_${l}`);
+      await resolveNotices(trx, { campaignId: c.id, kinds: above, resolution: 'rearmed', by, at });
+    }
+    if (step.level !== state.level || step.epoch !== state.epoch) {
+      await trx('LoyaltyInventoryWarning').where({ campaignId: c.id }).update({ level: step.level, epoch: step.epoch, updatedAt: at });
+    }
+    return { campaignId: c.id, level: step.level, epoch: step.epoch, raised: raised ? step.raise : null, rearmed: step.rearmed };
+  }
+
+  /** D-R95 processor (admin route; NO schedule is registered). Every live campaign, one transaction each. */
+  async function scanInventoryWarnings({ gymId = null } = {}) {
+    const at = now();
+    let q = db('LoyaltyCampaign').whereIn('status', ['scheduled', 'active', 'paused', 'closing', 'cancelled', 'completed'])
+      .where(b => b.whereIn('status', ['scheduled', 'active', 'paused']).orWhereExists(db('LoyaltyInventoryWarning as w').whereRaw('w."campaignId" = "LoyaltyCampaign".id').whereNotNull('w.level')));
+    if (typeof gymId === 'string' && gymId) q = q.where({ gymId });
+    const ids = await q.orderBy('id').limit(2000).pluck('id');
+    const out = { at: at.toISOString(), checked: 0, raised: [], rearmed: [] };
+    for (const id of ids) {
+      const r = await tx(async (trx) => {
+        const c = plain(await trx('LoyaltyCampaign').where({ id }).forShare().first());
+        return c ? evaluateWarning(trx, c, { at }) : null;
+      });
+      if (!r || r.error) continue;
+      out.checked += 1;
+      if (r.raised) out.raised.push({ campaignId: id, level: r.raised });
+      if (r.rearmed) out.rearmed.push({ campaignId: id, level: r.level });
+    }
+    return out;
+  }
+
+  // ── D-R99 handover routes ─────────────────────────────────────────────────
+
+  function handoverView(h, people, viewerId) {
+    return { id: h.id, termsVersion: h.termsVersion, revision: h.revision, status: h.status, note: h.note ?? null,
+      preparedBy: actorLabel(people, h.preparedBy), preparedByYou: h.preparedBy === viewerId, preparedAt: iso(h.preparedAt),
+      closedBy: h.closedBy ? actorLabel(people, h.closedBy) : null, closedAt: iso(h.closedAt), closeReason: h.closeReason ?? null };
+  }
+
+  /** Manager: send the open draft (new campaign or revision) to the owner. Idempotent for unchanged terms. Body { version, note? }. */
+  async function prepareHandover({ actor, gymId, campaignId, body }) {
+    const note = body?.note == null ? null : (typeof body.note === 'string' ? body.note.trim() : '');
+    if (note !== null && (note.length > 500)) return fail('validation_failed', 422, { fields: [{ path: 'note', code: 'too_long' }] });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      actor = found.actor;
+      if (!R.can(actor.role, 'campaign.handover')) return fail('role_not_allowed', 403);
+      const stale = versionOk(c, body); if (stale) return stale;
+      const draft = (await loadTerms(trx, c.id)).find(t => t.status === 'draft');
+      if (!draft) return fail('no_draft', 409, { status: c.status });
+      // Only terms that would pass validation are handed over (the owner then decides; no second approval process).
+      const ready = await gymReady(trx, c.gymId);
+      if (ready.error) return ready;
+      const isRevision = c.status !== 'draft';
+      const input = termsInput(draft, c, {});
+      if (isRevision) input.endsAt = iso(draft.proposedEndsAt ?? c.endsAt);
+      const checked = validate(input, ready.enablement, { isNew: !isRevision });
+      if (checked.fields) return fail('validation_blocked', 409, { fields: checked.fields });
+      const fp = termsFingerprint(draft, c);
+      const open = plain(await trx('LoyaltyCampaignHandover').where({ campaignId: c.id, status: 'ready' }).forUpdate().first());
+      if (open && open.fingerprint === fp) return { handover: { id: open.id, status: open.status, termsVersion: open.termsVersion }, duplicate: true };
+      if (open) await closeHandover(trx, { c, status: 'stale', by: actor.id, at, reason: 'resent', resolution: 'invalidated' });
+      const id = newId('lch');
+      await trx('LoyaltyCampaignHandover').insert({ id, campaignId: c.id, gymId: c.gymId, termsId: draft.id, termsVersion: draft.version, revision: isRevision,
+        fingerprint: fp, status: 'ready', note: note || null, preparedBy: actor.id, preparedAt: at });
+      await addNotice(trx, { c, kind: 'handover_ready', dedupeKey: `handover:${id}`, createdBy: actor.id, at, data: { handoverId: id, termsVersion: draft.version, revision: isRevision } });
+      await resolveNotices(trx, { campaignId: c.id, kinds: ['handover_returned'], resolution: 'superseded', by: actor.id, at });
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: c, termsId: draft.id, fromState: c.status, toState: c.status,
+        data: { handover: 'ready', termsVersion: draft.version }, action: 'loyalty.campaign_handover_ready', after: { handoverId: id, termsVersion: draft.version } });
+      return { handover: { id, status: 'ready', termsVersion: draft.version }, duplicate: false };
+    });
+  }
+
+  /** Owner or manager: the current handover (with whether the terms changed since) and its history. */
+  async function handover({ actor, gymId, campaignId }) {
+    const found = await enter(db, { actor, gymId, campaignId });
+    if (found.error) return found;
+    const c = found.campaign;
+    const rows = (await db('LoyaltyCampaignHandover').where({ campaignId: c.id }).orderBy('preparedAt', 'desc').limit(50)).map(plain);
+    const people = await peopleOf(db, rows.flatMap(h => [h.preparedBy, h.closedBy]));
+    const ready = rows.find(h => h.status === 'ready') ?? null;
+    let changedSince = false;
+    if (ready) {
+      const draft = (await loadTerms(db, c.id)).find(t => t.status === 'draft');
+      changedSince = !draft || termsFingerprint(draft, c) !== ready.fingerprint;
+    }
+    return { handover: { current: ready ? { ...handoverView(ready, people, found.actor.id), changedSince } : null,
+      history: rows.map(h => handoverView(h, people, found.actor.id)) } };
+  }
+
+  /** Owner: return the prepared terms to the manager who sent them. Body { handoverId, reason 3–500 }. */
+  async function returnHandover({ actor, gymId, campaignId, body }) {
+    const r = reasonOf(body, { required: true });
+    if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
+    const at = now();
+    return tx(async (trx) => {
+      const found = await enter(trx, { actor, gymId, campaignId, lock: true });
+      if (found.error) return found;
+      const c = found.campaign;
+      actor = found.actor;
+      const denied = ownerOnly(actor, 'campaign.handover.return'); if (denied) return denied;
+      const h = plain(await trx('LoyaltyCampaignHandover').where({ campaignId: c.id, status: 'ready' }).forUpdate().first());
+      if (!h) return fail('no_handover', 409);
+      if (body?.handoverId !== h.id) return fail('handover_stale', 409, { handoverId: h.id });
+      await closeHandover(trx, { c, status: 'returned', by: actor.id, at, reason: r.value, resolution: 'returned' });
+      await addNotice(trx, { c, kind: 'handover_returned', dedupeKey: `handover-returned:${h.id}`, createdBy: actor.id, recipientUserId: h.preparedBy, at,
+        data: { handoverId: h.id, termsVersion: h.termsVersion, reason: r.value } });
+      await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: c, termsId: h.termsId, fromState: c.status, toState: c.status, reason: r.value,
+        data: { handover: 'returned', termsVersion: h.termsVersion }, action: 'loyalty.campaign_handover_returned', after: { handoverId: h.id } });
+      return { handover: { id: h.id, status: 'returned', termsVersion: h.termsVersion } };
+    });
+  }
+
+  // ── D-R100 notices ────────────────────────────────────────────────────────
+
+  /** The notices this person may see now (current role re-checked), newest first, with their own read state. */
+  async function notices({ actor, gymId, query = {} }) {
+    if (!partnerOk(actor, gymId)) return fail('not_your_gym', 403);
+    const who = await partnerActor(db, actor, gymId);
+    if (who.error) return who;
+    const me = who.actor;
+    const limit = Math.min(100, Math.max(1, Number.parseInt(query.limit, 10) || 50));
+    let q = db('LoyaltyCampaignNotice as n').where('n.gymId', gymId)
+      .leftJoin('LoyaltyCampaignNoticeReceipt as r', b => b.on('r.noticeId', 'n.id').andOn('r.userId', db.raw('?', [me.id])))
+      .where(b => {
+        b.where('n.audience', 'gym');
+        if (me.role === 'owner') b.orWhere('n.audience', 'owner');
+        b.orWhere(x => x.where('n.audience', 'person').where('n.recipientUserId', me.id));
+      });
+    if (query.state === 'unread') q = q.whereNull('r.readAt');
+    if (query.state === 'action') q = q.where('n.actionRequired', true).whereNull('n.resolvedAt');
+    if (typeof query.campaignId === 'string' && query.campaignId) q = q.where('n.campaignId', query.campaignId);
+    const rows = (await q.orderBy('n.createdAt', 'desc').orderBy('n.id', 'desc').limit(limit).select('n.*', 'r.readAt')).map(plain)
+      .filter(n => R.noticeVisibleTo(n, { role: me.role, userId: me.id }));
+    const counts = plain((await db('LoyaltyCampaignNotice as n').where('n.gymId', gymId)
+      .leftJoin('LoyaltyCampaignNoticeReceipt as r', b => b.on('r.noticeId', 'n.id').andOn('r.userId', db.raw('?', [me.id])))
+      .where(b => { b.where('n.audience', 'gym'); if (me.role === 'owner') b.orWhere('n.audience', 'owner'); b.orWhere(x => x.where('n.audience', 'person').where('n.recipientUserId', me.id)); })
+      .select(db.raw('count(*) FILTER (WHERE r."readAt" IS NULL)::int AS unread'), db.raw('count(*) FILTER (WHERE n."actionRequired" AND n."resolvedAt" IS NULL)::int AS "openActions"')))[0]);
+    const people = await peopleOf(db, rows.flatMap(n => [n.createdBy, n.resolvedBy]));
+    return { notices: {
+      unread: counts.unread, openActions: counts.openActions,
+      items: rows.map(n => ({ id: n.id, campaignId: n.campaignId, kind: n.kind, createdAt: iso(n.createdAt), by: actorLabel(people, n.createdBy),
+        read: Boolean(n.readAt), readAt: iso(n.readAt), actionRequired: n.actionRequired, resolved: Boolean(n.resolvedAt), resolvedAt: iso(n.resolvedAt),
+        resolution: n.resolution ?? null, resolvedBy: n.resolvedBy ? actorLabel(people, n.resolvedBy) : null,
+        acknowledgeable: Boolean(R.NOTICE_KINDS[n.kind]?.acknowledge) && n.actionRequired && !n.resolvedAt && (n.audience !== 'owner' || me.role === 'owner'),
+        data: n.data || {} })),
+    } };
+  }
+  async function visibleNotice(q, { actor, gymId, noticeId, lock = false }) {
+    if (!partnerOk(actor, gymId)) return fail('not_your_gym', 403);
+    const who = await partnerActor(q, actor, gymId, { lock });
+    if (who.error) return who;
+    if (typeof noticeId !== 'string' || noticeId.length > 100) return fail('notice_not_found', 404);
+    let b = q('LoyaltyCampaignNotice').where({ id: noticeId, gymId });
+    if (lock) b = b.forUpdate();
+    const n = plain(await b.first());
+    if (!n || !R.noticeVisibleTo(n, { role: who.actor.role, userId: who.actor.id })) return fail('notice_not_found', 404);
+    return { notice: n, actor: who.actor };
+  }
+  /** Mark read for THIS person only (idempotent). Reading never resolves an action. */
+  async function readNotice({ actor, gymId, noticeId }) {
+    const at = now();
+    return tx(async (trx) => {
+      const v = await visibleNotice(trx, { actor, gymId, noticeId });
+      if (v.error) return v;
+      await trx('LoyaltyCampaignNoticeReceipt').insert({ noticeId, userId: v.actor.id, readAt: at }).onConflict(['noticeId', 'userId']).ignore();
+      return { ok: true };
+    });
+  }
+  /** Acknowledge an action item that can be settled by hand (manager pause, inventory full, returned handover). */
+  async function resolveNotice({ actor, gymId, noticeId, body }) {
+    if (body?.resolution !== 'acknowledged') return fail('validation_failed', 422, { fields: [{ path: 'resolution', code: 'invalid' }] });
+    const at = now();
+    return tx(async (trx) => {
+      const v = await visibleNotice(trx, { actor, gymId, noticeId, lock: true });
+      if (v.error) return v;
+      const n = v.notice;
+      if (!n.actionRequired || !R.NOTICE_KINDS[n.kind]?.acknowledge) return fail('not_acknowledgeable', 409, { kind: n.kind });
+      if (n.resolvedAt) return { ok: true, duplicate: true, resolution: n.resolution };
+      await trx('LoyaltyCampaignNotice').where({ id: n.id }).update({ resolvedAt: at, resolvedBy: v.actor.id, resolution: 'acknowledged' });
+      await trx('LoyaltyCampaignNoticeReceipt').insert({ noticeId: n.id, userId: v.actor.id, readAt: at }).onConflict(['noticeId', 'userId']).ignore();
+      await trx('AuditLog').insert({ id: `aud_${randomUUID().slice(0, 12)}`, at, actor: v.actor.id, action: 'loyalty.campaign_notice_acknowledged', target: n.campaignId,
+        before: JSON.stringify({ noticeId: n.id, kind: n.kind }), after: JSON.stringify({ resolution: 'acknowledged', role: v.actor.role, requestId: actor.requestId ?? null }), reason: null });
+      return { ok: true, duplicate: false, resolution: 'acknowledged' };
+    });
   }
 
   // ── M7-1C reads (G1, G5, G6, G12, D-R103). None of these writes anything. ─────────────────────────────────────
@@ -514,6 +779,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       const next = await bump(trx, c, patch, at);
       await record(trx, { actor, at, entityType: 'terms', entityId: draft.id, campaign: next, termsId: draft.id, fromState: 'draft', toState: 'draft',
         data: { edited: Object.keys(body || {}).filter(k => k !== 'version').sort() }, action: 'loyalty.campaign_draft_edited' });
+      await afterChange(trx, { op: 'editDraft', c, actor, at }); // M7-1D: handover, notices, warnings
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -565,6 +831,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: draft.id, fromState: c.status,
         toState: next.status, data: { revision: isRevision }, action: isRevision ? 'loyalty.campaign_revision_submitted' : 'loyalty.campaign_submitted',
         before: { status: c.status }, after: { status: next.status } });
+      await afterChange(trx, { op: 'submit', c, actor, at }); // M7-1D: handover, notices, warnings
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -672,6 +939,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: c.status, toState: 'paused', reason: explanation,
         data: { holdBy: 'owner', holdKind: 'voluntary', reasonCategory: category, ownerReviewRequired }, action: 'loyalty.campaign_paused',
         before: { status: c.status }, after: { status: 'paused', holdKind: 'voluntary', reasonCategory: category, ownerReviewRequired } });
+      await afterChange(trx, { op: 'pause', c, actor, at }); // M7-1D: handover, notices, warnings
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -694,6 +962,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       const next = await bump(trx, c, { status: 'active', holdBy: null, holdKind: null, holdReason: null, holdReasonCategory: null }, at);
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: 'paused', toState: 'active',
         data: { liftedHold: c.holdKind, liftedReasonCategory: c.holdReasonCategory ?? null }, action: 'loyalty.campaign_resumed', before: { status: 'paused', holdKind: c.holdKind }, after: { status: 'active' } });
+      await afterChange(trx, { op: 'resume', c, actor, at }); // M7-1D: handover, notices, warnings
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -721,6 +990,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: saved, fromState: c.status, toState: c.status,
         data: { inventoryFrom: c.inventoryTotal, inventoryTo: next }, action: 'loyalty.campaign_inventory_increased',
         before: { inventoryTotal: c.inventoryTotal }, after: { inventoryTotal: next } });
+      await afterChange(trx, { op: 'increaseInventory', c, actor, at }); // M7-1D: handover, notices, warnings
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)),
         costImpact: R.inventoryCostImpact({ inventoryTotal: c.inventoryTotal, next, estimatedCostTzs: approvedTerms?.estimatedCostTzs }) }; // D-R103
     });
@@ -762,6 +1032,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, fromState: c.status, toState: to, reason: r.value,
         data: { attendanceCutoffAt: direct ? null : at.toISOString(), committed: c.committedCount }, action: 'loyalty.campaign_cancelled',
         before: { status: c.status }, after: { status: to } });
+      await afterChange(trx, { op: 'cancel', c, actor, at }); // M7-1D: handover, notices, warnings
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -801,6 +1072,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
         reason: 'draft discarded', data: { discarded: true, revision: isRevision }, action: 'loyalty.campaign_draft_discarded',
         before: { status: c.status, terms: termsView(draft), inventoryTotal: c.inventoryTotal, startsAt: iso(c.startsAt), endsAt: iso(c.endsAt) },
         after: { status: next.status, revision: isRevision } });
+      await afterChange(trx, { op: 'discard', c, actor, at }); // M7-1D: handover, notices, warnings
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -1059,6 +1331,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
 
   return {
     list, detail, createDraft, editDraft, check, submit, withdraw, createRevision, pause, resume, increaseInventory, cancel, discard,
-    history, inventory, overview, settings, cancelPreview, memberPreview, inventoryPreview, adminList, approve, reject, suspend, liftSuspension, commitments, reviewPassExposure, partnerize,
+    history, inventory, overview, settings, cancelPreview, memberPreview, inventoryPreview, adminList,
+    prepareHandover, handover, returnHandover, notices, readNotice, resolveNotice, scanInventoryWarnings, approve, reject, suspend, liftSuspension, commitments, reviewPassExposure, partnerize,
   };
 }

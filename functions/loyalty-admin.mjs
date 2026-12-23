@@ -99,6 +99,10 @@ export const adminLoyaltyCampaignPassExposureReview = adminRoute('post', `${ONE}
   'renewed FitFlex Pass exposure review (D-R101): raise the inventory the review covers so the owner may add rewards up to it. Body { version, inventoryCeiling (> the reviewed inventory and ≥ the current total, ≤100000), passExposureAcknowledged: true, passExposureNote 3–1000 }. Only for campaigns whose approved terms reach Pass visitors (409 not_pass_audience); 403 self_approval. No payout figure is computed. → { campaign }.',
   ({ actor, campaignId, body }) => campaigns.reviewPassExposure({ actor, campaignId, body }));
 
+export const adminLoyaltyInventoryWarningsRun = adminRoute('post', '/admin/loyalty/inventory-warnings/run',
+  'D-R95: check committed inventory of live campaigns against 80 / 95 / 100% and raise or re-arm warnings (exact integers; one notice per level per arming; only the highest of several crossed at once; a drop below re-arms). Body { gymId? }. Run by hand: NO schedule is registered (M9). Notices are records only, never pushed or sent. → { at, checked, raised: [{ campaignId, level }], rearmed: [...] }.',
+  ({ body }) => campaigns.scanInventoryWarnings({ gymId: body?.gymId ?? null }));
+
 export const adminLoyaltyCommitments = adminRoute('get', '/admin/loyalty/commitments',
   'outstanding partner commitments of campaigns that still hold inventory (?gymId=) → { commitments: [{ campaignId, gymId, status, holdKind, inventoryTotal, committed, reserved, issued, underReview, redeemed, estimatedPartnerCostOutstandingTzs }] }. The cost is the partner\'s estimate, never a FitFlex liability.',
   ({ query }) => campaigns.commitments(query));

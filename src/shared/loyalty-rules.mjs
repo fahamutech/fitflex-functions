@@ -766,6 +766,9 @@ export const CAPABILITIES = Object.freeze({
   'campaign.resume': ['owner', 'manager'],           // own (voluntary) pause only
   'campaign.cancel': ['owner'],
   'campaign.inventory': ['owner'],                   // D-R81: raise inventory (never below committed)
+  'campaign.handover': ['manager'],                  // D-R99: a manager sends prepared terms to the owner
+  'campaign.handover.return': ['owner'],             // D-R99: the owner returns them to the manager
+  'notice.view': ['owner', 'manager'],               // D-R100: visibility re-checked at read time
   'campaign.approve': ['admin'],
   'campaign.suspend': ['admin'],
   'report.view': ['owner', 'manager', 'admin'],
@@ -1346,6 +1349,47 @@ export const CAMPAIGN_ERROR_CODES = Object.freeze({
   campaign_not_found: 404, gym_not_found: 404, feature_disabled: 404,
   version_conflict: 409, invalid_transition: 409, active_campaign_exists: 409, nothing_pending: 409, no_draft: 409,
   revision_open: 409, not_an_increase: 409, below_committed: 409, window_passed: 409, gym_not_eligible: 409, gym_not_enabled: 409,
+  notice_not_found: 404, not_acknowledgeable: 409, no_handover: 409, handover_stale: 409, validation_blocked: 409,
   not_suspended: 409, campaign_ended: 409, closure_permanent: 409, admin_hold: 403, system_hold: 403, pass_exposure_review_required: 409, not_pass_audience: 409, preview_stale: 409,
   loyalty_unavailable: 503,
 });
+
+// ══ M7-1D — handover and notices (D-R94, D-R95, D-R99, D-R100) ═══════════════════════════════════════════════════════
+
+/**
+ * Notice kinds: who sees them, whether they ask for an action, and which resolutions a reader may give by hand
+ * (the others are resolved by what happens: submit, edit, resume, inventory increase…). Reading never resolves.
+ */
+export const NOTICE_KINDS = Object.freeze({
+  handover_ready: { audience: 'owner', action: true, acknowledge: false },      // D-R99: owner submits, edits or returns
+  handover_returned: { audience: 'person', action: true, acknowledge: true },   // D-R99: to the manager who prepared it
+  manager_pause: { audience: 'owner', action: true, acknowledge: true },        // D-R94: owner reviews a manager's pause
+  inventory_low: { audience: 'gym', action: false, acknowledge: false },        // D-R95 80%
+  inventory_critical: { audience: 'gym', action: false, acknowledge: false },   // D-R95 95%
+  inventory_full: { audience: 'owner', action: true, acknowledge: true },       // D-R95 100%: only the owner can add
+});
+export const NOTICE_RESOLUTIONS = Object.freeze(['acknowledged', 'submitted', 'returned', 'invalidated', 'withdrawn', 'resumed', 'rearmed', 'superseded']);
+
+/** May this reader (current gym role, user id) see a notice? */
+export function noticeVisibleTo(n, { role, userId }) {
+  if (!['owner', 'manager'].includes(role)) return false;
+  if (n.audience === 'owner') return role === 'owner';
+  if (n.audience === 'person') return n.recipientUserId === userId;
+  return n.audience === 'gym';
+}
+
+/**
+ * D-R95 warning step: from the state (level raised in this epoch) and the level now, what to do. Pure.
+ * → { raise: level | null, epoch, level, rearmed: boolean, resolveAbove: rank | null }
+ *   - higher than before → raise ONLY the new highest level (several thresholds crossed at once give one notice);
+ *   - lower than before (inventory increased or reservations released) → re-arm: a new epoch, open higher warnings
+ *     are resolved ('rearmed'), and crossing again later raises again;
+ *   - same → nothing (repeated and concurrent runs change nothing twice).
+ */
+export function inventoryWarningStep({ state, now: level }) {
+  const was = state?.level ?? null;
+  const epoch = Number(state?.epoch ?? 0);
+  if (warningRank(level) > warningRank(was)) return { raise: level, epoch, level, rearmed: false, resolveAbove: null };
+  if (warningRank(level) < warningRank(was)) return { raise: null, epoch: epoch + 1, level, rearmed: true, resolveAbove: warningRank(level) };
+  return { raise: null, epoch, level: was, rearmed: false, resolveAbove: null };
+}
