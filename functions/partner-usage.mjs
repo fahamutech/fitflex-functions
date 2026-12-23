@@ -15,6 +15,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerUsageService as usage, partnerPlanService as plans, opsService } from '../src/bootstrap/services.mjs';
 import { partnerUsageOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
+import { partnerContract } from '../src/shared/partner-response-contract.mjs';
 
 const created = new Date().toISOString();
 const BASE = '/admin/partner-usage';
@@ -102,7 +103,8 @@ async function own(req, res, work) {
     // Only the billed partner themself (gym owner, trainer, vendor): staff see no usage.
     if (!subject.self) return res.status(403).json({ error: 'acl_forbidden' });
     const account = await usage.ownAccount(subject);
-    return answer(res, () => work(subject, account));
+    // P6.1 §4: partner answers pass the partner response contract (no reviewer, request or account identifiers).
+    return answer(res, async () => { const o = await work(subject, account); return o?.error ? o : partnerContract(o); });
   } catch (err) {
     console.error('[partner-usage] failed:', err?.name || 'error');
     return res.status(503).json({ error: 'partner_usage_unavailable' });
@@ -115,7 +117,12 @@ export const partnerOwnUsagePreview = mineRoute('get', '/preview', 'Query { mete
 export const partnerOwnUsageDispute = mineRoute('post', '/disputes', 'Body { eventId, disputedQty?, reason, note?, supportingRef? }: dispute one of the caller\'s own usage events. 404 for anyone else\'s.', (req, subject, account) => (account ? usage.raiseDispute({ ...body(req), billingAccountId: account.id, actor: req.user.sub, role: 'partner' }) : { error: 'not_found', status: 404 }));
 // P4C-D2: an overage authorisation is recorded by an administrator from the partner's written authorisation. The partner
 // route exists behind the self-service switch (off) and only ever creates a pending request for a second person.
-export const partnerOwnOverageRequest = mineRoute('post', '/overage-authorizations', 'Needs PARTNER_ADDONS_SELF_SERVICE (off): 404 self_service_disabled. Overage is authorised by an administrator from the partner\'s written authorisation.', (req, subject, account) => usage.requestOwnOverage({ subject, account, ...body(req), actor: req.user.sub }));
+export const partnerOwnOverageRequest = mineRoute('post', '/overage-authorizations', 'Needs PARTNER_ADDONS_SELF_SERVICE (off): 404 self_service_disabled. Overage is authorised by an administrator from the partner\'s written authorisation.', async (req, subject, account) => {
+  // P6.1 §3: asking for postpaid usage is a commercial commitment: explicit billing authority only.
+  const a = typeof plans.commercialAuthorityOf === 'function' ? await plans.commercialAuthorityOf(subject) : { authorised: true };
+  if (!a.authorised) return { error: a.reason, status: 409 };
+  return usage.requestOwnOverage({ subject, account, ...body(req), actor: req.user.sub });
+});
 
 // ── Scheduled ────────────────────────────────────────────────────────────────
 export const partnerUsageJob = {

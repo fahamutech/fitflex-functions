@@ -17,6 +17,7 @@ import { dateFilterError, parseDateFilter } from '../shared/date-filters.mjs';
 const DAY_MS = 86_400_000;
 
 export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () => null, logger = console }) {
+  const { issueIfStandard } = billing.internals;
   const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, jurisdictionAt, syncDueJurisdictions, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM } = billing.internals;
   const { subShape, chargeShape, invoiceShape, noticeShape, requestShape } = billing.shapes;
 
@@ -108,8 +109,11 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
         return { status: 201, subscription: subShape(await trx('PartnerSubscription').where({ id }).first()), charge: chargeShape(charge), invoice: null };
       }
       if (charge.status === 'held') return { status: 201, subscription: subShape(sub), charge: chargeShape(charge), invoice: null, held: true };
-      const invoice = await draftInvoiceIn(trx, { account, chargeIds: [charge.id], actor, subscriptionId: id });
-      return { status: 201, subscription: subShape(sub), charge: chargeShape(await trx('PartnerCharge').where({ id: charge.id }).first()), invoice: invoiceShape(invoice, at) };
+      let invoice = await draftInvoiceIn(trx, { account, chargeIds: [charge.id], actor, subscriptionId: id });
+      // P6.1 §5: a partner's own standard request is issued at once when PARTNER_BILLING_STANDARD_AUTO_ISSUE is on (off).
+      let autoIssue = null;
+      if (source === 'self' && typeof issueIfStandard === 'function') ({ invoice, ...autoIssue } = await issueIfStandard(trx, invoice));
+      return { status: 201, subscription: subShape(sub), charge: chargeShape(await trx('PartnerCharge').where({ id: charge.id }).first()), invoice: invoiceShape(invoice, at), ...(autoIssue ? { autoIssue } : {}) };
     });
     plans.invalidate?.();
     return out;

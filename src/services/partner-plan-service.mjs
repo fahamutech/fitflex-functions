@@ -121,6 +121,41 @@ export function createPartnerPlanService({
   }
 
   /**
+   * P6.1 §3 (owner decision, 23 Dec 2026): billing AUTHORITY is explicit. Only a current designation in
+   * PartnerGymBillingOwner (set through the approved `billing_owner_set` request) lets a gym owner buy or change
+   * anything commercial. Being the payout owner, the oldest owner, an operational owner or a co-owner grants nothing.
+   * `billingOwnerOfGym` (with its payout-owner and oldest-owner fallbacks) still decides whose EXISTING plan a gym's staff
+   * read, so operational access, existing subscriptions and protected benefits are kept; it is attribution, not authority.
+   * → { authorised: true, basis } | { authorised: false, reason: billing_owner_not_designated | billed_to_another_owner | staff, gymIds? }
+   */
+  async function commercialAuthorityOf(subject) {
+    if (!subject || subject.error) return { authorised: false, reason: 'no_subject' };
+    if (!subject.self) return { authorised: false, reason: 'staff' };
+    // Trainers and vendors are their own billing account.
+    if (subject.subjectType !== 'gym_owner') return { authorised: true, basis: 'own_account' };
+    const me = await userRow(subject.subjectId);
+    const gyms = [...new Set(await gymIdsOf(me))].sort();
+    if (!gyms.length) return { authorised: false, reason: 'billing_owner_not_designated', gymIds: [] };
+    const at = now();
+    const rows = await db('PartnerGymBillingOwner').whereIn('gymId', gyms).where('startsAt', '<=', at)
+      .where(b => b.whereNull('endsAt').orWhere('endsAt', '>', at)).orderBy('startsAt', 'desc');
+    const current = new Map();
+    for (const r of rows) if (!current.has(r.gymId)) current.set(r.gymId, r);
+    const designatedToMe = [];
+    let elsewhere = false;
+    for (const gymId of gyms) {
+      const row = current.get(gymId);
+      if (!row) continue;
+      // A designation only counts while that person is still an open owner of the gym.
+      const owners = await ownersOfGym(gymId);
+      if (!owners.some(o => o.id === row.ownerUserId)) continue;
+      if (row.ownerUserId === subject.subjectId) designatedToMe.push(gymId); else elsewhere = true;
+    }
+    if (designatedToMe.length) return { authorised: true, basis: 'designated', gymIds: designatedToMe };
+    return { authorised: false, reason: elsewhere ? 'billed_to_another_owner' : 'billing_owner_not_designated', gymIds: gyms };
+  }
+
+  /**
    * Who is billed for the signed-in partner.
    * → { partnerType, subjectType, subjectId, self, gymId? } | { error, status }
    * `gymId` (gym staff only): which of their gyms to answer for; it must be one of theirs.
@@ -419,5 +454,5 @@ export function createPartnerPlanService({
     };
   }
 
-  return { subjectOf, gymIdsOf, resolve, resolveCached, invalidate, cacheStats: () => ({ ...cacheStats, size: cache.size, ttlMs: RESOLVE_CACHE_MS }), billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
+  return { subjectOf, gymIdsOf, commercialAuthorityOf, resolve, resolveCached, invalidate, cacheStats: () => ({ ...cacheStats, size: cache.size, ttlMs: RESOLVE_CACHE_MS }), billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
 }

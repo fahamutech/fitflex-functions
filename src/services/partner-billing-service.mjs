@@ -23,7 +23,7 @@ import {
   invoiceBalance, settledStatus, allocatePayment, referenceKey, invoiceSeries, formatNumber, ageingBucket, displayState, divRound,
 } from '../shared/partner-billing.mjs';
 import {
-  partnerBillingOn, partnerBillingInvoicingOn, partnerBillingPaymentsOn, partnerBillingJobsOn, partnerBillingNotificationsOn, partnerBillingProviderOn, partnerPlansEnforceMode,
+  partnerBillingOn, partnerBillingInvoicingOn, partnerBillingStandardAutoIssueOn, partnerBillingPaymentsOn, partnerBillingJobsOn, partnerBillingNotificationsOn, partnerBillingProviderOn, partnerPlansEnforceMode,
 } from '../shared/feature-flags.mjs';
 import { safeErrorCode, SAFE_ERROR_CODE } from '../shared/safe-error.mjs';
 import { requestHash, businessHash, validKey, keyLock } from '../shared/request-idempotency.mjs';
@@ -108,7 +108,7 @@ export function createPartnerBillingService({
   // P4b: the add-on engine (a function, for the same reason). Null while it is not wired.
   addOns = () => null,
   flags = {
-    billing: partnerBillingOn, invoicing: partnerBillingInvoicingOn, payments: partnerBillingPaymentsOn, jobs: partnerBillingJobsOn,
+    billing: partnerBillingOn, invoicing: partnerBillingInvoicingOn, standardAutoIssue: partnerBillingStandardAutoIssueOn, payments: partnerBillingPaymentsOn, jobs: partnerBillingJobsOn,
     notifications: partnerBillingNotificationsOn, provider: partnerBillingProviderOn, enforcement: partnerPlansEnforceMode,
   },
   logger = console,
@@ -458,6 +458,26 @@ export function createPartnerBillingService({
     await audit(trx, { actor, action: 'partner_invoice_issued', target: invoice.id, after: { number, totalTzs: n(invoice.totalTzs) } });
     await notify(trx, { billingAccountId: invoice.billingAccountId, template: 'invoice_issued', key: invoice.id, payload: { invoiceId: invoice.id, number, totalTzs: n(invoice.totalTzs), dueAt: iso(issued.dueAt) } });
     return issued;
+  }
+  /**
+   * P6.1 §5: a charge is STANDARD when the engine charged the approved price with nothing discretionary applied:
+   * outcome charge, reason standard, no discount, pending, not replaced and carrying no request reference.
+   */
+  const isStandardCharge = c => c && c.status === 'pending' && !c.requestId && n(c.discountTzs) === 0
+    && c.commercialSource?.outcome === 'charge' && c.commercialSource?.reason === 'standard' && !n(c.commercialSource?.discountPercent) && !c.commercialSource?.replaces;
+  /**
+   * P6.1 §5: issue a partner's own standard request's draft at once (PARTNER_BILLING_STANDARD_AUTO_ISSUE, off). Every
+   * charge on the draft must be standard; otherwise the draft waits for a person, as before. Returns the invoice
+   * (issued or still a draft) and why.
+   */
+  async function issueIfStandard(trx, invoice) {
+    if (!invoice || invoice.status !== 'draft') return { invoice, autoIssued: false, reason: 'not_a_draft' };
+    if (!flags.standardAutoIssue?.()) return { invoice, autoIssued: false, reason: 'switched_off' };
+    const charges = await trx('PartnerCharge').where({ invoiceId: invoice.id });
+    if (!charges.length || !charges.every(c => isStandardCharge({ ...c, status: 'pending', commercialSource: typeof c.commercialSource === 'string' ? JSON.parse(c.commercialSource) : c.commercialSource }))) return { invoice, autoIssued: false, reason: 'not_standard' };
+    const issued = await issueIn(trx, invoice, SYSTEM);
+    await event(trx, { kind: 'invoice_auto_issued', billingAccountId: invoice.billingAccountId, refType: 'invoice', refId: invoice.id, actor: SYSTEM, data: { rule: 'standard_self_service' } });
+    return { invoice: issued, autoIssued: true, reason: 'standard' };
   }
   async function issueInvoice({ id, actor }) {
     if (!flags.billing()) return off();
@@ -1663,7 +1683,7 @@ export function createPartnerBillingService({
   return {
     // wiring for the payment path and the lifecycle
     beforePaymentDecision, writePaymentDecision, registerRequestKinds,
-    internals: { allocateNotice, settledStatus, event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, jurisdictionAt, syncDueJurisdictions, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
+    internals: { issueIfStandard, isStandardCharge, allocateNotice, settledStatus, event, audit, notify, run, refuse, fail, off, uid, iso, n, str, when, pageSize, policyAt, taxPolicyFor, jurisdictionAt, syncDueJurisdictions, priceFor, versionWithPlan, accountFrom, ensureAccount, subjectUser, createCharge, draftInvoiceIn, draftOrJoin, issueIn, issueCreditNote, replaceChargeOnDraft, recalcDraft, accountViews, names, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM, findAccount, amountOf, taxPolicyFor: taxPolicyFor },
     shapes: { chargeShape, invoiceShape, noticeShape, subShape, requestShape, lineShape },
     configuration, switches,
     draftInvoice, discardDraft, issueInvoice, invoiceDetail, applyCredit, retryActivation, unappliedCases, unappliedCase,

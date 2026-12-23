@@ -20,6 +20,25 @@ import { invoiceBalance, priceCharge, invoiceTotals, decideCharge, displayState,
 
 export const ENQUIRY_CATEGORIES = Object.freeze(['unrecognised_payment', 'payment_not_confirmed', 'invoice_discrepancy', 'usage_dispute', 'missing_benefit', 'account_credit', 'subscription_change', 'cancellation']);
 export const ENQUIRY_RELATED = Object.freeze(['invoice', 'payment_attempt', 'payment_notice', 'addon', 'subscription', 'usage_event']);
+/**
+ * P6.1 §7: enquiries about money that may be FitFlex's or the provider's to explain. They are never blocked by the
+ * ordinary open-enquiry limit (they have their own, higher safeguard), so a partner can always report a payment problem.
+ */
+export const FINANCIAL_ENQUIRY_CATEGORIES = Object.freeze(['unrecognised_payment', 'payment_not_confirmed', 'invoice_discrepancy']);
+/**
+ * P6.1 §7: support limits. The owner approved these as the initial TEST defaults (23 Dec 2026); each can be changed by
+ * configuration without a code change. Unset or invalid values fall back to the approved default.
+ */
+export const SUPPORT_LIMIT_DEFAULTS = Object.freeze({ consecutivePartnerMessages: 3, messagesPerEnquiry: 50, openOrdinaryEnquiries: 5, openFinancialEnquiries: 10, planRequestsPerDay: 10 });
+const SUPPORT_LIMIT_ENV = Object.freeze({ consecutivePartnerMessages: 'PARTNER_ENQUIRY_MAX_CONSECUTIVE', messagesPerEnquiry: 'PARTNER_ENQUIRY_MAX_MESSAGES', openOrdinaryEnquiries: 'PARTNER_ENQUIRY_MAX_OPEN', openFinancialEnquiries: 'PARTNER_ENQUIRY_MAX_OPEN_FINANCIAL', planRequestsPerDay: 'PARTNER_PLAN_REQUESTS_PER_DAY' });
+export function supportLimits(env = process.env) {
+  const out = {};
+  for (const [k, d] of Object.entries(SUPPORT_LIMIT_DEFAULTS)) {
+    const v = Number.parseInt(env?.[SUPPORT_LIMIT_ENV[k]] ?? '', 10);
+    out[k] = Number.isInteger(v) && v >= 1 && v <= 1000 ? v : d;
+  }
+  return out;
+}
 export const SUBSCRIPTION_ACTIONS = Object.freeze(['subscribe', 'trial', 'schedule_change', 'clear_scheduled_change', 'cancel', 'resume', 'withdraw']);
 /** The notification templates a partner may read, and the payload fields each may show (nothing else leaves the server). */
 const NOTICE_FIELDS = Object.freeze({
@@ -49,22 +68,18 @@ export function createPartnerCentreService({
     if (subject?.error) return subject;
     if (!subject.self) return { subject, account: null, owner: false };
     const account = await db('PartnerBillingAccount').where({ subjectType: subject.subjectType, subjectId: subject.subjectId }).first();
-    return { subject, account: account || null, owner: true, billedElsewhere: await billedElsewhere(subject) };
+    const authority = typeof plans.commercialAuthorityOf === 'function' ? await plans.commercialAuthorityOf(subject) : { authorised: true };
+    return { subject, account: account || null, owner: true, authority, billedElsewhere: !authority.authorised };
   }
   /**
-   * P6 security review M-4: a gym owner whose gyms are all billed to another owner (designated, payout owner or the
-   * oldest owner, as P1 decides) must not start or change a plan on their own account: it would not cover the gym.
-   * They still see their own account and invoices. An owner with no gym yet is billed for themselves.
+   * P6.1 §3 (owner decision): only an explicitly designated billing owner may start, change or end a plan or buy an
+   * add-on. A gym owner without a designation (P6 called this "billed elsewhere" when the fallback picked someone else)
+   * keeps operational access and sees their own account, invoices and help, but every commercial action is refused with
+   * the reason: billing_owner_not_designated (nobody designated: FitFlex sets it up) or billed_to_another_owner.
+   * Trainers and vendors are their own billing account.
    */
-  async function billedElsewhere(subject) {
-    if (subject.subjectType !== 'gym_owner' || typeof plans.gymIdsOf !== 'function') return false;
-    const me = await db('User').where({ id: subject.subjectId }).first();
-    const gyms = [...new Set(await plans.gymIdsOf(me))];
-    if (!gyms.length) return false;
-    for (const gymId of gyms) if ((await plans.billingOwnerOfGym(gymId)) === subject.subjectId) return false;
-    return true;
-  }
-  const billedHere = w => (w.billedElsewhere ? fail('billed_to_another_owner', 409) : null);
+  const billingReason = w => w.authority?.reason || 'billed_to_another_owner';
+  const billedHere = w => (w.billedElsewhere ? fail(billingReason(w), 409) : null);
   const ownerOnly = w => (w.error ? w : w.owner ? null : fail('acl_forbidden', 403));
 
   // ── Entitlements, as a partner reads them ────────────────────────────────
@@ -120,16 +135,19 @@ export function createPartnerCentreService({
     const counts = features.reduce((c, f) => ({ ...c, [f.status]: (c[f.status] ?? 0) + 1 }), {});
     const base = {
       status: 200, isTestData: true, restrictionsApplied: false,
-      viewer: { role: w.owner ? 'billing_owner' : 'staff', partnerType: w.subject.partnerType, ...(w.subject.gymId ? { gymId: w.subject.gymId } : {}), ...(w.billedElsewhere ? { gymBilledToAnotherOwner: true } : {}) },
+      viewer: { role: w.owner ? 'billing_owner' : 'staff', partnerType: w.subject.partnerType, ...(w.subject.gymId ? { gymId: w.subject.gymId } : {}), billingAuthority: w.billedElsewhere ? billingReason(w) : (w.authority?.basis ?? 'own_account'), ...(w.billedElsewhere ? (billingReason(w) === 'billed_to_another_owner' ? { gymBilledToAnotherOwner: true } : { billingOwnerNotDesignated: true }) : {}) },
       plan: planView(r.plan, r.version), isDefaultPlan: r.isDefaultPlan === true, entitlementCounts: counts,
       protectedBenefits: w.owner ? features.some(f => f.origin === 'arrangement' && f.protected) || (r.commercialTerms || []).some(t => t.protected) : false,
     };
     if (!w.owner) return { ...base, sections: { entitlements: true } };
     const account = w.account;
     const sections = {
-      entitlements: true, plans: true, subscriptionActions: on('selfService') && !w.billedElsewhere, billing: on('billing'), addOns: on('addOns'), addOnOrdering: on('addOnsSelfService'),
+      entitlements: true, plans: true, subscriptionActions: on('selfService') && !w.billedElsewhere, billing: on('billing'), addOns: on('addOns'), addOnOrdering: on('addOnsSelfService') && !w.billedElsewhere,
       usage: on('usage'), payments: on('payments'), providerCheckout: on('checkout'), enquiries: true, notices: on('billing'),
     };
+    // P6.1 §6: where the account's billing setup stands (operational access never depends on it).
+    const setup = account ? (await setupOf(account.id)).latest : null;
+    base.billingSetup = { state: setup ? SETUP_STATES[setup.status] : SETUP_STATES.none, taxConfigured: await taxConfigured(account) };
     if (!account || !on('billing')) return { ...base, sections, subscription: null, money: null };
     const at = now();
     const [subRow, invoices, credit, attempts, unapplied, notices, lastNotices] = await Promise.all([
@@ -276,7 +294,7 @@ export function createPartnerCentreService({
       // What does not happen, whatever the action (Instruction 2 §5).
       rules: { proration: 'none', refund: 'none', benefitsBeforeVerifiedPayment: false, immediateCancellation: false, invoiceIssuedBy: 'fitflex_finance' },
     };
-    if (w.billedElsewhere) return { ...out, allowed: false, effective: 'not_possible', reason: 'billed_to_another_owner' };
+    if (w.billedElsewhere) return { ...out, allowed: false, effective: 'not_possible', reason: billingReason(w) };
     const target = typeof body.planVersionId === 'string' ? await plans.versionWithPlan(body.planVersionId) : null;
     const period = typeof body.billingPeriod === 'string' ? body.billingPeriod : 'monthly';
     if (['subscribe', 'trial', 'schedule_change'].includes(action)) {
@@ -366,7 +384,8 @@ export function createPartnerCentreService({
     if (['subscribe', 'trial'].includes(action) && w.account) {
       const since = new Date(+now() - 24 * 3600 * 1000);
       const recent = await db('PartnerSubscription').where({ billingAccountId: w.account.id, source: 'self' }).where('createdAt', '>', since).orderBy('createdAt', 'asc').select('createdAt');
-      if (recent.length >= 10) return fail('self_service_rate_limited', 429, { max: 10, retryAfterSeconds: Math.max(1, Math.ceil((+new Date(recent[0].createdAt) + 24 * 3600 * 1000 - +now()) / 1000)) });
+      const max = supportLimits().planRequestsPerDay;
+      if (recent.length >= max) return fail('self_service_rate_limited', 429, { max, retryAfterSeconds: Math.max(1, Math.ceil((+new Date(recent[0].createdAt) + 24 * 3600 * 1000 - +now()) / 1000)) });
     }
     const actor = claims.sub;
     const { subjectType, subjectId } = w.subject;
@@ -383,7 +402,10 @@ export function createPartnerCentreService({
       case 'subscribe':
         out = await lifecycle.subscribe({ subjectType, subjectId, planVersionId, billingPeriod, actor, source: 'self' });
         // The invoice stays a draft for FitFlex finance to issue: the partner sees that it is waiting, not its draft lines.
-        if (!out.error) out = { status: out.status, subscription: await subscriptionView(await db('PartnerSubscription').where({ id: out.subscription.id }).first()), awaiting: out.invoice ? 'invoice_issue' : out.held ? 'review' : null };
+        if (!out.error) out = { status: out.status, subscription: await subscriptionView(await db('PartnerSubscription').where({ id: out.subscription.id }).first()), awaiting: out.invoice ? (out.invoice.status === 'draft' ? 'invoice_issue' : 'payment') : out.held ? 'review' : null,
+          // P6.1 §5: when the standard request was issued at once, the partner sees the issued invoice (never a draft's lines).
+          ...(out.invoice && out.invoice.status !== 'draft' ? { invoice: { id: out.invoice.id, number: out.invoice.number, status: out.invoice.status, currency: out.invoice.currency, totalTzs: out.invoice.totalTzs, balanceTzs: out.invoice.balanceTzs, dueAt: out.invoice.dueAt, isTest: true } } : {}),
+          ...(out.autoIssue ? { autoIssue: { autoIssued: out.autoIssue.autoIssued, reason: out.autoIssue.reason } } : {}) };
         break;
       case 'trial':
         out = await lifecycle.startTrial({ subjectType, subjectId, planVersionId, billingPeriod, actor, source: 'self' });
@@ -472,6 +494,8 @@ export function createPartnerCentreService({
   const enquiryRef = () => `ENQ-${randomBytes(5).toString('base64url').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 7).padEnd(7, 'X')}`;
   const enquiryShape = (e, messages = null, { admin = false } = {}) => ({
     id: e.id, reference: e.reference, category: e.category, relatedType: e.relatedType ?? null, relatedId: e.relatedId ?? null, status: e.status,
+    // P6.1 §7: payment and invoice problems go to finance first (the admin queue lists them first); others to support.
+    queue: FINANCIAL_ENQUIRY_CATEGORIES.includes(e.category) ? 'finance' : 'support',
     createdAt: iso(e.createdAt), updatedAt: iso(e.updatedAt), closedAt: iso(e.closedAt), isTest: true,
     ...(admin ? { billingAccountId: e.billingAccountId, createdBy: e.createdBy, closedBy: e.closedBy ?? null } : {}),
     // Staff identities stay inside FitFlex: a partner sees "FitFlex" as the author of a reply.
@@ -503,9 +527,18 @@ export function createPartnerCentreService({
       // Serialise per account so two requests at once cannot pass the open-enquiry cap together.
       await trx('PartnerBillingAccount').where({ id: account.id }).forUpdate().first('id');
       if (relatedType && !(await ownsRelated(account.id, relatedType, String(relatedId)))) return fail('not_found', 404);
-      // At most 5 open enquiries per account: a partner is answered, not flooded.
-      const open = await trx('PartnerBillingEnquiry').where({ billingAccountId: account.id }).whereIn('status', ['open', 'answered']).count({ c: '*' }).first();
-      if (n(open?.c) >= 5) return fail('too_many_open_enquiries', 409, { max: 5 });
+      const limits = supportLimits();
+      const openRows = await trx('PartnerBillingEnquiry').where({ billingAccountId: account.id }).whereIn('status', ['open', 'answered']).select('id', 'reference', 'category', 'relatedType', 'relatedId');
+      // P6.1 §7: the same question about the same record is answered in its existing case. The partner is pointed to it
+      // (its reference and id), so nothing in the history is hidden and nothing is asked twice.
+      const same = openRows.find(e => e.category === body.category && (e.relatedType ?? null) === relatedType && (e.relatedId ?? null) === (relatedId == null ? null : String(relatedId)));
+      if (same) return fail('duplicate_enquiry', 409, { enquiryId: same.id, reference: same.reference });
+      // Ordinary enquiries: at most 5 open per account. Payment and invoice problems are never stopped by that limit;
+      // they have their own, higher safeguard against abuse.
+      const financial = FINANCIAL_ENQUIRY_CATEGORIES.includes(body.category);
+      const counted = openRows.filter(e => FINANCIAL_ENQUIRY_CATEGORIES.includes(e.category) === financial).length;
+      const max = financial ? limits.openFinancialEnquiries : limits.openOrdinaryEnquiries;
+      if (counted >= max) return fail(financial ? 'too_many_open_financial_enquiries' : 'too_many_open_enquiries', 409, { max, ...(financial ? {} : { financialCategoriesStillOpen: FINANCIAL_ENQUIRY_CATEGORIES }) });
       const at = now(); const id = B.uid('penq');
       await trx('PartnerBillingEnquiry').insert({ id, reference: enquiryRef(), billingAccountId: account.id, category: body.category, relatedType, relatedId: relatedId == null ? null : String(relatedId),
         status: 'open', createdBy: claims.sub, createdAt: at, updatedAt: at, isTest: true });
@@ -544,9 +577,10 @@ export function createPartnerCentreService({
       // FitFlex answers, and an enquiry holds at most 50 messages.
       if (role === 'partner') {
         const msgs = await trx('PartnerBillingEnquiryMessage').where({ enquiryId: id }).orderBy('createdAt', 'desc').select('authorRole');
-        if (msgs.length >= 50) return fail('enquiry_message_limit', 409, { max: 50 });
+        const limits = supportLimits();
+        if (msgs.length >= limits.messagesPerEnquiry) return fail('enquiry_message_limit', 409, { max: limits.messagesPerEnquiry });
         let run = 0; for (const m of msgs) { if (m.authorRole !== 'partner') break; run += 1; }
-        if (run >= 3) return fail('awaiting_fitflex_reply', 409, { max: 3 });
+        if (run >= limits.consecutivePartnerMessages) return fail('awaiting_fitflex_reply', 409, { max: limits.consecutivePartnerMessages });
       }
       const at = now();
       await trx('PartnerBillingEnquiryMessage').insert({ id: B.uid('penm'), enquiryId: id, authorRole: role, authorId: actor, body: text, createdAt: at });
@@ -566,9 +600,143 @@ export function createPartnerCentreService({
     return myEnquiry(claims, id);
   }
   // Admin (`partner_billing`): read, reply, close. A reply or a close changes no financial record.
+  // ── Billing-account setup (P6.1 §6) ─────────────────────────────────────
+  // The partner gives business billing details; finance approves or asks for a correction. Approval files the existing
+  // two-person tax_jurisdiction_change request for a requested jurisdiction (never inferred from location; only approved
+  // tax configurations can be named). Nothing here changes a tax setting, an invoice or a subscription by itself.
+  const setupRef = () => `SET-${randomBytes(5).toString('base64url').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 7).padEnd(7, 'X')}`;
+  const SETUP_STATES = Object.freeze({ none: 'not_started', submitted: 'pending_review', correction_required: 'correction_required', approved: 'approved' });
+  const setupShape = (r, { admin = false } = {}) => (r ? {
+    id: r.id, reference: r.reference, state: SETUP_STATES[r.status] ?? r.status, legalName: r.legalName, tradingName: r.tradingName ?? null, tin: r.tin ?? null, vrn: r.vrn ?? null,
+    addressLine: r.addressLine, region: r.region, country: r.country, requestedJurisdiction: r.requestedJurisdiction ?? null, submittedAt: iso(r.submittedAt), reviewedAt: iso(r.reviewedAt),
+    correctionReason: r.correctionReason ?? null, isTest: true,
+    ...(admin ? { billingAccountId: r.billingAccountId, submittedBy: r.submittedBy, reviewedBy: r.reviewedBy ?? null, jurisdictionRequestId: r.jurisdictionRequestId ?? null, status: r.status } : {}),
+  } : null);
+  const approvedJurisdictions = async () => (await db('PartnerTaxPolicyVersion').distinct('jurisdiction').orderBy('jurisdiction')).map(r => r.jurisdiction).filter(Boolean);
+  async function setupOf(accountId) {
+    if (!accountId || !(await db.schema.hasTable('PartnerBillingSetup'))) return { latest: null, approved: null };
+    const rows = await db('PartnerBillingSetup').where({ billingAccountId: accountId }).orderBy('createdAt', 'desc').limit(20);
+    return { latest: rows[0] ?? null, approved: rows.find(r => r.status === 'approved') ?? null };
+  }
+  async function taxConfigured(account) {
+    if (!account) return false;
+    return Boolean(await B.jurisdictionAt(account, now(), db));
+  }
+  /** GET /partner/centre/billing-setup: the caller's setup state, what they sent, and whether a tax configuration applies. */
+  async function billingSetup(claims) {
+    if (!on('centre')) return off();
+    const w = await who(claims);
+    const denied = ownerOnly(w);
+    if (denied) return denied;
+    const { latest, approved } = await setupOf(w.account?.id);
+    return {
+      status: 200, isTestData: true, state: latest ? SETUP_STATES[latest.status] : SETUP_STATES.none,
+      current: setupShape(latest), approved: approved && approved.id !== latest?.id ? setupShape(approved) : null,
+      taxConfigured: await taxConfigured(w.account), jurisdictions: await approvedJurisdictions(),
+      // Operational access never depends on this: a partner without setup keeps the Free plan and every operational feature.
+      operationalAccess: 'unchanged', canSubmit: on('billing') && latest?.status !== 'submitted',
+    };
+  }
+  const setupText = (v, max) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
+  /** POST /partner/centre/billing-setup: submit (or resubmit after a correction) the business billing details. */
+  async function submitBillingSetup(claims, body = {}) {
+    if (!on('centre')) return off();
+    const w = await who(claims);
+    const denied = ownerOnly(w);
+    if (denied) return denied;
+    if (!on('billing')) return fail('billing_not_available', 409);
+    const legalName = setupText(body.legalName, 200); const tradingName = setupText(body.tradingName, 200) || null;
+    const addressLine = setupText(body.addressLine, 300); const region = setupText(body.region, 80);
+    const tinRaw = setupText(body.tin, 20).replace(/[\s-]/g, ''); const vrn = setupText(body.vrn, 20) || null;
+    if (legalName.length < 2) return fail('invalid_field', 400, { field: 'legalName' });
+    if (addressLine.length < 3) return fail('invalid_field', 400, { field: 'addressLine' });
+    if (region.length < 2) return fail('invalid_field', 400, { field: 'region' });
+    if (tinRaw && !/^[0-9]{9}$/.test(tinRaw)) return fail('invalid_field', 400, { field: 'tin' });
+    if (vrn && vrn.length < 5) return fail('invalid_field', 400, { field: 'vrn' });
+    const requestedJurisdiction = body.requestedJurisdiction == null || body.requestedJurisdiction === '' ? null : String(body.requestedJurisdiction);
+    // Only an approved tax configuration may be named; "not sure" is allowed and finance decides.
+    if (requestedJurisdiction && !(await approvedJurisdictions()).includes(requestedJurisdiction)) return fail('invalid_field', 400, { field: 'requestedJurisdiction' });
+    return db.transaction(async (trx) => {
+      const account = w.account || await B.ensureAccount(trx, w.subject.subjectType, w.subject.subjectId, claims.sub);
+      await trx('PartnerBillingAccount').where({ id: account.id }).forUpdate().first('id');
+      const open = await trx('PartnerBillingSetup').where({ billingAccountId: account.id }).whereIn('status', ['submitted', 'correction_required']).first();
+      if (open?.status === 'submitted') return fail('setup_under_review', 409, { reference: open.reference });
+      const at = now();
+      // A correction is answered by a new submission; the asked-for correction stays in the history.
+      if (open) await trx('PartnerBillingSetup').where({ id: open.id }).update({ status: 'superseded', correctionReason: null, reviewedAt: null, updatedAt: at });
+      const id = B.uid('pset');
+      await trx('PartnerBillingSetup').insert({ id, reference: setupRef(), billingAccountId: account.id, status: 'submitted', legalName, tradingName, tin: tinRaw || null, vrn, addressLine, region,
+        requestedJurisdiction, submittedBy: claims.sub, submittedAt: at, createdAt: at, updatedAt: at, isTest: true });
+      await B.event(trx, { kind: 'billing_setup_submitted', billingAccountId: account.id, refType: 'billing_setup', refId: id, actor: claims.sub, data: { resubmission: Boolean(open) } });
+      return { status: 201, setup: setupShape(await trx('PartnerBillingSetup').where({ id }).first()) };
+    });
+  }
+  async function adminBillingSetups({ status = 'submitted', limit = 100 } = {}) {
+    if (!on('centre')) return off();
+    if (!(await db.schema.hasTable('PartnerBillingSetup'))) return { status: 200, isTestData: true, setups: [] };
+    const q = db('PartnerBillingSetup').orderBy('submittedAt', 'asc').limit(Math.min(Math.max(Number(limit) || 100, 1), 200));
+    if (status !== 'all') {
+      if (!['submitted', 'correction_required', 'approved', 'superseded'].includes(status)) return fail('invalid_filter', 400, { field: 'status' });
+      q.where({ status });
+    }
+    const rows = await q;
+    const views = rows.length ? await B.accountViews([...new Set(rows.map(r => r.billingAccountId))]) : new Map();
+    return { status: 200, isTestData: true, setups: rows.map(r => ({ ...setupShape(r, { admin: true }), partner: views.get(r.billingAccountId) ?? null })) };
+  }
+  async function reviewSetup(id, actor, decide) {
+    if (!on('centre')) return off();
+    return db.transaction(async (trx) => {
+      const r = await trx('PartnerBillingSetup').where({ id: String(id || '') }).forUpdate().first();
+      if (!r) return fail('not_found', 404);
+      if (r.status !== 'submitted') return fail('setup_not_under_review', 409, { state: SETUP_STATES[r.status] ?? r.status });
+      if (r.submittedBy === actor) return fail('reviewer_must_differ', 409);
+      return decide(trx, r);
+    });
+  }
+  /** Finance asks the partner to correct the details (the reason is shown to the partner). */
+  async function adminSetupCorrection(id, body = {}, actor) {
+    const reason = setupText(body.reason, 500);
+    if (reason.length < 5) return fail('invalid_field', 400, { field: 'reason' });
+    return reviewSetup(id, actor, async (trx, r) => {
+      const at = now();
+      await trx('PartnerBillingSetup').where({ id: r.id }).update({ status: 'correction_required', correctionReason: reason, reviewedBy: actor, reviewedAt: at, updatedAt: at });
+      await B.event(trx, { kind: 'billing_setup_correction_required', billingAccountId: r.billingAccountId, refType: 'billing_setup', refId: r.id, actor, data: {} });
+      return { status: 200, setup: setupShape(await trx('PartnerBillingSetup').where({ id: r.id }).first(), { admin: true }) };
+    });
+  }
+  /**
+   * Finance accepts the details. A requested jurisdiction that differs from the account's is filed as the existing
+   * two-person tax_jurisdiction_change request (this reviewer is its maker; a second person approves it). Nothing else changes.
+   */
+  async function adminSetupApprove(id, actor) {
+    const out = await reviewSetup(id, actor, async (trx, r) => {
+      const at = now();
+      await trx('PartnerBillingSetup').where({ billingAccountId: r.billingAccountId, status: 'approved' }).update({ status: 'superseded', updatedAt: at });
+      await trx('PartnerBillingSetup').where({ id: r.id }).update({ status: 'approved', reviewedBy: actor, reviewedAt: at, updatedAt: at });
+      await B.event(trx, { kind: 'billing_setup_approved', billingAccountId: r.billingAccountId, refType: 'billing_setup', refId: r.id, actor, data: { requestedJurisdiction: r.requestedJurisdiction ?? null } });
+      return { status: 200, row: r };
+    });
+    if (out.error) return out;
+    const r = out.row;
+    const account = await db('PartnerBillingAccount').where({ id: r.billingAccountId }).first();
+    const current = await B.jurisdictionAt(account, now(), db);
+    let jurisdiction = { filed: false, reason: r.requestedJurisdiction ? 'already_applies' : 'none_requested' };
+    if (r.requestedJurisdiction && r.requestedJurisdiction !== current) {
+      const req = await billing.createRequest({ kind: 'tax_jurisdiction_change', payload: { billingAccountId: r.billingAccountId, jurisdiction: r.requestedJurisdiction },
+        reason: `Billing setup ${r.reference} approved by finance: requested tax configuration.`, actor });
+      if (req.error) jurisdiction = { filed: false, reason: req.error };
+      else {
+        await db('PartnerBillingSetup').where({ id: r.id }).update({ jurisdictionRequestId: req.request?.id ?? null, updatedAt: now() });
+        jurisdiction = { filed: true, requestId: req.request?.id ?? null, needsSecondApprover: true };
+      }
+    }
+    return { status: 200, setup: setupShape(await db('PartnerBillingSetup').where({ id: r.id }).first(), { admin: true }), jurisdiction };
+  }
+
   async function adminEnquiries({ status = null, limit = 100 } = {}) {
     if (!on('centre')) return off();
-    const q = db('PartnerBillingEnquiry').orderBy('updatedAt', 'desc').limit(Math.min(Math.max(Number(limit) || 100, 1), 200));
+    // P6.1 §7: open payment and invoice problems first (escalated to finance), then the rest by last activity.
+    const q = db('PartnerBillingEnquiry').orderByRaw(`CASE WHEN status <> 'closed' AND category IN (${FINANCIAL_ENQUIRY_CATEGORIES.map(() => '?').join(',')}) THEN 0 ELSE 1 END`, FINANCIAL_ENQUIRY_CATEGORIES).orderBy('updatedAt', 'desc').limit(Math.min(Math.max(Number(limit) || 100, 1), 200));
     if (status) {
       if (!['open', 'answered', 'closed'].includes(status)) return fail('invalid_filter', 400, { field: 'status' });
       q.where({ status });
@@ -604,5 +772,6 @@ export function createPartnerCentreService({
   return {
     overview, entitlements, planCatalogue, preview, act, notifications, terms,
     createEnquiry, myEnquiries, myEnquiry, replyAsPartner, adminEnquiries, adminEnquiry, adminReply, adminClose,
+    billingSetup, submitBillingSetup, adminBillingSetups, adminSetupCorrection, adminSetupApprove,
   };
 }

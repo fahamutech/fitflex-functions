@@ -18,6 +18,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerCentreService as svc } from '../src/bootstrap/services.mjs';
 import { partnerCentreOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
+import { partnerContract } from '../src/shared/partner-response-contract.mjs';
 import { PARTNER_PLAN_ROLES } from '../src/shared/partner-plans.mjs';
 
 const created = new Date().toISOString();
@@ -43,28 +44,30 @@ async function answer(res, work) {
     return res.status(503).json({ error: 'partner_centre_unavailable' });
   }
 }
+// P6.1 §4: every partner answer goes through the partner response contract; admin answers do not.
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o); });
 const text = v => (typeof v === 'string' ? v : undefined);
 const body = req => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 
 export const partnerCentreOverview = {
   created, method: 'get', path: '/partner/centre',
   description: 'PARTNER_COMMERCIAL_CENTRE. The caller\'s commercial overview. Owner: `{ viewer, plan, isDefaultPlan, entitlementCounts, protectedBenefits, sections, subscription, money: { payableNowTzs, openInvoices, overdueInvoices, nextDueAt, accountCreditTzs, creditIsCash:false, underReview, outcomeUnknown, paidNotApplied, nextRenewalAt }, recentNotices }`. Staff: `{ viewer: { role: staff }, plan, entitlementCounts }` only (optional ?gymId=). TEST data; restricts nothing.',
-  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.overview(req.user, { gymId: text(req.query?.gymId) })),
+  onGuard: partner('get'), onRequest: (req, res) => answerP(res, () => svc.overview(req.user, { gymId: text(req.query?.gymId) })),
 };
 export const partnerCentreEntitlements = {
   created, method: 'get', path: '/partner/centre/entitlements',
   description: 'PARTNER_COMMERCIAL_CENTRE. Every registry capability for the caller\'s partner type: `{ key, name, nameSw, category, type, unit, value, unlimited, status: included|limited|unlimited|not_included|planned, origin: plan|add_on|arrangement|adjusted|default|none, protected?, endsAt? }`. Staff see their workplace plan (optional ?gymId=). No cohort rules, arrangement titles or notes.',
-  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.entitlements(req.user, { gymId: text(req.query?.gymId) })),
+  onGuard: partner('get'), onRequest: (req, res) => answerP(res, () => svc.entitlements(req.user, { gymId: text(req.query?.gymId) })),
 };
 export const partnerCentrePlans = {
   created, method: 'get', path: '/partner/centre/plans',
   description: 'PARTNER_COMMERCIAL_CENTRE. Owner only (staff 403): the plans for my partner type from the server catalogue (never a simulation plan): names, versions, features by status, prices per period with test tax, trial days, and the action each offers (current | subscribe | schedule_downgrade | cancel_to_default | none + reason: not_priced | not_offered | request_pending).',
-  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.planCatalogue(req.user)),
+  onGuard: partner('get'), onRequest: (req, res) => answerP(res, () => svc.planCatalogue(req.user)),
 };
 export const partnerCentreSubscriptionPreview = {
   created, method: 'post', path: '/partner/centre/subscription/preview',
   description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. Body { action, planVersionId?, billingPeriod? }: the disclosure before confirming — effective date, benefits that change (and those kept by an add-on or arrangement), price, test tax, estimated payable after non-cash credit, renewal, add-on overlap, review needed. Writes nothing; `createsObligation: false`.',
-  onGuard: partner('post'), onRequest: (req, res) => answer(res, () => svc.preview(req.user, body(req))),
+  onGuard: partner('post'), onRequest: (req, res) => answerP(res, () => svc.preview(req.user, body(req))),
 };
 const action = name => ({
   created, method: 'post', path: `/partner/centre/subscription/${name.replace(/_/g, '-')}`,
@@ -77,7 +80,7 @@ const action = name => ({
     resume: 'Withdraw a booked cancellation before the period ends. 409 nothing_to_resume | period_already_ended.',
     withdraw: 'Withdraw a plan request FitFlex has not issued an invoice for yet. 409 nothing_to_withdraw | invoice_already_issued.',
   }[name]}`,
-  onGuard: partner('post'), onRequest: (req, res) => answer(res, () => svc.act(req.user, name, body(req))),
+  onGuard: partner('post'), onRequest: (req, res) => answerP(res, () => svc.act(req.user, name, body(req))),
 });
 export const partnerCentreSubscribe = action('subscribe');
 export const partnerCentreTrial = action('trial');
@@ -90,33 +93,33 @@ export const partnerCentreWithdraw = action('withdraw');
 export const partnerCentreNotifications = {
   created, method: 'get', path: '/partner/centre/notifications',
   description: 'PARTNER_COMMERCIAL_CENTRE + PARTNER_BILLING. Owner only. The billing notices FitFlex prepared for my account, newest first, with safe fields only (`delivery: off`: nothing is sent by SMS, e-mail or push). Query limit (max 100).',
-  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.notifications(req.user, { limit: req.query?.limit })),
+  onGuard: partner('get'), onRequest: (req, res) => answerP(res, () => svc.notifications(req.user, { limit: req.query?.limit })),
 };
 export const partnerCentreTerms = {
   created, method: 'get', path: '/partner/centre/terms',
   description: 'PARTNER_COMMERCIAL_CENTRE. Plain explanations of the billing policy in force (trial, grace, renewal, downgrade/cancel at period end, no proration), credit (non-cash, not withdrawable), payment verification, disputes and documents. `legalStatus: draft_pending_counsel`, `acceptanceRequired: false`.',
-  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.terms(req.user)),
+  onGuard: partner('get'), onRequest: (req, res) => answerP(res, () => svc.terms(req.user)),
 };
 
 export const partnerCentreEnquiries = {
   created, method: 'get', path: '/partner/centre/enquiries',
   description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. My billing enquiries, newest first.',
-  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.myEnquiries(req.user)),
+  onGuard: partner('get'), onRequest: (req, res) => answerP(res, () => svc.myEnquiries(req.user)),
 };
 export const partnerCentreEnquiryCreate = {
   created, method: 'post', path: '/partner/centre/enquiries',
   description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. Body { category: unrecognised_payment|payment_not_confirmed|invoice_discrepancy|usage_dispute|missing_benefit|account_credit|subscription_change|cancellation, message (10–2000), relatedType?, relatedId? }: ask FitFlex. The related record must be mine (else 404). At most 5 open. No financial effect.',
-  onGuard: partner('post'), onRequest: (req, res) => answer(res, () => svc.createEnquiry(req.user, body(req))),
+  onGuard: partner('post'), onRequest: (req, res) => answerP(res, () => svc.createEnquiry(req.user, body(req))),
 };
 export const partnerCentreEnquiry = {
   created, method: 'get', path: '/partner/centre/enquiries/:id',
   description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. One of my enquiries with its messages (FitFlex replies show as "fitflex", never a staff name). Another account\'s: 404.',
-  onGuard: partner('get'), onRequest: (req, res) => answer(res, () => svc.myEnquiry(req.user, req.params.id)),
+  onGuard: partner('get'), onRequest: (req, res) => answerP(res, () => svc.myEnquiry(req.user, req.params.id)),
 };
 export const partnerCentreEnquiryMessage = {
   created, method: 'post', path: '/partner/centre/enquiries/:id/messages',
   description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. Body { message }: follow up on my open enquiry. 409 enquiry_closed.',
-  onGuard: partner('post'), onRequest: (req, res) => answer(res, () => svc.replyAsPartner(req.user, req.params.id, body(req))),
+  onGuard: partner('post'), onRequest: (req, res) => answerP(res, () => svc.replyAsPartner(req.user, req.params.id, body(req))),
 };
 
 export const adminPartnerEnquiries = {
@@ -138,4 +141,31 @@ export const adminPartnerEnquiryClose = {
   created, method: 'post', path: '/admin/partner-billing/enquiries/:id/close',
   description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`): close an enquiry.',
   onGuard: adminWrite('post'), onRequest: (req, res) => answer(res, () => svc.adminClose(req.params.id, req.user.sub)),
+};
+
+// ── Billing-account setup (P6.1 §6) ──────────────────────────────────────────
+export const partnerCentreBillingSetup = {
+  created, method: 'get', path: '/partner/centre/billing-setup',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Owner only. My billing setup: state (not_started | pending_review | correction_required | approved), what I sent, the correction FitFlex asked for, whether a tax configuration applies, and the approved tax configurations I may name. Operational access never depends on it.',
+  onGuard: partner('get'), onRequest: (req, res) => answerP(res, () => svc.billingSetup(req.user)),
+};
+export const partnerCentreBillingSetupSubmit = {
+  created, method: 'post', path: '/partner/centre/billing-setup',
+  description: 'PARTNER_COMMERCIAL_CENTRE + PARTNER_BILLING. Owner only. Body { legalName, tradingName?, tin? (9 digits), vrn?, addressLine, region, requestedJurisdiction? (an approved tax configuration, or omitted for "not sure") }: send the business billing details for finance review. Changes no tax setting. 409 setup_under_review | billing_not_available.',
+  onGuard: partner('post'), onRequest: (req, res) => answerP(res, () => svc.submitBillingSetup(req.user, body(req))),
+};
+export const adminPartnerBillingSetups = {
+  created, method: 'get', path: '/admin/partner-billing/setups',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing` or `partner_finance_view`): partner billing setups for review, oldest first. Query status (submitted, default | correction_required | approved | superseded | all), limit.',
+  onGuard: adminRead('get'), onRequest: (req, res) => answer(res, () => svc.adminBillingSetups({ status: text(req.query?.status) || 'submitted', limit: req.query?.limit })),
+};
+export const adminPartnerBillingSetupCorrection = {
+  created, method: 'post', path: '/admin/partner-billing/setups/:id/correction',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`). Body { reason } (shown to the partner): ask for a correction. 409 setup_not_under_review.',
+  onGuard: adminWrite('post'), onRequest: (req, res) => answer(res, () => svc.adminSetupCorrection(req.params.id, body(req), req.user.sub)),
+};
+export const adminPartnerBillingSetupApprove = {
+  created, method: 'post', path: '/admin/partner-billing/setups/:id/approve',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`): accept the details. A requested tax configuration that differs from the account\'s is filed as the two-person tax_jurisdiction_change request (a second person approves it); nothing else changes. 409 setup_not_under_review.',
+  onGuard: adminWrite('post'), onRequest: (req, res) => answer(res, () => svc.adminSetupApprove(req.params.id, req.user.sub)),
 };

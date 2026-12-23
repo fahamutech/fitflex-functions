@@ -871,6 +871,14 @@ export function partnerBillingOn() {
   return partnerCommercialOn() && on('PARTNER_BILLING');
 }
 export const partnerBillingInvoicingOn = () => partnerBillingOn() && on('PARTNER_BILLING_INVOICING');
+/**
+ * P6.1 §5: PARTNER_BILLING_STANDARD_AUTO_ISSUE (default OFF; needs PARTNER_BILLING_INVOICING). When on, the FIRST invoice
+ * of a partner's own standard request (a published plan or add-on at its approved price, no discount, exemption,
+ * commitment, hold, override or negotiated term) is issued by the system at once, through the same numbering, tax
+ * and invoice controls finance uses. Anything discretionary stays a draft for a person (maker-checker unchanged).
+ * Renewals already issue this way under PARTNER_BILLING_INVOICING. Never on in production without authorisation.
+ */
+export const partnerBillingStandardAutoIssueOn = () => partnerBillingInvoicingOn() && on('PARTNER_BILLING_STANDARD_AUTO_ISSUE');
 export const partnerBillingPaymentsOn = () => partnerBillingOn() && on('PARTNER_BILLING_PAYMENTS');
 export const partnerBillingJobsOn = () => partnerBillingOn() && on('PARTNER_BILLING_JOBS');
 export const partnerBillingNotificationsOn = () => partnerBillingOn() && on('PARTNER_BILLING_NOTIFICATIONS');

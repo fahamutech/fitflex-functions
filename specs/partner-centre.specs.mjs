@@ -29,7 +29,7 @@ const BASE_FLAGS = ['PARTNER_PLANS', 'PARTNER_COMMERCIAL', 'PARTNER_BILLING', 'P
 const CENTRE = 'PARTNER_COMMERCIAL_CENTRE'; const SELF = 'PARTNER_SUBSCRIPTION_SELF_SERVICE';
 const ALL = [...BASE_FLAGS, CENTRE, SELF, 'PARTNER_ADDONS', 'PARTNER_ADDONS_SELF_SERVICE', 'PARTNER_USAGE', 'PARTNER_PLANS_ENFORCE'];
 const C = '/admin/partner-commercial'; const B = '/admin/partner-billing'; const PC = '/partner/centre';
-const made = { users: [], plans: [] };
+const made = { users: [], plans: [], gyms: [] };
 const A = {}; let PLAN; let PLAN_GYM; let PLAN_LOW; let PLAN_FREEISH; let PLAN_UNPRICED; let server; let base;
 
 async function user(userType, extra = {}) {
@@ -71,6 +71,19 @@ async function trainer() {
 function on(...extra) {
   for (const f of ALL) delete process.env[f];
   for (const f of [...BASE_FLAGS, CENTRE, SELF, ...extra]) process.env[f] = '1';
+  partnerPlanService.invalidate();
+}
+async function gym(extra = {}) {
+  const id = uid('gym');
+  await db('Gym').insert({ id, name: `P6.1 gym ${id.slice(-4)}`, tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date(), ...extra });
+  made.gyms.push(id);
+  return id;
+}
+/** P6.1 §3: designate a gym's billing owner through the existing two-person request (the only way authority is given). */
+async function designate(gymId, ownerUserId) {
+  await commercial('billing_owner_set', { gymId, ownerUserId, commitmentsReviewed: true });
+  // The TEST tax configuration for that owner's account (first assignment; a later call is a no-op for the spec).
+  await api('POST', `${B}/accounts/tax-jurisdiction`, A.billing, { subjectType: 'gym_owner', subjectId: ownerUserId, jurisdiction: 'TZ-P6' });
   partnerPlanService.invalidate();
 }
 const subRow = accountId => db('PartnerSubscription').where({ billingAccountId: accountId }).orderBy('createdAt', 'desc').first();
@@ -135,11 +148,15 @@ after(async () => {
   await db('PartnerFinancialRequest').whereIn('id', finReq).del();
   await db('PartnerCommercialRequest').whereIn('id', comReq).del();
   if (await db.schema.hasTable('PartnerTaxJurisdictionAssignment')) await db('PartnerTaxJurisdictionAssignment').whereIn('billingAccountId', accounts).del();
+  if (await db.schema.hasTable('PartnerBillingSetup')) await db('PartnerBillingSetup').whereIn('billingAccountId', accounts).del();
+  await db('PartnerGymBillingOwner').whereIn('gymId', made.gyms).del();
+  await db('PartnerCommercialArrangement').whereIn('requestedBy', staff).del();
   await db('PartnerBillingAccount').whereIn('id', accounts).del();
   await db('PartnerPlanVersion').whereIn('planId', made.plans).del();
   await db('PartnerPlan').whereIn('id', made.plans).del();
   await db('AuditLog').whereIn('actor', staff).del();
   await db('User').whereIn('id', made.users).del();
+  await db('Gym').whereIn('id', made.gyms).del();
   await new Promise(r => server.close(r));
   await db.destroy();
 });
@@ -365,9 +382,12 @@ test('enquiries: own records only, contextual references, FitFlex replies withou
   assert.equal((await api('POST', `${PC}/enquiries/${e.id}/messages`, p.claims, { message: 'One more thing' })).body.error, 'enquiry_closed');
   const after = await db('PartnerInvoice').where({ id: inv.id }).first();
   assert.deepEqual([after.status, after.totalTzs, after.paidTzs, after.creditedTzs], [before.status, before.totalTzs, before.paidTzs, before.creditedTzs], 'no financial effect');
-  // At most five open at once.
-  for (let i = 0; i < 5; i += 1) ok(await api('POST', `${PC}/enquiries`, p.claims, { category: 'account_credit', message: `Credit question number ${i}` }), 201);
-  assert.equal((await api('POST', `${PC}/enquiries`, p.claims, { category: 'account_credit', message: 'Credit question number six' })).body.error, 'too_many_open_enquiries');
+  // At most five ordinary enquiries open at once (P6.1 §7: the same question about the same record is a duplicate).
+  for (const category of ['usage_dispute', 'missing_benefit', 'account_credit', 'subscription_change', 'cancellation']) ok(await api('POST', `${PC}/enquiries`, p.claims, { category, message: `A question about ${category}` }), 201);
+  const sixth = await api('POST', `${PC}/enquiries`, p.claims, { category: 'account_credit', message: 'Credit question about this invoice', relatedType: 'invoice', relatedId: inv.id });
+  assert.equal(sixth.body.error, 'too_many_open_enquiries'); assert.equal(sixth.body.max, 5);
+  // A payment problem is never stopped by the ordinary limit.
+  ok(await api('POST', `${PC}/enquiries`, p.claims, { category: 'payment_not_confirmed', message: 'I paid this invoice yesterday.', relatedType: 'invoice', relatedId: inv.id }), 201);
 });
 
 // ── Independent security review (P6 Instruction 4 §7) ───────────────────────
@@ -380,12 +400,20 @@ test('review M-3: no trial while a paid request waits for payment (it would leav
   assert.equal((await db('PartnerSubscription').where({ billingAccountId: p.accountId, status: 'trialing' })).length, 0);
 });
 
-test('review M-4: a gym co-owner whose gym is billed to another owner sees their own account but cannot start or change a plan', async () => {
-  const gymId = uid('gym');
+test('review M-4 / P6.1 §3: a gym owner buys only when explicitly designated; a co-owner of a gym billed to another owner sees their own account but cannot start or change a plan', async () => {
+  const gymId = await gym();
   const first = await user('gym_operator', { gymId, gymIds: [gymId], createdAt: new Date('2026-01-01T00:00:00Z') });
   const second = await user('gym_operator', { gymId, gymIds: [gymId], createdAt: new Date('2026-06-01T00:00:00Z') });
   const billed = { sub: first, userType: 'gym_operator' }; const co = { sub: second, userType: 'gym_operator' };
-  assert.equal(await partnerPlanService.billingOwnerOfGym(gymId), first, 'the oldest owner is billed for the gym');
+  assert.equal(await partnerPlanService.billingOwnerOfGym(gymId), first, 'the oldest owner is still whose plan the gym\'s staff read');
+  // No designation: neither owner may buy; both keep their own account view.
+  for (const who of [billed, co]) {
+    const o = ok(await api('GET', PC, who));
+    assert.equal(o.viewer.billingOwnerNotDesignated, true); assert.equal(o.sections.subscriptionActions, false);
+    const r = await api('POST', `${PC}/subscription/subscribe`, who, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' });
+    assert.equal(r.status, 409); assert.equal(r.body.error, 'billing_owner_not_designated');
+  }
+  await designate(gymId, first);
   const o = ok(await api('GET', PC, co));
   assert.equal(o.viewer.role, 'billing_owner'); assert.equal(o.viewer.gymBilledToAnotherOwner, true); assert.equal(o.sections.subscriptionActions, false);
   const pv = ok(await api('POST', `${PC}/subscription/preview`, co, { action: 'subscribe', planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' }));
@@ -393,7 +421,7 @@ test('review M-4: a gym co-owner whose gym is billed to another owner sees their
   const r = await api('POST', `${PC}/subscription/subscribe`, co, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' });
   assert.equal(r.status, 409); assert.equal(r.body.error, 'billed_to_another_owner');
   const b = ok(await api('GET', PC, billed));
-  assert.equal(b.viewer.gymBilledToAnotherOwner, undefined); assert.equal(b.sections.subscriptionActions, true);
+  assert.equal(b.viewer.gymBilledToAnotherOwner, undefined); assert.equal(b.viewer.billingAuthority, 'designated'); assert.equal(b.sections.subscriptionActions, true);
 });
 
 test('review L-1/L-2: staff see no commercial origin; enquiry follow-ups and plan requests are bounded; no account rows while billing is off', async () => {
@@ -453,4 +481,229 @@ test('upgrade from a live plan: a request for the higher plan; the current plan 
   const cq = ok(await api('GET', `${PC}/plans`, q.claims));
   assert.ok(cq.plans.some(x => x.action === 'subscribe'));
   ok(await api('POST', `${PC}/subscription/subscribe`, q.claims, { planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+});
+
+// ── P6.1 §3: explicit billing ownership ─────────────────────────────────────
+test('P6.1 §3: billing authority is explicit; payout ownership, age, co-ownership and staff never grant it; a change moves no subscription', async () => {
+  const gymId = await gym();
+  const payout = await user('gym_operator', { gymId, gymIds: [gymId], createdAt: new Date('2025-01-01T00:00:00Z') });
+  const other = await user('gym_operator', { gymId, gymIds: [gymId], createdAt: new Date('2026-03-01T00:00:00Z') });
+  const staffId = await user('gym_staff', { gymId, gymIds: [gymId], aclPermissions: ['checkins'] });
+  await db('Gym').where({ id: gymId }).update({ payoutOwnerId: payout });
+  const P = { sub: payout, userType: 'gym_operator' }; const O = { sub: other, userType: 'gym_operator' }; const S = { sub: staffId, userType: 'gym_staff' };
+  // The payout owner (also the oldest) is not the billing owner until designated.
+  assert.equal(ok(await api('GET', PC, P)).viewer.billingOwnerNotDesignated, true);
+  assert.equal((await api('POST', `${PC}/subscription/subscribe`, P, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' })).body.error, 'billing_owner_not_designated');
+  // Designate the OTHER owner: billing and payout differ; payout routing is untouched.
+  await designate(gymId, other);
+  assert.equal((await db('Gym').where({ id: gymId }).first('payoutOwnerId')).payoutOwnerId, payout, 'payout owner unchanged');
+  assert.equal((await api('POST', `${PC}/subscription/subscribe`, P, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' })).body.error, 'billed_to_another_owner');
+  const sub = ok(await api('POST', `${PC}/subscription/subscribe`, O, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' }), 201);
+  assert.equal(sub.subscription.status, 'payment_pending');
+  // Staff never buy and never see money, whoever is designated.
+  const st = await api('POST', `${PC}/subscription/subscribe`, S, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' });
+  assert.equal(st.status, 403);
+  // The co-owner (payout owner) keeps a read-only view of their own account and can still raise a payment enquiry.
+  ok(await api('GET', `${PC}/entitlements`, P));
+  ok(await api('POST', `${PC}/enquiries`, P, { category: 'payment_not_confirmed', message: 'Which owner pays for this gym now?' }), 201);
+  // Ownership change: designate back to the payout owner. The pending request stays with the account that made it.
+  const otherAccount = (await db('PartnerBillingAccount').where({ subjectType: 'gym_owner', subjectId: other }).first()).id;
+  await designate(gymId, payout);
+  assert.equal((await subRow(otherAccount)).status, 'payment_pending', 'no subscription is moved');
+  assert.equal((await api('POST', `${PC}/subscription/subscribe`, O, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' })).body.error, 'billed_to_another_owner');
+  assert.equal(ok(await api('GET', PC, P)).viewer.billingAuthority, 'designated');
+  // A designation only counts while that person is still an owner of the gym.
+  await db('User').where({ id: payout }).update({ gymIds: [], gymId: null });
+  partnerPlanService.invalidate();
+  assert.equal((await api('POST', `${PC}/subscription/subscribe`, P, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' })).body.error, 'billing_owner_not_designated');
+  // Trainers and vendors are their own billing account: unchanged.
+  const t = await trainer();
+  ok(await api('POST', `${PC}/subscription/subscribe`, t.claims, { planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+});
+
+test('P6.1 §3: an undesignated gym owner keeps operational access and pays their own issued invoices; cross-account reads are refused', async () => {
+  const gymId = await gym();
+  const owner = await user('gym_operator', { gymId, gymIds: [gymId] });
+  const W = { sub: owner, userType: 'gym_operator' };
+  await designate(gymId, owner);
+  ok(await api('POST', `${PC}/subscription/subscribe`, W, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' }), 201);
+  const accountId = (await db('PartnerBillingAccount').where({ subjectType: 'gym_owner', subjectId: owner }).first()).id;
+  const inv = await db('PartnerInvoice').where({ billingAccountId: accountId }).first();
+  ok(await api('POST', `${B}/invoices/${inv.id}/issue`, A.billing));
+  // The designation ends (moved to a new co-owner): the owner's own debt and records stay visible to them.
+  const newer = await user('gym_operator', { gymId, gymIds: [gymId] });
+  await designate(gymId, newer);
+  const o = ok(await api('GET', PC, W));
+  assert.equal(o.viewer.gymBilledToAnotherOwner, true);
+  assert.equal(o.subscription.status, 'payment_pending', 'their own pending request is still shown');
+  const invoices = ok(await api('GET', '/partner/billing/invoices', W));
+  assert.ok((invoices.invoices || invoices.items || []).some(i => i.id === inv.id), 'their own invoice is still listed');
+  // Another partner cannot read it.
+  const t = await trainer();
+  assert.equal((await api('GET', `/partner/billing/invoices/${inv.id}`, t.claims)).status, 404);
+});
+
+// ── P6.1 §4: partner response contracts ─────────────────────────────────────
+const { PARTNER_INTERNAL_KEYS } = await import('../src/shared/partner-response-contract.mjs');
+function internalKeysIn(value, at = '$', found = []) {
+  if (Array.isArray(value)) value.forEach((v, i) => internalKeysIn(v, `${at}[${i}]`, found));
+  else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) { if (PARTNER_INTERNAL_KEYS.has(k)) found.push(`${at}.${k}`); internalKeysIn(v, `${at}.${k}`, found); }
+  return found;
+}
+test('P6.1 §4: no partner response carries staff ids, internal references, finance notes, provider references or evidence, at any depth', async () => {
+  on('PARTNER_ADDONS', 'PARTNER_ADDONS_SELF_SERVICE', 'PARTNER_USAGE');
+  const p = await trainer();
+  ok(await api('POST', `${PC}/subscription/subscribe`, p.claims, { planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+  const inv = await db('PartnerInvoice').where({ billingAccountId: p.accountId }).first();
+  ok(await api('POST', `${B}/invoices/${inv.id}/issue`, A.billing));
+  const e = ok(await api('POST', `${PC}/enquiries`, p.claims, { category: 'invoice_discrepancy', message: 'Please explain the tax line.', relatedType: 'invoice', relatedId: inv.id }), 201).enquiry;
+  ok(await api('POST', `${B}/enquiries/${e.id}/reply`, A.billing, { message: 'It is the TEST tax configuration.' }));
+  ok(await api('POST', `${PC}/billing-setup`, p.claims, { legalName: 'Spec Trainer Ltd', addressLine: 'Plot 1, Test Street', region: 'Dar es Salaam' }), 201);
+  const reads = [PC, `${PC}/entitlements`, `${PC}/plans`, `${PC}/notifications`, `${PC}/terms`, `${PC}/enquiries`, `${PC}/enquiries/${e.id}`, `${PC}/billing-setup`,
+    '/partner/plans', '/me/partner-plan', '/partner/billing/invoices', `/partner/billing/invoices/${inv.id}`, '/partner/addons', '/partner/addons/mine', '/partner/usage'];
+  const seen = [];
+  for (const u of reads) {
+    const r = await api('GET', u, p.claims);
+    if (r.status === 404 && r.body?.error === 'not_found') continue; // a route that does not exist in this build
+    seen.push(u);
+    assert.deepEqual(internalKeysIn(r.body), [], `GET ${u}`);
+  }
+  const pv = ok(await api('POST', `${PC}/subscription/preview`, p.claims, { action: 'subscribe', planVersionId: PLAN_LOW.versionId, billingPeriod: 'monthly' }));
+  assert.deepEqual(internalKeysIn(pv), [], 'preview');
+  assert.ok(seen.length >= 10, `routes checked: ${seen.join(', ')}`);
+  // Admin answers keep what audit needs.
+  const adminView = ok(await api('GET', `${B}/enquiries/${e.id}`, A.view));
+  assert.ok(JSON.stringify(adminView).includes(p.accountId), 'admin auditability is unchanged');
+});
+
+// ── P6.1 §6: billing-account setup ──────────────────────────────────────────
+test('P6.1 §6: setup → pending review → correction → resubmit → approved; nothing inferred, no tax change without the second person, Free access unchanged', async () => {
+  const t = await user('trainer');
+  const T = { sub: t, userType: 'trainer' };
+  const s0 = ok(await api('GET', `${PC}/billing-setup`, T));
+  assert.equal(s0.state, 'not_started'); assert.equal(s0.operationalAccess, 'unchanged'); assert.equal(s0.taxConfigured, false);
+  assert.ok(s0.jurisdictions.includes('TZ-P6'), 'only approved tax configurations are offered');
+  const o0 = ok(await api('GET', PC, T));
+  assert.equal(o0.isDefaultPlan, true); assert.equal(o0.billingSetup.state, 'not_started');
+  // Validation: a made-up jurisdiction, a bad TIN, a missing name.
+  assert.equal((await api('POST', `${PC}/billing-setup`, T, { legalName: 'X Ltd', addressLine: 'Plot 2', region: 'Arusha', requestedJurisdiction: 'TZ-GPS' })).body.field, 'requestedJurisdiction');
+  assert.equal((await api('POST', `${PC}/billing-setup`, T, { legalName: 'X Ltd', addressLine: 'Plot 2', region: 'Arusha', tin: '12-34' })).body.field, 'tin');
+  assert.equal((await api('POST', `${PC}/billing-setup`, T, { addressLine: 'Plot 2', region: 'Arusha' })).body.field, 'legalName');
+  const first = ok(await api('POST', `${PC}/billing-setup`, T, { legalName: 'Spec Coaching Ltd', tin: '123456789', addressLine: 'Plot 2, Test Road', region: 'Arusha', requestedJurisdiction: 'TZ-P6' }), 201).setup;
+  assert.equal(first.state, 'pending_review'); assert.match(first.reference, /^SET-[A-Z0-9]{7}$/);
+  assert.equal((await api('POST', `${PC}/billing-setup`, T, { legalName: 'Again Ltd', addressLine: 'Plot 3', region: 'Arusha' })).body.error, 'setup_under_review');
+  // Staff never submit; another partner never sees it.
+  const vendorId = await user('vendor'); const vs = await user('vendor_staff', { vendorId });
+  assert.equal((await api('POST', `${PC}/billing-setup`, { sub: vs, userType: 'vendor_staff' }, { legalName: 'Staff Ltd', addressLine: 'Plot 4', region: 'Mwanza' })).status, 403);
+  assert.equal(ok(await api('GET', `${PC}/billing-setup`, { sub: vendorId, userType: 'vendor' })).current, null);
+  // Finance: list, ask for a correction (reason shown to the partner).
+  assert.equal((await api('GET', `${B}/setups`, A.other)).status, 403);
+  assert.ok(ok(await api('GET', `${B}/setups`, A.view)).setups.some(x => x.id === first.id));
+  assert.equal((await api('POST', `${B}/setups/${first.id}/correction`, A.view, { reason: 'Please add the TIN certificate name.' })).status, 403);
+  ok(await api('POST', `${B}/setups/${first.id}/correction`, A.billing, { reason: 'The legal name must match the TIN certificate.' }));
+  const c = ok(await api('GET', `${PC}/billing-setup`, T));
+  assert.equal(c.state, 'correction_required'); assert.equal(c.current.correctionReason, 'The legal name must match the TIN certificate.');
+  assert.equal('reviewedBy' in c.current, false);
+  const second = ok(await api('POST', `${PC}/billing-setup`, T, { legalName: 'Spec Coaching Limited', tin: '123456789', addressLine: 'Plot 2, Test Road', region: 'Arusha', requestedJurisdiction: 'TZ-P6' }), 201).setup;
+  assert.equal(second.state, 'pending_review');
+  assert.equal((await db('PartnerBillingSetup').where({ id: first.id }).first()).status, 'superseded', 'the earlier submission stays in the history');
+  // Approval files the existing two-person jurisdiction request; the account's tax setting does not change yet.
+  const accountId = (await db('PartnerBillingAccount').where({ subjectType: 'trainer', subjectId: t }).first()).id;
+  const ap = ok(await api('POST', `${B}/setups/${second.id}/approve`, A.billing));
+  assert.equal(ap.jurisdiction.filed, true); assert.equal(ap.jurisdiction.needsSecondApprover, true);
+  const req = await db('PartnerFinancialRequest').where({ id: ap.jurisdiction.requestId }).first();
+  assert.equal(req.kind, 'tax_jurisdiction_change'); assert.equal(req.status, 'pending'); assert.equal(req.requestedBy, A.billing.sub);
+  assert.equal(await db('PartnerTaxJurisdictionAssignment').where({ billingAccountId: accountId }).first(), undefined, 'no tax setting until a second person approves');
+  const done = ok(await api('GET', `${PC}/billing-setup`, T));
+  assert.equal(done.state, 'approved'); assert.equal(done.taxConfigured, false);
+  assert.equal((await api('POST', `${B}/setups/${second.id}/approve`, A.billing)).body.error, 'setup_not_under_review');
+  // Operational access never changed.
+  assert.equal(ok(await api('GET', PC, T)).isDefaultPlan, true);
+});
+
+// ── P6.1 §7: support limits ─────────────────────────────────────────────────
+test('P6.1 §7: limits are configurable; duplicates point to the open case; payment problems escalate past the ordinary limit and lead the finance queue', async () => {
+  const p = await trainer();
+  ok(await api('POST', `${B}/subscriptions`, A.billing, { subjectType: 'trainer', subjectId: p.id, planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+  const inv = await db('PartnerInvoice').where({ billingAccountId: p.accountId }).first();
+  const one = ok(await api('POST', `${PC}/enquiries`, p.claims, { category: 'payment_not_confirmed', message: 'I paid but it shows unpaid.', relatedType: 'invoice', relatedId: inv.id }), 201).enquiry;
+  assert.equal(one.queue, 'finance');
+  const dup = await api('POST', `${PC}/enquiries`, p.claims, { category: 'payment_not_confirmed', message: 'Same payment again please check.', relatedType: 'invoice', relatedId: inv.id });
+  assert.equal(dup.status, 409); assert.equal(dup.body.error, 'duplicate_enquiry'); assert.equal(dup.body.enquiryId, one.id); assert.equal(dup.body.reference, one.reference);
+  // A smaller configured ordinary limit; financial enquiries still go through.
+  process.env.PARTNER_ENQUIRY_MAX_OPEN = '1';
+  process.env.PARTNER_ENQUIRY_MAX_MESSAGES = '2';
+  try {
+    const ord = ok(await api('POST', `${PC}/enquiries`, p.claims, { category: 'missing_benefit', message: 'My benefit is not showing.' }), 201).enquiry;
+    assert.equal(ord.queue, 'support');
+    const blocked = await api('POST', `${PC}/enquiries`, p.claims, { category: 'usage_dispute', message: 'This usage count looks wrong.' });
+    assert.equal(blocked.body.error, 'too_many_open_enquiries'); assert.equal(blocked.body.max, 1);
+    assert.deepEqual(blocked.body.financialCategoriesStillOpen, ['unrecognised_payment', 'payment_not_confirmed', 'invoice_discrepancy']);
+    ok(await api('POST', `${PC}/enquiries`, p.claims, { category: 'unrecognised_payment', message: 'There is a payment I do not recognise.' }), 201);
+    ok(await api('POST', `${PC}/enquiries/${ord.id}/messages`, p.claims, { message: 'Second message here.' }));
+    assert.equal((await api('POST', `${PC}/enquiries/${ord.id}/messages`, p.claims, { message: 'Third message here.' })).body.error, 'enquiry_message_limit');
+  } finally { delete process.env.PARTNER_ENQUIRY_MAX_OPEN; delete process.env.PARTNER_ENQUIRY_MAX_MESSAGES; }
+  // Invalid configuration falls back to the approved default.
+  const { supportLimits, SUPPORT_LIMIT_DEFAULTS } = await import('../src/services/partner-centre-service.mjs');
+  assert.deepEqual(supportLimits({ PARTNER_ENQUIRY_MAX_OPEN: 'many', PARTNER_ENQUIRY_MAX_CONSECUTIVE: '0' }), SUPPORT_LIMIT_DEFAULTS);
+  assert.deepEqual([SUPPORT_LIMIT_DEFAULTS.consecutivePartnerMessages, SUPPORT_LIMIT_DEFAULTS.messagesPerEnquiry, SUPPORT_LIMIT_DEFAULTS.openOrdinaryEnquiries, SUPPORT_LIMIT_DEFAULTS.planRequestsPerDay], [3, 50, 5, 10]);
+  // The finance queue lists open payment problems first.
+  const queue = ok(await api('GET', `${B}/enquiries?status=open`, A.view)).enquiries.filter(x => x.partner?.billingAccountId === p.accountId || x.billingAccountId === p.accountId);
+  const firstOrdinary = queue.findIndex(x => x.queue === 'support');
+  const lastFinancial = queue.map(x => x.queue).lastIndexOf('finance');
+  assert.ok(firstOrdinary === -1 || lastFinancial < firstOrdinary, `finance first: ${queue.map(x => x.queue).join(',')}`);
+});
+
+// ── P6.1 §5: dormant standard auto-issue ────────────────────────────────────
+test('P6.1 §5: a standard self-service request is issued automatically only with PARTNER_BILLING_STANDARD_AUTO_ISSUE; off by default; admin and discounted requests stay drafts', async () => {
+  const p = await trainer();
+  const off1 = ok(await api('POST', `${PC}/subscription/subscribe`, p.claims, { planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+  assert.equal(off1.awaiting, 'invoice_issue'); assert.equal(off1.invoice, undefined); assert.equal(off1.autoIssue.reason, 'switched_off');
+  ok(await api('POST', `${PC}/subscription/withdraw`, p.claims, {}));
+  process.env.PARTNER_BILLING_STANDARD_AUTO_ISSUE = '1';
+  try {
+    const q = await trainer();
+    const r = ok(await api('POST', `${PC}/subscription/subscribe`, q.claims, { planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+    assert.equal(r.autoIssue.autoIssued, true); assert.equal(r.awaiting, 'payment'); assert.equal(r.invoice.status, 'issued'); assert.ok(r.invoice.number, 'numbered by the existing series');
+    const issued = await db('PartnerInvoice').where({ id: r.invoice.id }).first();
+    assert.equal(issued.issuedBy, 'system:partner-billing'); assert.equal(issued.isTest, true);
+    // An admin-made subscription stays a draft for a person.
+    const s = await trainer();
+    const adm = ok(await api('POST', `${B}/subscriptions`, A.billing, { subjectType: 'trainer', subjectId: s.id, planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+    assert.equal(adm.invoice.status, 'draft');
+    // A discounted request (an approved arrangement) stays a draft.
+    const d = await trainer();
+    await commercial('arrangement_create', { scope: 'account', subjectType: 'trainer', subjectId: d.id, kind: 'discount', terms: { percent: 20, charges: ['plan'] }, startsAt: new Date(Date.now() - 86400000).toISOString(), title: 'Spec discount' });
+    const disc = ok(await api('POST', `${PC}/subscription/subscribe`, d.claims, { planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+    assert.equal(disc.awaiting, 'invoice_issue'); assert.equal(disc.autoIssue.reason, 'not_standard');
+    // Needs invoicing itself: without PARTNER_BILLING_INVOICING nothing is issued.
+    delete process.env.PARTNER_BILLING_INVOICING;
+    const e = await trainer();
+    const noInv = ok(await api('POST', `${PC}/subscription/subscribe`, e.claims, { planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+    assert.equal(noInv.awaiting, 'invoice_issue'); assert.equal(noInv.autoIssue.reason, 'switched_off');
+  } finally { delete process.env.PARTNER_BILLING_STANDARD_AUTO_ISSUE; process.env.PARTNER_BILLING_INVOICING = '1'; }
+});
+
+test('P6.1 §3: the ownership impact script is read-only and counts undesignated, multi-owner and payout-differs gyms (isolated CI database only)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const single = await gym();
+  const shared = await gym();
+  const designated = await gym();
+  const a = await user('gym_operator', { gymId: single, gymIds: [single] });
+  const b = await user('gym_operator', { gymIds: [shared] });
+  const c = await user('gym_operator', { gymIds: [shared, designated] });
+  const d = await user('gym_operator', { gymIds: [designated] });
+  await db('Gym').where({ id: designated }).update({ payoutOwnerId: c });
+  await designate(designated, d);
+  const before = await db('PartnerGymBillingOwner').count({ c: '*' }).first();
+  const out = JSON.parse(execFileSync(process.execPath, [path.join(root, 'scripts/partner-billing-ownership-impact.mjs'), '--json'], { cwd: root, env: { ...process.env }, encoding: 'utf8' }));
+  assert.ok(out.gymIdsNeedingDecision.includes(single) && out.gymIdsNeedingDecision.includes(shared));
+  assert.ok(!out.gymIdsNeedingDecision.includes(designated));
+  assert.ok(out.designation.notDesignatedMultiOwner >= 1 && out.designation.payoutOwnerDiffersFromDesignated >= 1);
+  assert.ok(out.ownerAccounts.loseSelfServicePurchase >= 2, 'a and b cannot buy; c buys nowhere either');
+  assert.equal(JSON.stringify(out).includes(a), false, 'no person ids in the report');
+  assert.deepEqual(await db('PartnerGymBillingOwner').count({ c: '*' }).first(), before, 'nothing written');
+  // A database that does not look like a test one is refused.
+  assert.throws(() => execFileSync(process.execPath, [path.join(root, 'scripts/partner-billing-ownership-impact.mjs')], { cwd: root, env: { ...process.env, FITFLEX_USE_CI_DB: '1', DATABASE_URL_CI: 'postgres://x@127.0.0.1:1/fitflex_live' }, stdio: 'pipe' }), /status 3|Command failed/);
+  void b;
 });

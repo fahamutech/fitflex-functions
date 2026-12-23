@@ -511,17 +511,20 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
       await trx('PartnerAddOnOrder').insert({ ...orderRow, unitPriceTzs: n(first.priceTzs), chargeId: charge.id });
       await event(trx, { kind: 'addon_ordered', billingAccountId: account.id, addOnId: full.addOn.id, refType: 'addon_instance', refId: id, actor, data: { orderId, quantity, billingPeriod: period, chargeStatus: charge.status, role, aligned } });
       await audit(trx, { actor, action: 'partner_addon_ordered', target: id, after: { addOn: full.addOn.key, quantity, billingPeriod: period, chargeStatus: charge.status } });
-      let invoice = null; let joined = false;
+      let invoice = null; let joined = false; let autoIssue = null;
       if (charge.status === 'waived') {
         await activate(trx, await trx('PartnerAddOnInstance').where({ id }).first(), v, charge, null, actor);
       } else if (charge.status === 'pending') {
         ({ invoice, joined } = await draftOrJoin(trx, { account, chargeIds: [charge.id], actor }));
         await trx('PartnerAddOnOrder').where({ id: orderId }).update({ invoiceId: invoice.id });
+        // P6.1 §5: a partner's own standard order (published add-on, approved price, nothing discretionary) is issued at
+        // once when PARTNER_BILLING_STANDARD_AUTO_ISSUE is on (off). Packs and services take the same path.
+        if (role === 'partner' && typeof billing.internals.issueIfStandard === 'function') ({ invoice, ...autoIssue } = await billing.internals.issueIfStandard(trx, invoice));
       }
       return {
         status: 201, order: { id: orderId, status: charge.status === 'waived' ? 'fulfilled' : 'pending', quantity, billingPeriod: period, unitPriceTzs: n(first.priceTzs) },
         addOn: instanceShape(await trx('PartnerAddOnInstance').where({ id }).first()), charge: billing.shapes.chargeShape(await trx('PartnerCharge').where({ id: charge.id }).first()),
-        invoice: invoice ? billing.shapes.invoiceShape(invoice, at) : null, joinedExistingDraft: joined, held: charge.status === 'held',
+        invoice: invoice ? billing.shapes.invoiceShape(invoice, at) : null, joinedExistingDraft: joined, held: charge.status === 'held', ...(autoIssue ? { autoIssue } : {}),
       };
     });
     plans.invalidate?.();
