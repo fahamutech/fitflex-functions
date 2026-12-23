@@ -178,8 +178,12 @@ test('bad signature, tampered id, unknown, inactive and malformed all give the i
   const inactive = await makeGym({ status: 'inactive' });
   const other = await makeGym();
   const good = issueGymQr(id);
+  // Always a different last character: replacing the tail with a fixed "xx" left the code valid whenever the random
+  // signature already ended in "xx" (about 1 run in 4,096; seen on CI 2026-12-22).
+  const badSig = `${good.slice(0, -1)}${good.endsWith('A') ? 'B' : 'A'}`;
+  assert.notEqual(badSig, good);
   const cases = [
-    `${good.slice(0, -2)}xx`,
+    badSig,
     good.replace(id, other),                                   // tampered gym id, signature of another gym
     issueGymQr('gym_does_not_exist'),
     issueGymQr(inactive),
