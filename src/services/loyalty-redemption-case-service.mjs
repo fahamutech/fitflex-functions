@@ -13,7 +13,7 @@
 // Nothing here creates a payment, refund, payout adjustment, gym access or check-in, and nothing assumes a FitFlex
 // financial liability. Members never see partner evidence or internal notes, and partners never see the member's.
 import * as K from '../shared/loyalty-case-rules.mjs';
-import { STAFF_SCOPE_REDEEM, memberDisplayName } from '../shared/loyalty-rules.mjs';
+import { gymLoyaltyAccess, memberDisplayName } from '../shared/loyalty-rules.mjs';
 import { newLoyaltyId as newId } from './loyalty-items.mjs';
 import { eatDayBounds } from '../shared/loyalty-rules.mjs';
 
@@ -65,9 +65,8 @@ export function createLoyaltyRedemptionCaseService({ db, flags, redemption, now 
     if (!u || u.accountStatus !== 'active') return null;
     const gyms = Array.isArray(u.gymIds) && u.gymIds.length ? u.gymIds : (u.gymId ? [u.gymId] : []);
     if (!gyms.includes(gymId)) return null;
-    if (u.userType === 'gym_operator') return { id: u.id, role: 'owner' };
-    if (u.userType === 'gym_staff' && Array.isArray(u.aclPermissions) && u.aclPermissions.includes(STAFF_SCOPE_REDEEM)) return { id: u.id, role: 'staff' };
-    return null;
+    const access = gymLoyaltyAccess(u); // D-R119: the redeem permission alone decides
+    return access.redeem ? { id: u.id, role: access.role === 'owner' ? 'owner' : 'staff' } : null;
   }
 
   // ── Intake ──────────────────────────────────────────────────────────────────
