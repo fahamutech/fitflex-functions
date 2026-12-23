@@ -7,6 +7,7 @@
 // Nothing here is reachable from the network: no file under functions/ imports it and src/bootstrap/services.mjs
 // does not build it. It opens no database connection and makes no outbound call. Docs: docs/ai/flexi-ai1-foundation.md.
 import { randomUUID } from 'node:crypto';
+import { createCounterWindow } from '../shared/events-rate-limits.mjs';
 import { aiAssistantFlags } from '../shared/feature-flags.mjs';
 import {
   AI1_CHANNELS, FALLBACK_REASONS as R, INTENTS, validateProviderOutput, validateRequest, validateResponse,
@@ -15,7 +16,7 @@ import { evaluateCapability, trustedSession } from './capability-policy.mjs';
 import { createContextStore } from './conversation-context.mjs';
 import { COPY, LABELS, NOTICES, formatDate } from './copy.mjs';
 import { SYNTHETIC_SOURCE } from './fixtures.mjs';
-import { detectLanguage, responseLocale } from './language.mjs';
+import { detectLanguage, requestedLanguageIn, responseLocale } from './language.mjs';
 import { ProviderTimeoutError, assertProvider, callProvider, createNotConfiguredProvider } from './provider.mjs';
 import { mentionsSecret, redactText, usageEvent } from './redaction.mjs';
 import { createToolRegistry } from './tool-registry.mjs';
@@ -134,29 +135,40 @@ const RENDER = {
  *   productTruth    product → status. Default: {} (every product treated as disabled).
  *   verifySession   async token → verified claims | null. Default: nobody is signed in.
  *   logger          receives one redacted usage event per request. Default: nothing is logged.
+ *   branding        { assistantName }. Default 'Flexi' (a working name; a branded tenant passes its own).
+ *   defaultLocale   the language used when nothing else decides. Default 'en'.
+ *   quota           { max, windowMs } per signed-in user or per guest client; { guestMax } for all guests together.
  */
+const NAME_OK = /^[\p{L}\p{N} .'-]{1,40}$/u;
+const CLIENT_KEY_OK = /^[A-Za-z0-9_.:-]{8,128}$/;
 export function createAssistantService({
   provider = createNotConfiguredProvider(), tools = [], env = process.env, productTruth = {}, verifySession = async () => null,
   clock = Date.now, logger = () => {}, newRequestId = () => `air_${randomUUID()}`, timeoutMs = 4000,
-  quota = { max: 20, windowMs: 60_000 }, contexts = createContextStore({ clock }),
+  quota = {}, contexts = createContextStore({ clock }), branding = {}, defaultLocale = 'en',
 } = {}) {
   assertProvider(provider);
   const registry = createToolRegistry(tools);
-  const windows = new Map();   // subjectKey → { start, count }
+  const assistantName = NAME_OK.test(String(branding.assistantName ?? '')) ? branding.assistantName : 'Flexi';
+  const { max = 20, windowMs = 60_000, guestMax = 200 } = quota;
+  // The repo's own in-memory limiter (per server, like every other limiter here).
+  const perCaller = createCounterWindow({ limit: max, windowMs });
+  const allGuests = createCounterWindow({ limit: guestMax, windowMs });
 
-  function overQuota(subjectKey) {
+  /** Counts this request; true when the caller (or guests as a whole) is over the limit. */
+  function overQuota(quotaKey, isGuest) {
     const now = clock();
-    const w = windows.get(subjectKey);
-    if (!w || now - w.start >= quota.windowMs) {
-      if (windows.size > 5000) windows.clear();
-      windows.set(subjectKey, { start: now, count: 1 });
-      return false;
-    }
-    w.count += 1;
-    return w.count > quota.max;
+    if (perCaller.blocked(quotaKey, now) || (isGuest && allGuests.blocked('guests', now))) return true;
+    perCaller.hit(quotaKey, now);
+    if (isGuest) allGuests.hit('guests', now);
+    return false;
   }
 
-  async function handle(input) {
+  /**
+   * `transport` is filled by the code that received the request (a future route), never from the request body:
+   *   clientKey  an opaque key for a guest client (for example a hash of a signed guest session), so one guest
+   *              cannot use up every guest's allowance. Without one, guests share a single allowance.
+   */
+  async function handle(input, transport = {}) {
     const startedAt = clock();
     const flags = aiAssistantFlags(env);
     if (!flags.AI_ASSISTANT) return { ok: false, error: 'feature_disabled' };
@@ -180,17 +192,21 @@ export function createAssistantService({
 
     const requestId = newRequestId();
     const subjectKey = session ? `u:${session.sub}` : 'anon';
+    const clientKey = typeof transport?.clientKey === 'string' && CLIENT_KEY_OK.test(transport.clientKey) ? transport.clientKey : null;
+    const quotaKey = session ? subjectKey : `g:${clientKey ?? 'shared'}`;
     const conversation = contexts.open(request.conversationId, subjectKey);
     const { text: safeMessage, redactions } = redactText(request.message);
     const detected = detectLanguage(safeMessage);
-    const locale = responseLocale(detected, request.locale);
+    // An explicit choice sticks for the rest of the conversation.
+    const requested = request.language ?? requestedLanguageIn(safeMessage) ?? conversation.context.language ?? null;
+    const locale = responseLocale({ requested, preferred: request.locale, detected, fallback: defaultLocale });
     const policy = { flags, session, productTruth };
     const trace = { tools: [], toolsDenied: [], articleIds: [] };
     let usage = { tokensIn: 0, tokensOut: 0 };
 
     const finish = (intent, part, outcome = 'answered') => {
       const notices = [];
-      if (conversation.isNew) notices.push(NOTICES.automated[locale]);
+      if (conversation.isNew) notices.push(NOTICES.automated(assistantName)[locale]);
       if (mentionsSecret(request.message)) notices.push(NOTICES.neverShareSecret[locale]);
       const build = p => ({
         requestId,
@@ -221,7 +237,7 @@ export function createAssistantService({
         part = {};
       }
       conversation.save({
-        turns: conversation.context.turns + 1, lastIntent: intent,
+        turns: conversation.context.turns + 1, lastIntent: intent, language: requested,
         area: part.area ?? conversation.context.area, privateRefs: part.privateRefs ?? [],
       });
       try {
@@ -238,7 +254,7 @@ export function createAssistantService({
     };
     const fallback = (reason, text = COPY.cannotAnswer, intent = INTENTS.UNKNOWN) => finish(intent, { text, actions: [SUPPORT_ACTION], fallbackReason: reason }, 'fallback');
 
-    if (overQuota(subjectKey)) return fallback(R.QUOTA_EXCEEDED, COPY.quota);
+    if (overQuota(quotaKey, !session)) return fallback(R.QUOTA_EXCEEDED, COPY.quota);
 
     // ── Ask the provider for a proposal. One bounded call, never retried. ──
     // A live (paid, external) provider is never called in AI-1, whatever AI_LIVE_INFERENCE says.

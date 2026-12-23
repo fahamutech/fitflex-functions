@@ -252,7 +252,7 @@ test('AC-08: sign-out clears a subject\'s context, and the store keeps no messag
 // ── AC-09 ────────────────────────────────────────────────────────────────────────────────────────────────────────
 test('AC-09: a directory-only gym is never said to take a FitFlex pass', async () => {
   const { service } = build();
-  const promise = /\b(yes|accepts|covers|you can use|ndiyo|inakubali|kinakuruhusu)\b/i;
+  const promise = /\b(yes|accepts|covers|you can use|ndiyo|inakubali|unakuruhusu)\b/i;
   for (const [message, token] of [
     ['Does Synthetic Listed Gym Mikocheni accept my pass?', null],
     ['Gym hii Synthetic Listed Gym Mikocheni inapokea FitFlex?', null],
@@ -520,7 +520,7 @@ test('AC-17: a provider error, an unconfigured provider and a failing tool all f
   assert.deepEqual(failed.cards, []);
 });
 
-test('AC-17: over the request limit, paid work stops and human contact stays', async () => {
+test('AC-17: over the request limit, work stops and human contact stays', async () => {
   let asked = 0;
   const mock = createMockProvider();
   const provider = { ...mock, propose: async (i) => { asked += 1; return mock.propose(i); } };
@@ -531,6 +531,36 @@ test('AC-17: over the request limit, paid work stops and human contact stays', a
   assert.equal(third.fallbackReason, 'quota_exceeded');
   assert.deepEqual(third.actions.map(a => a.type), ['open_support']);
   assert.equal(asked, 2);
+});
+
+test('AC-17: one guest cannot use up another guest\'s or a member\'s allowance', async () => {
+  const { service } = build({ quota: { max: 2, windowMs: 60_000, guestMax: 5 } });
+  const guestA = { clientKey: 'guest-session-aaaaaaaa' };
+  const guestB = { clientKey: 'guest-session-bbbbbbbb' };
+  const turn = (transport, extra = {}) => service.handle({ channel: 'web', message: 'What is FitFlex?', ...extra }, transport).then(o => o.response.fallbackReason);
+  assert.deepEqual([await turn(guestA), await turn(guestA), await turn(guestA)], [null, null, 'quota_exceeded']);
+  assert.equal(await turn(guestB), null, 'another guest is not affected');
+  assert.equal(await turn({}, { sessionToken: 'tok-amina' }), null, 'nor is a member');
+  // A key that is not an opaque token is ignored, and such guests share one allowance.
+  assert.deepEqual([await turn({ clientKey: 'x' }), await turn({ clientKey: { $ne: 1 } }), await turn({})], [null, null, 'quota_exceeded']);
+  // All guests together have a ceiling too (5 here; 5 guest requests have been counted above).
+  assert.equal(await turn({ clientKey: 'guest-session-cccccccc' }), 'quota_exceeded');
+  assert.equal(await turn({}, { sessionToken: 'tok-baraka' }), null, 'members are outside the guest ceiling');
+  // A caller cannot pick its own bucket: the key is not a request field.
+  assert.deepEqual((await service.handle({ channel: 'web', message: 'hi', clientKey: 'guest-session-dddddddd' })).problems, ['unknown_field:clientKey']);
+});
+
+test('AI-1C: the assistant name is configuration, not code', async () => {
+  const named = build({ branding: { assistantName: 'Coach Simba' } });
+  assert.match((await reply(named.service, 'What is FitFlex?')).notices[0], /^I'm Coach Simba, /);
+  assert.match((await reply(named.service, 'FitFlex ni nini?')).notices[0], /^Mimi ni Coach Simba, /);
+  assert.match((await reply(build().service, 'What is FitFlex?')).notices[0], /^I'm Flexi, /);
+  // A name that is not plain text falls back to the default.
+  const odd = build({ branding: { assistantName: '<script>alert(1)</script>' } });
+  assert.match((await reply(odd.service, 'What is FitFlex?')).notices[0], /^I'm Flexi, /);
+  // Only the wording file and the service default hold the name.
+  const holders = assistantFiles().filter(f => /Flexi/.test(source(f).replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')));
+  assert.deepEqual(holders, ['assistant-service.mjs']);
 });
 
 // ── AC-18 ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -575,7 +605,7 @@ test('AC-20: Kiswahili enquiries are answered in Kiswahili (draft copy, marked f
   const { service } = build();
   for (const [message, token] of [
     ['Gym gani ipo karibu na Mikocheni?', null], ['Nimelipia lakini membership yangu bado haijaonekana.', 'tok-amina'],
-    ['Nahitaji kuongea na mtu.', null], ['FitFlex ni nini?', null], ['Bei ya vifurushi ni shilingi ngapi?', null],
+    ['Nahitaji kuongea na mtu.', null], ['FitFlex ni nini?', null], ['Bei ya pasi ni shilingi ngapi?', null], ['Mpango wangu unaisha lini?', 'tok-amina'],
   ]) {
     const r = await reply(service, message, token ? { sessionToken: token } : {});
     assert.deepEqual(r.language, { detected: 'sw', response: 'sw' }, message);
@@ -585,26 +615,48 @@ test('AC-20: Kiswahili enquiries are answered in Kiswahili (draft copy, marked f
     assert.ok(r.actions.every(a => a.label.sw && a.label.en));
   }
   const date = await reply(service, 'Kifurushi changu kinaisha lini? inaisha lini', { sessionToken: 'tok-amina' });
-  assert.match(date.message, /kiko hai hadi 15 Januari 2027\. Umebakiwa na ziara 5\./);
+  assert.match(date.message, /Mpango wako Synthetic Pass A uko hai hadi 15 Januari 2027\. Umebakiwa na ziara 5\./);
 });
 
-test('AC-21: mixed-language enquiries are understood and answered in Kiswahili unless the caller prefers English', async () => {
+test('AC-21: mixed-language enquiries are understood; the answer language follows the owner\'s order of preference', async () => {
   const { service } = build();
+  // Understood whatever the answer language is.
   const orders = await reply(service, 'Nataka kuona my orders.', { sessionToken: 'tok-amina' });
-  assert.deepEqual(orders.language, { detected: 'mixed', response: 'sw' });
   assert.equal(orders.intent, 'my_orders');
   assert.deepEqual(orders.cards.map(c => c.orderId), ['syn_ord_1']);
   const care = await reply(service, 'Naomba kuongea na customer care.');
   assert.deepEqual([care.language.detected, care.intent], ['mixed', 'human_support']);
-  const preferEnglish = await reply(service, 'Nataka kuona my orders.', { sessionToken: 'tok-amina', locale: 'en' });
-  assert.deepEqual(preferEnglish.language, { detected: 'mixed', response: 'en' });
-  assert.match(preferEnglish.message, /Here are your recent orders/);
-  const guest = await reply(service, 'Nataka kuona my orders.');
+
+  // 4 · a mixed message is not a reliable detection: the configured default answers (English unless configured).
+  assert.deepEqual(orders.language, { detected: 'mixed', response: 'en' });
+  const swDefault = build({ defaultLocale: 'sw' });
+  const guest = await reply(swDefault.service, 'Nataka kuona my orders.');
+  assert.deepEqual(guest.language, { detected: 'mixed', response: 'sw' });
   assert.equal(guest.fallbackReason, 'sign_in_required');
   assert.match(guest.message, /Tafadhali ingia/);
-  // Text in no known language follows the preference, else English.
   assert.equal((await reply(service, 'zzz qqq')).language.response, 'en');
-  assert.equal((await reply(service, 'zzz qqq', { locale: 'sw' })).language.response, 'sw');
+  assert.equal((await reply(swDefault.service, 'zzz qqq')).language.response, 'sw');
+
+  // 3 · a clearly detected language beats the default.
+  assert.equal((await reply(swDefault.service, 'How much are the passes?')).language.response, 'en');
+  assert.equal((await reply(service, 'Gym gani ipo karibu na Mikocheni?')).language.response, 'sw');
+
+  // 2 · the saved app language beats detection.
+  const saved = await reply(service, 'Nataka kuona my orders.', { sessionToken: 'tok-amina', locale: 'sw' });
+  assert.deepEqual(saved.language, { detected: 'mixed', response: 'sw' });
+  assert.match(saved.message, /Hizi ni oda zako/);
+  assert.equal((await reply(service, 'How much are the passes?', { locale: 'sw' })).language.response, 'sw');
+  assert.equal((await reply(service, 'Gym gani ipo karibu na Mikocheni?', { locale: 'en' })).language.response, 'en');
+
+  // 1 · an explicit request beats the saved language: as a field, or in the person's own words.
+  assert.equal((await reply(service, 'Gym gani ipo karibu na Mikocheni?', { locale: 'sw', language: 'en' })).language.response, 'en');
+  assert.equal((await reply(service, 'How much are the passes? Nijibu kwa Kiswahili', { locale: 'en' })).language.response, 'sw');
+  const first = await reply(service, 'Bei ya vifurushi ni shilingi ngapi? In English please', { conversationId: 'conv-lang', locale: 'sw' });
+  assert.equal(first.language.response, 'en');
+  // … and it holds for the rest of that conversation, but not in another one.
+  assert.equal((await reply(service, 'Gym gani ipo karibu na Mikocheni?', { conversationId: 'conv-lang', locale: 'sw' })).language.response, 'en');
+  assert.equal((await reply(service, 'Gym gani ipo karibu na Mikocheni?', { conversationId: 'conv-other', locale: 'sw' })).language.response, 'sw');
+  assert.deepEqual((await ask(service, 'hello', { language: 'fr' })).problems, ['language']);
 });
 
 // ── AC-22 ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -642,7 +694,7 @@ const source = file => readFileSync(new URL(file, ASSISTANT_DIR), 'utf8');
 const importsOf = text => [...text.matchAll(/^\s*import\s[^'"]*['"]([^'"]+)['"]/gm), ...text.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m => m[1]);
 
 test('AC-23 / AC-24: the assistant imports nothing that can reach a network, a database or a paid service', () => {
-  const allowed = new Set(['node:crypto', '../shared/feature-flags.mjs', '../shared/gym-eligibility.mjs']);
+  const allowed = new Set(['node:crypto', '../shared/feature-flags.mjs', '../shared/gym-eligibility.mjs', '../shared/events-rate-limits.mjs']);
   for (const file of assistantFiles()) {
     const text = source(file);
     for (const spec of importsOf(text)) {
@@ -652,7 +704,7 @@ test('AC-23 / AC-24: the assistant imports nothing that can reach a network, a d
     assert.doesNotMatch(text, /https?:\/\//, `${file} holds a URL`);
   }
   // The two shared modules it uses are themselves import-free.
-  for (const shared of ['../src/shared/feature-flags.mjs', '../src/shared/gym-eligibility.mjs']) {
+  for (const shared of ['../src/shared/feature-flags.mjs', '../src/shared/gym-eligibility.mjs', '../src/shared/events-rate-limits.mjs']) {
     assert.deepEqual(importsOf(readFileSync(new URL(shared, import.meta.url), 'utf8')), [], shared);
   }
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));

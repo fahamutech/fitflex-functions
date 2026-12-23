@@ -3,7 +3,7 @@
 // else, or a session expired) the old context is thrown away before anything is read from it. Nothing is persisted,
 // no message text is kept, and entries expire.
 
-const fresh = () => ({ turns: 0, lastIntent: null, area: null, privateRefs: [] });
+const fresh = () => ({ turns: 0, lastIntent: null, area: null, language: null, privateRefs: [] });
 
 export function createContextStore({ clock = Date.now, ttlMs = 15 * 60 * 1000, max = 500 } = {}) {
   const entries = new Map();

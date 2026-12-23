@@ -5,7 +5,7 @@ const SW = new Set(('na ni ya wa za la kwa cha vya katika hii hiyo hizi huyu yan
   + 'nataka naomba nahitaji natafuta naweza nimelipa nimelipia nimepata nampataje napataje nipate nisaidie tafadhali asante habari '
   + 'gani ipo iko wapi lini nini nani vipi kwanini mbona je bado sasa leo kesho jana karibu mwezi wiki siku huu hili '
   + 'kuona kuongea kutumia kuanza kulipa kujiunga kusaidia kunisaidia kupata kujua kufanya inakubali inapokea haionekani haijaonekana '
-  + 'malipo mazoezi kifurushi bei gharama mtu msaada zawadi duka bidhaa oda mwanachama uanachama kiasi imeingiza zimebaki ngapi '
+  + 'malipo mazoezi kifurushi pasi mpango mipango marejesho bei gharama mtu msaada zawadi duka bidhaa oda mwanachama uanachama kiasi imeingiza zimebaki ngapi '
   + 'lakini au pia tu sana kwamba kama ili hapana ndiyo sawa pesa shilingi huduma akaunti namba simu').split(' '));
 const EN = new Set(('the a an is are was were do does did can could will would should i you we my your our me it this that these those '
   + 'what where when why how which who many much have has had want need find show see get use using help please thanks hello hi '
@@ -31,13 +31,29 @@ export function detectLanguage(text) {
   return sw > en ? 'sw' : en > sw ? 'en' : 'mixed';
 }
 
+const ASKED_EN = /\b(in english|english please|answer in english|kwa kiingereza|kiingereza tafadhali)\b/;
+const ASKED_SW = /\b(in (ki)?swahili|(ki)?swahili please|kwa kiswahili|kiswahili tafadhali)\b/;
+/** A language the person asked for in so many words ("nijibu kwa Kiswahili", "in English please"), else null. */
+export function requestedLanguageIn(text) {
+  const flat = tokens(text).join(' ');
+  if (ASKED_EN.test(flat)) return 'en';
+  if (ASKED_SW.test(flat)) return 'sw';
+  return null;
+}
+
+const LOCALE = new Set(['en', 'sw']);
 /**
- * The language to answer in. What the person just wrote wins over a stored preference; a mixed message is answered
- * in Kiswahili unless the caller's preference says English (product terms such as "pass" stay as they are either
- * way); text we cannot place uses the preference, else English.
+ * The language to answer in, by the owner's order of preference (AI-1C, 24 Dec 2026):
+ *   1 `requested`  the language the person explicitly asked for (a request field, or words in the message)
+ *   2 `preferred`  the language saved in their app settings
+ *   3 `detected`   the message language, only when it is clearly English or clearly Kiswahili
+ *   4 `fallback`   the configured default
+ * A mixed or unplaceable message is not a reliable detection, so it falls through to the default. Product words such
+ * as "pass" stay as they are in either language.
  */
-export function responseLocale(detected, preferred = null) {
-  if (detected === 'en' || detected === 'sw') return detected;
-  if (detected === 'mixed') return preferred === 'en' ? 'en' : 'sw';
-  return preferred === 'sw' ? 'sw' : 'en';
+export function responseLocale({ requested = null, preferred = null, detected = null, fallback = 'en' } = {}) {
+  if (LOCALE.has(requested)) return requested;
+  if (LOCALE.has(preferred)) return preferred;
+  if (LOCALE.has(detected)) return detected;
+  return LOCALE.has(fallback) ? fallback : 'en';
 }

@@ -71,7 +71,8 @@ const bilingual = v => isPlain(v) && isStr(v.en, 600) && isStr(v.sw, 600) && Obj
 // ── Request ────────────────────────────────────────────────────────────────────────────────────────────────────────
 // `sessionToken` is the only identity input. A request has no userId, role or gym field: whatever a caller types in
 // such a field is an unknown key and the whole request is refused.
-const REQUEST_KEYS = new Set(['channel', 'message', 'locale', 'conversationId', 'sessionToken']);
+// `locale` is the language saved in the caller's app settings; `language` is one they explicitly asked for just now.
+const REQUEST_KEYS = new Set(['channel', 'message', 'locale', 'language', 'conversationId', 'sessionToken']);
 
 /** → { ok: true, value } | { ok: false, problems: [..] }. */
 export function validateRequest(input) {
@@ -82,6 +83,7 @@ export function validateRequest(input) {
   if (typeof input.message !== 'string' || !input.message.trim()) problems.push('message_empty');
   else if (input.message.length > LIMITS.messageMaxChars) problems.push('message_too_long');
   if (input.locale !== undefined && input.locale !== null && !LOCALES.includes(input.locale)) problems.push('locale');
+  if (input.language !== undefined && input.language !== null && !LOCALES.includes(input.language)) problems.push('language');
   if (input.conversationId !== undefined && input.conversationId !== null
     && !(typeof input.conversationId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(input.conversationId))) problems.push('conversationId');
   if (input.sessionToken !== undefined && input.sessionToken !== null && !isStr(input.sessionToken, 4096)) problems.push('sessionToken');
@@ -89,7 +91,7 @@ export function validateRequest(input) {
   return {
     ok: true,
     value: {
-      channel: input.channel, message: input.message.trim(), locale: input.locale ?? null,
+      channel: input.channel, message: input.message.trim(), locale: input.locale ?? null, language: input.language ?? null,
       conversationId: input.conversationId ?? null, sessionToken: input.sessionToken ?? null,
     },
   };
@@ -151,6 +153,15 @@ export function validateProviderOutput(output, { toolNames = [] } = {}) {
 // ── Cards ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 // One schema per card type: every key listed, nothing else allowed. A field that is not here cannot leave the
 // service, which is how "permitted response fields" is enforced.
+/**
+ * Ways to reach a person. Only the existing /support page is approved (owner decision, AI-1C §1.6). The others are
+ * named so configuration can enable them later, each with a destination Operations has approved; until then a card
+ * naming one is rejected, so no phone number, address or ticket reference can be made up.
+ */
+export const SUPPORT_CHANNELS = Object.freeze({
+  enabled: Object.freeze(['support_page']),
+  planned: Object.freeze(['whatsapp', 'telephone', 'email', 'support_ticket', 'live_agent']),
+});
 const GYM_ACCESS_LABELS = ['partner', 'directory_only', 'unknown'];
 const ELIGIBILITY = ['eligible', 'not_covered', 'directory_only', 'unknown'];
 export const PAYMENT_STATUSES = Object.freeze(['pending', 'approved', 'rejected', 'expired', 'unknown']);
@@ -163,7 +174,8 @@ export const CARD_SCHEMAS = Object.freeze({
   subscription: { planName: v => isStr(v, 80), status: oneOf('active', 'expired', 'none'), expiresAt: v => optStr(v, 40), visitsRemaining: v => v === null || isInt(v) },
   payment: { paymentId: isStr, product: v => isStr(v, 80), amountTzs: isInt, status: oneOf(...PAYMENT_STATUSES), requestedAt: v => optStr(v, 40) },
   order: { orderId: isStr, status: oneOf(...ORDER_STATUSES), paymentStatus: oneOf('paid', 'unpaid', 'unknown'), totalTzs: isInt, placedAt: v => optStr(v, 40) },
-  support_contact: { channel: oneOf('support_page'), target: oneOf('support_page') },
+  // Only the channels in SUPPORT_CHANNELS.enabled may be shown. A new channel is added there, with an approved destination.
+  support_contact: { channel: oneOf(...SUPPORT_CHANNELS.enabled), target: oneOf('support_page') },
 });
 
 function cardProblems(card, i) {

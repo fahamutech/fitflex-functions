@@ -5,7 +5,7 @@ import { validateRequest, validateProviderOutput, CARD_SCHEMAS, ALL_INTENTS, LIM
 import { CAPABILITIES, KNOWN_ROLES, evaluateCapability, trustedSession } from '../src/assistant/capability-policy.mjs';
 import { assertProvider, callProvider, createNotConfiguredProvider, ProviderTimeoutError, ProviderUnavailableError } from '../src/assistant/provider.mjs';
 import { createMockProvider, resolveIntent } from '../src/assistant/mock-provider.mjs';
-import { detectLanguage, responseLocale } from '../src/assistant/language.mjs';
+import { detectLanguage, requestedLanguageIn, responseLocale } from '../src/assistant/language.mjs';
 import { redactText, usageEvent, mentionsSecret } from '../src/assistant/redaction.mjs';
 import { createContextStore } from '../src/assistant/conversation-context.mjs';
 import { createToolRegistry } from '../src/assistant/tool-registry.mjs';
@@ -28,7 +28,7 @@ test('flags: the seven switches, accepted spellings, unknown names, and the proc
 });
 
 test('request: only the listed fields, sizes and formats are accepted', () => {
-  assert.deepEqual(validateRequest({ channel: 'web', message: '  Habari  ' }).value, { channel: 'web', message: 'Habari', locale: null, conversationId: null, sessionToken: null });
+  assert.deepEqual(validateRequest({ channel: 'web', message: '  Habari  ' }).value, { channel: 'web', message: 'Habari', locale: null, language: null, conversationId: null, sessionToken: null });
   const bad = input => validateRequest(input).problems;
   assert.deepEqual(bad(null), ['request_not_object']);
   assert.deepEqual(bad([]), ['request_not_object']);
@@ -142,9 +142,18 @@ test('language: English, Kiswahili, mixed and unknown', () => {
   assert.equal(detectLanguage('12345 !!!'), 'unknown');
   assert.equal(detectLanguage(''), 'unknown');
   assert.equal(detectLanguage(null), 'unknown');
-  assert.deepEqual(['en', 'sw', 'mixed', 'unknown'].map(d => responseLocale(d)), ['en', 'sw', 'sw', 'en']);
-  assert.deepEqual(['en', 'sw', 'mixed', 'unknown'].map(d => responseLocale(d, 'en')), ['en', 'sw', 'en', 'en']);
-  assert.deepEqual(['en', 'sw', 'mixed', 'unknown'].map(d => responseLocale(d, 'sw')), ['en', 'sw', 'sw', 'sw']);
+  const all = ['en', 'sw', 'mixed', 'unknown'];
+  // requested > saved preference > reliable detection > default.
+  assert.deepEqual(all.map(detected => responseLocale({ detected })), ['en', 'sw', 'en', 'en']);
+  assert.deepEqual(all.map(detected => responseLocale({ detected, fallback: 'sw' })), ['en', 'sw', 'sw', 'sw']);
+  assert.deepEqual(all.map(detected => responseLocale({ detected, preferred: 'sw' })), ['sw', 'sw', 'sw', 'sw']);
+  assert.deepEqual(all.map(detected => responseLocale({ detected, preferred: 'sw', requested: 'en' })), ['en', 'en', 'en', 'en']);
+  assert.equal(responseLocale({ requested: 'fr', preferred: 'de', detected: 'sw', fallback: 'xx' }), 'sw');
+  assert.equal(responseLocale({ fallback: 'xx' }), 'en');
+  assert.equal(responseLocale(), 'en');
+  assert.equal(requestedLanguageIn('Nijibu kwa Kiswahili tafadhali'), 'sw');
+  assert.equal(requestedLanguageIn('in English please'), 'en');
+  assert.equal(requestedLanguageIn('I am learning Swahili at the gym'), null);
 });
 
 test('redaction: secrets, tokens, e-mail, phone numbers and long numbers', () => {
