@@ -445,3 +445,81 @@ test('nothing committed: use cancel; a scheduled campaign with commitments canno
   const err = await pgErr(db.transaction(async (trx) => { await m71e2.down(trx); throw new Error('should not get here'); }));
   assert.match(String(err?.message), /fails closed/);
 });
+
+// ── D-R115 (termination part): 9/10, closure, then termination in the interval; visit-time judgement, one reward ─────
+
+test('D-R115: at 9/10 after closure, a visit before the termination cutoff processed after it completes the card once; a visit after the cutoff earns nothing', async () => {
+  const w = await world({ stampsRequired: 10, days: 16, inventoryTotal: 5 });
+  const [a, b] = [await w.member(), await w.member()];
+  const ea = await w.joined(a, w.at(0, 8)); const eb = await w.joined(b, w.at(0, 8));
+  for (let d = 1; d <= 9; d += 1) { await w.stamp(a, w.at(d)); await w.stamp(b, w.at(d, 10)); }
+  assert.deepEqual([await live(ea), await live(eb)], [9, 9], 'both at 9/10');
+  w.set(w.at(10, 8));
+  assert.ok((await w.close()).campaign, 'owner closes enrolment');
+  const [a1, a2] = [await admin(), await admin()];
+  // a's final visit is before the termination cutoff; nothing processes it yet
+  const finalA = await visit(a, w.g, w.at(11, 9));
+  w.set(w.at(11, 10));
+  const t = (await propose(w, a1)).termination;
+  assert.ok(t, 'termination proposed while the visit is unprocessed');
+  w.set(w.at(11, 12));
+  const ok = await approve(w, a2, t);
+  assert.ok(ok.campaign, JSON.stringify(ok));
+  assert.equal(+new Date((await w.row()).attendanceCutoffAt), +w.at(11, 12), 'earning stops at the approval');
+  const finalB = await visit(b, w.g, w.at(11, 13));             // after the cutoff
+  const money = await moneyCounts();
+  // a reconciliation runs in the interval, then the processor catches up, twice (a duplicate retry)
+  w.set(w.at(11, 14));
+  await w.rec.reconcileCampaign({ campaignId: w.c.id });
+  for (let i = 0; i < 2; i += 1) { await w.stamps.syncCheckin(finalA); await w.stamps.syncCheckin(finalB); }
+  assert.deepEqual([await live(ea), await live(eb)], [10, 9], 'judged at visit time: before the cutoff counts once; after it never');
+  const i1 = await w.red.issueEnrolment(ea); const i2 = await w.red.issueEnrolment(ea);
+  assert.equal(i1.issued, true, JSON.stringify(i1));
+  assert.notEqual(i2.issued, true, 'a second issue does nothing');
+  assert.equal(await db('LoyaltyReward').where({ enrolmentId: ea }).count({ n: '*' }).first().then(r => Number(r.n)), 1, 'exactly one reward');
+  assert.notEqual((await w.red.issueEnrolment(eb)).issued, true);
+  // one redemption; a repeated confirmation returns the same one
+  const cred = await w.red.createCredential({ actor: { id: a, role: 'member' }, rewardId: (await rewardOf(ea)).id });
+  assert.ok(cred.credential, JSON.stringify(cred));
+  const v = await w.red.validate({ actor: { id: w.staffId }, gymId: w.g, body: { token: cred.credential.token } });
+  const validationId = v.validation.validationId ?? v.validation.id;
+  const c1 = await w.red.confirm({ actor: { id: w.staffId }, gymId: w.g, body: { validationId, idempotencyKey: uid('idem') } });
+  const c2 = await w.red.confirm({ actor: { id: w.staffId }, gymId: w.g, body: { validationId, idempotencyKey: uid('idem') } });
+  assert.ok(!c1.error, JSON.stringify(c1));
+  assert.equal(c2.redemption?.reference, c1.redemption.reference, 'never a second redemption');
+  assert.equal(await db('LoyaltyRedemption').where({ rewardId: (await rewardOf(ea)).id }).count({ n: '*' }).first().then(r => Number(r.n)), 1);
+  // finalisation releases b's unfinished reservation only
+  process.env.LOYALTY_LIFECYCLE = 'true';
+  w.set(w.at(12, 8));
+  await w.life.run();
+  delete process.env.LOYALTY_LIFECYCLE;
+  assert.deepEqual([(await w.row()).status, (await rewardOf(ea)).status, (await rewardOf(eb)).status], ['cancelled', 'redeemed', 'released']);
+  assert.deepEqual(await moneyCounts(), money, 'no payment, subscription, settlement, payout, wallet or check-in row changed');
+});
+
+// ── D-R111 (termination part): switching off and on, a restart and a re-deploy keep a termination final ─────────────
+
+test('D-R111: a terminated campaign stays terminated through switch transitions, fresh services and a migration re-run', async () => {
+  const w = await world();
+  await w.joined(await w.member(), w.at(0, 8));
+  const [a1, a2] = [await admin(), await admin()];
+  w.set(w.at(1, 8));
+  const t = (await propose(w, a1)).termination;
+  assert.ok((await approve(w, a2, t)).campaign);
+  const ended = await w.row();
+  for (const flags of [ALL_ON.filter(f => f !== 'LOYALTY_CAMPAIGNS'), ALL_ON.filter(f => f !== 'LOYALTY'), ALL_ON]) {
+    flagsOn(flags);
+    const r = await hit('POST', `/admin/loyalty/campaigns/${w.c.id}/termination`, a1.claims, { version: (await w.row()).version, ...PROPOSE });
+    if (flags.includes('LOYALTY') && flags.includes('LOYALTY_CAMPAIGNS')) assert.ok(r.status >= 400 && r.status !== 404, JSON.stringify(r.body));
+    else assert.equal(r.status, 404, 'switched off: the route is not there');
+  }
+  flagsOn();
+  const fresh = createLoyaltyCampaignService({ db, gymGate, flags: loyaltyFlags, now: w.now });
+  const cur = await w.row();
+  assert.ok((await fresh.approveTermination({ actor: a2.actor, campaignId: w.c.id, body: { version: cur.version, terminationId: t.id, impactFingerprint: t.impactFingerprint } })).error);
+  assert.ok((await fresh.cancel({ actor: w.owner, gymId: w.g, campaignId: w.c.id, body: { version: cur.version, reason: 'After a restart' } })).error);
+  await db.migrate.latest({ directory: path.join(root, 'db/migrations'), loadExtensions: ['.cjs'] });
+  assert.ok(await pgErr(db('LoyaltyCampaign').where({ id: w.c.id }).update({ terminatedAt: null, terminationId: null })), 'the database refuses undoing a termination');
+  const after = await w.row();
+  assert.deepEqual([after.status, after.endReason, +after.terminatedAt, +after.attendanceCutoffAt], [ended.status, ended.endReason, +ended.terminatedAt, +ended.attendanceCutoffAt]);
+});
