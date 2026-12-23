@@ -1,5 +1,7 @@
 // Composition root — every service is instantiated exactly once here with its
 // dependencies injected, then imported by the thin REST modules in functions/.
+import { createPartnerCentreService } from '../services/partner-centre-service.mjs';
+import { partnerCentreOn, partnerSubscriptionSelfServiceOn, partnerBillingOn as pcBillingOn, partnerAddOnsOn as pcAddOnsOn, partnerAddOnsSelfServiceOn as pcAddOnsSelfServiceOn, partnerUsageOn as pcUsageOn, partnerBillingPaymentsOn as pcPaymentsOn } from '../shared/feature-flags.mjs';
 import { createMobileMoneyService } from '../services/mobile-money-service.mjs';
 import { createAzamPayClient, azampaySettings, azampayConfigProblem } from '../integrations/payments/azampay.mjs';
 import { pageReturnTargets, pageReturnUrls } from '../shared/azampay-return.mjs';
@@ -39,7 +41,7 @@ import { createOrgMembershipService } from '../services/org-membership-service.m
 import { createInvitationService } from '../services/invitation-service.mjs';
 import { createIdentifierService } from '../services/identifier-service.mjs';
 import { createHrOrgConversionService } from '../services/hr-org-conversion-service.mjs';
-import { partnerBillingProviderOn, partnerProviderInitiationOn, partnerProviderCheckoutOn, partnerProviderAdminOn, partnerProviderReconcileOn, partnerProviderAmountAttestedOn } from '../shared/feature-flags.mjs';
+import { partnerBillingProviderOn, partnerProviderInitiationOn, partnerProviderCheckoutOn, partnerProviderAdminOn, partnerProviderReconcileOn, partnerProviderAmountAttestedOn, partnerProviderAllocationPaused } from '../shared/feature-flags.mjs';
 import { azampayPaymentsOn, azampayTrainerProductsOn, azampayShopOrdersOn, azampaySandboxSettlesOn, azampaySandboxUnsignedCallbacksOn, azampayBankCheckoutOn, azampayCheckoutPageOn, scheduledRenewalsOn } from '../shared/feature-flags.mjs';
 import { orgOnlySponsorsOn, identityFlag, trainerSessionOutcomesOn, vendorVatOn, eventsModuleOn } from '../shared/feature-flags.mjs';
 import { createPgEventStore } from '../infra/event-store-pg.mjs';
@@ -2022,7 +2024,15 @@ export const partnerRetentionService = createPartnerRetentionService({ db, billi
 // already exist are processed whatever the switches say (routed inside POST /webhooks/azampay by the "pbk" reference).
 export const partnerProviderPaymentService = createPartnerProviderPaymentService({
   db, billing: partnerBillingService, client: () => azampayClient,
-  flags: { provider: partnerBillingProviderOn, initiation: partnerProviderInitiationOn, checkout: partnerProviderCheckoutOn, admin: partnerProviderAdminOn, reconcile: partnerProviderReconcileOn, amountAttested: partnerProviderAmountAttestedOn },
+  flags: { provider: partnerBillingProviderOn, initiation: partnerProviderInitiationOn, checkout: partnerProviderCheckoutOn, admin: partnerProviderAdminOn, reconcile: partnerProviderReconcileOn, amountAttested: partnerProviderAmountAttestedOn, allocationPaused: partnerProviderAllocationPaused },
+});
+// P6 (PARTNER_COMMERCIAL_CENTRE, PARTNER_SUBSCRIPTION_SELF_SERVICE; both off): the partner-facing commercial centre.
+export const partnerCentreService = createPartnerCentreService({
+  db, plans: partnerPlanService, billing: partnerBillingService, lifecycle: partnerBillingLifecycle,
+  flags: {
+    centre: partnerCentreOn, selfService: partnerSubscriptionSelfServiceOn, billing: pcBillingOn, addOns: pcAddOnsOn, addOnsSelfService: pcAddOnsSelfServiceOn,
+    usage: pcUsageOn, payments: pcPaymentsOn, checkout: partnerProviderCheckoutOn,
+  },
 });
 // P5b (PARTNER_BILLING_LOOKUP, off): finance-only billing-account lookup, scope partner_billing_lookup.
 export const partnerLookupService = createPartnerLookupService({ db, billing: partnerBillingService });

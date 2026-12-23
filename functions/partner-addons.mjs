@@ -22,6 +22,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerAddOnService as addOns, partnerPlanService as plans } from '../src/bootstrap/services.mjs';
 import { partnerAddOnsOn, partnerAddOnsSelfServiceOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
+import { partnerContract, partnerAddOnOffers, partnerAddOnHeld, partnerAddOnPreview } from '../src/shared/partner-response-contract.mjs';
 
 const created = new Date().toISOString();
 const BASE = '/admin/partner-addons';
@@ -80,11 +81,22 @@ async function mine(req) {
   if (!subject.self) return { error: 'acl_forbidden', status: 403 };
   return subject;
 }
-const own = work => async (req, res) => {
+// P6.1 §3: buying, renewing, resuming or stopping an add-on needs explicit billing authority (a designated gym billing
+// owner; trainers and vendors are their own account). Reading what one holds does not.
+async function authorised(subject) {
+  const a = typeof plans.commercialAuthorityOf === 'function' ? await plans.commercialAuthorityOf(subject) : { authorised: true };
+  return a.authorised ? null : { error: a.reason, status: 409 };
+}
+// P6.1 §4: every partner answer passes an explicit partner response contract (`view`).
+const own = (work, view = partnerContract, { commercial = false } = {}) => async (req, res) => {
   try {
     const subject = await mine(req);
     if (subject.error) return res.status(subject.status).json({ error: subject.error });
-    return await answer(res, () => work(req, subject));
+    if (commercial) {
+      const refused = await authorised(subject);
+      if (refused) return res.status(refused.status).json({ error: refused.error });
+    }
+    return await answer(res, async () => { const o = await work(req, subject); return o?.error ? o : view(o); });
   } catch (err) {
     console.error('[partner-addons] failed:', err?.message);
     return res.status(503).json({ error: 'partner_addons_unavailable' });
@@ -93,24 +105,24 @@ const own = work => async (req, res) => {
 export const partnerOwnAddOns = {
   created, method: 'get', path: '/partner/addons',
   description: 'PARTNER_ADDONS. The add-ons the signed-in gym owner, trainer or vendor could hold: prices, eligibility and what they already hold. Works for a partner on the free default plan. Staff: 403.',
-  onGuard: partner('get'), onRequest: own((req, subject) => addOns.availableFor(subject)),
+  onGuard: partner('get'), onRequest: own((req, subject) => addOns.availableFor(subject), partnerAddOnOffers),
 };
 export const partnerOwnAddOnOrder = {
   created, method: 'post', path: '/partner/addons/orders',
   description: 'PARTNER_ADDONS. Purchase intent. Body { addOnVersionId, quantity?, billingPeriod?, startsAt? }: the caller orders an add-on for their own account. 409 self_service_disabled unless PARTNER_ADDONS_SELF_SERVICE is on (it is not: live partner purchases are not authorised). Creates a draft invoice; nothing is active until a payment is verified and approved.',
-  onGuard: partner('post'), onRequest: own((req, subject) => addOns.order({ ...body(req), subjectType: subject.subjectType, subjectId: subject.subjectId, billingAccountId: null, actor: req.user.sub, role: 'partner' })),
+  onGuard: partner('post'), onRequest: own((req, subject) => addOns.order({ ...body(req), subjectType: subject.subjectType, subjectId: subject.subjectId, billingAccountId: null, actor: req.user.sub, role: 'partner' }), partnerAddOnHeld, { commercial: true }),
 };
 
-const ownInstance = (work) => own(async (req, subject) => work(req, (await addOns.ownAccountId(subject)) || '-', subject));
+const ownInstance = (work, opts = { commercial: true }) => own(async (req, subject) => work(req, (await addOns.ownAccountId(subject)) || '-', subject), partnerAddOnHeld, opts);
 export const partnerOwnAddOnsMine = {
   created, method: 'get', path: '/partner/addons/mine',
   description: 'PARTNER_ADDONS. The caller\'s own add-ons with their status, period, renewal, booked changes and (for a service) delivery status. Their billing account only.',
-  onGuard: partner('get'), onRequest: own((req, subject) => addOns.mine(subject)),
+  onGuard: partner('get'), onRequest: own((req, subject) => addOns.mine(subject), partnerAddOnHeld),
 };
 export const partnerOwnAddOnPreview = {
   created, method: 'post', path: '/partner/addons/preview',
   description: 'PARTNER_ADDONS. Body { items: [{ addOnVersionId, quantity?, billingPeriod? }] }: price and entitlement preview for the caller\'s own account: what would change, why something cannot be bought, the estimated invoice. Writes nothing and creates no obligation.',
-  onGuard: partner('post'), onRequest: own((req, subject) => addOns.simulate({ items: body(req).items, subjectType: subject.subjectType, subjectId: subject.subjectId, asPartner: true })),
+  onGuard: partner('post'), onRequest: own((req, subject) => addOns.simulate({ items: body(req).items, subjectType: subject.subjectType, subjectId: subject.subjectId, asPartner: true }), partnerAddOnPreview),
 };
 export const partnerOwnAddOnCancel = {
   created, method: 'post', path: '/partner/addons/:id/cancel',

@@ -19,6 +19,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerBillingService as billing, partnerBillingLifecycle as lifecycle, partnerPlanService as plans } from '../src/bootstrap/services.mjs';
 import { partnerBillingOn, partnerBillingJobsOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
+import { partnerContract } from '../src/shared/partner-response-contract.mjs';
 import { csvDocument } from '../src/shared/csv-export.mjs';
 import { CONFIG_REQUEST_KINDS, FINANCIAL_REQUEST_KINDS, PROPOSED_TEST_POLICY, SUBSCRIPTION_TRANSITIONS, PAYMENT_METHODS, TAX_TREATMENTS, BILLING_PERIODS } from '../src/shared/partner-billing.mjs';
 import { renderPartnerInvoicePdf } from '../src/shared/partner-invoice-pdf.mjs';
@@ -241,8 +242,25 @@ const own = (work) => async (req, res) => {
 export const partnerOwnInvoices = {
   created, method: 'get', path: '/partner/billing/invoices',
   description: 'PARTNER_BILLING. The signed-in gym owner, trainer or vendor\'s own issued invoices and account credit (TEST documents). Staff: 403.',
-  onGuard: partner('get'), onRequest: own((req, res, mine) => (mine.empty ? res.json({ isTestData: true, creditTzs: 0, invoices: [] }) : answer(res, () => lifecycle.partnerInvoices(mine.account)))),
+  onGuard: partner('get'), onRequest: own((req, res, mine) => (mine.empty ? res.json({ isTestData: true, creditTzs: 0, invoices: [] }) : answerP(res, async () => { const r = await lifecycle.partnerInvoices(mine.account); return r.error ? r : { ...r, invoices: r.invoices.map(partnerInvoiceView) }; }))),
 };
+// P6 security review H-1: what a partner sees of an invoice. The admin shapes carry staff ids, provider transaction ids
+// (a provider-confirmed notice stores the AzamPay transaction id as its reference), evidence text, finance notes and
+// request ids; none of these leave for a partner. Only amounts, dates, statuses and the TEST document notice do.
+const PARTNER_INVOICE_FIELDS = ['id', 'number', 'subscriptionId', 'status', 'currency', 'subtotalTzs', 'discountTzs', 'netTzs', 'taxTzs', 'totalTzs',
+  'paidTzs', 'creditedTzs', 'balanceTzs', 'periodStart', 'periodEnd', 'issuedAt', 'dueAt', 'lapsedAt', 'overdue', 'voidedAt', 'billTo', 'isTest',
+  'documentClass', 'documentNotice', 'isFiscalReceipt'];
+const PARTNER_LINE_FIELDS = ['id', 'position', 'description', 'periodStart', 'periodEnd', 'quantity', 'unitPriceTzs', 'discountTzs', 'netTzs', 'taxTzs', 'grossTzs', 'taxRateBps', 'taxTreatment'];
+const PARTNER_NOTICE_FIELDS = ['id', 'amountTzs', 'method', 'paidOn', 'status', 'submittedAt', 'activationStatus', 'reversedAt', 'isTest'];
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && k in o).map(k => [k, o[k]]));
+export const partnerInvoiceView = i => pick(i, PARTNER_INVOICE_FIELDS);
+export const partnerInvoiceDetailView = d => (d.error ? d : {
+  status: 200, isTestData: true, invoice: partnerInvoiceView(d.invoice), lines: (d.lines || []).map(l => pick(l, PARTNER_LINE_FIELDS)),
+  notices: (d.notices || []).map(x => pick(x, PARTNER_NOTICE_FIELDS)),
+  creditNotes: (d.creditNotes || []).map(c => pick(c, ['id', 'number', 'totalTzs', 'netTzs', 'taxTzs', 'disposition', 'issuedAt'])),
+});
+// P6.1 §4: partner answers also pass the partner response contract (defence in depth over the explicit views above).
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o); });
 const ownInvoice = async (mine, id) => {
   if (mine.empty) return { error: 'not_found', status: 404 };
   const detail = await billing.invoiceDetail(id);
@@ -252,8 +270,8 @@ const ownInvoice = async (mine, id) => {
 };
 export const partnerOwnInvoice = {
   created, method: 'get', path: '/partner/billing/invoices/:id',
-  description: 'PARTNER_BILLING. One of the caller\'s own issued invoices with lines, their payment notices and credit notes. 404 for anyone else\'s.',
-  onGuard: partner('get'), onRequest: own((req, res, mine) => answer(res, () => ownInvoice(mine, req.params.id))),
+  description: 'PARTNER_BILLING. One of the caller\'s own issued invoices with lines, their payment notices and credit notes (partner fields only: no staff, provider or finance-case identifiers). 404 for anyone else\'s.',
+  onGuard: partner('get'), onRequest: own((req, res, mine) => answerP(res, async () => partnerInvoiceDetailView(await ownInvoice(mine, req.params.id)))),
 };
 export const partnerOwnInvoicePdf = {
   created, method: 'get', path: '/partner/billing/invoices/:id/pdf',
@@ -264,13 +282,13 @@ export const partnerOwnSubmitNotice = {
   created, method: 'post', path: '/partner/billing/invoices/:id/payment-notices',
   description: 'PARTNER_BILLING + PARTNER_BILLING_PAYMENTS. Body { amountTzs, method, reference, paidOn, evidenceRef? }: "I have paid" against the caller\'s own invoice. Activates nothing; finance verifies and a second person approves. 409 invoice_not_payable | reference_already_used.',
   onGuard: partner('post'),
-  onRequest: own((req, res, mine) => (mine.empty ? res.status(404).json({ error: 'not_found' }) : answer(res, () => billing.submitNotice({ ...body(req), invoiceId: req.params.id, actor: req.user.sub, role: 'partner', billingAccountId: mine.account.id })))),
+  onRequest: own((req, res, mine) => (mine.empty ? res.status(404).json({ error: 'not_found' }) : answerP(res, () => billing.submitNotice({ ...body(req), invoiceId: req.params.id, actor: req.user.sub, role: 'partner', billingAccountId: mine.account.id })))),
 };
 export const partnerOwnWithdrawNotice = {
   created, method: 'post', path: '/partner/billing/payment-notices/:id/withdraw',
   description: 'PARTNER_BILLING. Withdraw the caller\'s own payment notice while nobody has verified it.',
   onGuard: partner('post'),
-  onRequest: own((req, res, mine) => (mine.empty ? res.status(404).json({ error: 'not_found' }) : answer(res, () => billing.withdrawNotice({ id: req.params.id, actor: req.user.sub, billingAccountId: mine.account.id })))),
+  onRequest: own((req, res, mine) => (mine.empty ? res.status(404).json({ error: 'not_found' }) : answerP(res, () => billing.withdrawNotice({ id: req.params.id, actor: req.user.sub, billingAccountId: mine.account.id })))),
 };
 
 // ── Scheduled lifecycle run ──────────────────────────────────────────────────

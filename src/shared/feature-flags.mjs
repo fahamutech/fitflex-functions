@@ -871,6 +871,14 @@ export function partnerBillingOn() {
   return partnerCommercialOn() && on('PARTNER_BILLING');
 }
 export const partnerBillingInvoicingOn = () => partnerBillingOn() && on('PARTNER_BILLING_INVOICING');
+/**
+ * P6.1 §5: PARTNER_BILLING_STANDARD_AUTO_ISSUE (default OFF; needs PARTNER_BILLING_INVOICING). When on, the FIRST invoice
+ * of a partner's own standard request (a published plan or add-on at its approved price, no discount, exemption,
+ * commitment, hold, override or negotiated term) is issued by the system at once, through the same numbering, tax
+ * and invoice controls finance uses. Anything discretionary stays a draft for a person (maker-checker unchanged).
+ * Renewals already issue this way under PARTNER_BILLING_INVOICING. Never on in production without authorisation.
+ */
+export const partnerBillingStandardAutoIssueOn = () => partnerBillingInvoicingOn() && on('PARTNER_BILLING_STANDARD_AUTO_ISSUE');
 export const partnerBillingPaymentsOn = () => partnerBillingOn() && on('PARTNER_BILLING_PAYMENTS');
 export const partnerBillingJobsOn = () => partnerBillingOn() && on('PARTNER_BILLING_JOBS');
 export const partnerBillingNotificationsOn = () => partnerBillingOn() && on('PARTNER_BILLING_NOTIFICATIONS');
@@ -896,6 +904,14 @@ export const partnerProviderReconcileOn = () => partnerBillingProviderOn() && on
  * in writing (or signs the amount) that a signed success is for exactly the requested amount and currency.
  */
 export const partnerProviderAmountAttestedOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED');
+/**
+ * P6 (P5c.1 follow-up F-2): the emergency pause for AUTOMATED allocation of provider money. Off (default) = not paused.
+ * While on, signed callbacks are still received, checked and recorded (verifications, held cases, events), but neither the
+ * callback nor the scheduled job turns a recorded verification into a notice or an allocation; the backlog shows in the
+ * Revenue Centre health and figures. Two-person case resolution is unaffected. Turning it off lets the job allocate the
+ * backlog once (allocation is idempotent). Independent of the other switches, so it works even while they are being changed.
+ */
+export const partnerProviderAllocationPaused = () => on('PARTNER_BILLING_PROVIDER_ALLOCATION_PAUSED');
 
 /**
  * Partner monetisation · P4b modular add-ons (docs/partner-addons-api.md). Off unless PARTNER_ADDONS is set AND
@@ -1128,3 +1144,17 @@ export function requireWebsiteIntake(req, res, next) {
   if (!websiteIntakeOn()) return res.status(404).json({ error: 'feature_disabled' });
   next();
 }
+
+/**
+ * Partner monetisation · P6 Partner Commercial Centre (docs/partner-centre-api.md). Both OFF by default.
+ *   PARTNER_COMMERCIAL_CENTRE          the partner-facing centre reads (overview, entitlements, plans, notices, terms) and billing
+ *                                      enquiries. Needs PARTNER_PLANS. Reads only; nothing is charged or restricted.
+ *   PARTNER_SUBSCRIPTION_SELF_SERVICE  the billing-account owner may ask for a plan change themself (subscribe or upgrade, trial,
+ *                                      downgrade or cancel at the period end, resume, withdraw an unissued request). Needs the
+ *                                      centre and PARTNER_BILLING. Every request runs through the existing lifecycle rules; an
+ *                                      invoice stays a DRAFT until finance issues it; nothing is active before a verified payment.
+ * A client switch (portal NEXT_PUBLIC_PARTNER_COMMERCIAL_CENTRE, mobile PARTNER_COMMERCIAL_CENTRE) only shows the entry: every
+ * route checks these and the caller's own account.
+ */
+export const partnerCentreOn = () => partnerPlansOn() && on('PARTNER_COMMERCIAL_CENTRE');
+export const partnerSubscriptionSelfServiceOn = () => partnerCentreOn() && partnerBillingOn() && on('PARTNER_SUBSCRIPTION_SELF_SERVICE');
