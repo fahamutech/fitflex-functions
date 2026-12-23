@@ -836,14 +836,20 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     });
   }
 
-  /** A fresh draft copy of `t` (after a withdrawal or rejection of a NEW campaign), so the partner can fix and resubmit. */
-  async function redraft(trx, c, t, actor, at) {
+  /**
+   * A fresh draft copy of `t` (after a withdrawal or rejection of a NEW campaign), so the partner can fix and resubmit.
+   * D-R112 (F-1): the copy keeps the commercial author of `t`. The person who caused the copy (the rejecting FitFlex
+   * reviewer, or the withdrawing owner) is recorded on the event, never as the author: a reviewer who rejected must not
+   * become the author of the terms they will review again. Who later edits the copy is recorded on each edit event; the
+   * rejecting reviewer and their required changes stay on the rejected version (decidedBy, requiredChanges).
+   */
+  async function redraft(trx, c, t, actor, at, cause) {
     const versions = await trx('LoyaltyCampaignTerms').where({ campaignId: c.id }).max({ v: 'version' }).first();
-    const copy = { id: newId('lct'), campaignId: c.id, version: Number(versions.v) + 1, status: 'draft', createdBy: actor.id, createdAt: at, updatedAt: at };
+    const copy = { id: newId('lct'), campaignId: c.id, version: Number(versions.v) + 1, status: 'draft', createdBy: t.createdBy, createdAt: at, updatedAt: at };
     for (const k of TERMS_FIELDS) copy[k] = t[k];
     for (const k of ['name', 'description', 'rewardName', 'rewardDescription', 'terms']) copy[k] = JSON.stringify(t[k]);
     await trx('LoyaltyCampaignTerms').insert(copy);
-    await record(trx, { actor, at, entityType: 'terms', entityId: copy.id, campaign: c, termsId: copy.id, toState: 'draft', data: { copiedFrom: t.id } });
+    await record(trx, { actor, at, entityType: 'terms', entityId: copy.id, campaign: c, termsId: copy.id, toState: 'draft', data: { copiedFrom: t.id, cause } });
     return copy;
   }
 
@@ -868,7 +874,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       await record(trx, { actor, at, entityType: 'terms', entityId: pending.id, campaign: next, termsId: pending.id, fromState: 'pending_approval', toState: 'withdrawn' });
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: pending.id, fromState: c.status, toState: next.status,
         action: 'loyalty.campaign_withdrawn', before: { status: c.status }, after: { status: next.status } });
-      if (!isRevision) await redraft(trx, next, pending, actor, at);
+      if (!isRevision) await redraft(trx, next, pending, actor, at, 'withdrawn');
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
@@ -1209,7 +1215,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: pending.id, fromState: c.status, toState: next.status, reason: r.value,
         data: { revision: !first, requiredChangesCount: review.value.requiredChanges?.length ?? 0 }, action: first ? 'loyalty.campaign_rejected' : 'loyalty.campaign_revision_rejected',
         before: { status: c.status }, after: { status: next.status, requiredChanges: review.value.requiredChanges, internalNote: review.value.internalNote } });
-      if (first) await redraft(trx, next, pending, actor, at);
+      if (first) await redraft(trx, next, pending, actor, at, 'rejected');
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };
     });
   }
