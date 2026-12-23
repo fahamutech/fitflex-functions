@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-/** Ports: phones use 4310 (backend) and 4311 (portal) over HTTPS; 4312 only hands out the public test certificate. */
-export const PORTS = Object.freeze({ api: 4310, portal: 4311, caDownload: 4312, backendInternal: 4320 });
+/** Ports: phones use 4310 (backend) and 4311 (portal) over HTTPS; 4312 only hands out the public test certificate.
+ *  4313 serves the member web app (Safari route), only when a member web build is configured (MEMBER_WEB_OUT). */
+export const PORTS = Object.freeze({ api: 4310, portal: 4311, caDownload: 4312, member: 4313, backendInternal: 4320 });
 /** The portal is built once against this address; the gateway swaps in the address each phone actually used. */
 export const API_PLACEHOLDER = 'https://uat-backend.fitflex.invalid:4310';
 export const UAT_DB = /^fitflex_uat_[a-z0-9_]+$/;
@@ -15,8 +16,77 @@ export const UAT_ROLE = 'fitflex_uat_app';
 export const CA_DAYS = 180;
 export const SERVER_DAYS = 30;
 
-/** Where keys, certificates, secrets and logs live: outside every repository. */
-export const uatHome = (env = process.env) => path.resolve(env.FITFLEX_UAT_HOME || path.join(os.homedir(), '.fitflex-uat'));
+// ── Instances (M6f, 2026-12-23): more than one UAT stack on one Mac ─────────────────────────────────────────────
+// With FITFLEX_UAT_INSTANCE unset everything is exactly as before: ports 4310/4311/4312 + 4320, account fitflex_uat_app,
+// ~/.fitflex-uat. A named instance (FITFLEX_UAT_INSTANCE=m6f) gets its own folder (~/.fitflex-uat-m6f), its own database
+// account (fitflex_uat_app_m6f), its own database (fitflex_uat_m6f unless chosen) and its own ports from
+// FITFLEX_UAT_PORT_BASE (api = base, portal = base + 1, certificate = base + 2, member web = base + 3, backend = base + 10). The base is saved in
+// the instance's settings at setup; later commands read it from there. Setup refuses a base, database or portal checkout
+// that another instance on this Mac already uses. The isolation checks themselves are unchanged and apply to every instance.
+export const UAT_INSTANCE = /^[a-z][a-z0-9]{0,11}$/;
+export const DEFAULT_DB = 'fitflex_uat_gymdir';
+/** The instance named in the environment: '' for the original (default) stack. Throws on a malformed name. */
+export function instanceOf(env = process.env) {
+  const name = String(env.FITFLEX_UAT_INSTANCE ?? '').trim();
+  if (name && !UAT_INSTANCE.test(name)) throw new Error('FITFLEX_UAT_INSTANCE must be 1–12 lower-case letters or digits, starting with a letter.');
+  return name;
+}
+export const roleFor = (instance) => (instance ? `${UAT_ROLE}_${instance}` : UAT_ROLE);
+export const defaultDbFor = (instance) => (instance ? `fitflex_uat_${instance}` : DEFAULT_DB);
+/** The four ports of an instance. The default instance keeps PORTS; a named one needs a base that cannot touch them. */
+export function portsFor(instance, base) {
+  if (!instance) return PORTS;
+  const b = Number(base);
+  if (!Number.isInteger(b) || b < 1024 || b + 10 > 65535) throw new Error('FITFLEX_UAT_PORT_BASE must be a whole number from 1024 to 65525.');
+  const ports = Object.freeze({ api: b, portal: b + 1, caDownload: b + 2, member: b + 3, backendInternal: b + 10 });
+  if (overlaps(ports, PORTS)) throw new Error(`FITFLEX_UAT_PORT_BASE ${b} would use a port of the default UAT stack (${Object.values(PORTS).join(', ')}).`);
+  return ports;
+}
+const spanOf = (ports) => [Math.min(...Object.values(ports)), Math.max(...Object.values(ports))];
+/** Two port sets overlap when their ranges (lowest..highest port) meet: ranges keep a later port change from colliding. */
+export function overlaps(a, b) {
+  const [a0, a1] = spanOf(a); const [b0, b1] = spanOf(b);
+  return a0 <= b1 && b0 <= a1;
+}
+
+/** Where keys, certificates, secrets and logs live: outside every repository. One folder per instance. */
+export const uatHome = (env = process.env) => {
+  if (env.FITFLEX_UAT_HOME) return path.resolve(env.FITFLEX_UAT_HOME);
+  const instance = instanceOf(env);
+  return path.resolve(path.join(os.homedir(), instance ? `.fitflex-uat-${instance}` : '.fitflex-uat'));
+};
+
+/**
+ * Every other UAT instance's settings on this Mac (~/.fitflex-uat and ~/.fitflex-uat-*), read without printing anything:
+ * only the instance name, database, portal checkout and ports are returned, never a secret.
+ */
+export function otherInstances(selfHome, { homeDir = os.homedir(), extraHomes = [] } = {}) {
+  let names = [];
+  try { names = fs.readdirSync(homeDir).filter(n => n === '.fitflex-uat' || /^\.fitflex-uat-[a-z][a-z0-9]{0,11}$/.test(n)); } catch { /* none */ }
+  const homes = [...new Set([...names.map(n => path.join(homeDir, n)), ...extraHomes].map(h => path.resolve(h)))].filter(h => h !== path.resolve(selfHome));
+  const out = [];
+  for (const home of homes) {
+    const file = path.join(home, 'uat.env');
+    if (!fs.existsSync(file)) continue;
+    const s = readEnvFile(file);
+    const instance = s.UAT_INSTANCE || '';
+    let ports = PORTS;
+    try { ports = portsFor(instance, s.UAT_PORT_BASE); } catch { ports = PORTS; }
+    out.push({ home, instance, database: s.FITFLEX_EXPECTED_DB || '', portalRepo: s.PORTAL_REPO ? path.resolve(s.PORTAL_REPO) : '', ports });
+  }
+  return out;
+}
+
+/** Why this instance's settings would collide with another instance on this Mac, or null. */
+export function instanceConflict({ database, portalRepo, ports }, others) {
+  for (const o of others) {
+    const who = o.instance ? `instance "${o.instance}" (${o.home})` : `the default UAT stack (${o.home})`;
+    if (database && o.database === database) return `database ${database} belongs to ${who}`;
+    if (portalRepo && o.portalRepo && path.resolve(portalRepo) === o.portalRepo) return `portal checkout ${portalRepo} is used by ${who}; give this instance its own checkout (its out/ folder is served live)`;
+    if (ports && overlaps(ports, o.ports)) return `ports ${Object.values(ports).join(', ')} overlap ${who} (${Object.values(o.ports).join(', ')})`;
+  }
+  return null;
+}
 export const homePaths = (home) => ({
   home,
   caKey: path.join(home, 'ca', 'ca.key'), caCert: path.join(home, 'ca', 'ca.crt'), caDer: path.join(home, 'ca', 'ca.cer'),
@@ -143,10 +213,11 @@ export function readEnvFile(file) {
 }
 
 /** The first-run UAT settings file: a random signing secret and database password, kept only on this Mac. */
-export function newUatEnv({ database = 'fitflex_uat_gymdir', role = UAT_ROLE } = {}) {
+export function newUatEnv({ database = DEFAULT_DB, role = UAT_ROLE, instance = '', portBase = null } = {}) {
   const password = randomBytes(18).toString('base64url');
   return [
     '# FitFlex local UAT settings. Made by scripts/uat/uat.mjs setup. Keep private: never commit, copy or print.',
+    ...(instance ? [`UAT_INSTANCE=${instance}`, `UAT_PORT_BASE=${portBase}`] : []),
     `FITFLEX_EXPECTED_DB=${database}`,
     `UAT_DB_ROLE=${role}`,
     `UAT_DB_PASSWORD=${password}`,
@@ -188,10 +259,10 @@ export function rewardsEnv(uat) {
 }
 
 /** Replace the build-time placeholder with the address the phone used (only if that address is one we serve). */
-export function apiOriginFor(hostHeader, names, fallbackIp) {
+export function apiOriginFor(hostHeader, names, fallbackIp, apiPort = PORTS.api) {
   const host = String(hostHeader || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
   const allowed = new Set([...names.ips, ...names.dns].map(s => s.toLowerCase()));
-  return `https://${allowed.has(host) ? host : fallbackIp}:${PORTS.api}`;
+  return `https://${allowed.has(host) ? host : fallbackIp}:${apiPort}`;
 }
 
 /** A static path inside `root`, or null when it would leave it. */

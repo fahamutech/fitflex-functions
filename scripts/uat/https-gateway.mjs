@@ -28,7 +28,7 @@ const logLine = (log, req, status, started) =>
   log(`${new Date().toISOString()} ${req.method} ${String(req.url || '').split('?')[0].slice(0, 200)} ${status} ${Date.now() - started}ms`);
 
 /** The portal handler: static files from `root`, placeholder swapped for the caller's backend address. */
-export function portalHandler({ root, names, fallbackIp, log = () => {} }) {
+export function portalHandler({ root, names, fallbackIp, apiPort = PORTS.api, log = () => {} }) {
   return (req, res) => {
     const started = Date.now();
     const send = (status, body, headers = {}) => { res.writeHead(status, { ...SECURITY_HEADERS, ...headers }); res.end(body); logLine(log, req, status, started); };
@@ -49,7 +49,7 @@ export function portalHandler({ root, names, fallbackIp, log = () => {} }) {
     // Pages (and the sign-in page above all) are never cached; hashed build files may be.
     headers['Cache-Control'] = ext === '.html' || urlPath.startsWith('/uat-sign-in') ? 'no-store' : 'public, max-age=300';
     let body = fs.readFileSync(file);
-    if (REWRITE.has(ext)) body = Buffer.from(body.toString('utf8').split(API_PLACEHOLDER).join(apiOriginFor(req.headers.host, names, fallbackIp)), 'utf8');
+    if (REWRITE.has(ext)) body = Buffer.from(body.toString('utf8').split(API_PLACEHOLDER).join(apiOriginFor(req.headers.host, names, fallbackIp, apiPort)), 'utf8');
     headers['Content-Length'] = body.length;
     send(status, req.method === 'HEAD' ? undefined : body, headers);
   };
@@ -96,13 +96,18 @@ export function caHandler({ caPem, caDer, fingerprint, log = () => {} }) {
 }
 
 /** Start the three listeners. Returns them, for stopping (and for the specs). */
-export function createGateway({ key, cert, caPem, caDer, fingerprint, portalRoot, names, fallbackIp, ports = PORTS, host = '0.0.0.0', target = { host: '127.0.0.1', port: PORTS.backendInternal }, log = () => {} }) {
+export function createGateway({ key, cert, caPem, caDer, fingerprint, portalRoot, memberRoot = null, names, fallbackIp, ports = PORTS, host = '0.0.0.0', target = { host: '127.0.0.1', port: ports.backendInternal }, log = () => {} }) {
   const tls = { key, cert, minVersion: 'TLSv1.2' };
+  const apiPort = ports.api || PORTS.api;
   const api = https.createServer(tls, apiHandler({ target, log }));
-  const portal = https.createServer(tls, portalHandler({ root: portalRoot, names, fallbackIp, log }));
+  const portal = https.createServer(tls, portalHandler({ root: portalRoot, names, fallbackIp, apiPort, log }));
   const ca = http.createServer(caHandler({ caPem, caDer, fingerprint, log }));
+  // M6f Safari route: the member web app (a Flutter web build made against API_PLACEHOLDER), same rules as the portal.
+  const member = memberRoot ? https.createServer(tls, portalHandler({ root: memberRoot, names, fallbackIp, apiPort, log })) : null;
   api.listen(ports.api, host); portal.listen(ports.portal, host); ca.listen(ports.caDownload, host);
-  return { api, portal, ca, close: () => Promise.all([api, portal, ca].map(s => new Promise(r => s.close(() => r())))) };
+  if (member) member.listen(ports.member ?? PORTS.member, host);
+  const all = [api, portal, ca, ...(member ? [member] : [])];
+  return { api, portal, ca, member, close: () => Promise.all(all.map(s => new Promise(r => s.close(() => r())))) };
 }
 
 async function main() {
@@ -111,11 +116,17 @@ async function main() {
   const portalRoot = process.env.FITFLEX_UAT_PORTAL_OUT;
   if (!portalRoot || !fs.existsSync(path.join(portalRoot, 'index.html'))) { console.error('FITFLEX_UAT_PORTAL_OUT must be the built portal (out/).'); process.exit(2); }
   const fingerprint = process.env.FITFLEX_UAT_CA_FINGERPRINT || '';
-  const gw = createGateway({
+  // The operator passes the instance's ports (api,portal,caDownload,backendInternal); without it, the default stack's.
+  const given = String(process.env.FITFLEX_UAT_PORTS || '').split(',').map(Number);
+  const ports = given.length === 5 && given.every(n => Number.isInteger(n) && n >= 1024 && n <= 65535)
+    ? { api: given[0], portal: given[1], caDownload: given[2], member: given[3], backendInternal: given[4] } : PORTS;
+  const memberRoot = process.env.FITFLEX_UAT_MEMBER_OUT || null;
+  if (memberRoot && !fs.existsSync(path.join(memberRoot, 'index.html'))) { console.error('FITFLEX_UAT_MEMBER_OUT must be the built member web app (build/web).'); process.exit(2); }
+  const gw = createGateway({ ports, memberRoot,
     key: fs.readFileSync(p.serverKey), cert: fs.readFileSync(p.serverCert), caPem: fs.readFileSync(p.caCert), caDer: fs.readFileSync(p.caDer),
     fingerprint, portalRoot, names, fallbackIp: names.ips[0], log: (l) => console.log(l),
   });
-  console.log(`[uat-gateway] https :${PORTS.api} -> 127.0.0.1:${PORTS.backendInternal}; https :${PORTS.portal} -> ${portalRoot}; http :${PORTS.caDownload} certificate only`);
+  console.log(`[uat-gateway] https :${ports.api} -> 127.0.0.1:${ports.backendInternal}; https :${ports.portal} -> ${portalRoot}; http :${ports.caDownload} certificate only${memberRoot ? `; https :${ports.member} -> ${memberRoot}` : ''}`);
   const stop = () => gw.close().then(() => process.exit(0));
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }
