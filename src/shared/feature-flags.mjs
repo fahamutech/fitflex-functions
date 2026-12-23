@@ -877,6 +877,20 @@ export const partnerBillingNotificationsOn = () => partnerBillingOn() && on('PAR
 export const partnerBillingProviderOn = () => partnerBillingOn() && on('PARTNER_BILLING_PROVIDER');
 
 /**
+ * Partner monetisation · P5c provider payments (AzamPay SANDBOX only; docs/partner-provider-payments-api.md). ALL OFF by
+ * default, each one needs PARTNER_BILLING_PROVIDER (and so PARTNER_BILLING):
+ *   PARTNER_BILLING_PROVIDER_INITIATION  sending a checkout to AzamPay at all (the kill switch for provider calls).
+ *   PARTNER_BILLING_PROVIDER_CHECKOUT    the partner-facing checkout and attempt routes.
+ *   PARTNER_BILLING_PROVIDER_ADMIN       the Revenue Centre provider views and actions.
+ *   PARTNER_BILLING_PROVIDER_RECONCILE   the scheduled recovery and daily reconciliation.
+ * A callback for an attempt that already exists is processed whatever these say: switching off never strands money.
+ */
+export const partnerProviderInitiationOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_INITIATION');
+export const partnerProviderCheckoutOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_CHECKOUT');
+export const partnerProviderAdminOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_ADMIN');
+export const partnerProviderReconcileOn = () => partnerBillingProviderOn() && on('PARTNER_BILLING_PROVIDER_RECONCILE');
+
+/**
  * Partner monetisation · P4b modular add-ons (docs/partner-addons-api.md). Off unless PARTNER_ADDONS is set AND
  * PARTNER_BILLING is on: every add-on route answers 404 feature_disabled, the resolver ignores add-ons, and the
  * lifecycle run leaves them alone. On, add-ons are TEST records like everything in billing; they can only ADD to

@@ -43,7 +43,10 @@ const q = req => req.query || {};
 const body = req => (req.body && typeof req.body === 'object' ? req.body : {});
 /** Super-admins hold every scope; a portal user holds the ones listed on their account. */
 const holds = (req, scope) => !req.user?.portalUser || (Array.isArray(req.user.aclPermissions) && req.user.aclPermissions.includes(scope));
-const scopeFor = (kind, deciding) => (CONFIG_REQUEST_KINDS.includes(kind) ? (deciding ? 'partner_commercial_approve' : 'partner_commercial') : (deciding ? 'partner_finance_approve' : 'partner_finance_adjust'));
+// P5c: a held provider payment is proposed by the reconciliation maker (partner_billing_reconcile, through
+// POST /admin/partner-billing/provider/cases/:id/resolve) and decided by partner_finance_approve.
+const scopeFor = (kind, deciding) => (CONFIG_REQUEST_KINDS.includes(kind) ? (deciding ? 'partner_commercial_approve' : 'partner_commercial')
+  : (deciding ? 'partner_finance_approve' : (kind === 'provider_payment_resolve' ? 'partner_billing_reconcile' : 'partner_finance_adjust')));
 
 async function answer(res, work) {
   try {
