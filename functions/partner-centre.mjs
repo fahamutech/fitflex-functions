@@ -167,5 +167,7 @@ export const adminPartnerBillingSetupCorrection = {
 export const adminPartnerBillingSetupApprove = {
   created, method: 'post', path: '/admin/partner-billing/setups/:id/approve',
   description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`): accept the details. A requested tax configuration that differs from the account\'s is filed as the two-person tax_jurisdiction_change request (a second person approves it); nothing else changes. 409 setup_not_under_review.',
-  onGuard: adminWrite('post'), onRequest: (req, res) => answer(res, () => svc.adminSetupApprove(req.params.id, req.user.sub)),
+  onGuard: adminWrite('post'),
+  // Security re-review M-1: the tax request is filed only by a reviewer who may file commercial configuration requests.
+  onRequest: (req, res) => answer(res, () => svc.adminSetupApprove(req.params.id, req.user.sub, { canFileJurisdiction: !req.user?.portalUser || (Array.isArray(req.user.aclPermissions) && req.user.aclPermissions.includes('partner_commercial')) })),
 };

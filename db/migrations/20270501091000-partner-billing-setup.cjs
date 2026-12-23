@@ -36,8 +36,9 @@ exports.up = async function up(knex) {
     status IN ('submitted','correction_required','approved','superseded') AND "isTest" = true AND country = 'TZ'
     AND char_length("legalName") BETWEEN 2 AND 200 AND char_length("addressLine") BETWEEN 3 AND 300 AND char_length(region) BETWEEN 2 AND 80
     AND (tin IS NULL OR tin ~ '^[0-9]{9}$') AND (vrn IS NULL OR char_length(vrn) BETWEEN 5 AND 20)
-    AND ((status = 'correction_required') = ("correctionReason" IS NOT NULL))
-    AND ((status IN ('correction_required','approved')) = ("reviewedAt" IS NOT NULL)))`);
+    -- A superseded row keeps whatever review history it had (security re-review M-2).
+    AND (status = 'superseded' OR ((status = 'correction_required') = ("correctionReason" IS NOT NULL)))
+    AND (status = 'superseded' OR ((status IN ('correction_required','approved')) = ("reviewedAt" IS NOT NULL))))`);
   // One live submission per account: under review or waiting for a correction.
   await knex.raw(`CREATE UNIQUE INDEX partner_billing_setup_one_open ON "PartnerBillingSetup" ("billingAccountId") WHERE status IN ('submitted','correction_required')`);
 };

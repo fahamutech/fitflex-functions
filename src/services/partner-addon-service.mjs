@@ -519,7 +519,7 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
         await trx('PartnerAddOnOrder').where({ id: orderId }).update({ invoiceId: invoice.id });
         // P6.1 §5: a partner's own standard order (published add-on, approved price, nothing discretionary) is issued at
         // once when PARTNER_BILLING_STANDARD_AUTO_ISSUE is on (off). Packs and services take the same path.
-        if (role === 'partner' && typeof billing.internals.issueIfStandard === 'function') ({ invoice, ...autoIssue } = await billing.internals.issueIfStandard(trx, invoice));
+        if (role === 'partner' && typeof billing.internals.issueIfStandard === 'function') ({ invoice, ...autoIssue } = await billing.internals.issueIfStandard(trx, invoice, { actor, joined }));
       }
       return {
         status: 201, order: { id: orderId, status: charge.status === 'waived' ? 'fulfilled' : 'pending', quantity, billingPeriod: period, unitPriceTzs: n(first.priceTzs) },

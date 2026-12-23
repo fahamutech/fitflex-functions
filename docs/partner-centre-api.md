@@ -54,6 +54,7 @@ Billing authority is explicitly designated and independent of payout authority.
 | Gym staff, vendor staff | never (403) | plan and what it allows |
 
 - A designation counts only while that person is still an open owner of the gym.
+- An owner with several gyms buys only when **every** one of their open gyms has a billing owner decided (to them or to another owner). While any gym has none, the answer is `billing_owner_not_designated` (security re-review M-3; open owner decision OD-1).
 - `billingOwnerOfGym` (designated → payout owner → oldest owner) is unchanged and is used only for **attribution**: whose existing plan the gym's staff read, and whose account usage is recorded against. It is never authority.
 - Nothing is moved when a designation is set or changed: subscriptions, invoices, credits, add-ons, usage obligations, arrangements and history stay with the account that holds them.
 - Operational access and existing benefits are unaffected by a missing designation.
@@ -176,7 +177,7 @@ States: `not_started` → `pending_review` → `correction_required` → (resubm
 **Finance:**
 - `GET /admin/partner-billing/setups?status=submitted|correction_required|approved|superseded|all` (`partner_billing` or `partner_finance_view`).
 - `POST /admin/partner-billing/setups/:id/correction` `{ reason }` (`partner_billing`; the reason is shown to the partner).
-- `POST /admin/partner-billing/setups/:id/approve` (`partner_billing`). The reviewer must differ from the submitter (409 `reviewer_must_differ`). If a requested tax configuration differs from the account's, approval FILES the existing two-person `tax_jurisdiction_change` request (this reviewer is its maker); the first-jurisdiction and later-change controls are unchanged. Nothing is inferred from location; no new rate is introduced.
+- `POST /admin/partner-billing/setups/:id/approve` (`partner_billing`). The reviewer must differ from the submitter (409 `reviewer_must_differ`). If a requested tax configuration differs from the account's and the reviewer also holds `partner_commercial`, approval FILES the existing two-person `tax_jurisdiction_change` request (this reviewer is its maker); without `partner_commercial` the answer says `jurisdiction: { filed: false, reason: 'commercial_maker_required' }` and a commercial maker files it the usual way (security re-review M-1); the first-jurisdiction and later-change controls are unchanged. Nothing is inferred from location; no new rate is introduced.
 
 The overview carries `billingSetup: { state, taxConfigured }`. Operational access never depends on it.
 
@@ -184,7 +185,7 @@ The overview carries `billingSetup: { state, taxConfigured }`. Operational acces
 
 Why self-service requests were drafts until P6.1: in P4 only the scheduled renewal run issued invoices automatically (`issueIn` under `PARTNER_BILLING_INVOICING`); a first request from the centre or an add-on order made a draft and waited for finance's `POST /admin/partner-billing/invoices/:id/issue`.
 
-With `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (off), `issueIfStandard` issues the draft of a partner's own request at once when **every** charge on it is standard: decided `charge` with reason `standard`, no discount, no request reference, not a replacement, pending. The same numbering series, tax, due date, event, audit and notice as a manual issue are used. Discounts, exemptions, commitments, held charges, admin-made subscriptions and negotiated arrangements stay drafts for a person (maker-checker unchanged). Renewals already issue this way under `PARTNER_BILLING_INVOICING`. Approved packs follow the add-on order path. The partner answer then says `awaiting: 'payment'` with the issued invoice's number, total, balance and due date; otherwise `awaiting: 'invoice_issue'`.
+With `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (off), `issueIfStandard` issues the draft of a partner's own request at once only when that request created the draft (never a draft it joined; security re-review H-1), every charge on it is a plan or add-on purchase made by the same person, and **every** charge on it is standard: decided `charge` with reason `standard`, no discount, no request reference, not a replacement, pending. The same numbering series, tax, due date, event, audit and notice as a manual issue are used. Discounts, exemptions, commitments, held charges, admin-made subscriptions and negotiated arrangements stay drafts for a person (maker-checker unchanged). Renewals already issue this way under `PARTNER_BILLING_INVOICING`. Approved packs follow the add-on order path. The partner answer then says `awaiting: 'payment'` with the issued invoice's number, total, balance and due date; otherwise `awaiting: 'invoice_issue'`.
 
 ## 7. Endpoint signatures (CONTRIBUTING rule 6)
 
@@ -194,6 +195,8 @@ With `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (off), `issueIfStandard` issues the d
 - Changed partner responses (fields removed, P6.1 §4): add-on offers/mine/order/preview/cancel/resume/renew no longer carry `billingAccountId`, `implementationStatus`, request/approver ids, charge rows or the simulator's internal steps; payment-methods no longer carries `verifiedBy`; usage events no longer carry `billingAccountId`; payment notices no longer carry `billingAccountId`. No portal or mobile screen read these.
 - Changed partner response (fields added): centre `viewer.billingAuthority`, `viewer.billingOwnerNotDesignated`, `billingSetup`; subscribe answer `autoIssue` and, when issued, `invoice`; enquiry `queue`.
 - Behaviour change: a gym owner needs an explicit designation to buy (see §2a). Trainers and vendors are unchanged.
+- Preview `rules.standardInvoicesIssuedAutomatically` (true only while the auto-issue switch is on).
+- Overage request (`POST /partner/usage/overage-authorizations`): only `capTzs`, `expiresAt`, `meterId` are read; the account is always the caller's (security re-review H-2).
 - No change to pricing constants, payout engine, settlement, check-in logic or `src/auth/*`.
 
 **P6:**

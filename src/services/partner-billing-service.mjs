@@ -463,6 +463,8 @@ export function createPartnerBillingService({
    * P6.1 §5: a charge is STANDARD when the engine charged the approved price with nothing discretionary applied:
    * outcome charge, reason standard, no discount, pending, not replaced and carrying no request reference.
    */
+  /** Only a plan or add-on purchase may be issued automatically; adjustments, usage and renewals never are. */
+  const AUTO_ISSUE_SOURCES = Object.freeze(['subscription_activation', 'addon_recurring', 'addon_one_time']);
   const isStandardCharge = c => c && c.status === 'pending' && !c.requestId && n(c.discountTzs) === 0
     && c.commercialSource?.outcome === 'charge' && c.commercialSource?.reason === 'standard' && !n(c.commercialSource?.discountPercent) && !c.commercialSource?.replaces;
   /**
@@ -470,11 +472,15 @@ export function createPartnerBillingService({
    * charge on the draft must be standard; otherwise the draft waits for a person, as before. Returns the invoice
    * (issued or still a draft) and why.
    */
-  async function issueIfStandard(trx, invoice) {
+  async function issueIfStandard(trx, invoice, { actor = null, joined = false } = {}) {
     if (!invoice || invoice.status !== 'draft') return { invoice, autoIssued: false, reason: 'not_a_draft' };
     if (!flags.standardAutoIssue?.()) return { invoice, autoIssued: false, reason: 'switched_off' };
+    // Security re-review H-1: only a draft this request made by itself. A draft it joined (for example one an
+    // administrator made and finance has not issued yet) always waits for a person.
+    if (joined || !actor || invoice.createdBy !== actor) return { invoice, autoIssued: false, reason: 'not_own_draft' };
     const charges = await trx('PartnerCharge').where({ invoiceId: invoice.id });
-    if (!charges.length || !charges.every(c => isStandardCharge({ ...c, status: 'pending', commercialSource: typeof c.commercialSource === 'string' ? JSON.parse(c.commercialSource) : c.commercialSource }))) return { invoice, autoIssued: false, reason: 'not_standard' };
+    if (!charges.length || !charges.every(c => c.createdBy === actor && AUTO_ISSUE_SOURCES.includes(c.sourceType)
+      && isStandardCharge({ ...c, status: 'pending', commercialSource: typeof c.commercialSource === 'string' ? JSON.parse(c.commercialSource) : c.commercialSource }))) return { invoice, autoIssued: false, reason: 'not_standard' };
     const issued = await issueIn(trx, invoice, SYSTEM);
     await event(trx, { kind: 'invoice_auto_issued', billingAccountId: invoice.billingAccountId, refType: 'invoice', refId: invoice.id, actor: SYSTEM, data: { rule: 'standard_self_service' } });
     return { invoice: issued, autoIssued: true, reason: 'standard' };

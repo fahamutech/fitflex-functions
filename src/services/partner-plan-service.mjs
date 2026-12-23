@@ -143,15 +143,19 @@ export function createPartnerPlanService({
     for (const r of rows) if (!current.has(r.gymId)) current.set(r.gymId, r);
     const designatedToMe = [];
     let elsewhere = false;
+    let undecided = false;
     for (const gymId of gyms) {
       const row = current.get(gymId);
-      if (!row) continue;
+      if (!row) { undecided = true; continue; }
       // A designation only counts while that person is still an open owner of the gym.
       const owners = await ownersOfGym(gymId);
-      if (!owners.some(o => o.id === row.ownerUserId)) continue;
+      if (!owners.some(o => o.id === row.ownerUserId)) { undecided = true; continue; }
       if (row.ownerUserId === subject.subjectId) designatedToMe.push(gymId); else elsewhere = true;
     }
-    if (designatedToMe.length) return { authorised: true, basis: 'designated', gymIds: designatedToMe };
+    // Security re-review M-3 (OD-1, conservative): while any of the owner's gyms has no billing owner decided, their
+    // account buys nothing, so a purchase can never reach a gym whose billing was not decided.
+    if (designatedToMe.length && !undecided) return { authorised: true, basis: 'designated', gymIds: designatedToMe };
+    if (designatedToMe.length) return { authorised: false, reason: 'billing_owner_not_designated', gymIds: gyms };
     return { authorised: false, reason: elsewhere ? 'billed_to_another_owner' : 'billing_owner_not_designated', gymIds: gyms };
   }
 

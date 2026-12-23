@@ -14,6 +14,7 @@
 // Never exposed to partners: cohort rules, arrangement titles, approval notes, document references, internal case details, staff
 // identities, provider transaction ids, raw callbacks, other accounts. Nothing here restricts any partner capability.
 import { randomBytes } from 'node:crypto';
+import { partnerBillingStandardAutoIssueOn } from '../shared/feature-flags.mjs';
 import { PARTNER_TYPE_OF_SUBJECT_TYPE, LIVE_SUBSCRIPTION_STATUSES, UNLIMITED, currentVersionOf } from '../shared/partner-plans.mjs';
 import { resolveCommercial } from '../shared/partner-commercial.mjs';
 import { invoiceBalance, priceCharge, invoiceTotals, decideCharge, displayState, BILLING_PERIODS, DOCUMENT_CLASS, TEST_DOCUMENT_NOTICE } from '../shared/partner-billing.mjs';
@@ -292,7 +293,7 @@ export function createPartnerCentreService({
       status: 200, isTestData: true, createsObligation: false, action, selfServiceAvailable: on('selfService'),
       current: { plan: planView(r.plan, r.version), isDefaultPlan: r.isDefaultPlan === true, subscription: subView },
       // What does not happen, whatever the action (Instruction 2 §5).
-      rules: { proration: 'none', refund: 'none', benefitsBeforeVerifiedPayment: false, immediateCancellation: false, invoiceIssuedBy: 'fitflex_finance' },
+      rules: { proration: 'none', refund: 'none', benefitsBeforeVerifiedPayment: false, immediateCancellation: false, invoiceIssuedBy: 'fitflex_finance', standardInvoicesIssuedAutomatically: partnerBillingStandardAutoIssueOn() },
     };
     if (w.billedElsewhere) return { ...out, allowed: false, effective: 'not_possible', reason: billingReason(w) };
     const target = typeof body.planVersionId === 'string' ? await plans.versionWithPlan(body.planVersionId) : null;
@@ -663,7 +664,7 @@ export function createPartnerCentreService({
       if (open?.status === 'submitted') return fail('setup_under_review', 409, { reference: open.reference });
       const at = now();
       // A correction is answered by a new submission; the asked-for correction stays in the history.
-      if (open) await trx('PartnerBillingSetup').where({ id: open.id }).update({ status: 'superseded', correctionReason: null, reviewedAt: null, updatedAt: at });
+      if (open) await trx('PartnerBillingSetup').where({ id: open.id }).update({ status: 'superseded', updatedAt: at });
       const id = B.uid('pset');
       await trx('PartnerBillingSetup').insert({ id, reference: setupRef(), billingAccountId: account.id, status: 'submitted', legalName, tradingName, tin: tinRaw || null, vrn, addressLine, region,
         requestedJurisdiction, submittedBy: claims.sub, submittedAt: at, createdAt: at, updatedAt: at, isTest: true });
@@ -708,7 +709,7 @@ export function createPartnerCentreService({
    * Finance accepts the details. A requested jurisdiction that differs from the account's is filed as the existing
    * two-person tax_jurisdiction_change request (this reviewer is its maker; a second person approves it). Nothing else changes.
    */
-  async function adminSetupApprove(id, actor) {
+  async function adminSetupApprove(id, actor, { canFileJurisdiction = false } = {}) {
     const out = await reviewSetup(id, actor, async (trx, r) => {
       const at = now();
       await trx('PartnerBillingSetup').where({ billingAccountId: r.billingAccountId, status: 'approved' }).update({ status: 'superseded', updatedAt: at });
@@ -721,7 +722,9 @@ export function createPartnerCentreService({
     const account = await db('PartnerBillingAccount').where({ id: r.billingAccountId }).first();
     const current = await B.jurisdictionAt(account, now(), db);
     let jurisdiction = { filed: false, reason: r.requestedJurisdiction ? 'already_applies' : 'none_requested' };
-    if (r.requestedJurisdiction && r.requestedJurisdiction !== current) {
+    if (r.requestedJurisdiction && r.requestedJurisdiction !== current && !canFileJurisdiction) {
+      jurisdiction = { filed: false, reason: 'commercial_maker_required' };
+    } else if (r.requestedJurisdiction && r.requestedJurisdiction !== current) {
       const req = await billing.createRequest({ kind: 'tax_jurisdiction_change', payload: { billingAccountId: r.billingAccountId, jurisdiction: r.requestedJurisdiction },
         reason: `Billing setup ${r.reference} approved by finance: requested tax configuration.`, actor });
       if (req.error) jurisdiction = { filed: false, reason: req.error };

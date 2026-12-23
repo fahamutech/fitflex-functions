@@ -121,7 +121,9 @@ export const partnerOwnOverageRequest = mineRoute('post', '/overage-authorizatio
   // P6.1 §3: asking for postpaid usage is a commercial commitment: explicit billing authority only.
   const a = typeof plans.commercialAuthorityOf === 'function' ? await plans.commercialAuthorityOf(subject) : { authorised: true };
   if (!a.authorised) return { error: a.reason, status: 409 };
-  return usage.requestOwnOverage({ subject, account, ...body(req), actor: req.user.sub });
+  // Security re-review H-2: only the named fields; the account is always the caller's own.
+  const b = body(req);
+  return usage.requestOwnOverage({ subject, account, capTzs: b.capTzs, expiresAt: b.expiresAt, meterId: b.meterId ?? null, actor: req.user.sub });
 });
 
 // ── Scheduled ────────────────────────────────────────────────────────────────

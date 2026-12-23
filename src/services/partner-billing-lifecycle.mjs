@@ -112,7 +112,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       let invoice = await draftInvoiceIn(trx, { account, chargeIds: [charge.id], actor, subscriptionId: id });
       // P6.1 §5: a partner's own standard request is issued at once when PARTNER_BILLING_STANDARD_AUTO_ISSUE is on (off).
       let autoIssue = null;
-      if (source === 'self' && typeof issueIfStandard === 'function') ({ invoice, ...autoIssue } = await issueIfStandard(trx, invoice));
+      if (source === 'self' && typeof issueIfStandard === 'function') ({ invoice, ...autoIssue } = await issueIfStandard(trx, invoice, { actor }));
       return { status: 201, subscription: subShape(sub), charge: chargeShape(await trx('PartnerCharge').where({ id: charge.id }).first()), invoice: invoiceShape(invoice, at), ...(autoIssue ? { autoIssue } : {}) };
     });
     plans.invalidate?.();

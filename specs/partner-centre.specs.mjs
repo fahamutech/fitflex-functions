@@ -98,6 +98,7 @@ before(async () => {
   A.cfgMaker = await admin(['partner_commercial']);
   A.cfgChecker = await admin(['partner_commercial_approve']);
   A.other = await admin(['members']);
+  A.billingCfg = await admin(['partner_billing', 'partner_commercial']);
   const functionsDir = path.join(root, 'functions');
   const functions = {};
   for (const file of fs.readdirSync(functionsDir).filter(f => f.endsWith('.mjs') && f !== 'index.mjs').sort()) {
@@ -609,14 +610,22 @@ test('P6.1 §6: setup → pending review → correction → resubmit → approve
   assert.equal((await db('PartnerBillingSetup').where({ id: first.id }).first()).status, 'superseded', 'the earlier submission stays in the history');
   // Approval files the existing two-person jurisdiction request; the account's tax setting does not change yet.
   const accountId = (await db('PartnerBillingAccount').where({ subjectType: 'trainer', subjectId: t }).first()).id;
-  const ap = ok(await api('POST', `${B}/setups/${second.id}/approve`, A.billing));
+  // Security re-review M-1: a reviewer without partner_commercial approves the details but does not file the tax request.
+  const noCfg = await api('POST', `${B}/setups/${second.id}/approve`, A.billing);
+  assert.equal(noCfg.status, 200, JSON.stringify(noCfg.body)); assert.equal(noCfg.body.jurisdiction.filed, false); assert.equal(noCfg.body.jurisdiction.reason, 'commercial_maker_required');
+  // M-2: a later resubmission and a second approval keep the earlier approved row in the history.
+  const third = ok(await api('POST', `${PC}/billing-setup`, T, { legalName: 'Spec Coaching Limited', tin: '123456789', addressLine: 'Plot 9, Test Road', region: 'Arusha', requestedJurisdiction: 'TZ-P6' }), 201).setup;
+  assert.equal(third.state, 'pending_review');
+  const ap = ok(await api('POST', `${B}/setups/${third.id}/approve`, A.billingCfg));
+  const hist = await db('PartnerBillingSetup').where({ id: second.id }).first();
+  assert.equal(hist.status, 'superseded'); assert.ok(hist.reviewedAt, 'the earlier approval keeps its review history');
   assert.equal(ap.jurisdiction.filed, true); assert.equal(ap.jurisdiction.needsSecondApprover, true);
   const req = await db('PartnerFinancialRequest').where({ id: ap.jurisdiction.requestId }).first();
-  assert.equal(req.kind, 'tax_jurisdiction_change'); assert.equal(req.status, 'pending'); assert.equal(req.requestedBy, A.billing.sub);
+  assert.equal(req.kind, 'tax_jurisdiction_change'); assert.equal(req.status, 'pending'); assert.equal(req.requestedBy, A.billingCfg.sub);
   assert.equal(await db('PartnerTaxJurisdictionAssignment').where({ billingAccountId: accountId }).first(), undefined, 'no tax setting until a second person approves');
   const done = ok(await api('GET', `${PC}/billing-setup`, T));
   assert.equal(done.state, 'approved'); assert.equal(done.taxConfigured, false);
-  assert.equal((await api('POST', `${B}/setups/${second.id}/approve`, A.billing)).body.error, 'setup_not_under_review');
+  assert.equal((await api('POST', `${B}/setups/${third.id}/approve`, A.billing)).body.error, 'setup_not_under_review');
   // Operational access never changed.
   assert.equal(ok(await api('GET', PC, T)).isDefaultPlan, true);
 });
@@ -671,6 +680,12 @@ test('P6.1 §5: a standard self-service request is issued automatically only wit
     const s = await trainer();
     const adm = ok(await api('POST', `${B}/subscriptions`, A.billing, { subjectType: 'trainer', subjectId: s.id, planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
     assert.equal(adm.invoice.status, 'draft');
+    // Security re-review H-1: a draft the partner did not make (or one their charge joined) is never issued automatically.
+    const { issueIfStandard } = S.partnerBillingService.internals;
+    const admDraft = await db('PartnerInvoice').where({ id: adm.invoice.id }).first();
+    assert.equal((await db.transaction(trx => issueIfStandard(trx, admDraft, { actor: s.id }))).reason, 'not_own_draft');
+    assert.equal((await db.transaction(trx => issueIfStandard(trx, admDraft, { actor: admDraft.createdBy, joined: true }))).reason, 'not_own_draft');
+    assert.equal((await db('PartnerInvoice').where({ id: adm.invoice.id }).first()).status, 'draft');
     // A discounted request (an approved arrangement) stays a draft.
     const d = await trainer();
     await commercial('arrangement_create', { scope: 'account', subjectType: 'trainer', subjectId: d.id, kind: 'discount', terms: { percent: 20, charges: ['plan'] }, startsAt: new Date(Date.now() - 86400000).toISOString(), title: 'Spec discount' });
@@ -682,6 +697,27 @@ test('P6.1 §5: a standard self-service request is issued automatically only wit
     const noInv = ok(await api('POST', `${PC}/subscription/subscribe`, e.claims, { planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
     assert.equal(noInv.awaiting, 'invoice_issue'); assert.equal(noInv.autoIssue.reason, 'switched_off');
   } finally { delete process.env.PARTNER_BILLING_STANDARD_AUTO_ISSUE; process.env.PARTNER_BILLING_INVOICING = '1'; }
+});
+
+test('security re-review H-2 / M-3: an overage request is always for the caller\'s own account; a gym with no billing owner blocks the owner\'s purchases', async () => {
+  for (const f of ['PARTNER_USAGE', 'PARTNER_ADDONS', 'PARTNER_ADDONS_SELF_SERVICE']) process.env[f] = '1';
+  partnerPlanService.invalidate();
+  try {
+    const p = await trainer(); const q = await trainer();
+    const r = await api('POST', '/partner/usage/overage-authorizations', p.claims, { account: { id: q.accountId }, billingAccountId: q.accountId, capTzs: 1000, expiresAt: new Date(Date.now() + 86400000).toISOString() });
+    assert.ok([200, 201].includes(r.status), JSON.stringify(r.body));
+    const rows = await db('PartnerFinancialRequest').where({ kind: 'usage_overage_authorize' }).whereIn('billingAccountId', [p.accountId, q.accountId]);
+    assert.equal(rows.length, 1); assert.equal(rows[0].billingAccountId, p.accountId, 'never another partner\'s account');
+  } finally { for (const f of ['PARTNER_USAGE', 'PARTNER_ADDONS', 'PARTNER_ADDONS_SELF_SERVICE']) delete process.env[f]; partnerPlanService.invalidate(); }
+  // M-3 (OD-1): designated at one gym, nobody designated at the other: the owner's account buys nothing until finance decides.
+  const g1 = await gym(); const g2 = await gym();
+  const o = await user('gym_operator', { gymId: g1, gymIds: [g1, g2] });
+  await designate(g1, o);
+  const claims = { sub: o, userType: 'gym_operator', gymIds: [g1, g2] };
+  assert.equal((await api('POST', `${PC}/subscription/subscribe`, claims, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' })).body.error, 'billing_owner_not_designated');
+  await commercial('billing_owner_set', { gymId: g2, ownerUserId: o, commitmentsReviewed: true });
+  partnerPlanService.invalidate();
+  ok(await api('POST', `${PC}/subscription/subscribe`, claims, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' }), 201);
 });
 
 test('P6.1 §3: the ownership impact script is read-only and counts undesignated, multi-owner and payout-differs gyms (isolated CI database only)', async () => {
