@@ -529,9 +529,9 @@ export function createPartnerProviderPaymentService({
     const acct = (q, col) => (f.billingAccountId ? q.where(col, f.billingAccountId) : q);
     const one = async q => { const r = await q.first(); return { count: Number(r?.c ?? 0), tzs: n(r?.t) }; };
     const attempts = statuses => acct(between(db('PartnerPaymentAttempt'), 'createdAt'), 'billingAccountId').whereIn('status', statuses).sum({ t: 'amountTzs' }).count({ c: '*' });
-    // Provider notices in scope (by when they were approved).
+    // Provider notices in scope (by when they were approved): a notice's own PaymentRequest is partner billing by construction.
     const notices = () => acct(between(db('PartnerPaymentNotice as n').join('PaymentRequest as pr', 'pr.id', 'n.paymentRequestId')
-      .where('pr.provider', 'azampay').whereNotNull('pr.partnerNoticeId').whereIn('n.status', ['approved', 'reversed']), 'n.decidedAt'), 'n.billingAccountId');
+      .where('pr.provider', 'azampay').whereIn('n.status', ['approved', 'reversed']), 'n.decidedAt'), 'n.billingAccountId');
     const initiated = await one(attempts(ATTEMPT_STATUSES));
     const pending = await one(attempts(['created', 'initiating', 'pending_provider']));
     const failed = await one(attempts(['failed'])); const expired = await one(attempts(['expired']));
