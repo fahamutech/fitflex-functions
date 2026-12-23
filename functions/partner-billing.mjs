@@ -241,8 +241,23 @@ const own = (work) => async (req, res) => {
 export const partnerOwnInvoices = {
   created, method: 'get', path: '/partner/billing/invoices',
   description: 'PARTNER_BILLING. The signed-in gym owner, trainer or vendor\'s own issued invoices and account credit (TEST documents). Staff: 403.',
-  onGuard: partner('get'), onRequest: own((req, res, mine) => (mine.empty ? res.json({ isTestData: true, creditTzs: 0, invoices: [] }) : answer(res, () => lifecycle.partnerInvoices(mine.account)))),
+  onGuard: partner('get'), onRequest: own((req, res, mine) => (mine.empty ? res.json({ isTestData: true, creditTzs: 0, invoices: [] }) : answer(res, async () => { const r = await lifecycle.partnerInvoices(mine.account); return r.error ? r : { ...r, invoices: r.invoices.map(partnerInvoiceView) }; }))),
 };
+// P6 security review H-1: what a partner sees of an invoice. The admin shapes carry staff ids, provider transaction ids
+// (a provider-confirmed notice stores the AzamPay transaction id as its reference), evidence text, finance notes and
+// request ids; none of these leave for a partner. Only amounts, dates, statuses and the TEST document notice do.
+const PARTNER_INVOICE_FIELDS = ['id', 'number', 'subscriptionId', 'status', 'currency', 'subtotalTzs', 'discountTzs', 'netTzs', 'taxTzs', 'totalTzs',
+  'paidTzs', 'creditedTzs', 'balanceTzs', 'periodStart', 'periodEnd', 'issuedAt', 'dueAt', 'lapsedAt', 'overdue', 'voidedAt', 'billTo', 'isTest',
+  'documentClass', 'documentNotice', 'isFiscalReceipt'];
+const PARTNER_LINE_FIELDS = ['id', 'position', 'description', 'periodStart', 'periodEnd', 'quantity', 'unitPriceTzs', 'discountTzs', 'netTzs', 'taxTzs', 'grossTzs', 'taxRateBps', 'taxTreatment'];
+const PARTNER_NOTICE_FIELDS = ['id', 'amountTzs', 'method', 'paidOn', 'status', 'submittedAt', 'activationStatus', 'reversedAt', 'isTest'];
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && k in o).map(k => [k, o[k]]));
+export const partnerInvoiceView = i => pick(i, PARTNER_INVOICE_FIELDS);
+export const partnerInvoiceDetailView = d => (d.error ? d : {
+  status: 200, isTestData: true, invoice: partnerInvoiceView(d.invoice), lines: (d.lines || []).map(l => pick(l, PARTNER_LINE_FIELDS)),
+  notices: (d.notices || []).map(x => pick(x, PARTNER_NOTICE_FIELDS)),
+  creditNotes: (d.creditNotes || []).map(c => pick(c, ['id', 'number', 'totalTzs', 'netTzs', 'taxTzs', 'disposition', 'issuedAt'])),
+});
 const ownInvoice = async (mine, id) => {
   if (mine.empty) return { error: 'not_found', status: 404 };
   const detail = await billing.invoiceDetail(id);
@@ -252,8 +267,8 @@ const ownInvoice = async (mine, id) => {
 };
 export const partnerOwnInvoice = {
   created, method: 'get', path: '/partner/billing/invoices/:id',
-  description: 'PARTNER_BILLING. One of the caller\'s own issued invoices with lines, their payment notices and credit notes. 404 for anyone else\'s.',
-  onGuard: partner('get'), onRequest: own((req, res, mine) => answer(res, () => ownInvoice(mine, req.params.id))),
+  description: 'PARTNER_BILLING. One of the caller\'s own issued invoices with lines, their payment notices and credit notes (partner fields only: no staff, provider or finance-case identifiers). 404 for anyone else\'s.',
+  onGuard: partner('get'), onRequest: own((req, res, mine) => answer(res, async () => partnerInvoiceDetailView(await ownInvoice(mine, req.params.id)))),
 };
 export const partnerOwnInvoicePdf = {
   created, method: 'get', path: '/partner/billing/invoices/:id/pdf',

@@ -419,5 +419,5 @@ export function createPartnerPlanService({
     };
   }
 
-  return { subjectOf, resolve, resolveCached, invalidate, cacheStats: () => ({ ...cacheStats, size: cache.size, ttlMs: RESOLVE_CACHE_MS }), billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
+  return { subjectOf, gymIdsOf, resolve, resolveCached, invalidate, cacheStats: () => ({ ...cacheStats, size: cache.size, ttlMs: RESOLVE_CACHE_MS }), billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
 }

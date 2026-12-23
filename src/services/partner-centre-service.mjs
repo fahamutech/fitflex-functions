@@ -49,8 +49,22 @@ export function createPartnerCentreService({
     if (subject?.error) return subject;
     if (!subject.self) return { subject, account: null, owner: false };
     const account = await db('PartnerBillingAccount').where({ subjectType: subject.subjectType, subjectId: subject.subjectId }).first();
-    return { subject, account: account || null, owner: true };
+    return { subject, account: account || null, owner: true, billedElsewhere: await billedElsewhere(subject) };
   }
+  /**
+   * P6 security review M-4: a gym owner whose gyms are all billed to another owner (designated, payout owner or the
+   * oldest owner, as P1 decides) must not start or change a plan on their own account: it would not cover the gym.
+   * They still see their own account and invoices. An owner with no gym yet is billed for themselves.
+   */
+  async function billedElsewhere(subject) {
+    if (subject.subjectType !== 'gym_owner' || typeof plans.gymIdsOf !== 'function') return false;
+    const me = await db('User').where({ id: subject.subjectId }).first();
+    const gyms = [...new Set(await plans.gymIdsOf(me))];
+    if (!gyms.length) return false;
+    for (const gymId of gyms) if ((await plans.billingOwnerOfGym(gymId)) === subject.subjectId) return false;
+    return true;
+  }
+  const billedHere = w => (w.billedElsewhere ? fail('billed_to_another_owner', 409) : null);
   const ownerOnly = w => (w.error ? w : w.owner ? null : fail('acl_forbidden', 403));
 
   // ── Entitlements, as a partner reads them ────────────────────────────────
@@ -75,10 +89,16 @@ export function createPartnerCentreService({
     if (s === 'registry_default') return { origin: 'default' };
     return { origin: 'none' };
   }
-  const featureView = (row, arrangements) => ({
-    key: row.key, name: row.nameEn, nameSw: row.nameSw ?? null, category: row.category, type: row.type, unit: row.unit ?? null,
-    value: row.type === 'boolean' ? row.value === true : row.value, unlimited: row.unlimited === true, status: classify(row), ...originOf(row.source, arrangements),
-  });
+  const featureView = (row, arrangements, { staff = false } = {}) => {
+    const origin = originOf(row.source, arrangements);
+    return {
+      key: row.key, name: row.nameEn, nameSw: row.nameSw ?? null, category: row.category, type: row.type, unit: row.unit ?? null,
+      value: row.type === 'boolean' ? row.value === true : row.value, unlimited: row.unlimited === true, status: classify(row),
+      // P6 security review L-1: staff see what the workplace can use, not where it comes from commercially (no
+      // arrangement, protection or end date, no add-on).
+      ...(staff ? { origin: origin.origin === 'plan' || origin.origin === 'default' ? origin.origin : 'other' } : origin),
+    };
+  };
   const planView = (plan, version) => ({
     key: plan.key, name: plan.name, nameSw: plan.nameSw ?? null, rank: n(plan.rank), isDefault: plan.isDefault === true, versionId: version?.id ?? null, version: version?.version ?? null,
   });
@@ -96,18 +116,18 @@ export function createPartnerCentreService({
     if (w.error) return w;
     const r = await resolved(w.subject);
     if (r.error) return r;
-    const features = (r.features || []).map(f => featureView(f, r.arrangements || []));
+    const features = (r.features || []).map(f => featureView(f, r.arrangements || [], { staff: !w.owner }));
     const counts = features.reduce((c, f) => ({ ...c, [f.status]: (c[f.status] ?? 0) + 1 }), {});
     const base = {
       status: 200, isTestData: true, restrictionsApplied: false,
-      viewer: { role: w.owner ? 'billing_owner' : 'staff', partnerType: w.subject.partnerType, ...(w.subject.gymId ? { gymId: w.subject.gymId } : {}) },
+      viewer: { role: w.owner ? 'billing_owner' : 'staff', partnerType: w.subject.partnerType, ...(w.subject.gymId ? { gymId: w.subject.gymId } : {}), ...(w.billedElsewhere ? { gymBilledToAnotherOwner: true } : {}) },
       plan: planView(r.plan, r.version), isDefaultPlan: r.isDefaultPlan === true, entitlementCounts: counts,
-      protectedBenefits: features.some(f => f.origin === 'arrangement' && f.protected) || (r.commercialTerms || []).some(t => t.protected),
+      protectedBenefits: w.owner ? features.some(f => f.origin === 'arrangement' && f.protected) || (r.commercialTerms || []).some(t => t.protected) : false,
     };
     if (!w.owner) return { ...base, sections: { entitlements: true } };
     const account = w.account;
     const sections = {
-      entitlements: true, plans: true, subscriptionActions: on('selfService'), billing: on('billing'), addOns: on('addOns'), addOnOrdering: on('addOnsSelfService'),
+      entitlements: true, plans: true, subscriptionActions: on('selfService') && !w.billedElsewhere, billing: on('billing'), addOns: on('addOns'), addOnOrdering: on('addOnsSelfService'),
       usage: on('usage'), payments: on('payments'), providerCheckout: on('checkout'), enquiries: true, notices: on('billing'),
     };
     if (!account || !on('billing')) return { ...base, sections, subscription: null, money: null };
@@ -164,7 +184,7 @@ export function createPartnerCentreService({
     if (w.error) return w;
     const r = await resolved(w.subject);
     if (r.error) return r;
-    const features = (r.features || []).map(f => featureView(f, r.arrangements || []));
+    const features = (r.features || []).map(f => featureView(f, r.arrangements || [], { staff: !w.owner }));
     return {
       status: 200, isTestData: true, restrictionsApplied: false, viewer: { role: w.owner ? 'billing_owner' : 'staff' },
       plan: planView(r.plan, r.version), isDefaultPlan: r.isDefaultPlan === true,
@@ -197,6 +217,7 @@ export function createPartnerCentreService({
     const policy = on('billing') ? await B.policyAt(at) : null;
     const tax = on('billing') && w.account ? await B.taxPolicyFor(w.account, at) : null;
     const liveSub = w.account ? await db('PartnerSubscription').where({ billingAccountId: w.account.id }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).first() : null;
+    const pendingSub = w.account ? await db('PartnerSubscription').where({ billingAccountId: w.account.id, status: 'payment_pending' }).first('id') : null;
     const pending = w.account ? await db('PartnerSubscription').where({ billingAccountId: w.account.id, status: 'payment_pending' }).first('id') : null;
     const currentRank = n(r.plan?.rank);
     const out = [];
@@ -229,7 +250,7 @@ export function createPartnerCentreService({
     return {
       status: 200, isTestData: true, currency: 'TZS', partnerType: w.subject.partnerType, currentPlan: planView(r.plan, r.version),
       taxIncluded: Boolean(tax), testTax: tax ? { rateBps: tax.rateBps, pricesIncludeTax: tax.pricesIncludeTax } : null,
-      trialAvailable: Boolean(policy && n(policy.rules?.trialDays) > 0 && !w.account?.trialUsedAt && !liveSub),
+      trialAvailable: Boolean(policy && n(policy.rules?.trialDays) > 0 && !w.account?.trialUsedAt && !liveSub && !pendingSub && !w.billedElsewhere),
       proration: 'none', downgradeAt: 'period_end', cancellationAt: 'period_end', upgradeAfter: 'verified_payment',
       plans: out,
     };
@@ -256,6 +277,7 @@ export function createPartnerCentreService({
       // What does not happen, whatever the action (Instruction 2 §5).
       rules: { proration: 'none', refund: 'none', benefitsBeforeVerifiedPayment: false, immediateCancellation: false, invoiceIssuedBy: 'fitflex_finance' },
     };
+    if (w.billedElsewhere) return { ...out, allowed: false, effective: 'not_possible', reason: 'billed_to_another_owner' };
     const target = typeof body.planVersionId === 'string' ? await plans.versionWithPlan(body.planVersionId) : null;
     const period = typeof body.billingPeriod === 'string' ? body.billingPeriod : 'monthly';
     if (['subscribe', 'trial', 'schedule_change'].includes(action)) {
@@ -337,9 +359,16 @@ export function createPartnerCentreService({
     if (!on('centre')) return off();
     if (!on('selfService')) return fail('self_service_disabled', 409);
     const w = await who(claims);
-    const denied = ownerOnly(w);
+    const denied = ownerOnly(w) || billedHere(w);
     if (denied) return denied;
     if (!SUBSCRIPTION_ACTIONS.includes(action)) return fail('not_found', 404);
+    // P6 security review L-2 (technical safeguard): at most 10 self-service plan requests per account in 24 hours, so a
+    // request-then-withdraw loop cannot create rows without limit. Answered as a rate limit with Retry-After.
+    if (['subscribe', 'trial'].includes(action) && w.account) {
+      const since = new Date(+now() - 24 * 3600 * 1000);
+      const recent = await db('PartnerSubscription').where({ billingAccountId: w.account.id, source: 'self' }).where('createdAt', '>', since).orderBy('createdAt', 'asc').select('createdAt');
+      if (recent.length >= 10) return fail('self_service_rate_limited', 429, { max: 10, retryAfterSeconds: Math.max(1, Math.ceil((+new Date(recent[0].createdAt) + 24 * 3600 * 1000 - +now()) / 1000)) });
+    }
     const actor = claims.sub;
     const { subjectType, subjectId } = w.subject;
     const live = async (statuses) => (w.account ? db('PartnerSubscription').where({ billingAccountId: w.account.id }).whereIn('status', statuses).orderBy('createdAt', 'desc').first() : null);
@@ -391,7 +420,8 @@ export function createPartnerCentreService({
       }
       default: return fail('not_found', 404);
     }
-    if (out?.error) return out;
+    // P6 security review L-1: refusals carry no internal arrangement id to a partner.
+    if (out?.error) { const { arrangementId: _hidden, ...rest } = out; return rest; }
     if (out.subscription && !out.subscription.plan) out = { ...out, subscription: await subscriptionView(await db('PartnerSubscription').where({ id: out.subscription.id }).first()) };
     plans.invalidate?.();
     return out;
@@ -467,8 +497,12 @@ export function createPartnerCentreService({
     const relatedType = body.relatedType ?? null; const relatedId = body.relatedId ?? null;
     if ((relatedType == null) !== (relatedId == null)) return fail('invalid_field', 400, { field: 'relatedId' });
     if (relatedType != null && !ENQUIRY_RELATED.includes(relatedType)) return fail('invalid_field', 400, { field: 'relatedType', allowed: ENQUIRY_RELATED });
+    // P6 security review L-2: no billing-account rows are created while PARTNER_BILLING is off.
+    if (!w.account && !on('billing')) return fail('billing_not_available', 409);
     return db.transaction(async (trx) => {
       const account = w.account || await B.ensureAccount(trx, w.subject.subjectType, w.subject.subjectId, claims.sub);
+      // Serialise per account so two requests at once cannot pass the open-enquiry cap together.
+      await trx('PartnerBillingAccount').where({ id: account.id }).forUpdate().first('id');
       if (relatedType && !(await ownsRelated(account.id, relatedType, String(relatedId)))) return fail('not_found', 404);
       // At most 5 open enquiries per account: a partner is answered, not flooded.
       const open = await trx('PartnerBillingEnquiry').where({ billingAccountId: account.id }).whereIn('status', ['open', 'answered']).count({ c: '*' }).first();
@@ -507,6 +541,14 @@ export function createPartnerCentreService({
       const e = await trx('PartnerBillingEnquiry').where({ id }).forUpdate().first();
       if (!e || (billingAccountId && e.billingAccountId !== billingAccountId)) return fail('not_found', 404);
       if (e.status === 'closed') return fail('enquiry_closed', 409);
+      // P6 security review L-2 (technical safeguards, not policy): a partner may add up to 3 messages in a row before
+      // FitFlex answers, and an enquiry holds at most 50 messages.
+      if (role === 'partner') {
+        const msgs = await trx('PartnerBillingEnquiryMessage').where({ enquiryId: id }).orderBy('createdAt', 'desc').select('authorRole');
+        if (msgs.length >= 50) return fail('enquiry_message_limit', 409, { max: 50 });
+        let run = 0; for (const m of msgs) { if (m.authorRole !== 'partner') break; run += 1; }
+        if (run >= 3) return fail('awaiting_fitflex_reply', 409, { max: 3 });
+      }
       const at = now();
       await trx('PartnerBillingEnquiryMessage').insert({ id: B.uid('penm'), enquiryId: id, authorRole: role, authorId: actor, body: text, createdAt: at });
       await trx('PartnerBillingEnquiry').where({ id }).update({ status: role === 'fitflex' ? 'answered' : 'open', updatedAt: at });

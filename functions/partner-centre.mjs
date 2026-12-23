@@ -29,6 +29,7 @@ const adminWrite = method => routeGuard(method, [enabled, requireAuth('admin'), 
 function send(res, out) {
   if (out?.error) {
     const { error, status, ...rest } = out;
+    if (status === 429 && rest.retryAfterSeconds) res.set('Retry-After', String(rest.retryAfterSeconds));
     return res.status(status || 400).json({ error, ...rest });
   }
   const { status, ...body } = out;

@@ -52,6 +52,9 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       await sellable(planVersionId, billingPeriod, trx);
       if (account.trialUsedAt) refuse('trial_already_used', 409, { trialUsedAt: iso(account.trialUsedAt) });
       if (await liveSub(trx, account.id)) refuse('subscription_exists', 409);
+      // P6 security review M-3: a paid request waiting for payment would, once paid, collide with the trial (one live
+      // subscription per account) and leave the money paid-but-unapplied. Withdraw the request first.
+      if (await trx('PartnerSubscription').where({ billingAccountId: account.id, status: 'payment_pending' }).first('id')) refuse('payment_already_pending', 409);
       const at = now();
       const end = addDays(at, policy.rules.trialDays);
       const id = uid('psub');
