@@ -89,10 +89,9 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const since = new Date(+at - windowDays * 86_400_000);
     const rows = await q('Checkin').where({ memberId: userId, gymId, status: 'valid' }).whereIn('subscriptionType', PASS_TYPES)
       .whereIn('source', terms.qualifyingSources || R.VERIFIED_SOURCES).where('timestamp', '>=', since).where('timestamp', '<=', at)
-      .orderBy('timestamp', 'desc').limit(200).select('id', 'timestamp', 'businessDate');
-    const days = new Map();
-    for (const r of rows) { const d = r.businessDate || R.eatDay(r.timestamp); if (!days.has(d)) days.set(d, r); }
-    const picked = [...days.values()];
+      .orderBy('timestamp', 'desc').limit(200).select('id', 'timestamp', 'businessDate', 'status', 'subscriptionType', 'source');
+    // M7-1C: counted by the same pure rule the partner's member preview uses (D-R102); the query narrows, the rule decides.
+    const { picked } = R.passVisitDays(rows.map(plain), { at, windowDays, sources: terms.qualifyingSources || R.VERIFIED_SOURCES, passTypes: PASS_TYPES });
     return { count: picked.length, checkinIds: picked.slice(0, 10).map(r => r.id), lastVisitAt: picked[0]?.timestamp ?? null, windowDays };
   }
 
@@ -101,14 +100,9 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     return {
       id: c.id, gymId: c.gymId, gymName: gymName ?? null, gymImage, status: c.status, startsAt: c.startsAt, endsAt: c.endsAt,
       full: Number(c.committedCount) >= Number(c.inventoryTotal),
-      terms: terms ? {
-        id: terms.id, version: terms.version, name: terms.name, description: terms.description, rewardName: terms.rewardName,
-        rewardDescription: terms.rewardDescription, rewardImageUrl: terms.rewardImageUrl ?? null, terms: terms.terms, stampsRequired: terms.stampsRequired,
-        rewardValidityDays: terms.rewardValidityDays, maxStampsPerDay: terms.maxStampsPerDay, rewardsPerMember: terms.rewardsPerMember,
-        qualifyingSources: terms.qualifyingSources, eligibleCategories: terms.eligibleCategories,
-        passVisitsRequired: terms.passVisitsRequired ?? R.PASS_DEFAULTS.visits, passWindowDays: terms.passWindowDays ?? R.PASS_DEFAULTS.windowDays,
-        welcomeCredits: terms.welcomeCredits ?? 0,
-      } : null,
+      terms: R.memberTermsView(terms), // M7-1C: shared with the partner's member preview (G12)
+      enrolmentClosed: Boolean(c.enrolmentClosedAt), // M7-1E: nobody new can join
+      situation: R.memberCampaignStatus({ campaign: c }),
       consentVersion: R.LOYALTY_CONSENT_VERSION,
     };
   }
@@ -390,6 +384,9 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
     const lastEarn = last.length ? await q('LoyaltyStampEntry').where({ enrolmentId: e.id, entryType: 'earn' }).whereIn('checkinId', last).orderBy('occurredAt', 'desc').first('occurredAt') : null;
     const live = await liveOf(q, e.id);
     const required = Number(terms?.stampsRequired || 0);
+    // M7-1E-2 (D-R109): an open termination proposal is said as "under review" (never who proposed it or why).
+    const termination = c && !c.terminatedAt && ['scheduled', 'active', 'paused'].includes(c.status)
+      ? await q('LoyaltyCampaignTermination').where({ campaignId: c.id, status: 'proposed' }).first('status', 'initiatedAt') : null;
     return {
       enrolmentId: e.id, campaignId: e.campaignId, gymId: c?.gymId ?? null, gymName: gym?.name ?? null, gymImage: gymPhoto(gym), eligibility, membershipNotice, heldRewards, campaignStatus: c?.status ?? null,
       campaignStartsAt: c?.startsAt ?? null, campaignEndsAt: c?.endsAt ?? null,
@@ -400,6 +397,9 @@ export function createLoyaltyEnrolmentService({ db, gymGate, flags, now = () => 
       stamps: live, stampsRequired: required, remaining: Math.max(0, required - live), lastQualifyingVisitAt: lastEarn?.occurredAt ?? null,
       completed: completion?.status === 'pending_issuance' || completion?.status === 'issued', completedAt: completion?.completedAt ?? null,
       reward: reward ? { status: reward.status, issuedAt: reward.issuedAt ?? null, expiresAt: reward.expiresAt ?? null } : null,
+      // M7-1E (D-R109): the campaign's situation (enrolment closed, suspension, termination), from stored state only.
+      situation: R.memberCampaignStatus({ campaign: plain(c), termination: termination ? plain(termination) : null, live, required,
+        reward: reward ? { status: reward.status, completion: completion?.status ?? null } : null }),
     };
   }
 
