@@ -13,7 +13,7 @@
 //   public key  GET  {checkout}/azampay/v1/public-key?format=Pem   (verifies callback signatures)
 //   callback    POST <our url>   signature = RSA-SHA256 (PKCS#1 v1.5), base64, over
 //                                {utilityref}{externalreference}{transactionstatus}{operator}
-//   disburse    POST {disburse}/api/v1/azampay/disburse        (payouts; checksum needs a key from AzamPay)
+//   disburse    POST {disburse}/api/v1/azampay/disburse        (payouts; checksum needs a key from AzamPay; see disburseChecksum)
 //   name lookup POST {disburse}/api/v1/azampay/namelookup
 //   payout status GET {disburse}/api/v1/azampay/transactionstatus?pgReferenceId=&bankName=
 //
@@ -142,8 +142,24 @@ export function azampaySettings(env = process.env) {
     pageHttpsOnly: first(env, ['AZAMPAY_ENV']).toLowerCase() === 'live' || env.NODE_ENV === 'production',
     // Payouts: the RSA public key AzamPay gives for the disbursement checksum (PEM). Payouts stay off without it.
     disbursePublicKey: (env.AZAMPAY_DISBURSE_PUBLIC_KEY ? String(env.AZAMPAY_DISBURSE_PUBLIC_KEY).replace(/\\n/g, '\n').trim() : '') || null,
+    // Payouts: the FitFlex account AzamPay pays from, as AzamPay gives it.
+    disburseSource: {
+      accountNumber: first(env, ['AZAMPAY_DISBURSE_SOURCE_ACCOUNT']) || null,
+      fullName: first(env, ['AZAMPAY_DISBURSE_SOURCE_NAME']) || null,
+      bankName: first(env, ['AZAMPAY_DISBURSE_SOURCE_BANK']) || 'Azampesa',
+    },
   };
 }
+
+/**
+ * AzamPay's name for a wallet network on the PAYOUT side. It is not the checkout's name for it: a payout to M-Pesa
+ * goes to "Vodacom", Mixx by Yas to "Yas". Keys are the payout account's provider, letters and digits only.
+ */
+const PAYOUT_BANK = Object.freeze({
+  mpesa: 'Vodacom', vodacom: 'Vodacom', mixx: 'Yas', mixxbyyas: 'Yas', tigo: 'Yas', tigopesa: 'Yas', yas: 'Yas',
+  airtelmoney: 'Airtel', airtel: 'Airtel', halopesa: 'Halotel', halotel: 'Halotel', azampesa: 'Azampesa',
+});
+export const payoutBankFor = (provider) => PAYOUT_BANK[String(provider ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')] ?? null;
 
 /** A Tanzanian number as 255XXXXXXXXX, or null when it is not one. */
 export function toMsisdn(raw) {
@@ -202,7 +218,7 @@ export const callbackIsSigned = (payload) => Boolean(payload && typeof payload =
   && typeof payload.signature === 'string' && payload.signature.trim() && payload.utilityref && payload.transactionstatus);
 
 /** Equal strings, compared in constant time (callback user / password). */
-function sameSecret(given, expected) {
+export function sameSecret(given, expected) {
   const a = Buffer.from(String(given ?? ''), 'utf8');
   const b = Buffer.from(String(expected), 'utf8');
   return a.length === b.length && timingSafeEqual(a, b);
@@ -259,14 +275,51 @@ export function parseCallback(payload) {
 }
 
 /**
- * Disbursement checksum: Base64(RSA(SHA512(text))), PKCS#1 padding, under the key
- * AzamPay gives. ASSUMPTION (to confirm with AzamPay): SHA-512 as lowercase hex
- * is what is encrypted. Which fields make up `text` AzamPay tells merchants
- * privately, so the caller passes the text.
+ * Disbursement checksum: Base64(RSA(SHA512(text))), PKCS#1 padding, under the key AzamPay gives.
+ * AzamPay's docs say to ask them which fields make up `text`. What is used here is what two other merchants'
+ * published integrations use, one of which reports AzamPay accepting it (Aug 2026): the raw SHA-512 digest
+ * (64 bytes, not its hex text), over the fields below with no separator.
+ * CONFIRM with AzamPay for FitFlex's own account before going live. A wrong checksum is refused, never misdirected.
  */
 export function disburseChecksum(text, publicKeyPem) {
-  const digest = createHash('sha512').update(String(text), 'utf8').digest('hex');
-  return publicEncrypt({ key: publicKeyPem, padding: cryptoConstants.RSA_PKCS1_PADDING }, Buffer.from(digest, 'utf8')).toString('base64');
+  const digest = createHash('sha512').update(String(text), 'utf8').digest();
+  return publicEncrypt({ key: publicKeyPem, padding: cryptoConstants.RSA_PKCS1_PADDING }, digest).toString('base64');
+}
+
+/** The text a payout's checksum covers. */
+export const disburseChecksumText = ({ source, destination, transferDetails, externalReferenceId }) =>
+  `${source.accountNumber}${destination.accountNumber}${source.currency}${transferDetails.amount}${transferDetails.dateInEpoch}${externalReferenceId}`;
+
+/** The text a name lookup's checksum covers. */
+export const nameLookupChecksumText = ({ bankName, accountNumber }) => `${bankName}${accountNumber}`;
+
+/**
+ * After a payout call failed: did the money certainly NOT go ('not_sent'), or can't we tell ('unknown')?
+ * Only a plain refusal counts as not sent. A timeout, a 5xx, "duplicate reference" (AzamPay already has it)
+ * and anything unrecognised are unknown: the payout must not be sent again until someone knows.
+ */
+export function payoutOutcomeOf(err) {
+  if (!(err instanceof AzamPayError)) return 'unknown';
+  if (err.beforeSend || ['no_token', 'payouts_not_configured', 'invalid_reference', 'invalid_amount', 'unauthorised'].includes(err.code)) return 'not_sent';
+  const says = `${err.body?.message ?? ''} ${err.message ?? ''}`;
+  if (/duplicate/i.test(says) || Number(err.body?.statusCode) === 403) return 'unknown';
+  if (Number(err.body?.statusCode) >= 500) return 'unknown';
+  if (err.code === 'rejected') return 'not_sent';
+  return err.code === 'provider_error' && [400, 402, 404, 422].includes(Number(err.status)) ? 'not_sent' : 'unknown';
+}
+
+/**
+ * What AzamPay's payout callback says. It carries NO signature (none is documented), so the caller checks a shared
+ * secret and matches our reference, AzamPay's reference and the exact amount before acting on it.
+ */
+export function parsePayoutCallback(payload) {
+  const text = (v, max = 200) => (v == null || String(v).trim() === '' ? null : String(v).trim().slice(0, max));
+  const status = String(payload?.status ?? '').trim().toLowerCase();
+  return {
+    reference: text(payload?.initiatorReferenceId, 60), pgReferenceId: text(payload?.pgReferenceId), fspReferenceId: text(payload?.fspReferenceId),
+    amountTzs: amountToTzs(payload?.amount), outcome: ['success', 'failure'].includes(status) ? status : null,
+    message: text(payload?.message), operator: text(payload?.operator, 60),
+  };
 }
 
 /**
@@ -570,38 +623,67 @@ export function createAzamPayClient({
     checkCallback,
 
     // ── payouts (disbursement) ────────────────────────────────────────────
-    payoutsConfigured: () => Boolean(settings.disbursePublicKey && settings.hosts.disburse),
+    payoutsConfigured: () => Boolean(settings.disbursePublicKey && settings.hosts.disburse
+      && settings.disburseSource?.accountNumber && settings.disburseSource?.fullName),
 
-    /** The name on a wallet or bank account, before paying it. */
-    async nameLookup({ bankName, accountNumber, checksumText }) {
-      const checksum = disburseChecksum(checksumText, disburseKey());
-      return authed((t) => call('POST', `${settings.hosts.disburse}/api/v1/azampay/namelookup`, { token: t, body: { bankName, accountNumber, checksum } }));
+    /** The name registered on a wallet, before paying it: { found, name }. */
+    async nameLookup({ bankName, accountNumber }) {
+      const checksum = disburseChecksum(nameLookupChecksumText({ bankName, accountNumber }), disburseKey());
+      let out;
+      try {
+        out = await authed((t) => call('POST', `${settings.hosts.disburse}/api/v1/azampay/namelookup`, { token: t, body: { bankName, accountNumber, checksum } }));
+      } catch (err) { logCallError('name_lookup', err); throw err; }
+      const name = String(out?.name || [out?.fName ?? out?.fname, out?.lName ?? out?.lname].filter(Boolean).join(' ')).trim();
+      return { found: out?.status === true && Boolean(name), name: name || null };
     },
 
     /**
-     * Send money to a partner's wallet. `externalReferenceId` (≤ 30 chars) is ours and
-     * must be unique per payout; AzamPay answers with pgReferenceId and calls back later.
+     * Send money to a partner's wallet. `externalReferenceId` (1–30 letters and digits) is ours and unique per payout.
+     * Resolves once AzamPay has ACCEPTED it, which is not yet paid: the callback or the status query says how it ended.
+     * When it throws, payoutOutcomeOf(err) says whether the money can have gone.
      */
-    async disburse({ source, destination, amountTzs, externalReferenceId, remarks = null, checksumText }) {
-      if (!externalReferenceId || String(externalReferenceId).length > 30) throw new AzamPayError('externalReferenceId must be 1–30 characters', { code: 'invalid_reference', status: 400 });
-      const checksum = disburseChecksum(checksumText, disburseKey());
-      const out = await authed((t) => call('POST', `${settings.hosts.disburse}/api/v1/azampay/disburse`, {
-        token: t,
-        body: {
-          source, destination,
-          transferDetails: { type: 'disbursement', amount: Math.round(amountTzs), dateInEpoch: Math.floor(now() / 1000) },
-          externalReferenceId: String(externalReferenceId), checksum, remarks,
-        },
-      }));
-      if (out?.success === false || !out?.pgReferenceId) throw new AzamPayError(out?.message || 'AzamPay did not accept the payout', { body: out, code: 'rejected', status: 422 });
-      return { pgReferenceId: String(out.pgReferenceId), message: out.message ?? null };
+    async disburse({ destination, amountTzs, externalReferenceId, remarks = null }) {
+      if (!/^[A-Za-z0-9]{1,30}$/.test(String(externalReferenceId ?? ''))) throw new AzamPayError('externalReferenceId must be 1–30 letters and digits', { code: 'invalid_reference', status: 400 });
+      if (!Number.isSafeInteger(amountTzs) || amountTzs <= 0) throw new AzamPayError('The amount must be whole shillings above zero', { code: 'invalid_amount', status: 400 });
+      const key = disburseKey();
+      if (!settings.disburseSource?.accountNumber || !settings.disburseSource?.fullName) throw new AzamPayError('Payouts need AZAMPAY_DISBURSE_SOURCE_ACCOUNT and AZAMPAY_DISBURSE_SOURCE_NAME', { code: 'payouts_not_configured', status: 503 });
+      const party = (p) => ({ countryCode: 'TZ', fullName: p.fullName, bankName: p.bankName, accountNumber: p.accountNumber, currency: 'TZS' });
+      const request = {
+        source: party(settings.disburseSource), destination: party(destination),
+        transferDetails: { type: 'FUND', amount: amountTzs, dateInEpoch: Math.floor(now() / 1000) },
+        externalReferenceId, remarks: remarks ?? '',
+      };
+      let out;
+      try {
+        out = await authed((t) => call('POST', `${settings.hosts.disburse}/api/v1/azampay/disburse`, {
+          token: t, waitMs: checkoutTimeoutMs, body: { ...request, checksum: disburseChecksum(disburseChecksumText(request), key) },
+        }));
+      } catch (err) { logCallError('disburse', err); throw err; }
+      const pgReferenceId = out?.pgReferenceId ? String(out.pgReferenceId) : null;
+      const message = typeof out?.message === 'string' ? out.message.slice(0, 200) : null;
+      console.info('[azampay] disburse', JSON.stringify({ reference: externalReferenceId, bankName: destination.bankName, amountTzs, success: out?.success ?? null, pgReferenceId, message }));
+      if (out?.success === false) throw new AzamPayError(message || 'AzamPay did not accept the payout', { body: out, code: 'rejected', status: 422 });
+      // Accepted, or an answer we can't read: without AzamPay's reference nobody can say the money stayed.
+      if (out?.success !== true || !pgReferenceId) throw new AzamPayError('AzamPay gave no payout reference', { body: out, code: 'no_reference' });
+      return { pgReferenceId, message };
     },
 
-    /** A payout's state, by AzamPay's reference and the network used. */
+    /**
+     * How a payout stands: { outcome: 'success' | 'failure' | null, … }. `success: true` in the answer only means the
+     * query worked, so it is NOT read as paid: only an explicit `status` of success or failure is an outcome.
+     */
     async payoutStatus({ pgReferenceId, bankName }) {
       if (!settings.hosts.disburse) throw new AzamPayError('Payouts need AZAMPAY_DISBURSE_URL', { code: 'payouts_not_configured', status: 503 });
       const q = new URLSearchParams({ pgReferenceId: String(pgReferenceId), bankName: String(bankName) });
-      return authed((t) => call('GET', `${settings.hosts.disburse}/api/v1/azampay/transactionstatus?${q}`, { token: t }));
+      const out = await authed((t) => call('GET', `${settings.hosts.disburse}/api/v1/azampay/transactionstatus?${q}`, { token: t }));
+      if (out?.pgReferenceId && String(out.pgReferenceId) !== String(pgReferenceId)) throw new AzamPayError('AzamPay answered about another payout', { code: 'reference_mismatch' });
+      const status = typeof out?.status === 'string' ? out.status.trim().toLowerCase() : '';
+      return {
+        outcome: ['success', 'failure'].includes(status) ? status : null,
+        amountTzs: out?.amount == null ? null : amountToTzs(out.amount), amountGiven: out?.amount != null,
+        fspReferenceId: out?.fspReferenceId ? String(out.fspReferenceId) : null,
+        message: typeof out?.message === 'string' ? out.message.slice(0, 200) : null,
+      };
     },
   };
 }

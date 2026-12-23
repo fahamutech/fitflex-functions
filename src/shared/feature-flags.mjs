@@ -150,6 +150,23 @@ export function azampaySandboxUnsignedCallbacksOn() {
 }
 
 /**
+ * Gym, trainer and vendor statements paid through AzamPay instead of by hand (POST /admin/payout-transfers). Off
+ * unless AZAMPAY_PAYOUTS is set: sending answers 404 feature_disabled and statements are paid by hand as before.
+ * Transfers already sent are still followed to their end while it is off (the money may have gone).
+ */
+export function azampayPayoutsOn() {
+  return on('AZAMPAY_PAYOUTS');
+}
+
+/**
+ * A sandbox payout moves no money but still marks the statement paid, so against the sandbox sending is refused
+ * unless AZAMPAY_SANDBOX_PAYOUTS is set on purpose (a test server only). Separate from AZAMPAY_SANDBOX_SETTLES.
+ */
+export function azampaySandboxPayoutsOn() {
+  return on('AZAMPAY_SANDBOX_PAYOUTS');
+}
+
+/**
  * A plan paid while the member's current plan of the same product is still
  * running starts when that plan ends, instead of at once (owner decision
  * 2026-11-15). Off unless SCHEDULED_RENEWALS is set: off, every paid plan
