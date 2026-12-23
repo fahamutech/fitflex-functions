@@ -99,11 +99,11 @@ export const ownerLoyaltyCampaignResume = route('post', `${ONE}/resume`, 'resume
   ({ actor, gymId, campaignId, body }) => svc.resume({ actor, gymId, campaignId, body }));
 
 export const ownerLoyaltyCampaignInventory = route('post', `${ONE}/inventory`, 'inventory',
-  'Increase inventory. OWNER ONLY (403 owner_required, D-R81). Body { version, inventoryTotal } (higher than now; never below what is committed). → { campaign }. 409 not_an_increase | below_committed.',
+  'Increase inventory. OWNER ONLY (403 owner_required, D-R81). Body { version, inventoryTotal } (higher than now; never below what is committed). → { campaign, costImpact (D-R103, partner estimate) }. 409 not_an_increase | below_committed | pass_exposure_review_required (D-R101).',
   ({ actor, gymId, campaignId, body }) => svc.increaseInventory({ actor, gymId, campaignId, body }));
 
 export const ownerLoyaltyCampaignCancel = route('post', `${ONE}/cancel`, 'cancel',
-  'Cancel (owner only; managers get 403 role_not_allowed). Body { version, reason 3–500 }. Nothing committed: cancelled now. Otherwise closing: attendance stops now, reservations and issued rewards are kept until FitFlex reconciles the window. → { campaign }.',
+  'Cancel (owner only; managers get 403 role_not_allowed). Body { version, reason 3–500, previewCommitted? (G5: 409 preview_stale if the committed count moved since the preview) }. Nothing committed: cancelled now. Otherwise closing: attendance stops now, reservations and issued rewards are kept until FitFlex reconciles the window. → { campaign }.',
   ({ actor, gymId, campaignId, body }) => svc.cancel({ actor, gymId, campaignId, body }));
 
 export const ownerLoyaltyCampaignDiscard = route('post', `${ONE}/discard`, 'discard',
@@ -117,3 +117,26 @@ export const ownerLoyaltyCampaignHistory = route('get', `${ONE}/history`, 'histo
 export const ownerLoyaltyCampaignInventoryView = route('get', `${ONE}/inventory`, 'inventoryView',
   'Inventory breakdown → { inventory: { total, committed, available, reservedProgressing, issuedOutstanding, underReview, redeemed, released, expired, voided, utilisation, enrolmentAttempts, capacityRejected, zeroStampEnrolments, averageDaysToFirstStamp, inactiveEnrolments, … } }.',
   ({ actor, gymId, campaignId }) => svc.inventory({ actor, gymId, campaignId }));
+
+// ── M7-1C reads (G1, G5, G6, G12, D-R103). None writes anything. ────────────
+const GYM = '/owner/loyalty/gyms/:gymId';
+
+export const ownerLoyaltyCampaignOverview = route('get', `${GYM}/campaign-overview`, 'overview',
+  'G1: every campaign of the gym in one answer → { overview: { gymId, asOf, totals: { campaigns, live, needsAttention, activeMembers, committed, available }, campaigns: [{ id, status, displayStatus, name, rewardName, objective, startsAt, endsAt, holdBy, holdKind, holdReasonCategory, version, termsVersion, openChange, activeMembers, inventory, inventoryWarning (low | critical | full | null, D-R95), attention: [draft_not_submitted | revision_not_submitted | changes_requested | awaiting_fitflex | paused_by_gym | held_by_fitflex | inventory_low | inventory_critical | inventory_full | closing] }] } }. Cancelled/completed campaigns older than 90 days are left out.',
+  ({ actor, gymId }) => svc.overview({ actor, gymId }));
+
+export const ownerLoyaltyCampaignSettings = route('get', `${GYM}/campaign-settings`, 'settings',
+  'G6: what this gym may set and what you may do → { settings: { gymId, enablement, availableCategories, features, limits, passDefaults, passWindows, welcomeMax, objectives, pauseReasonCategories, qualifyingSources, rewardTypes, fixed, you: { role, capabilities } } }. Read-only.',
+  ({ actor, gymId }) => svc.settings({ actor, gymId }));
+
+export const ownerLoyaltyCampaignCancelPreview = route('get', `${ONE}/cancel-preview`, 'cancelPreview',
+  'G5: what cancelling now would do under the CURRENT rules (subject to the M7-1E closure decision) → { preview: { version, committed, asOf, freshUntil, subjectTo, canCancel, outcome: cancelled_now | closing | not_allowed, effects: [codes], inventory, outstandingRewards, estimatedOutstandingCostTzs (partner estimate) } }. Send { version, previewCommitted } with cancel: 409 version_conflict / preview_stale if either moved.',
+  ({ actor, gymId, campaignId }) => svc.cancelPreview({ actor, gymId, campaignId }));
+
+export const ownerLoyaltyCampaignMemberPreview = route('post', `${ONE}/member-preview`, 'memberPreview',
+  'G12 / D-R89 / D-R102: the member view of the open (or { terms: "current" }) terms and what member situations would get, judged by the same join and visit-counting rules members get. Body { scenarios?: [{ id, memberships: [{ type, status }], visits: [{ daysAgo, subscriptionType?, source? }], previouslyEnrolled?, openEnrolment? }] (≤20) }; without scenarios the D-R102 worked examples are used → { preview: { member, routes, rules, scenarios: [{ id, reason, eligible, route, passVisitsCounted, passVisitsRequired, welcomeCreditsUpTo }] } }. Never enrols, reserves, rewards or changes anything; no partner cost or inventory figure.',
+  ({ actor, gymId, campaignId, body }) => svc.memberPreview({ actor, gymId, campaignId, body }), 200);
+
+export const ownerLoyaltyCampaignInventoryPreview = route('get', `${ONE}/inventory-preview`, 'inventoryPreview',
+    'D-R103: the cost picture of an inventory increase, before making it. ?inventoryTotal=N → { preview: { existingInventory, additional, revisedInventory, estimatedCostPerRewardTzs, existingMaxCostTzs, incrementalMaxCostTzs, revisedMaxCostTzs, basis, allowed, refusal (not_an_increase | pass_exposure_review_required | owner_required | null) } }. Informational: the partner\'s own estimate, never a FitFlex charge.',
+    ({ actor, gymId, campaignId, query }) => svc.inventoryPreview({ actor, gymId, campaignId, query }));
