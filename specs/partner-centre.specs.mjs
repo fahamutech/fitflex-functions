@@ -431,3 +431,26 @@ test('review L-1/L-2: staff see no commercial origin; enquiry follow-ups and pla
     assert.equal(await db('PartnerBillingAccount').where({ subjectType: 'trainer', subjectId: fresh }).first(), undefined);
   } finally { process.env.PARTNER_BILLING = '1'; partnerPlanService.invalidate(); }
 });
+
+test('upgrade from a live plan: a request for the higher plan; the current plan stays until the verified payment; expired plans can be chosen again', async () => {
+  const p = await trainer();
+  ok(await api('POST', `${PC}/subscription/subscribe`, p.claims, { planVersionId: PLAN_LOW.versionId, billingPeriod: 'monthly' }), 201);
+  const live = await subRow(p.accountId);
+  assert.equal(live.status, 'active');
+  const cat = ok(await api('GET', `${PC}/plans`, p.claims));
+  assert.equal(cat.plans.find(x => x.versionId === PLAN.versionId)?.action, 'subscribe', 'a higher plan is offered as an upgrade');
+  const pv = ok(await api('POST', `${PC}/subscription/preview`, p.claims, { action: 'subscribe', planVersionId: PLAN.versionId, billingPeriod: 'monthly' }));
+  assert.equal(pv.effective, 'after_verified_payment'); assert.equal(pv.pricing.totalTzs, 17700);
+  const up = ok(await api('POST', `${PC}/subscription/subscribe`, p.claims, { planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+  assert.equal(up.subscription.status, 'payment_pending');
+  assert.equal((await db('PartnerSubscription').where({ id: live.id }).first()).status, 'active', 'the current plan is kept until the upgrade is paid');
+  assert.equal((await db('PartnerSubscription').where({ id: up.subscription.id }).first()).replacesSubscriptionId, live.id);
+  // Expired: nothing live, so plans are offered again and a new request can be made.
+  const q = await trainer();
+  ok(await api('POST', `${PC}/subscription/subscribe`, q.claims, { planVersionId: PLAN_LOW.versionId, billingPeriod: 'monthly' }), 201);
+  await db('PartnerSubscription').where({ billingAccountId: q.accountId }).update({ status: 'expired', endReason: 'unpaid' });
+  partnerPlanService.invalidate();
+  const cq = ok(await api('GET', `${PC}/plans`, q.claims));
+  assert.ok(cq.plans.some(x => x.action === 'subscribe'));
+  ok(await api('POST', `${PC}/subscription/subscribe`, q.claims, { planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+});

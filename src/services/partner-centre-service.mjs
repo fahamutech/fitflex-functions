@@ -217,7 +217,6 @@ export function createPartnerCentreService({
     const policy = on('billing') ? await B.policyAt(at) : null;
     const tax = on('billing') && w.account ? await B.taxPolicyFor(w.account, at) : null;
     const liveSub = w.account ? await db('PartnerSubscription').where({ billingAccountId: w.account.id }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).first() : null;
-    const pendingSub = w.account ? await db('PartnerSubscription').where({ billingAccountId: w.account.id, status: 'payment_pending' }).first('id') : null;
     const pending = w.account ? await db('PartnerSubscription').where({ billingAccountId: w.account.id, status: 'payment_pending' }).first('id') : null;
     const currentRank = n(r.plan?.rank);
     const out = [];
@@ -250,7 +249,7 @@ export function createPartnerCentreService({
     return {
       status: 200, isTestData: true, currency: 'TZS', partnerType: w.subject.partnerType, currentPlan: planView(r.plan, r.version),
       taxIncluded: Boolean(tax), testTax: tax ? { rateBps: tax.rateBps, pricesIncludeTax: tax.pricesIncludeTax } : null,
-      trialAvailable: Boolean(policy && n(policy.rules?.trialDays) > 0 && !w.account?.trialUsedAt && !liveSub && !pendingSub && !w.billedElsewhere),
+      trialAvailable: Boolean(policy && n(policy.rules?.trialDays) > 0 && !w.account?.trialUsedAt && !liveSub && !pending && !w.billedElsewhere),
       proration: 'none', downgradeAt: 'period_end', cancellationAt: 'period_end', upgradeAfter: 'verified_payment',
       plans: out,
     };
