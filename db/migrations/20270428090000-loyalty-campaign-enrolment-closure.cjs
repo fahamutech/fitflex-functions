@@ -10,7 +10,8 @@
 //     once enrolment is closed, so a revision can never reopen or extend it (withdrawal and rejection stay possible).
 //   LoyaltyEnrolmentAttempt.outcome + 'enrolment_closed'; LoyaltyCampaignNotice.kind + 'enrolment_closed'.
 // Down fails closed while any campaign has enrolment closed or any row uses the new values.
-const CATEGORIES = ['reward_supply_ending', 'budget_limit', 'business_change', 'campaign_review', 'other'];
+// D-R110 (founder 2026-12-23): the five proposed values plus temporary_operational_constraints and campaign_objective_achieved.
+const CATEGORIES = ['reward_supply_ending', 'budget_limit', 'business_change', 'campaign_review', 'temporary_operational_constraints', 'campaign_objective_achieved', 'other'];
 const M3_ATTEMPT_OUTCOMES = ['enrolled', 'capacity_full', 'not_eligible', 'campaign_not_open', 'already_enrolled', 'gym_unavailable', 'disabled',
   'terms_changed', 'already_rewarded', 'membership_required', 'membership_expired', 'category_excluded', 'campaign_paused', 'campaign_expired',
   'programme_unavailable', 'administrative_restriction', 'card_completed'];
