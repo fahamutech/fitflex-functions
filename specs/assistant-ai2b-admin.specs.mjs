@@ -97,7 +97,7 @@ test('the routes: all under /admin/assistant/knowledge, off by default, behind t
   // Methods and paths are what the report lists; none is a customer path.
   const listed = routes.map(([, ep]) => `${ep.method.toUpperCase()} ${ep.path.replace('/admin/assistant/knowledge', '')}`).sort();
   assert.deepEqual(listed, [
-    'GET /articles', 'GET /articles/:articleId', 'GET /articles/:articleId/history', 'GET /categories', 'GET /products',
+    'GET /articles', 'GET /articles/:articleId', 'GET /articles/:articleId/history', 'GET /categories', 'GET /me', 'GET /overview', 'GET /products', 'GET /readiness',
     'POST /articles', 'POST /articles/:articleId/versions', 'POST /simulate',
     'POST /versions/:versionId/approve', 'POST /versions/:versionId/archive', 'POST /versions/:versionId/discard', 'POST /versions/:versionId/publish',
     'POST /versions/:versionId/reopen', 'POST /versions/:versionId/request-changes', 'POST /versions/:versionId/resume', 'POST /versions/:versionId/schedule',

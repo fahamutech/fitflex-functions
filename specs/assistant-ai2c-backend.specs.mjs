@@ -21,7 +21,7 @@ const SW = '[SW PENDING NATIVE REVIEW]';
 let clock = new Date('2027-01-10T09:00:00Z');
 const store = createKnowledgeStore({ db, now: () => clock, knownProducts: Object.keys(PRODUCT_REGISTER), knownControls: RUNTIME_CONTROL_NAMES });
 const retrieval = createKnowledgeRetrieval({ db, now: () => clock, only: row => row.articleKey.startsWith(`${run}-`) || row.articleKey.startsWith(`demo-${run}-`) });
-const grants = new Map([['syn_c_viewer', [P.VIEW]], ['syn_c_author', [P.AUTHOR]], ['syn_c_translator', [P.TRANSLATE]], ['syn_c_reviewer', [P.REVIEW, P.TRANSLATION_REVIEW]], ['syn_c_publisher', [P.PUBLISH]], ['syn_c_none', ['gyms', 'users']]]);
+const grants = new Map([['syn_c_viewer', [P.VIEW]], ['syn_c_author', [P.AUTHOR]], ['syn_c_translator', [P.TRANSLATE]], ['syn_c_reviewer', [P.REVIEW, P.TRANSLATION_REVIEW]], ['syn_c_reviewer_2', [P.REVIEW, P.TRANSLATION_REVIEW]], ['syn_c_publisher', [P.PUBLISH]], ['syn_c_none', ['gyms', 'users']]]);
 const svc = createKnowledgeAdminService({ store, retrieval, db, now: () => clock, readPermissions: async id => grants.get(id) ?? [] });
 const u = sub => ({ sub, userType: 'admin' });
 const viewer = u('syn_c_viewer'); const author = u('syn_c_author'); const translator = u('syn_c_translator'); const reviewer = u('syn_c_reviewer'); const publisher = u('syn_c_publisher');
@@ -152,7 +152,8 @@ test('low-risk knowledge without approved Kiswahili: approved English with a not
   const served = ok(await ask({ query: both.question, locale: 'sw', assume: privacy }));
   assert.deepEqual([served.proposedCustomerResponse.kind, served.proposedCustomerResponse.article.locale, served.proposedCustomerResponse.notice], ['answer', 'sw', null]);
   // A sensitive article whose product is not on offer keeps its ordinary refusal: the language rule adds no way in.
-  assert.equal(ok(await ask({ query: terms.question, locale: 'sw' })).proposedCustomerResponse.kind, ok(await ask({ query: terms.question, locale: 'en' })).proposedCustomerResponse.kind);
+  const pay = await published({ categoryKey: 'KB-06', productKey: 'payments', sensitivity: 'commercial' });
+  for (const locale of ['en', 'sw']) assert.equal(ok(await ask({ query: pay.question, locale })).proposedCustomerResponse.kind, 'not_available', locale);
 });
 
 test('an obsolete translation is never served: changing the English of a new version makes the old Kiswahili out of date', async () => {
@@ -174,8 +175,7 @@ test('an obsolete translation is never served: changing the English of a new ver
 test('own permissions: read from the stored account; nobody has any by default', async () => {
   assert.deepEqual(ok(await svc.me(viewer)).permissions, [P.VIEW]);
   assert.deepEqual(ok(await svc.me(reviewer)).permissions.sort(), [P.REVIEW, P.TRANSLATION_REVIEW].sort());
-  assert.deepEqual(ok(await svc.me(u('syn_c_none'))).permissions, []);
-  assert.deepEqual(ok(await svc.me(u('syn_c_unknown'))).permissions, []);
+  for (const who of ['syn_c_none', 'syn_c_unknown']) assert.deepEqual([(await svc.me(u(who))).status, (await svc.me(u(who))).error], [403, 'knowledge_permission_required']);
   assert.equal((await svc.me({})).status, 401);
   for (const call of [svc.overview, svc.readiness]) assert.deepEqual([(await call(u('syn_c_none'))).status, (await call(u('syn_c_none'))).error], [403, 'knowledge_permission_required']);
 });
@@ -255,7 +255,7 @@ test('readiness: the planning inventory, generated from the document, separate f
   const none = await db('AssistantArticle').whereIn('articleKey', r.items.map(i => i.articleKey)).count({ c: '*' }).first();
   assert.equal(Number(none.c), r.totals.written);
   // The generated files match the documents they come from.
-  execFileSync('node', [path.join(root, 'scripts', 'flexi-planning-data.mjs'), '--check'], { stdio: 'pipe' });
+  execFileSync('node', [path.join(root, 'src', 'assistant', 'planning', 'build-planning-data.mjs'), '--check'], { stdio: 'pipe' });
 });
 
 test('the product view: 25 areas, read-only, with level, owner and outstanding decision, and nothing that changes a setting', async () => {

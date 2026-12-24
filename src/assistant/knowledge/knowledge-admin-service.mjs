@@ -18,7 +18,7 @@ import { customerReply } from './knowledge-copy.mjs';
 import { PRODUCT_REGISTER, CLASSIFICATIONS, CONFIRMATION_STATES, CONFIRMATION_LEVELS, CONFIRMATION_LEVEL_NAMES, ENVIRONMENTS, PERMISSIONS, availabilityMatrix, registerSummary } from '../product-availability.mjs';
 import { RUNTIME_CONTROL_NAMES, readRuntimeControls, resolveEnvironment } from '../runtime-controls.mjs';
 
-// Planning data (AI-2C): generated from the planning documents by scripts/flexi-planning-data.mjs. Not knowledge.
+// Planning data (AI-2C): generated from the planning documents by src/assistant/planning/build-planning-data.mjs. Not knowledge.
 const planning = createRequire(import.meta.url);
 const FAQ_INVENTORY = Object.freeze(planning('../planning/faq-inventory.json').items);
 const PRODUCT_NOTES = Object.freeze(Object.fromEntries(planning('../planning/product-register-notes.json').products.map(n => [n.productKey, n])));
@@ -253,11 +253,9 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
   });
 
   /** The signed-in staff member's own knowledge permissions, read from the stored account. */
-  const me = async user => {
-    const actor = await actorOf(user);
-    if (!actor) return fail('not_signed_in', 401);
+  const me = user => as(user, ANY, async actor => {
     return { userId: actor.id, permissions: actor.permissions, all: KNOWLEDGE_SCOPES };
-  };
+  });
 
   const get = (user, articleId) => as(user, ANY, async () => {
     const found = await store.inspect(String(articleId));
