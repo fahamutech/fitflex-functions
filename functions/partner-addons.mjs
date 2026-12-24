@@ -83,17 +83,21 @@ async function mine(req) {
 }
 // P6.1 §3: buying, renewing, resuming or stopping an add-on needs explicit billing authority (a designated gym billing
 // owner; trainers and vendors are their own account). Reading what one holds does not.
-async function authorised(subject) {
+async function authorised(subject, { usageOrderOf = null } = {}) {
   const a = typeof plans.commercialAuthorityOf === 'function' ? await plans.commercialAuthorityOf(subject) : { authorised: true };
-  return a.authorised ? null : { error: a.reason, status: 409 };
+  if (a.authorised) return null;
+  // OD-1 (24 Dec 2026): an owner designated for some of their gyms may ORDER a prepaid usage pack that grants no
+  // entitlement: usage is funded only at designated gyms, so the pack can never benefit an undesignated gym.
+  if (a.scope?.usageOnly && usageOrderOf && await addOns.isUsageOnlyVersion(usageOrderOf)) return null;
+  return { error: a.reason, status: 409 };
 }
 // P6.1 §4: every partner answer passes an explicit partner response contract (`view`).
-const own = (work, view = partnerContract, { commercial = false } = {}) => async (req, res) => {
+const own = (work, view = partnerContract, { commercial = false, usageOrder = false } = {}) => async (req, res) => {
   try {
     const subject = await mine(req);
     if (subject.error) return res.status(subject.status).json({ error: subject.error });
     if (commercial) {
-      const refused = await authorised(subject);
+      const refused = await authorised(subject, { usageOrderOf: usageOrder ? body(req).addOnVersionId : null });
       if (refused) return res.status(refused.status).json({ error: refused.error });
     }
     return await answer(res, async () => { const o = await work(req, subject); return o?.error ? o : view(o); });
@@ -110,7 +114,7 @@ export const partnerOwnAddOns = {
 export const partnerOwnAddOnOrder = {
   created, method: 'post', path: '/partner/addons/orders',
   description: 'PARTNER_ADDONS. Purchase intent. Body { addOnVersionId, quantity?, billingPeriod?, startsAt? }: the caller orders an add-on for their own account. 409 self_service_disabled unless PARTNER_ADDONS_SELF_SERVICE is on (it is not: live partner purchases are not authorised). Creates a draft invoice; nothing is active until a payment is verified and approved.',
-  onGuard: partner('post'), onRequest: own((req, subject) => addOns.order({ ...body(req), subjectType: subject.subjectType, subjectId: subject.subjectId, billingAccountId: null, actor: req.user.sub, role: 'partner' }), partnerAddOnHeld, { commercial: true }),
+  onGuard: partner('post'), onRequest: own((req, subject) => addOns.order({ ...body(req), subjectType: subject.subjectType, subjectId: subject.subjectId, billingAccountId: null, actor: req.user.sub, role: 'partner' }), partnerAddOnHeld, { commercial: true, usageOrder: true }),
 };
 
 const ownInstance = (work, opts = { commercial: true }) => own(async (req, subject) => work(req, (await addOns.ownAccountId(subject)) || '-', subject), partnerAddOnHeld, opts);
