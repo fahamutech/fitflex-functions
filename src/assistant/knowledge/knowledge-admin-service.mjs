@@ -371,8 +371,22 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
     const d = result.diagnostics;
     const reply = customerReply(result.customer);
     const subject = d.matched ?? d.blocked?.[0] ?? null;
+    // What staff need to judge the result: where the answer comes from, what the product's standing is under this request's assumptions, and
+    // how far each language has got. Read for staff only; none of it is in the customer reply.
+    let about = null;
+    if (subject) {
+      const stored = (await catalogue()).find(a => a.articleKey === subject.articleKey)?.versions.find(v => v.version === subject.version) ?? null;
+      const product = registerSummary(register).find(x => x.productKey === subject.productKey) ?? null;
+      about = {
+        articleKey: subject.articleKey, version: subject.version, productKey: subject.productKey, capability: stored?.capability ?? null,
+        sourceRef: stored?.sourceRef ?? null, sourceVerifiedAt: stored?.sourceVerifiedAt ?? null, sensitivity: stored?.sensitivity ?? null,
+        languageStatus: stored?.languageStatus ?? null,
+        classification: product?.classification ?? null, confirmation: product?.confirmation ?? null, confirmationLevel: product?.confirmationLevel?.effective ?? null,
+        controls: Object.fromEntries((product?.controls ?? []).map(name => [name, used.runtime[name] === true])),
+      };
+    }
     return {
-      simulated: true,
+      simulated: true, subject: about,
       caller: { as: who, role, signedIn: Boolean(role), locale },
       assumptions: {
         environment: used.environment, environmentIsAssumed: assume.environment != null,

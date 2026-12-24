@@ -115,6 +115,16 @@ test('a simulation may assume a level for one request, and the register is untou
   assert.equal((await ask({ query: made.question, assume: { products: { gym_directory: { confirmationLevel: 'platinum' } } } })).status, 400);
   assert.equal(JSON.stringify(PRODUCT_REGISTER), before);
   assert.equal(ok(await ask({ query: made.question })).proposedCustomerResponse.kind, 'not_available', 'nothing was remembered');
+  // What staff see about the article in question: its source, the product's standing under the assumptions, and each language's progress.
+  const assumed = ok(await ask({ query: made.question, assume: on })).subject;
+  assert.deepEqual([assumed.articleKey, assumed.productKey, assumed.capability, assumed.sourceRef], [made.key, 'gym_directory', 'explain', 'synthetic AI-2C spec source']);
+  assert.deepEqual([assumed.classification, assumed.confirmation, assumed.confirmationLevel, assumed.controls.GYM_DIRECTORY], ['LIVE', 'confirmed', 'educational', true]);
+  assert.deepEqual(assumed.languageStatus, { en: 'approved', sw: 'missing' });
+  const real = ok(await ask({ query: made.question })).subject;
+  assert.deepEqual([real.articleKey, real.confirmation, real.controls.GYM_DIRECTORY], [made.key, 'unconfirmed', false], 'a withheld article is described to staff as it really stands');
+  // ... and none of it is in what the customer would be sent.
+  assert.doesNotMatch(JSON.stringify(ok(await ask({ query: made.question })).proposedCustomerResponse), /synthetic AI-2C spec source|gym_directory|unconfirmed/);
+  assert.equal(ok(await ask({ query: `nothing ${word(987)} matches` })).subject, null);
 });
 
 // ── language ─────────────────────────────────────────────────────────────────
