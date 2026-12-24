@@ -750,5 +750,6 @@ test('AC-25: nothing existing uses the assistant, and it adds no route', () => {
   // bfast mounts exported objects that have a path and a handler. The assistant exports none.
   for (const file of assistantFiles()) assert.doesNotMatch(source(file), /\bonRequest\b|\bonGuard\b|method:\s*'(get|post|put|delete)'/, file);
   assert.ok(!readdirSync(join(root, 'functions')).some(f => /assistant|flexi|\bai\b/i.test(f)));
-  assert.ok(!readdirSync(join(root, 'db', 'migrations')).some(f => /assistant|flexi/i.test(f)), 'no migration was added');
+  // AI-1 added no migration. AI-2A adds exactly one: the dormant knowledge tables (specs/assistant-ai2a-knowledge-db.specs.mjs).
+  assert.deepEqual(readdirSync(join(root, 'db', 'migrations')).filter(f => /assistant|flexi/i.test(f)), ['20270503100000-assistant-knowledge.cjs']);
 });
