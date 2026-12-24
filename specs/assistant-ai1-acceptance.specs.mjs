@@ -746,10 +746,20 @@ test('AC-25: nothing existing uses the assistant, and it adds no route', () => {
       if (/assistant\/|aiAssistantFlag|AI_ASSISTANT/.test(text) && !file.endsWith(join('shared', 'feature-flags.mjs'))) users.push(file.slice(root.length));
     }
   }
-  assert.deepEqual(users, [], 'no route, service, job or script imports the assistant or reads its switches');
+  // AI-2B (owner authorisation of 24 Dec 2026, §7) adds exactly two users, both for STAFF: the knowledge
+  // administration routes and the start-up code that builds their service. No customer route, job or script uses
+  // the assistant, and nothing reads the customer-facing switches.
+  assert.deepEqual(users.sort(), ['functions/assistant-knowledge-admin.mjs', 'src/bootstrap/services.mjs'], 'only the staff knowledge API uses the assistant');
+  for (const file of users) assert.doesNotMatch(readFileSync(join(root, file), 'utf8'), /aiAssistantFlag|AI_ASSISTANT|assistant-service|createAssistantService|assistant\/mock-|assistant\/provider/, `${file} must not reach the customer assistant`);
   // bfast mounts exported objects that have a path and a handler. The assistant exports none.
   for (const file of assistantFiles()) assert.doesNotMatch(source(file), /\bonRequest\b|\bonGuard\b|method:\s*'(get|post|put|delete)'/, file);
-  assert.ok(!readdirSync(join(root, 'functions')).some(f => /assistant|flexi|\bai\b/i.test(f)));
+  assert.deepEqual(readdirSync(join(root, 'functions')).filter(f => /assistant|flexi|\bai\b/i.test(f)), ['assistant-knowledge-admin.mjs']);
+  // Every route in that file is an /admin route behind the default-off switch, the admin sign-in and the ACL.
+  const routes = readFileSync(join(root, 'functions', 'assistant-knowledge-admin.mjs'), 'utf8');
+  assert.match(routes, /const BASE = '\/admin\/assistant\/knowledge';/);
+  assert.match(routes, /chain\(requireAiKnowledgeAdmin, requireAuth\('admin'\), requireAcl\(/);
+  assert.equal([...routes.matchAll(/onGuard:/g)].length, 1, 'one guard, shared by every route');
+  assert.doesNotMatch(routes, /method:\s*'(get|post|put|delete)'/, 'no route is declared outside route()');
   // AI-1 added no migration. AI-2A adds exactly one: the dormant knowledge tables (specs/assistant-ai2a-knowledge-db.specs.mjs).
   assert.deepEqual(readdirSync(join(root, 'db', 'migrations')).filter(f => /assistant|flexi/i.test(f)), ['20270503100000-assistant-knowledge.cjs']);
 });

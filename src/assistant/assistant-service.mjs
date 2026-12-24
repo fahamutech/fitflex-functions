@@ -45,9 +45,37 @@ const toolEvidence = name => ({ type: 'tool', name, source: SYNTHETIC_SOURCE });
 // ── Rendering: tool data → words, cards and actions. Every field of a card is picked by name. ──────────────────────
 const gymCard = g => ({ type: 'gym', gymId: g.id, name: g.name, area: g.area ?? null, accessLabel: g.accessLabel, eligibility: g.eligibility ?? (g.accessLabel === 'directory_only' ? 'directory_only' : 'unknown') });
 
+/**
+ * A reply from the knowledge base (AI-2B, knowledge-retrieval.mjs `createKnowledgeFaqTool`), already reduced to what
+ * a customer may see. An article explains; it is never the source of a balance, an expiry date, a payment's status,
+ * remaining visits, a current price, stock or a settlement: those come from the business tools, or not at all.
+ */
+const KNOWLEDGE_FALLBACK = Object.freeze({
+  clarify: R.CLARIFICATION_NEEDED, say_more: R.CLARIFICATION_NEEDED, no_answer: R.NO_INFORMATION, sign_in_required: R.SIGN_IN_REQUIRED,
+  not_for_role: R.NOT_AVAILABLE_FOR_ROLE, not_available: R.FEATURE_UNAVAILABLE, unavailable_now: R.TOOL_FAILED,
+  unsupported: R.UNSUPPORTED_ACTION, handoff: null,
+});
+function renderKnowledge(reply, locale) {
+  const both = text => ({ en: text, sw: text });   // the reply was prepared for this language already
+  const actions = reply.actions.map(name => (name === 'sign_in' ? SIGN_IN_ACTION : SUPPORT_ACTION));
+  const faqCard = a => ({ type: 'faq', articleId: a.articleKey, version: a.version, title: a.title });
+  if (reply.kind === 'answer') {
+    const a = reply.article;
+    return {
+      text: both(reply.notice ? `${reply.notice}\n\n${reply.text}` : reply.text), cards: [faqCard(a)],
+      evidence: [{ type: 'article', id: a.articleKey, version: a.version, locale: a.locale }],
+    };
+  }
+  return {
+    text: both(reply.text), cards: reply.options.map(faqCard), actions, authRequired: reply.kind === 'sign_in_required',
+    fallbackReason: Object.hasOwn(KNOWLEDGE_FALLBACK, reply.kind) ? KNOWLEDGE_FALLBACK[reply.kind] : R.NO_INFORMATION,
+  };
+}
+
 const RENDER = {
   [INTENTS.GENERAL_FAQ]: (article, { locale }) => {
     if (!article) return { text: COPY.noInformation, fallbackReason: R.NO_INFORMATION, actions: [SUPPORT_ACTION] };
+    if (article.knowledge === true) return renderKnowledge(article.byLocale[locale], locale);
     return {
       text: article.body,
       cards: [{ type: 'faq', articleId: article.id, version: article.version, title: article.title[locale] }],

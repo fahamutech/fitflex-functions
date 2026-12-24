@@ -639,9 +639,10 @@ test('dormant: no route, job or start-up code reaches the AI-2A modules; they ca
     }
   };
   walk('src'); walk('functions');
-  assert.deepEqual(users, []);
-  assert.ok(!fs.existsSync(path.join(root, 'functions', 'assistant.mjs')), 'no endpoint file');
-  assert.ok(fs.readdirSync(path.join(root, 'functions')).every(f => !/assistant|flexi|knowledge/i.test(f)));
+  // AI-2B adds the staff knowledge API (default off) and its start-up wiring; nothing else reaches these modules.
+  assert.deepEqual(users.sort(), ['functions/assistant-knowledge-admin.mjs', 'src/bootstrap/services.mjs']);
+  assert.ok(!fs.existsSync(path.join(root, 'functions', 'assistant.mjs')), 'no customer endpoint file');
+  assert.deepEqual(fs.readdirSync(path.join(root, 'functions')).filter(f => /assistant|flexi|knowledge/i.test(f)), ['assistant-knowledge-admin.mjs']);
   for (const f of mine) {
     const src = fs.readFileSync(path.join(root, f), 'utf8');
     assert.doesNotMatch(src, /\bfetch\(|https?:\/\/|node:(http|https|net|child_process)|process\.env\.[A-Z_]*(KEY|SECRET|TOKEN)/, f);

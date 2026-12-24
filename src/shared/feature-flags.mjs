@@ -1182,3 +1182,11 @@ export function aiAssistantFlags(env = process.env) {
 }
 /** True when the named assistant switch (and the umbrella) is on. Unknown names are off. */
 export const aiAssistantFlagOn = (name, env = process.env) => aiAssistantFlags(env)[name] === true;
+/**
+ * AI_KNOWLEDGE_ADMIN (AI-2B): the staff API for writing, reviewing and publishing what Flexi may say, and its
+ * retrieval simulator (functions/assistant-knowledge-admin.mjs). Off by default: every route answers 404
+ * feature_disabled. Deliberately NOT under AI_ASSISTANT, so the knowledge base can be prepared and reviewed while
+ * every customer-facing assistant switch stays off; turning it on shows nothing to any customer.
+ */
+export const aiKnowledgeAdminOn = () => on('AI_KNOWLEDGE_ADMIN');
+export const requireAiKnowledgeAdmin = gate(aiKnowledgeAdminOn);
