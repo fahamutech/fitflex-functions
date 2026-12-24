@@ -141,6 +141,9 @@ export function createPartnerCentreService({
       protectedBenefits: w.owner ? features.some(f => f.origin === 'arrangement' && f.protected) || (r.commercialTerms || []).some(t => t.protected) : false,
     };
     if (!w.owner) return { ...base, sections: { entitlements: true } };
+    // P7.0 closure §3 (OD-1 parity): for a partly designated owner, the server names the gyms a usage-only purchase
+    // covers and those it does not (with why). The apps show this before any confirmation; they never decide it.
+    if (w.authority?.scope?.usageOnly) base.viewer.usageScope = await usageScopeView(w.authority.scope);
     const account = w.account;
     const sections = {
       entitlements: true, plans: true, subscriptionActions: on('selfService') && !w.billedElsewhere, billing: on('billing'), addOns: on('addOns'), addOnOrdering: on('addOnsSelfService') && !w.billedElsewhere,
@@ -632,6 +635,14 @@ export function createPartnerCentreService({
   async function taxConfigured(account) {
     if (!account) return false;
     return Boolean(await B.jurisdictionAt(account, now(), db));
+  }
+  async function usageScopeView(scope) {
+    const ids = [...scope.gymIds, ...scope.excluded.map(e => e.gymId)];
+    const names = new Map((await db('Gym').whereIn('id', ids).select('id', 'name')).map(g => [g.id, g.name]));
+    return {
+      eligibleGyms: scope.gymIds.map(id => ({ id, name: names.get(id) ?? null })),
+      excludedGyms: scope.excluded.map(e => ({ id: e.gymId, name: names.get(e.gymId) ?? null, reason: e.reason })),
+    };
   }
   /** GET /partner/centre/billing-setup: the caller's setup state, what they sent, and whether a tax configuration applies. */
   async function billingSetup(claims) {

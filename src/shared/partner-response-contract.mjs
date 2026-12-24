@@ -9,8 +9,8 @@
 //      arrangement identifiers, other account identifiers, finance notes, provider references and evidence.
 //   3. P7.0 closure §5: an explicit ALLOW-LIST per partner endpoint family (`partner-response-allowlist.mjs`): a key
 //      that is not named there for that family does not leave, so a field added to a service later is withheld until
-//      someone reviews it and adds it. The deny-list above still applies first. Map keys that are data (entitlement keys
-//      such as `gym.photos`, and `*`) are not field names and pass.
+//      someone reviews it and adds it. The deny-list above still applies first. Map keys that are data (dotted registry
+//      keys such as `gym.photos` or a meter key, and `*`) are not field names and pass.
 //      Under the test runner on the isolated CI database an unlisted key is an error (the CI contract check); in any
 //      other process it is dropped and its NAME (never its value) is logged once.
 // Admin routes never use this module: administrative auditability is unchanged.
@@ -40,8 +40,11 @@ export const PARTNER_INTERNAL_KEYS = Object.freeze(new Set([
 /** The partner endpoint families with their own allow-list. */
 export const PARTNER_RESPONSE_GROUPS = Object.freeze(Object.keys(PARTNER_ALLOWED_KEYS));
 const ALLOWED = Object.fromEntries(Object.entries(PARTNER_ALLOWED_KEYS).map(([g, keys]) => [g, new Set(keys)]));
-/** Keys that are data, not field names: entitlement keys (`gym.photos`, `trainer.clients`, `vendor.stock`) and the wildcard. */
-export const PARTNER_DATA_KEY = /^(\*|(gym|trainer|vendor)\.[a-z0-9_]+)$/;
+/**
+ * Keys that are data, not field names: dotted lowercase registry keys (feature and limit keys such as `gym.photos`,
+ * `clients.active`; meter keys such as `gym.checkins`) and the wildcard. Field names are camelCase and never dotted.
+ */
+export const PARTNER_DATA_KEY = /^(\*|[a-z0-9_]+(\.[a-z0-9_]+)+)$/;
 
 /** strict (test runner on the isolated CI database, or PARTNER_CONTRACT_STRICT=1) | record (PARTNER_CONTRACT_RECORD=<file>) | drop */
 export function partnerContractMode(env = process.env) {

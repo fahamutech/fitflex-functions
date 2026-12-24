@@ -149,15 +149,16 @@ export function createPartnerPlanService({
     const current = new Map();
     for (const r of rows) if (!current.has(r.gymId)) current.set(r.gymId, r);
     const designatedToMe = [];
+    const excluded = []; // P7.0 closure §3: which gyms a usage-only purchase does NOT cover, and why
     let elsewhere = false;
     let undecided = false;
     for (const gymId of gyms) {
       const row = current.get(gymId);
-      if (!row) { undecided = true; continue; }
+      if (!row) { undecided = true; excluded.push({ gymId, reason: 'billing_owner_not_designated' }); continue; }
       // A designation only counts while that person is still an open owner of the gym.
       const owners = await ownersOfGym(gymId, q);
-      if (!owners.some(o => o.id === row.ownerUserId)) { undecided = true; continue; }
-      if (row.ownerUserId === subject.subjectId) designatedToMe.push(gymId); else elsewhere = true;
+      if (!owners.some(o => o.id === row.ownerUserId)) { undecided = true; excluded.push({ gymId, reason: 'billing_owner_not_designated' }); continue; }
+      if (row.ownerUserId === subject.subjectId) designatedToMe.push(gymId); else { elsewhere = true; excluded.push({ gymId, reason: 'billed_to_another_owner' }); }
     }
     if (designatedToMe.length && !undecided) return { authorised: true, basis: 'designated', gymIds: designatedToMe };
     // OD-1 (owner decision, 24 Dec 2026): authority at the affected scope. Plans and entitlement add-ons belong to the
@@ -166,7 +167,7 @@ export function createPartnerPlanService({
     // different: a gym's usage is funded only when that gym is designated to the funding account (usage-service
     // `allocate`), so prepaid usage packs and postpaid overage cover bought now can only ever be used at the gyms in
     // `scope.gymIds`. `scope` names that narrower authority; it never makes `authorised` true.
-    if (designatedToMe.length) return { authorised: false, reason: 'billing_owner_not_designated', gymIds: gyms, scope: { usageOnly: true, gymIds: designatedToMe } };
+    if (designatedToMe.length) return { authorised: false, reason: 'billing_owner_not_designated', gymIds: gyms, scope: { usageOnly: true, gymIds: designatedToMe, excluded } };
     return { authorised: false, reason: elsewhere ? 'billed_to_another_owner' : 'billing_owner_not_designated', gymIds: gyms };
   }
 

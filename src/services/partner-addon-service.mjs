@@ -1171,6 +1171,8 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
         addOn: addOnShape(full.addOn), version: versionShape(full.version), prices: prices.map(p => ({ billingPeriod: p.billingPeriod, priceTzs: n(p.priceTzs) })),
         forSale: ['recurring', 'one_time'].includes(full.version.billingModel) && prices.length > 0,
         eligible: ok.ok, reason: ok.ok ? null : ok.error, detail: ok.ok ? null : rest(ok), heldQuantity: held.filter(h => h.addOnId === full.addOn.id).reduce((s, h) => s + h.quantity, 0),
+        // P7.0 closure §3: a prepaid usage pack that grants nothing account-wide (OD-1 usage-only purchase).
+        usageOnly: usageOnlyFull(full),
       });
     }
     return {
@@ -1289,11 +1291,15 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
   }
 
   /** OD-1: true only for a prepaid usage pack whose version grants no feature and no limit (usage-scoped by design). */
+  function usageOnlyVersionRow(v) {
+    if (!v || v.kind !== 'consumption_pack') return false;
+    const g = (typeof v.grants === 'string' ? JSON.parse(v.grants) : v.grants) || {};
+    return !Object.keys(g.features || {}).length && !Object.keys(g.limits || {}).length;
+  }
+  const usageOnlyFull = full => usageOnlyVersionRow(full?.version);
   async function isUsageOnlyVersion(addOnVersionId) {
     const v = typeof addOnVersionId === 'string' ? await db('PartnerAddOnVersion').where({ id: addOnVersionId }).first('kind', 'grants') : null;
-    if (!v || v.kind !== 'consumption_pack') return false;
-    const g = v.grants || {};
-    return !Object.keys(g.features || {}).length && !Object.keys(g.limits || {}).length;
+    return usageOnlyVersionRow(v);
   }
 
   return {
