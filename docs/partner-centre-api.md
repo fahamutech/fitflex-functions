@@ -54,8 +54,9 @@ Billing authority is explicitly designated and independent of payout authority.
 | Gym staff, vendor staff | never (403) | plan and what it allows |
 
 - A designation counts only while that person is still an open owner of the gym.
-- An owner with several gyms buys only when **every** one of their open gyms has a billing owner decided (to them or to another owner). While any gym has none, the answer is `billing_owner_not_designated` (security re-review M-3; open owner decision OD-1).
-- `billingOwnerOfGym` (designated → payout owner → oldest owner) is unchanged and is used only for **attribution**: whose existing plan the gym's staff read, and whose account usage is recorded against. It is never authority.
+- **OD-1 (owner decision, 24 Dec 2026): authority at the affected scope.** Plans and add-ons that grant features or limits belong to the whole owner account (one `PartnerBillingAccount`, no location scope; the owner acts at every one of their gyms with it). So an owner with several gyms still cannot buy or change those while any of their open gyms has no billing owner decided: `billing_owner_not_designated` (conservative, as in M-3). Usage is scoped by gym (below), so the same owner, if designated at one or more gyms, **may** order a prepaid usage pack that grants no feature or limit (`kind = consumption_pack`) and ask for postpaid overage cover. `commercialAuthorityOf` then returns `authorised: false` with `scope: { usageOnly: true, gymIds }`; the overview shows `viewer.usagePurchasingOnly: true` and `sections.usagePackOrdering`.
+- **Usage funding follows designation (P7.0 §4).** A gym's usage (`contextType = gym`) is funded by a gym-owner account only while that gym is designated to that account. Usage attributed through the payout-owner or oldest-owner fallback, or a gym designated to another owner, is still recorded (operational visibility) but funded by nothing (no allowance, pack or overage): allocation `exception` with reason `billing_owner_not_designated`, plus an `unfunded_usage` exception (`obligation: none`, `attribution`, `gymId`) for finance to resolve. No rating, no charge.
+- `billingOwnerOfGym` (designated → payout owner → oldest owner) is unchanged and is used only for **attribution**: whose existing plan the gym's staff read, and whose account usage is recorded against. It is never authority, and (P7.0 §4) a fallback attribution never funds usage, so it can create no charge or obligation. Its other consumers are read-only: commercial observation and shadow measurement, admin billing-owner views.
 - Nothing is moved when a designation is set or changed: subscriptions, invoices, credits, add-ons, usage obligations, arrangements and history stay with the account that holds them.
 - Operational access and existing benefits are unaffected by a missing designation.
 - Resolution workflow: Admin → Commercial → billing owner (`GET /admin/partner-commercial/gyms/:gymId/billing-owner`, request kind `billing_owner_set`, maker + checker).
@@ -66,7 +67,8 @@ Billing authority is explicitly designated and independent of payout authority.
 
 Every partner answer from the centre, plans, billing, add-on, usage and provider-payment routes passes `src/shared/partner-response-contract.mjs`:
 - a deny-list removes, at any depth: staff and approver ids, request/decision/arrangement/case/charge/price ids, tax policy references, evidence, review/verification/fulfilment/internal/finance/decision notes, billing-account and subject ids, provider references and transaction ids, raw payloads, callbacks, signatures, phone numbers and fingerprints;
-- add-on answers are built from allow-lists (`partnerAddOnOffers`, `partnerAddOnHeld`, `partnerAddOnPreview`).
+- add-on answers are built from allow-lists (`partnerAddOnOffers`, `partnerAddOnHeld`, `partnerAddOnPreview`);
+- (P7.0 §4) an entitlement source (`includedBy`, `sources`) whose `source` is `arrangement`, `override` or `cohort` loses its `id`; `overrideId` and `cohortId` are deny-listed. An add-on source keeps the partner's own instance ids.
 Admin routes are unchanged and keep their audit detail.
 
 ## 3. Reads
@@ -154,6 +156,7 @@ New tables: `PartnerBillingEnquiry` and `PartnerBillingEnquiryMessage`, added by
 - The related record must be the caller's own; any other reads as 404.
 - Limits (P6.1 §7, configurable, see §1): 5 open ordinary enquiries, 50 messages per enquiry, 3 partner messages in a row.
 - Payment and invoice problems (`unrecognised_payment`, `payment_not_confirmed`, `invoice_discrepancy`) are never stopped by the ordinary limit: they have their own cap (10, 409 `too_many_open_financial_enquiries`). The ordinary refusal lists them in `financialCategoriesStillOpen`.
+- **Escalation at the financial cap (P7.0 §5).** A new discrepancy that names one of the partner's own records (`relatedType` + `relatedId`: invoice, payment attempt, payment notice, add-on, subscription, usage event) with no open case is accepted past the cap: 201 with `escalated: true`, queue `finance`, event data `escalatedOverLimit: true`. One open case per record (duplicates are pointed to it), so the partner's own records bound it. A financial enquiry naming no record at the cap is refused with `openFinancialEnquiries: [{ enquiryId, reference }]` and `escalation: 'name_the_invoice_or_payment'`. Existing cases stay readable and open to follow-ups (3 in a row, 50 per case).
 - The same category about the same record (or with no record) while one is open: 409 `duplicate_enquiry` with `enquiryId` and `reference` of the existing case, so history is never hidden.
 - Each enquiry carries `queue`: `finance` (payment/invoice) or `support`. The admin list shows open `finance` enquiries first.
 - FitFlex replies show as `fitflex`, never as a staff name.
@@ -188,6 +191,13 @@ Why self-service requests were drafts until P6.1: in P4 only the scheduled renew
 With `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (off), `issueIfStandard` issues the draft of a partner's own request at once only when that request created the draft (never a draft it joined; security re-review H-1), every charge on it is a plan or add-on purchase made by the same person, and **every** charge on it is standard: decided `charge` with reason `standard`, no discount, no request reference, not a replacement, pending. The same numbering series, tax, due date, event, audit and notice as a manual issue are used. Discounts, exemptions, commitments, held charges, admin-made subscriptions and negotiated arrangements stay drafts for a person (maker-checker unchanged). Renewals already issue this way under `PARTNER_BILLING_INVOICING`. Approved packs follow the add-on order path. The partner answer then says `awaiting: 'payment'` with the issued invoice's number, total, balance and due date; otherwise `awaiting: 'invoice_issue'`.
 
 ## 7. Endpoint signatures (CONTRIBUTING rule 6)
+
+**P7.0 (24 Dec 2026):** no new route and no route removed.
+- `POST /partner/addons/orders`: a usage-only owner (OD-1) may order a `consumption_pack` version that grants no feature or limit; every other version is still refused `billing_owner_not_designated`.
+- `POST /partner/usage/overage-authorizations`: accepted for a usage-only owner (still needs `PARTNER_ADDONS_SELF_SERVICE`, and only files a request for a second person).
+- `POST /partner/centre/enquiries`: at the financial cap, a named-record discrepancy returns 201 `escalated: true`; the 409 at the cap adds `openFinancialEnquiries` and `escalation`.
+- `GET /partner/centre`: adds `viewer.usagePurchasingOnly` and `sections.usagePackOrdering`.
+- Usage allocation (no route): gym usage attributed by fallback is held (`exception`, reason `billing_owner_not_designated`). Payout routing, settlement and pricing constants are unchanged.
 
 **P6.1 (23 Dec 2026):**
 - New routes: `GET|POST /partner/centre/billing-setup`, `GET /admin/partner-billing/setups`, `POST /admin/partner-billing/setups/:id/correction`, `POST /admin/partner-billing/setups/:id/approve`.
