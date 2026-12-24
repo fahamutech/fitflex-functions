@@ -423,13 +423,10 @@ export function createLoyaltyRedemptionService({ db, flags, now = () => new Date
     const u = plain(await q('User').where({ id: actorId }).first('id', 'userType', 'accountStatus', 'aclPermissions', 'gymId', 'gymIds', 'displayName'));
     if (!u || u.accountStatus !== 'active') return null;
     const gyms = Array.isArray(u.gymIds) && u.gymIds.length ? u.gymIds : (u.gymId ? [u.gymId] : []);
-    let role = null;
-    if (u.userType === 'gym_operator') {
-      role = gyms.includes(gymId) ? 'owner' : null;
-    } else if (u.userType === 'gym_staff') {
-      const acl = Array.isArray(u.aclPermissions) ? u.aclPermissions : [];
-      role = acl.includes(R.STAFF_SCOPE_REDEEM) && gyms.includes(gymId) ? 'staff' : null;
-    }
+    // D-R119: redemption follows the redeem permission alone (owner, or staff holding loyalty_redeem). loyalty_manage
+    // neither grants it nor takes it away: staff holding both scopes redeem as 'staff'.
+    const access = R.gymLoyaltyAccess(u);
+    const role = access.redeem && gyms.includes(gymId) ? (access.role === 'owner' ? 'owner' : 'staff') : null;
     return role ? { id: u.id, role, displayName: u.displayName } : null;
   }
 
