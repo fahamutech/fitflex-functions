@@ -80,22 +80,23 @@ export function createPartnerPlanService({
   orgAuthzMode = defaultOrgAuthzMode,
   enforceMode = defaultEnforceMode,
 }) {
-  const userRow = id => (id ? db('User').where({ id }).first() : null);
+  // `q` (P7.0 L-2): the caller's transaction, so authority can be read again inside a purchase. Default: the pool.
+  const userRow = (id, q = db) => (id ? q('User').where({ id }).first() : null);
   const open = row => row && !CLOSED_ACCOUNTS.has(row.accountStatus);
 
   /** Gyms a gym account acts at: the stored list, or (enforce) its ACTIVE memberships in that role. */
-  async function gymIdsOf(me) {
+  async function gymIdsOf(me, q = db) {
     if (orgAuthzMode() !== 'enforce') return ownGymIds(me);
     const role = me.userType === 'gym_operator' ? 'owner' : 'staff';
-    return db('OrgMembership').where({ personaId: me.id, orgType: 'gym', role, status: 'active' }).pluck('gymId');
+    return q('OrgMembership').where({ personaId: me.id, orgType: 'gym', role, status: 'active' }).pluck('gymId');
   }
 
   /** Every open owner account of a gym: the stored lists and, with memberships enforced, active owner memberships. */
-  async function ownersOfGym(gymId) {
-    const operators = await db('User').where({ userType: 'gym_operator' }).select('id', 'gymId', 'gymIds', 'accountStatus', 'createdAt');
+  async function ownersOfGym(gymId, q = db) {
+    const operators = await q('User').where({ userType: 'gym_operator' }).select('id', 'gymId', 'gymIds', 'accountStatus', 'createdAt');
     const byId = new Map(operators.filter(u => ownGymIds(u).includes(gymId)).map(u => [u.id, u]));
     if (orgAuthzMode() === 'enforce') {
-      const ids = await db('OrgMembership').where({ gymId, orgType: 'gym', role: 'owner', status: 'active' }).whereNotNull('personaId').pluck('personaId');
+      const ids = await q('OrgMembership').where({ gymId, orgType: 'gym', role: 'owner', status: 'active' }).whereNotNull('personaId').pluck('personaId');
       for (const u of operators) if (ids.includes(u.id)) byId.set(u.id, u);
     }
     return [...byId.values()].filter(open);
@@ -128,16 +129,22 @@ export function createPartnerPlanService({
    * read, so operational access, existing subscriptions and protected benefits are kept; it is attribution, not authority.
    * → { authorised: true, basis } | { authorised: false, reason: billing_owner_not_designated | billed_to_another_owner | staff, gymIds? }
    */
-  async function commercialAuthorityOf(subject) {
+  async function commercialAuthorityOf(subject, { trx = null } = {}) {
     if (!subject || subject.error) return { authorised: false, reason: 'no_subject' };
     if (!subject.self) return { authorised: false, reason: 'staff' };
     // Trainers and vendors are their own billing account.
     if (subject.subjectType !== 'gym_owner') return { authorised: true, basis: 'own_account' };
-    const me = await userRow(subject.subjectId);
-    const gyms = [...new Set(await gymIdsOf(me))].sort();
+    const q = trx || db;
+    const me = await userRow(subject.subjectId, q);
+    if (!me) return { authorised: false, reason: 'billing_owner_not_designated', gymIds: [] };
+    const gyms = [...new Set(await gymIdsOf(me, q))].sort();
     if (!gyms.length) return { authorised: false, reason: 'billing_owner_not_designated', gymIds: [] };
+    // P7.0 L-2: inside a purchase, hold every one of the owner's gyms' billing-owner locks (shared, in gym order) for the
+    // rest of the transaction. A designation change takes the same lock exclusively (billing_owner_set apply), so it
+    // either commits before this read (and is seen) or waits until the purchase has committed.
+    if (trx) for (const gymId of gyms) await lockGymBillingOwner(trx, gymId, { shared: true });
     const at = now();
-    const rows = await db('PartnerGymBillingOwner').whereIn('gymId', gyms).where('startsAt', '<=', at)
+    const rows = await q('PartnerGymBillingOwner').whereIn('gymId', gyms).where('startsAt', '<=', at)
       .where(b => b.whereNull('endsAt').orWhere('endsAt', '>', at)).orderBy('startsAt', 'desc');
     const current = new Map();
     for (const r of rows) if (!current.has(r.gymId)) current.set(r.gymId, r);
@@ -148,7 +155,7 @@ export function createPartnerPlanService({
       const row = current.get(gymId);
       if (!row) { undecided = true; continue; }
       // A designation only counts while that person is still an open owner of the gym.
-      const owners = await ownersOfGym(gymId);
+      const owners = await ownersOfGym(gymId, q);
       if (!owners.some(o => o.id === row.ownerUserId)) { undecided = true; continue; }
       if (row.ownerUserId === subject.subjectId) designatedToMe.push(gymId); else elsewhere = true;
     }
@@ -161,6 +168,24 @@ export function createPartnerPlanService({
     // `scope.gymIds`. `scope` names that narrower authority; it never makes `authorised` true.
     if (designatedToMe.length) return { authorised: false, reason: 'billing_owner_not_designated', gymIds: gyms, scope: { usageOnly: true, gymIds: designatedToMe } };
     return { authorised: false, reason: elsewhere ? 'billed_to_another_owner' : 'billing_owner_not_designated', gymIds: gyms };
+  }
+
+  /** P7.0 L-2: the per-gym billing-owner lock (transaction-scoped advisory lock; shared for purchases, exclusive for changes). */
+  async function lockGymBillingOwner(trx, gymId, { shared = false } = {}) {
+    await trx.raw(`SELECT ${shared ? 'pg_advisory_xact_lock_shared' : 'pg_advisory_xact_lock'}(hashtextextended(?, 0))`, [`partner_gym_billing_owner:${gymId}`]);
+  }
+
+  /**
+   * P7.0 L-2: a guard a purchase runs INSIDE its own transaction, after its account lock: authority is read again under
+   * the gym billing-owner locks, never only before the transaction. `usageOnly`: usage-scoped authority (OD-1) is enough.
+   * → null (allowed) | { error, status }
+   */
+  function authorityGuard(subject, { usageOnly = false } = {}) {
+    return async (trx) => {
+      const a = await commercialAuthorityOf(subject, { trx });
+      if (a.authorised || (usageOnly && a.scope?.usageOnly)) return null;
+      return { error: a.reason || 'billing_owner_not_designated', status: 409 };
+    };
   }
 
   /**
@@ -462,5 +487,5 @@ export function createPartnerPlanService({
     };
   }
 
-  return { subjectOf, gymIdsOf, commercialAuthorityOf, resolve, resolveCached, invalidate, cacheStats: () => ({ ...cacheStats, size: cache.size, ttlMs: RESOLVE_CACHE_MS }), billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
+  return { subjectOf, gymIdsOf, commercialAuthorityOf, authorityGuard, lockGymBillingOwner, resolve, resolveCached, invalidate, cacheStats: () => ({ ...cacheStats, size: cache.size, ttlMs: RESOLVE_CACHE_MS }), billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
 }

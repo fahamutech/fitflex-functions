@@ -45,7 +45,8 @@ async function answer(res, work) {
   }
 }
 // P6.1 §4: every partner answer goes through the partner response contract; admin answers do not.
-const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o); });
+const GROUP = 'centre'; // P7.0 §5 allow-list family
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o, GROUP); });
 const text = v => (typeof v === 'string' ? v : undefined);
 const body = req => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 
@@ -170,4 +171,12 @@ export const adminPartnerBillingSetupApprove = {
   onGuard: adminWrite('post'),
   // Security re-review M-1: the tax request is filed only by a reviewer who may file commercial configuration requests.
   onRequest: (req, res) => answer(res, () => svc.adminSetupApprove(req.params.id, req.user.sub, { canFileJurisdiction: !req.user?.portalUser || (Array.isArray(req.user.aclPermissions) && req.user.aclPermissions.includes('partner_commercial')) })),
+};
+// P7.0 L-3: recovery for an approved setup whose tax configuration was not filed. Idempotent: an existing pending or
+// approved request is returned, a matching pending request is linked, never a second one.
+export const adminPartnerBillingSetupFileJurisdiction = {
+  created, method: 'post', path: '/admin/partner-billing/setups/:id/file-jurisdiction',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`; filing needs `partner_commercial`): file the tax configuration an approved setup asked for, once. 409 setup_not_approved. Reconcile with GET /admin/partner-billing/setups?status=needs_filing.',
+  onGuard: adminWrite('post'),
+  onRequest: (req, res) => answer(res, () => svc.adminSetupFileJurisdiction(req.params.id, req.user.sub, { canFileJurisdiction: !req.user?.portalUser || (Array.isArray(req.user.aclPermissions) && req.user.aclPermissions.includes('partner_commercial')) })),
 };

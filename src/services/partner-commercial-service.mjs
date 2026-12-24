@@ -834,6 +834,9 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       async apply(trx, r, { approver, at }) {
         const p = r.payload;
         const start = later(r.effectiveFrom ? new Date(r.effectiveFrom) : null, at);
+        // P7.0 L-2: exclusive gym billing-owner lock. A purchase in flight holds it shared and re-reads its authority
+        // under it, so this change waits for that purchase to commit, and every later purchase sees the change.
+        if (typeof plans.lockGymBillingOwner === 'function') await plans.lockGymBillingOwner(trx, p.gymId);
         const open = await trx('PartnerGymBillingOwner').where({ gymId: p.gymId }).whereNull('endsAt').forUpdate().first();
         if (open) {
           if (new Date(open.startsAt) >= start) return fail('later_transfer_exists', 409);

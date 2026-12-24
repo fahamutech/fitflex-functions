@@ -787,3 +787,112 @@ test('P7.0 §5: at the financial enquiry limit a new discrepancy about a named r
     ok(await api('POST', `${PC}/enquiries/${first.id}/messages`, p.claims, { message: 'Adding the receipt number from my bank.' }));
   } finally { delete process.env.PARTNER_ENQUIRY_MAX_OPEN_FINANCIAL; }
 });
+
+// ── P7.0 closure: L-1, L-2, L-3 ─────────────────────────────────────────────
+const settled = p => Promise.race([p.then(() => true, () => true), new Promise(r => setTimeout(() => r(false), 400))]);
+
+test('P7.0 L-2: a purchase re-reads billing authority inside its transaction; a designation change in flight makes it wait, then it is refused', async () => {
+  const g = await gym();
+  const o = await user('gym_operator', { gymId: g, gymIds: [g] });
+  await designate(g, o);
+  const claims = { sub: o, userType: 'gym_operator', gymIds: [g] };
+  const accountId = (await db('PartnerBillingAccount').where({ subjectType: 'gym_owner', subjectId: o }).first()).id;
+  // A designation change for this gym is being applied (it holds the gym's billing-owner lock, exclusively).
+  const trx = await db.transaction();
+  let pending;
+  try {
+    await partnerPlanService.lockGymBillingOwner(trx, g);
+    // The owner is still designated when the request is checked before its transaction, so the old check alone would pass.
+    pending = api('POST', `${PC}/subscription/subscribe`, claims, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' });
+    assert.equal(await settled(pending), false, 'the purchase waits for the designation change');
+    await trx('PartnerGymBillingOwner').where({ gymId: g }).whereNull('endsAt').update({ endsAt: new Date() });
+    await trx.commit();
+  } catch (err) { await trx.rollback(); throw err; }
+  const r = await pending;
+  assert.equal(r.status, 409, JSON.stringify(r.body)); assert.equal(r.body.error, 'billing_owner_not_designated');
+  assert.equal(await subRow(accountId), undefined, 'nothing was bought');
+  // Once designated again, the same purchase goes through (the lock never blocks an unchanged designation).
+  await commercial('billing_owner_set', { gymId: g, ownerUserId: o, commitmentsReviewed: true });
+  partnerPlanService.invalidate();
+  ok(await api('POST', `${PC}/subscription/subscribe`, claims, { planVersionId: PLAN_GYM.versionId, billingPeriod: 'monthly' }), 201);
+});
+
+test('P7.0 L-2: an overage authorisation for a gym owner is refused at the second approval if the owner has lost every designation since it was filed', async () => {
+  process.env.PARTNER_USAGE = '1'; partnerPlanService.invalidate();
+  try {
+    const g = await gym();
+    const o = await user('gym_operator', { gymId: g, gymIds: [g] });
+    await designate(g, o);
+    const accountId = (await db('PartnerBillingAccount').where({ subjectType: 'gym_owner', subjectId: o }).first()).id;
+    const payload = { billingAccountId: accountId, capTzs: 5000, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(), partnerReference: 'Spec P7.0 written authorisation' };
+    const filed = ok(await api('POST', `${B}/requests`, A.adjMaker, { kind: 'usage_overage_authorize', payload, reason: 'Spec P7.0 overage' }), 201).request;
+    await db('PartnerGymBillingOwner').where({ gymId: g }).whereNull('endsAt').update({ endsAt: new Date() });
+    const d = await api('POST', `${B}/requests/${filed.id}/decide`, A.adjApprover, { decision: 'approve' });
+    assert.equal(d.status, 409, JSON.stringify(d.body)); assert.equal(d.body.error, 'billing_owner_not_designated');
+    assert.equal(await db('PartnerUsageOverageAuthorization').where({ billingAccountId: accountId }).first(), undefined, 'no obligation was created');
+  } finally { delete process.env.PARTNER_USAGE; partnerPlanService.invalidate(); }
+});
+
+test('P7.0 L-1: an undesignated gym owner may send billing details, but finance cannot approve them (or file a tax configuration) until the owner is designated', async () => {
+  const g = await gym();
+  const o = await user('gym_operator', { gymId: g, gymIds: [g] });
+  const claims = { sub: o, userType: 'gym_operator', gymIds: [g] };
+  const s = ok(await api('POST', `${PC}/billing-setup`, claims, { legalName: 'Spec Gym Ltd', addressLine: 'Plot 7, Test Road', region: 'Dodoma', requestedJurisdiction: 'TZ-P6' }), 201).setup;
+  assert.equal(s.state, 'pending_review', 'preliminary collection is allowed');
+  const r = await api('POST', `${B}/setups/${s.id}/approve`, A.billingCfg);
+  assert.equal(r.status, 409, JSON.stringify(r.body)); assert.equal(r.body.error, 'billing_authority_required'); assert.equal(r.body.reason, 'billing_owner_not_designated');
+  const row = await db('PartnerBillingSetup').where({ id: s.id }).first();
+  assert.equal(row.status, 'submitted', 'the details stay waiting for review'); assert.equal(row.jurisdictionRequestId, null);
+  const accountId = row.billingAccountId;
+  assert.equal(await db('PartnerFinancialRequest').where({ kind: 'tax_jurisdiction_change', billingAccountId: accountId }).first(), undefined, 'no tax request was filed');
+  // Finance can still ask for a correction (it grants nothing).
+  ok(await api('POST', `${B}/setups/${s.id}/correction`, A.billing, { reason: 'Spec: please confirm the region.' }));
+  const again = ok(await api('POST', `${PC}/billing-setup`, claims, { legalName: 'Spec Gym Ltd', addressLine: 'Plot 7, Test Road', region: 'Dodoma', requestedJurisdiction: 'TZ-P6' }), 201).setup;
+  await commercial('billing_owner_set', { gymId: g, ownerUserId: o, commitmentsReviewed: true });
+  partnerPlanService.invalidate();
+  const ap = ok(await api('POST', `${B}/setups/${again.id}/approve`, A.billingCfg));
+  assert.equal(ap.setup.state, 'approved'); assert.equal(ap.jurisdiction.filed, true);
+});
+
+test('P7.0 L-3: a tax configuration an approved setup asked for is filed once: recovery, reconciliation list, repeat and concurrent presses, and a request filed another way is linked', async () => {
+  const submit = async () => {
+    const t = await user('trainer'); const T = { sub: t, userType: 'trainer' };
+    const s = ok(await api('POST', `${PC}/billing-setup`, T, { legalName: `Spec Coach ${t.slice(-4)}`, addressLine: 'Plot 5, Test Road', region: 'Mbeya', requestedJurisdiction: 'TZ-P6' }), 201).setup;
+    // Approved by a reviewer who may not file commercial configuration: approved, nothing filed (the gap L-3 recovers).
+    const a = ok(await api('POST', `${B}/setups/${s.id}/approve`, A.billing));
+    assert.equal(a.jurisdiction.filed, false); assert.equal(a.jurisdiction.reason, 'commercial_maker_required');
+    const accountId = (await db('PartnerBillingSetup').where({ id: s.id }).first()).billingAccountId;
+    return { id: s.id, accountId };
+  };
+  const taxRequests = accountId => db('PartnerFinancialRequest').where({ kind: 'tax_jurisdiction_change', billingAccountId: accountId }).pluck('id');
+
+  const one = await submit();
+  assert.ok(ok(await api('GET', `${B}/setups?status=needs_filing`, A.view)).setups.some(x => x.id === one.id), 'the reconciliation list shows it');
+  assert.equal((await api('POST', `${B}/setups/${one.id}/file-jurisdiction`, A.view)).status, 403);
+  const noCfg = ok(await api('POST', `${B}/setups/${one.id}/file-jurisdiction`, A.billing));
+  assert.equal(noCfg.jurisdiction.filed, false); assert.equal(noCfg.jurisdiction.reason, 'commercial_maker_required');
+  const f1 = ok(await api('POST', `${B}/setups/${one.id}/file-jurisdiction`, A.billingCfg));
+  assert.equal(f1.jurisdiction.filed, true); assert.equal(f1.jurisdiction.needsSecondApprover, true);
+  const f2 = ok(await api('POST', `${B}/setups/${one.id}/file-jurisdiction`, A.billingCfg));
+  assert.equal(f2.jurisdiction.alreadyFiled, true); assert.equal(f2.jurisdiction.requestId, f1.jurisdiction.requestId);
+  assert.deepEqual(await taxRequests(one.accountId), [f1.jurisdiction.requestId], 'one request, never a second');
+  assert.equal(ok(await api('GET', `${B}/setups?status=needs_filing`, A.view)).setups.some(x => x.id === one.id), false);
+  assert.equal(await db('PartnerTaxJurisdictionAssignment').where({ billingAccountId: one.accountId }).first(), undefined, 'nothing changes before the second person approves');
+
+  // Two finance people press at the same moment: one request.
+  const two = await submit();
+  const both = await Promise.all([1, 2].map(() => api('POST', `${B}/setups/${two.id}/file-jurisdiction`, A.billingCfg)));
+  for (const b of both) assert.equal(b.status, 200, JSON.stringify(b.body));
+  assert.equal((await taxRequests(two.accountId)).length, 1);
+  assert.equal(new Set(both.map(b => b.body.jurisdiction.requestId)).size, 1);
+
+  // A pending request for the same account and configuration, filed the ordinary way, is linked rather than duplicated.
+  const three = await submit();
+  const other = ok(await api('POST', `${B}/requests`, A.cfgMaker, { kind: 'tax_jurisdiction_change', payload: { billingAccountId: three.accountId, jurisdiction: 'TZ-P6' }, reason: 'Spec P7.0 filed by hand' }), 201).request;
+  const linked = ok(await api('POST', `${B}/setups/${three.id}/file-jurisdiction`, A.billingCfg));
+  assert.equal(linked.jurisdiction.linked, true); assert.equal(linked.jurisdiction.requestId, other.id);
+  assert.deepEqual(await taxRequests(three.accountId), [other.id]);
+
+  // A setup that is not approved cannot be filed; an unknown one is 404.
+  assert.equal((await api('POST', `${B}/setups/pset_nope/file-jurisdiction`, A.billingCfg)).status, 404);
+});

@@ -464,11 +464,18 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
    * An add-on that follows the subscription needs one: it starts at the next renewal on the same invoice
    * (future_activation), or now for an approved first-period price (initial_price). No period is ever shortened silently.
    */
-  async function order({ subjectType, subjectId, billingAccountId = null, addOnVersionId, quantity = 1, billingPeriod = null, startsAt = null, actor, role }) {
+  // P7.0 L-2: a partner's own commercial action re-reads billing authority inside the transaction (after the lock); admin
+  // actions pass no guard and are unchanged.
+  async function authorisedIn(trx, authorize) {
+    const denied = typeof authorize === 'function' ? await authorize(trx) : null;
+    if (denied) refuse(denied.error, denied.status || 409);
+  }
+  async function order({ subjectType, subjectId, billingAccountId = null, addOnVersionId, quantity = 1, billingPeriod = null, startsAt = null, actor, role, authorize = null }) {
     if (!addOnsOn()) return off();
     if (role !== 'admin' && !selfServiceOn()) return fail('self_service_disabled', 409);
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { billingAccountId, subjectType, subjectId }, actor);
+      await authorisedIn(trx, authorize);
       const policy = await policyAt(now(), trx);
       if (!policy) refuse('billing_policy_missing', 409);
       const full = await versionFull(addOnVersionId, trx);
@@ -624,13 +631,14 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     return toInvoice;
   }
   /** Withdraw an order that has not been paid (its invoice still a draft), or book the end of a recurring add-on for the period end. */
-  async function cancel({ id, reason, actor, billingAccountId = null }) {
+  async function cancel({ id, reason, actor, billingAccountId = null, authorize = null }) {
     if (!addOnsOn()) return off();
     const why = str(reason);
     if (!why || why.length < 5) return fail('reason_required', 400);
     const out = await run(async (trx) => {
       const i = await trx('PartnerAddOnInstance').where({ id }).forUpdate().first();
       if (!i || (billingAccountId && i.billingAccountId !== billingAccountId)) refuse('not_found', 404);
+      await authorisedIn(trx, authorize);
       const at = now();
       if (i.status === 'scheduled') {
         await trx('PartnerAddOnInstance').where({ id }).update({ status: 'cancelled', endReason: 'order_withdrawn', cancelReason: why, updatedAt: at });
@@ -669,11 +677,12 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     plans.invalidate?.();
     return out;
   }
-  async function resume({ id, actor, billingAccountId = null }) {
+  async function resume({ id, actor, billingAccountId = null, authorize = null }) {
     if (!addOnsOn()) return off();
     return run(async (trx) => {
       const i = await trx('PartnerAddOnInstance').where({ id }).forUpdate().first();
       if (!i || (billingAccountId && i.billingAccountId !== billingAccountId)) refuse('not_found', 404);
+      await authorisedIn(trx, authorize);
       if (i.status !== 'active' || !i.cancelAtPeriodEnd || new Date(i.currentPeriodEnd) <= now()) refuse('nothing_to_resume', 409);
       const [u] = await trx('PartnerAddOnInstance').where({ id }).update({ cancelAtPeriodEnd: false, cancelReason: null, updatedAt: now() }).returning('*');
       await event(trx, { kind: 'addon_cancellation_withdrawn', billingAccountId: i.billingAccountId, addOnId: i.addOnId, refType: 'addon_instance', refId: id, actor });
@@ -684,11 +693,12 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
    * A lower quantity from the next renewal on (null clears it). What was paid for stays until then; nothing is
    * shortened or refunded. More capacity is a new order, which is checked against eligibility, caps and price.
    */
-  async function changeQuantity({ id, quantity, actor, billingAccountId = null }) {
+  async function changeQuantity({ id, quantity, actor, billingAccountId = null, authorize = null }) {
     if (!addOnsOn()) return off();
     return run(async (trx) => {
       const i = await trx('PartnerAddOnInstance').where({ id }).forUpdate().first();
       if (!i || (billingAccountId && i.billingAccountId !== billingAccountId)) refuse('not_found', 404);
+      await authorisedIn(trx, authorize);
       const v = await trx('PartnerAddOnVersion').where({ id: i.addOnVersionId }).first();
       if (i.status !== 'active' || i.source !== 'purchase' || v.billingModel !== 'recurring') refuse('quantity_not_changeable', 409, { instanceStatus: i.status });
       if (quantity == null) {
@@ -727,11 +737,12 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     });
   }
   /** Pay for the next period now (early renewal): the same renewal charge the run would raise later, never a second one. */
-  async function renewNow({ id, actor, billingAccountId = null }) {
+  async function renewNow({ id, actor, billingAccountId = null, authorize = null }) {
     if (!addOnsOn()) return off();
     const out = await run(async (trx) => {
       const i = await trx('PartnerAddOnInstance').where({ id }).forUpdate().first();
       if (!i || (billingAccountId && i.billingAccountId !== billingAccountId)) refuse('not_found', 404);
+      await authorisedIn(trx, authorize);
       const v = await trx('PartnerAddOnVersion').where({ id: i.addOnVersionId }).first();
       if (i.status !== 'active' || i.source !== 'purchase' || v.billingModel !== 'recurring' || i.cancelAtPeriodEnd || i.renewalStopped) refuse('not_renewable', 409, { instanceStatus: i.status });
       if (i.alignedSubscriptionId) refuse('renews_with_subscription', 409);

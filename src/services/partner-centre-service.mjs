@@ -392,6 +392,8 @@ export function createPartnerCentreService({
     }
     const actor = claims.sub;
     const { subjectType, subjectId } = w.subject;
+    // P7.0 L-2: the check above is read again inside each lifecycle transaction, under the gym billing-owner locks.
+    const authorize = typeof plans.authorityGuard === 'function' ? plans.authorityGuard(w.subject) : null;
     const live = async (statuses) => (w.account ? db('PartnerSubscription').where({ billingAccountId: w.account.id }).whereIn('status', statuses).orderBy('createdAt', 'desc').first() : null);
     const planVersionId = typeof body.planVersionId === 'string' ? body.planVersionId : null;
     const billingPeriod = typeof body.billingPeriod === 'string' ? body.billingPeriod : 'monthly';
@@ -403,7 +405,7 @@ export function createPartnerCentreService({
     let out;
     switch (action) {
       case 'subscribe':
-        out = await lifecycle.subscribe({ subjectType, subjectId, planVersionId, billingPeriod, actor, source: 'self' });
+        out = await lifecycle.subscribe({ subjectType, subjectId, planVersionId, billingPeriod, actor, source: 'self', authorize });
         // The invoice stays a draft for FitFlex finance to issue: the partner sees that it is waiting, not its draft lines.
         if (!out.error) out = { status: out.status, subscription: await subscriptionView(await db('PartnerSubscription').where({ id: out.subscription.id }).first()), awaiting: out.invoice ? (out.invoice.status === 'draft' ? 'invoice_issue' : 'payment') : out.held ? 'review' : null,
           // P6.1 §5: when the standard request was issued at once, the partner sees the issued invoice (never a draft's lines).
@@ -411,26 +413,26 @@ export function createPartnerCentreService({
           ...(out.autoIssue ? { autoIssue: { autoIssued: out.autoIssue.autoIssued, reason: out.autoIssue.reason } } : {}) };
         break;
       case 'trial':
-        out = await lifecycle.startTrial({ subjectType, subjectId, planVersionId, billingPeriod, actor, source: 'self' });
+        out = await lifecycle.startTrial({ subjectType, subjectId, planVersionId, billingPeriod, actor, source: 'self', authorize });
         if (!out.error) out = { status: out.status, subscription: await subscriptionView(await db('PartnerSubscription').where({ id: out.subscription.id }).first()) };
         break;
       case 'schedule_change':
       case 'clear_scheduled_change': {
         const sub = await live(['active']);
         if (!sub) return fail('subscription_not_active', 409);
-        out = await lifecycle.scheduleChange({ id: sub.id, planVersionId: action === 'clear_scheduled_change' ? null : planVersionId, actor });
+        out = await lifecycle.scheduleChange({ id: sub.id, planVersionId: action === 'clear_scheduled_change' ? null : planVersionId, actor, authorize });
         break;
       }
       case 'cancel': {
         const sub = await live(['active', 'trialing']);
         if (!sub) return fail('not_cancellable', 409);
-        out = await lifecycle.cancel({ id: sub.id, reason: body.reason, actor });
+        out = await lifecycle.cancel({ id: sub.id, reason: body.reason, actor, authorize });
         break;
       }
       case 'resume': {
         const sub = await live(['active', 'trialing']);
         if (!sub) return fail('nothing_to_resume', 409);
-        out = await lifecycle.resume({ id: sub.id, actor });
+        out = await lifecycle.resume({ id: sub.id, actor, authorize });
         break;
       }
       case 'withdraw': {
@@ -439,7 +441,7 @@ export function createPartnerCentreService({
         // Only a request FitFlex has not issued yet; an issued invoice needs a void by request (finance).
         const inv = await db('PartnerInvoice').where({ subscriptionId: sub.id }).whereNot({ status: 'void' }).first('status');
         if (inv && inv.status !== 'draft') return fail('invoice_already_issued', 409);
-        out = await lifecycle.cancel({ id: sub.id, reason: typeof body.reason === 'string' && body.reason.trim().length >= 5 ? body.reason : 'Withdrawn by the partner before issue', actor });
+        out = await lifecycle.cancel({ id: sub.id, reason: typeof body.reason === 'string' && body.reason.trim().length >= 5 ? body.reason : 'Withdrawn by the partner before issue', actor, authorize });
         break;
       }
       default: return fail('not_found', 404);
@@ -684,7 +686,10 @@ export function createPartnerCentreService({
     if (!on('centre')) return off();
     if (!(await db.schema.hasTable('PartnerBillingSetup'))) return { status: 200, isTestData: true, setups: [] };
     const q = db('PartnerBillingSetup').orderBy('submittedAt', 'asc').limit(Math.min(Math.max(Number(limit) || 100, 1), 200));
-    if (status !== 'all') {
+    if (status === 'needs_filing') {
+      // P7.0 L-3 reconciliation: approved details that asked for a tax configuration nobody has filed yet.
+      q.where({ status: 'approved' }).whereNotNull('requestedJurisdiction').whereNull('jurisdictionRequestId');
+    } else if (status !== 'all') {
       if (!['submitted', 'correction_required', 'approved', 'superseded'].includes(status)) return fail('invalid_filter', 400, { field: 'status' });
       q.where({ status });
     }
@@ -719,6 +724,15 @@ export function createPartnerCentreService({
    */
   async function adminSetupApprove(id, actor, { canFileJurisdiction = false } = {}) {
     const out = await reviewSetup(id, actor, async (trx, r) => {
+      // P7.0 L-1 (owner decision 24 Dec 2026): anyone who owns the account may send billing details (preliminary
+      // collection), but finance can only APPROVE them, and so file a tax configuration, for an account with explicit
+      // billing authority. A gym owner needs a designation at one or more gyms; trainers and vendors are their own
+      // account. The details stay "submitted" until then; invoices, obligations and enquiries are untouched.
+      const account = await trx('PartnerBillingAccount').where({ id: r.billingAccountId }).first('subjectType', 'subjectId');
+      if (account?.subjectType === 'gym_owner' && typeof plans.authorityGuard === 'function') {
+        const denied = await plans.authorityGuard({ self: true, subjectType: account.subjectType, subjectId: account.subjectId }, { usageOnly: true })(trx);
+        if (denied) return fail('billing_authority_required', 409, { reason: denied.error });
+      }
       const at = now();
       await trx('PartnerBillingSetup').where({ billingAccountId: r.billingAccountId, status: 'approved' }).update({ status: 'superseded', updatedAt: at });
       await trx('PartnerBillingSetup').where({ id: r.id }).update({ status: 'approved', reviewedBy: actor, reviewedAt: at, updatedAt: at });
@@ -726,22 +740,54 @@ export function createPartnerCentreService({
       return { status: 200, row: r };
     });
     if (out.error) return out;
-    const r = out.row;
-    const account = await db('PartnerBillingAccount').where({ id: r.billingAccountId }).first();
-    const current = await B.jurisdictionAt(account, now(), db);
-    let jurisdiction = { filed: false, reason: r.requestedJurisdiction ? 'already_applies' : 'none_requested' };
-    if (r.requestedJurisdiction && r.requestedJurisdiction !== current && !canFileJurisdiction) {
-      jurisdiction = { filed: false, reason: 'commercial_maker_required' };
-    } else if (r.requestedJurisdiction && r.requestedJurisdiction !== current) {
+    const jurisdiction = await fileSetupJurisdiction(out.row.id, actor, { canFileJurisdiction });
+    return { status: 200, setup: setupShape(await db('PartnerBillingSetup').where({ id: out.row.id }).first(), { admin: true }), jurisdiction };
+  }
+
+  /**
+   * P7.0 L-3: file (or re-file) the tax configuration an approved setup asked for, idempotently. Approval and filing are
+   * two steps, so a failed filing leaves the setup approved with nothing filed; this is the recovery, and approval uses it
+   * too. One request per setup: a linked request that is still pending or approved is returned as it is, and a pending
+   * request for the same account and jurisdiction (filed another way) is linked instead of creating a second one. The
+   * setup row is locked for the whole check, so two finance people pressing at once file one request. Invoices already
+   * issued keep the tax they were issued with: the jurisdiction change itself is the existing two-person request.
+   * → { filed, reason?, requestId?, needsSecondApprover?, linked?, alreadyFiled? }
+   */
+  async function fileSetupJurisdiction(setupId, actor, { canFileJurisdiction = false } = {}) {
+    return db.transaction(async (trx) => {
+      const r = await trx('PartnerBillingSetup').where({ id: String(setupId || '') }).forUpdate().first();
+      if (!r) return { filed: false, reason: 'not_found' };
+      if (r.status !== 'approved') return { filed: false, reason: 'setup_not_approved' };
+      if (!r.requestedJurisdiction) return { filed: false, reason: 'none_requested' };
+      const account = await trx('PartnerBillingAccount').where({ id: r.billingAccountId }).first();
+      const current = await B.jurisdictionAt(account, now(), trx);
+      if (r.requestedJurisdiction === current) return { filed: false, reason: 'already_applies' };
+      if (r.jurisdictionRequestId) {
+        const linked = await trx('PartnerFinancialRequest').where({ id: r.jurisdictionRequestId }).first('id', 'status');
+        if (linked && ['pending', 'approved'].includes(linked.status)) return { filed: true, alreadyFiled: true, requestId: linked.id, needsSecondApprover: linked.status === 'pending' };
+      }
+      const pending = (await trx('PartnerFinancialRequest').where({ kind: 'tax_jurisdiction_change', billingAccountId: r.billingAccountId, status: 'pending' }).select('id', 'payload'))
+        .find(x => (typeof x.payload === 'string' ? JSON.parse(x.payload) : x.payload)?.jurisdiction === r.requestedJurisdiction);
+      if (pending) {
+        await trx('PartnerBillingSetup').where({ id: r.id }).update({ jurisdictionRequestId: pending.id, updatedAt: now() });
+        return { filed: true, linked: true, requestId: pending.id, needsSecondApprover: true };
+      }
+      if (!canFileJurisdiction) return { filed: false, reason: 'commercial_maker_required' };
       const req = await billing.createRequest({ kind: 'tax_jurisdiction_change', payload: { billingAccountId: r.billingAccountId, jurisdiction: r.requestedJurisdiction },
         reason: `Billing setup ${r.reference} approved by finance: requested tax configuration.`, actor });
-      if (req.error) jurisdiction = { filed: false, reason: req.error };
-      else {
-        await db('PartnerBillingSetup').where({ id: r.id }).update({ jurisdictionRequestId: req.request?.id ?? null, updatedAt: now() });
-        jurisdiction = { filed: true, requestId: req.request?.id ?? null, needsSecondApprover: true };
-      }
-    }
-    return { status: 200, setup: setupShape(await db('PartnerBillingSetup').where({ id: r.id }).first(), { admin: true }), jurisdiction };
+      if (req.error) return { filed: false, reason: req.error };
+      await trx('PartnerBillingSetup').where({ id: r.id }).update({ jurisdictionRequestId: req.request?.id ?? null, updatedAt: now() });
+      await B.event(trx, { kind: 'billing_setup_jurisdiction_filed', billingAccountId: r.billingAccountId, refType: 'billing_setup', refId: r.id, actor, data: { requestId: req.request?.id ?? null } });
+      return { filed: true, requestId: req.request?.id ?? null, needsSecondApprover: true };
+    });
+  }
+  /** POST /admin/partner-billing/setups/:id/file-jurisdiction (P7.0 L-3): the recovery for a filing that did not happen. */
+  async function adminSetupFileJurisdiction(id, actor, { canFileJurisdiction = false } = {}) {
+    if (!on('centre')) return off();
+    const jurisdiction = await fileSetupJurisdiction(id, actor, { canFileJurisdiction });
+    if (jurisdiction.reason === 'not_found') return fail('not_found', 404);
+    if (jurisdiction.reason === 'setup_not_approved') return fail('setup_not_approved', 409);
+    return { status: 200, setup: setupShape(await db('PartnerBillingSetup').where({ id }).first(), { admin: true }), jurisdiction };
   }
 
   async function adminEnquiries({ status = null, limit = 100 } = {}) {
@@ -783,6 +829,6 @@ export function createPartnerCentreService({
   return {
     overview, entitlements, planCatalogue, preview, act, notifications, terms,
     createEnquiry, myEnquiries, myEnquiry, replyAsPartner, adminEnquiries, adminEnquiry, adminReply, adminClose,
-    billingSetup, submitBillingSetup, adminBillingSetups, adminSetupCorrection, adminSetupApprove,
+    billingSetup, submitBillingSetup, adminBillingSetups, adminSetupCorrection, adminSetupApprove, adminSetupFileJurisdiction,
   };
 }
