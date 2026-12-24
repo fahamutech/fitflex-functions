@@ -25,14 +25,14 @@ Switches live with the others in `src/shared/feature-flags.mjs` (`AI_ASSISTANT_F
 ## The path of one message
 
 ```
-handle({ channel, message, locale?, conversationId?, sessionToken? })
+handle({ channel, message, locale?, language?, conversationId?, sessionToken? }, transport?)
   1 switches            AI_ASSISTANT off → { ok: false, error: 'feature_disabled' }; nothing else runs
   2 input validation    unknown field (userId, role, gymId …) → invalid_request
   3 session             verifySession(token) → trustedSession(claims); expired/odd → treated as signed out
-  4 quota               per subject, in memory → quota_exceeded fallback
+  4 quota               per member, per guest client and for all guests together, in memory → quota_exceeded fallback
   5 context             bound to the subject; another subject on the same conversation → wiped first
   6 redaction           PIN/OTP/password values, tokens, e-mail, phone, long numbers
-  7 language            en | sw | mixed | unknown → answer locale
+  7 language            en | sw | mixed | unknown → answer locale (order of preference below)
   8 provider            ONE call, timeout, no retry; output validated (intent + tool from the allowlists)
   9 capability          switches → product status → sign-in → role
  10 tool                authorised again; identity only from the session; strict parameters
@@ -61,6 +61,46 @@ const { response } = await flexi.handle({ channel: 'web', message: 'Gym gani ipo
 ```
 
 Built with no arguments, the service is inert: no provider, no tools, every product disabled, nobody signed in.
+
+## Owner decisions applied in AI-1C (24 December 2026)
+
+**Answer language.** In this order: (1) a language the person explicitly asked for, as the `language` request field
+or in their words ("nijibu kwa Kiswahili", "in English please"), remembered for that conversation; (2) the language
+saved in their app settings (`locale`); (3) the message language, when it is clearly English or clearly Kiswahili;
+(4) the configured default (`defaultLocale`, English unless set). A mixed or unplaceable message is not a reliable
+detection, so it falls to the default. Enquiries in English, Kiswahili and a mix of both are understood either way.
+
+**Name.** "Flexi" is a default, passed as `branding.assistantName`. Only the service default holds the word; a spec
+fails if any other assistant file hardcodes it. A branded tenant passes its own name.
+
+**Support.** The existing `/support` page is the only destination. `SUPPORT_CHANNELS.planned` names WhatsApp,
+telephone, email, support ticket and live agent so configuration can enable them later, each with a destination
+Operations has approved. Until then the response contract rejects a card naming any of them, and `caseReference` must
+be null, so no contact detail or ticket number can be made up.
+
+**Pilot features** stay hidden: only a `live` product is offered. AI-2A's availability policy adds the pilot rule
+(only for people the product's own pilot mechanism names).
+
+**Request limits.** AI-1 first counted every guest in one bucket, so one busy guest (or one script) would have locked
+out all guests once the assistant was public. Now:
+
+- a member is counted on their own (`u:<id>`);
+- a guest is counted per `clientKey`, an opaque key the receiving code supplies as `transport.clientKey`; it is not a
+  request field, so a caller cannot choose their own bucket;
+- all guests together have a ceiling (`quota.guestMax`), so many keys cannot multiply the load;
+- a guest without a key shares one bucket.
+
+It uses the repo's existing in-memory counter (`createCounterWindow`), so, like every other limiter here, the real
+allowance is the figure times the number of servers, and a restart resets it.
+
+*Before the assistant is public* (a later phase, nothing to build or buy now): issue a signed guest session token and
+use its hash as the client key; add a per-address limit at the route, as the website intake does with a salted hash;
+move the counters to Postgres or the platform's limiter if more than one server runs; add a daily ceiling per guest
+and a spend ceiling on the provider; and require a human check only after repeated limit hits. None of this needs
+paid infrastructure.
+
+**Kiswahili.** Still draft. `docs/ai/flexi-kiswahili-review-inventory.md` lists all 56 strings for a native reviewer.
+Terms follow the project glossary where it decides one.
 
 ## Switches
 
