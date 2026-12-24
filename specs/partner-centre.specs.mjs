@@ -788,6 +788,46 @@ test('P7.0 §5: at the financial enquiry limit a new discrepancy about a named r
   } finally { delete process.env.PARTNER_ENQUIRY_MAX_OPEN_FINANCIAL; }
 });
 
+test('P7.0 closure §6: internal priority targets: suggested by category, set by staff with a reason and history, first in the queue, never shown to the partner', async () => {
+  const p = await trainer();
+  ok(await api('POST', `${B}/subscriptions`, A.billing, { subjectType: 'trainer', subjectId: p.id, planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+  const inv = await db('PartnerInvoice').where({ billingAccountId: p.accountId }).first();
+  process.env.PARTNER_ENQUIRY_TARGET_PAID_NOT_APPLIED = '4h';
+  try {
+    const paid = ok(await api('POST', `${PC}/enquiries`, p.claims, { category: 'payment_not_confirmed', message: 'I paid but the plan did not start.', relatedType: 'invoice', relatedId: inv.id }), 201).enquiry;
+    const plain = ok(await api('POST', `${PC}/enquiries`, p.claims, { category: 'subscription_change', message: 'How do I change my plan?' }), 201).enquiry;
+    // Staff see the suggested class and its configured target; the standard class keeps one working day.
+    const a = ok(await api('GET', `${B}/enquiries/${paid.id}`, A.view)).enquiry.internal;
+    assert.equal(a.priority, 'paid_not_applied'); assert.equal(a.source, 'category');
+    assert.deepEqual(a.target, { amount: 4, unit: 'hours', configured: true }); assert.equal(a.state, 'due'); assert.equal(a.internalOnly, true);
+    assert.equal(new Date(a.dueAt).getTime(), new Date(paid.createdAt).getTime() + 4 * 3600_000);
+    const b = ok(await api('GET', `${B}/enquiries/${plain.id}`, A.view)).enquiry.internal;
+    assert.equal(b.priority, 'standard'); assert.deepEqual(b.target, { amount: 1, unit: 'working_days', configured: false });
+    // Staff mark the ordinary one a duplicate charge (reason required; reading staff cannot), with history.
+    assert.equal((await api('POST', `${B}/enquiries/${plain.id}/priority`, A.view, { priority: 'duplicate_charge', reason: 'Charged twice per bank slip' })).status, 403);
+    assert.equal((await api('POST', `${B}/enquiries/${plain.id}/priority`, A.billing, { priority: 'urgent', reason: 'Charged twice per bank slip' })).body.error, 'invalid_priority');
+    assert.equal((await api('POST', `${B}/enquiries/${plain.id}/priority`, A.billing, { priority: 'duplicate_charge' })).body.error, 'reason_required');
+    const set = ok(await api('POST', `${B}/enquiries/${plain.id}/priority`, A.billing, { priority: 'duplicate_charge', reason: 'Charged twice per bank slip' })).enquiry.internal;
+    assert.equal(set.priority, 'duplicate_charge'); assert.equal(set.source, 'staff'); assert.ok(set.prioritySetBy);
+    const ev = await db('PartnerBillingEvent').where({ refType: 'billing_enquiry', refId: plain.id, kind: 'billing_enquiry_priority_set' }).first();
+    assert.deepEqual({ from: ev.data.from, to: ev.data.to }, { from: 'standard', to: 'duplicate_charge' });
+    // Both priority cases come before any non-priority open case in the queue.
+    const queue = ok(await api('GET', `${B}/enquiries?status=open`, A.view)).enquiries;
+    const firstOrdinary = queue.findIndex(e => e.internal.priority === 'standard');
+    for (const id of [paid.id, plain.id]) { const i = queue.findIndex(e => e.id === id); assert.ok(i >= 0 && (firstOrdinary < 0 || i < firstOrdinary)); }
+    // A FitFlex reply meets the target.
+    ok(await api('POST', `${B}/enquiries/${paid.id}/reply`, A.billing, { message: 'We are checking the payment now.' }));
+    assert.equal(ok(await api('GET', `${B}/enquiries/${paid.id}`, A.view)).enquiry.internal.state, 'met');
+    // The partner sees none of it.
+    for (const e of [ok(await api('GET', `${PC}/enquiries/${plain.id}`, p.claims)).enquiry, ...ok(await api('GET', `${PC}/enquiries`, p.claims)).enquiries]) {
+      assert.equal(JSON.stringify(e).includes('internal'), false); assert.equal(JSON.stringify(e).includes('duplicate_charge'), false);
+    }
+    // Closed cases cannot be re-classed; history is unchanged.
+    ok(await api('POST', `${B}/enquiries/${plain.id}/close`, A.billing));
+    assert.equal((await api('POST', `${B}/enquiries/${plain.id}/priority`, A.billing, { priority: 'standard', reason: 'Not a duplicate after all' })).status, 409);
+  } finally { delete process.env.PARTNER_ENQUIRY_TARGET_PAID_NOT_APPLIED; }
+});
+
 // ── P7.0 closure: L-1, L-2, L-3 ─────────────────────────────────────────────
 const settled = p => Promise.race([p.then(() => true, () => true), new Promise(r => setTimeout(() => r(false), 400))]);
 

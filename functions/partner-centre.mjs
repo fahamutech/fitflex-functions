@@ -143,6 +143,11 @@ export const adminPartnerEnquiryClose = {
   description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`): close an enquiry.',
   onGuard: adminWrite('post'), onRequest: (req, res) => answer(res, () => svc.adminClose(req.params.id, req.user.sub)),
 };
+export const adminPartnerEnquiryPriority = {
+  created, method: 'post', path: '/admin/partner-billing/enquiries/:id/priority',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`). Body { priority: standard|duplicate_charge|unauthorised_charge|paid_not_applied, reason }: FitFlex\'s INTERNAL priority and response target (P7.0 closure §6). Never shown to the partner; sends nothing; changes no financial record. 409 enquiry_closed.',
+  onGuard: adminWrite('post'), onRequest: (req, res) => answer(res, () => svc.adminSetPriority(req.params.id, body(req), req.user.sub)),
+};
 
 // ── Billing-account setup (P6.1 §6) ──────────────────────────────────────────
 export const partnerCentreBillingSetup = {

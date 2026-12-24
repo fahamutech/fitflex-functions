@@ -230,3 +230,21 @@ With `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (off), `issueIfStandard` issues the d
 
 - New routes: as listed above.
 - Changed internal signature: `lifecycle.subscribe` and `lifecycle.startTrial` accept an optional `source` (`'self'`). The default is unchanged (`'admin'`), so admin routes behave exactly as before.
+
+### P7.0 closure §6: internal enquiry priority and targets (24 Dec 2026)
+
+- New admin route `POST /admin/partner-billing/enquiries/:id/priority` (`partner_billing`), body `{ priority, reason }`,
+  priority one of `standard | duplicate_charge | unauthorised_charge | paid_not_applied`; reason at least 5 characters.
+  400 `invalid_priority` / `reason_required`, 404, 409 `enquiry_closed`. Writes event `billing_enquiry_priority_set`
+  `{ from, fromSource, to, reason }`. Changes no financial record; sends nothing.
+- Admin enquiry views (`GET /admin/partner-billing/enquiries[/:id]`) gain `internal: { priority, source (staff | category | default),
+  target { amount, unit (working_days | hours), configured }, dueAt, respondedAt, state (due | overdue | met | missed |
+  closed_without_reply), internalOnly: true, prioritySetBy, prioritySetAt }`. Partner views do not change.
+- Suggested class when staff have not set one: `unrecognised_payment` → `unauthorised_charge`; `payment_not_confirmed` →
+  `paid_not_applied`; anything else `standard`. `duplicate_charge` is only set by staff.
+- Queue order: open priority cases, then open finance cases, then the rest (each by last activity), as before otherwise.
+- Configuration: `PARTNER_ENQUIRY_TARGET_STANDARD` (default `1d`, the owner's one working day), `PARTNER_ENQUIRY_TARGET_DUPLICATE_CHARGE`,
+  `PARTNER_ENQUIRY_TARGET_UNAUTHORISED_CHARGE`, `PARTNER_ENQUIRY_TARGET_PAID_NOT_APPLIED` (each `<n>d` working days or `<n>h`
+  hours; unset = the standard target; no faster figure is assumed), `PARTNER_SUPPORT_HOLIDAYS` (YYYY-MM-DD list; working
+  days are Monday to Friday in Africa/Dar_es_Salaam). Migration `20270502090000-partner-enquiry-priority` (additive).
+- Rule 6: new admin endpoint; no pricing, payout, settlement, check-in or auth change.

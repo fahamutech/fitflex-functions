@@ -19,6 +19,7 @@ import { PARTNER_TYPE_OF_SUBJECT_TYPE, LIVE_SUBSCRIPTION_STATUSES, UNLIMITED, cu
 import { resolveCommercial } from '../shared/partner-commercial.mjs';
 import { invoiceBalance, priceCharge, invoiceTotals, decideCharge, displayState, BILLING_PERIODS, DOCUMENT_CLASS, TEST_DOCUMENT_NOTICE } from '../shared/partner-billing.mjs';
 
+import { ENQUIRY_PRIORITY_CLASSES, ENQUIRY_PRIORITY_VALUES, enquiryPriority, enquiryTarget } from '../shared/partner-enquiry-targets.mjs';
 export const ENQUIRY_CATEGORIES = Object.freeze(['unrecognised_payment', 'payment_not_confirmed', 'invoice_discrepancy', 'usage_dispute', 'missing_benefit', 'account_credit', 'subscription_change', 'cancellation']);
 export const ENQUIRY_RELATED = Object.freeze(['invoice', 'payment_attempt', 'payment_notice', 'addon', 'subscription', 'usage_event']);
 /**
@@ -506,6 +507,8 @@ export function createPartnerCentreService({
     queue: FINANCIAL_ENQUIRY_CATEGORIES.includes(e.category) ? 'finance' : 'support',
     createdAt: iso(e.createdAt), updatedAt: iso(e.updatedAt), closedAt: iso(e.closedAt), isTest: true,
     ...(admin ? { billingAccountId: e.billingAccountId, createdBy: e.createdBy, closedBy: e.closedBy ?? null } : {}),
+    // P7.0 closure §6: FitFlex's internal priority and response target. Staff only; never in a partner view.
+    ...(admin && e.__target ? { internal: { ...e.__target, prioritySetBy: e.internalPrioritySetBy ?? null, prioritySetAt: iso(e.internalPrioritySetAt) } } : {}),
     // Staff identities stay inside FitFlex: a partner sees "FitFlex" as the author of a reply.
     ...(messages ? { messages: messages.map(m => ({ id: m.id, author: m.authorRole, ...(admin ? { authorId: m.authorId } : {}), body: m.body, createdAt: iso(m.createdAt) })) } : {}),
   });
@@ -804,18 +807,49 @@ export function createPartnerCentreService({
   async function adminEnquiries({ status = null, limit = 100 } = {}) {
     if (!on('centre')) return off();
     // P6.1 §7: open payment and invoice problems first (escalated to finance), then the rest by last activity.
-    const q = db('PartnerBillingEnquiry').orderByRaw(`CASE WHEN status <> 'closed' AND category IN (${FINANCIAL_ENQUIRY_CATEGORIES.map(() => '?').join(',')}) THEN 0 ELSE 1 END`, FINANCIAL_ENQUIRY_CATEGORIES).orderBy('updatedAt', 'desc').limit(Math.min(Math.max(Number(limit) || 100, 1), 200));
+    // P7.0 closure §6: open enquiries in a priority class (set by staff, or suggested by the category) come first.
+    const pri = ENQUIRY_PRIORITY_CLASSES.map(() => '?').join(',');
+    const q = db('PartnerBillingEnquiry')
+      .orderByRaw(`CASE WHEN status <> 'closed' AND ("internalPriority" IN (${pri}) OR ("internalPriority" IS NULL AND category IN ('unrecognised_payment','payment_not_confirmed'))) THEN 0 WHEN status <> 'closed' AND category IN (${FINANCIAL_ENQUIRY_CATEGORIES.map(() => '?').join(',')}) THEN 1 ELSE 2 END`, [...ENQUIRY_PRIORITY_CLASSES, ...FINANCIAL_ENQUIRY_CATEGORIES])
+      .orderBy('updatedAt', 'desc').limit(Math.min(Math.max(Number(limit) || 100, 1), 200));
     if (status) {
       if (!['open', 'answered', 'closed'].includes(status)) return fail('invalid_filter', 400, { field: 'status' });
       q.where({ status });
     }
-    const rows = await q;
+    const rows = await withTargets(await q);
     const views = rows.length ? await B.accountViews([...new Set(rows.map(r => r.billingAccountId))]) : new Map();
     return { status: 200, isTestData: true, enquiries: rows.map(e => ({ ...enquiryShape(e, null, { admin: true }), partner: views.get(e.billingAccountId) ?? null })) };
   }
+  /** Adds each enquiry's internal target (FitFlex's first reply decides whether it was met). Staff views only. */
+  async function withTargets(rows) {
+    if (!rows.length) return rows;
+    const first = await db('PartnerBillingEnquiryMessage').whereIn('enquiryId', rows.map(r => r.id)).where({ authorRole: 'fitflex' })
+      .groupBy('enquiryId').select('enquiryId').min({ at: 'createdAt' });
+    const by = new Map(first.map(r => [r.enquiryId, r.at]));
+    return rows.map(r => ({ ...r, __target: enquiryTarget(r, by.get(r.id) ?? null) }));
+  }
+  /** POST /admin/partner-billing/enquiries/:id/priority (P7.0 closure §6): set FitFlex's internal priority. History kept. */
+  async function adminSetPriority(id, body = {}, actor) {
+    if (!on('centre')) return off();
+    const priority = typeof body?.priority === 'string' ? body.priority : '';
+    if (!ENQUIRY_PRIORITY_VALUES.includes(priority)) return fail('invalid_priority', 400, { allowed: ENQUIRY_PRIORITY_VALUES });
+    const reason = cleanBody(body?.reason);
+    if (reason.length < 5) return fail('reason_required', 400);
+    return db.transaction(async (trx) => {
+      const e = await trx('PartnerBillingEnquiry').where({ id }).forUpdate().first();
+      if (!e) return fail('not_found', 404);
+      if (e.status === 'closed') return fail('enquiry_closed', 409);
+      const before = enquiryPriority(e);
+      const at = now();
+      await trx('PartnerBillingEnquiry').where({ id }).update({ internalPriority: priority, internalPrioritySetBy: actor, internalPrioritySetAt: at });
+      await B.event(trx, { kind: 'billing_enquiry_priority_set', billingAccountId: e.billingAccountId, refType: 'billing_enquiry', refId: id, actor, data: { from: before.priority, fromSource: before.source, to: priority, reason } });
+      const [row] = await (async () => { const r = await trx('PartnerBillingEnquiry').where({ id }).first(); const m = await trx('PartnerBillingEnquiryMessage').where({ enquiryId: id, authorRole: 'fitflex' }).min({ at: 'createdAt' }).first(); return [{ ...r, __target: enquiryTarget(r, m?.at ?? null) }]; })();
+      return { status: 200, enquiry: enquiryShape(row, null, { admin: true }) };
+    });
+  }
   async function adminEnquiry(id) {
     if (!on('centre')) return off();
-    const e = await db('PartnerBillingEnquiry').where({ id }).first();
+    const [e] = await withTargets(await db('PartnerBillingEnquiry').where({ id }));
     if (!e) return fail('not_found', 404);
     const views = await B.accountViews([e.billingAccountId]);
     return { status: 200, enquiry: { ...enquiryShape(e, await db('PartnerBillingEnquiryMessage').where({ enquiryId: id }).orderBy('createdAt'), { admin: true }), partner: views.get(e.billingAccountId) ?? null } };
@@ -839,7 +873,7 @@ export function createPartnerCentreService({
 
   return {
     overview, entitlements, planCatalogue, preview, act, notifications, terms,
-    createEnquiry, myEnquiries, myEnquiry, replyAsPartner, adminEnquiries, adminEnquiry, adminReply, adminClose,
+    createEnquiry, myEnquiries, myEnquiry, replyAsPartner, adminEnquiries, adminEnquiry, adminReply, adminClose, adminSetPriority,
     billingSetup, submitBillingSetup, adminBillingSetups, adminSetupCorrection, adminSetupApprove, adminSetupFileJurisdiction,
   };
 }
