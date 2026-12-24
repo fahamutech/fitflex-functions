@@ -15,7 +15,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerPlanService as svc } from '../src/bootstrap/services.mjs';
 import { partnerPlansOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { partnerContract } from '../src/shared/partner-response-contract.mjs';
+import { partnerContract, partnerErrorBody } from '../src/shared/partner-response-contract.mjs';
 import { PARTNER_PLAN_ROLES } from '../src/shared/partner-plans.mjs';
 
 const created = new Date().toISOString();
@@ -44,7 +44,8 @@ async function answer(res, work) {
 }
 
 // P6.1 §4: partner answers go through the partner response contract.
-const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o); });
+const GROUP = 'plans'; // P7.0 §5 allow-list family
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? partnerErrorBody(o) : partnerContract(o, GROUP); });
 
 export const partnerPlanCatalogue = {
   created, method: 'get', path: '/partner/plans',

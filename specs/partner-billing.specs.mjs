@@ -981,7 +981,10 @@ test('partners see and pay only their own invoices; staff, members and other par
   // Only the sender withdraws it.
   assert.equal((await api('POST', `/partner/billing/payment-notices/${sent.body.notice.id}/withdraw`, theirs.claims)).status, 404);
   assert.equal((await api('POST', `/partner/billing/payment-notices/${sent.body.notice.id}/withdraw`, mine.claims)).body.notice.status, 'withdrawn');
-  assert.equal((await db('PaymentRequest').where({ id: sent.body.notice.paymentRequestId }).first()).status, 'cancelled');
+  // Independent re-review M-2: the partner never sees the internal PaymentRequest id; read it from the notice row.
+  assert.equal('paymentRequestId' in sent.body.notice, false);
+  const sentRow = await db('PartnerPaymentNotice').where({ id: sent.body.notice.id }).first('paymentRequestId');
+  assert.equal((await db('PaymentRequest').where({ id: sentRow.paymentRequestId }).first()).status, 'cancelled');
   // Members, staff and the signed-out get nothing.
   assert.equal((await api('GET', '/partner/billing/invoices', { sub: await user('member'), userType: 'member' })).status, 404);
   assert.equal((await api('GET', '/partner/billing/invoices', null)).status, 401);

@@ -71,6 +71,13 @@ Every partner answer from the centre, plans, billing, add-on, usage and provider
 - (P7.0 §4) an entitlement source (`includedBy`, `sources`) whose `source` is `arrangement`, `override` or `cohort` loses its `id`; `overrideId` and `cohortId` are deny-listed. An add-on source keeps the partner's own instance ids.
 Admin routes are unchanged and keep their audit detail.
 
+### 2c. Explicit allow-lists (P7.0 closure §5)
+
+`src/shared/partner-response-allowlist.mjs` names the fields each family may return: `centre`, `billing`, `addons`, `usage`, `plans`, `provider`. The deny-list applies first; then any key not named for that family is withheld. Entitlement keys (`gym.photos`, `trainer.clients`, …) and `*` are data, not field names, and pass.
+- The lists started from the 271-key inventory of every partner read (18 UAT personas) and were completed by recording every key the partner specs return; each key was reviewed for internal data (§7 lists what the review removed).
+- CI contract check: under the test runner on the isolated CI database an unlisted key is an error (`partner_contract_unlisted_key`), so every partner spec fails if a service adds an unreviewed field. `specs/partner-response-contract.specs.mjs` checks the lists and the mechanism. Outside tests an unlisted key is withheld and only its name is logged once.
+- To add a field: review it, add it to the family's list (sorted), and say so in the PR (rule 6).
+
 ## 3. Reads
 
 - **`GET /partner/centre`** returns the overview. For the billing owner, `money` contains:
@@ -180,6 +187,9 @@ States: `not_started` → `pending_review` → `correction_required` → (resubm
 **Finance:**
 - `GET /admin/partner-billing/setups?status=submitted|correction_required|approved|superseded|all` (`partner_billing` or `partner_finance_view`).
 - `POST /admin/partner-billing/setups/:id/correction` `{ reason }` (`partner_billing`; the reason is shown to the partner).
+- (P7.0 L-1) Approval needs explicit billing authority: a gym owner with no designation at any gym gets 409 `billing_authority_required` and the details stay `submitted` (collection stays allowed; invoices, obligations and enquiries are untouched).
+- (P7.0 L-3) `POST /admin/partner-billing/setups/:id/file-jurisdiction` files the tax configuration an approved setup asked for, once: an existing pending/approved request is returned (`alreadyFiled`), a pending one for the same account and configuration is linked (`linked`), and concurrent presses file one request. `GET /admin/partner-billing/setups?status=needs_filing` lists approved setups with nothing filed. Issued invoices keep their tax.
+- (P7.0 final acceptance, independent re-review) A NEW tax request is filed only if a gym owner's account has billing authority now (`reason: billing_authority_required`); filings for one account are serialised; a filing whose request was rejected or cancelled is listed under `needs_filing` again; a filing error after approval answers `jurisdiction: { filed: false, reason: 'filing_failed' }` (the approval stands). Partner refusals lose internal keys at any depth (`partnerErrorBody`); `providerCostTzs` and `paymentRequestId` never reach a partner; `POST /partner/usage/overage-authorizations` answers `{ request: { status, summary } }` only.
 - `POST /admin/partner-billing/setups/:id/approve` (`partner_billing`). The reviewer must differ from the submitter (409 `reviewer_must_differ`). If a requested tax configuration differs from the account's and the reviewer also holds `partner_commercial`, approval FILES the existing two-person `tax_jurisdiction_change` request (this reviewer is its maker); without `partner_commercial` the answer says `jurisdiction: { filed: false, reason: 'commercial_maker_required' }` and a commercial maker files it the usual way (security re-review M-1); the first-jurisdiction and later-change controls are unchanged. Nothing is inferred from location; no new rate is introduced.
 
 The overview carries `billingSetup: { state, taxConfigured }`. Operational access never depends on it.
@@ -191,6 +201,14 @@ Why self-service requests were drafts until P6.1: in P4 only the scheduled renew
 With `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (off), `issueIfStandard` issues the draft of a partner's own request at once only when that request created the draft (never a draft it joined; security re-review H-1), every charge on it is a plan or add-on purchase made by the same person, and **every** charge on it is standard: decided `charge` with reason `standard`, no discount, no request reference, not a replacement, pending. The same numbering series, tax, due date, event, audit and notice as a manual issue are used. Discounts, exemptions, commitments, held charges, admin-made subscriptions and negotiated arrangements stay drafts for a person (maker-checker unchanged). Renewals already issue this way under `PARTNER_BILLING_INVOICING`. Approved packs follow the add-on order path. The partner answer then says `awaiting: 'payment'` with the issued invoice's number, total, balance and due date; otherwise `awaiting: 'invoice_issue'`.
 
 ## 7. Endpoint signatures (CONTRIBUTING rule 6)
+
+**P7.0 closure (24 Dec 2026):**
+- New route: `POST /admin/partner-billing/setups/:id/file-jurisdiction` (L-3; `partner_billing`, filing needs `partner_commercial`). New filter `GET /admin/partner-billing/setups?status=needs_filing`.
+- New refusal: `POST /admin/partner-billing/setups/:id/approve` answers 409 `billing_authority_required` (with `reason`) for a gym owner with no designation (L-1). Submission is unchanged.
+- Behaviour change (L-2): partner plan actions, add-on order/cancel/resume/quantity/renew and the second approval of a gym owner's overage authorisation read billing authority again inside their transaction, under per-gym advisory locks that `billing_owner_set` takes exclusively. New optional internal parameter `authorize` on `lifecycle.{startTrial,subscribe,cancel,resume,scheduleChange}` and `addOns.{order,cancel,resume,changeQuantity,renewNow}`; admin callers pass none and are unchanged.
+- Changed partner responses (§5, fields removed): `submittedBy` (payment notices), `raisedBy` (usage disputes), `correlationId`, `idempotencyKey`, `authorizationRef` (usage events). No portal or mobile partner screen read them. Every other partner field is now on an explicit allow-list (§2c).
+- Changed partner responses (fields added, §3 OD-1 parity): `GET /partner/centre` `viewer.usageScope { eligibleGyms[{id,name}], excludedGyms[{id,name,reason}] }` for a partly designated owner (reason `billing_owner_not_designated` | `billed_to_another_owner`); `GET /partner/addons` offers carry `usageOnly` (a prepaid usage pack that grants nothing account-wide). Server-decided; the apps only show them.
+- No change to pricing constants, payout engine, settlement, check-in logic or `src/auth/*`.
 
 **P7.0 (24 Dec 2026):** no new route and no route removed.
 - `POST /partner/addons/orders`: a usage-only owner (OD-1) may order a `consumption_pack` version that grants no feature or limit; every other version is still refused `billing_owner_not_designated`.
@@ -213,3 +231,21 @@ With `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (off), `issueIfStandard` issues the d
 
 - New routes: as listed above.
 - Changed internal signature: `lifecycle.subscribe` and `lifecycle.startTrial` accept an optional `source` (`'self'`). The default is unchanged (`'admin'`), so admin routes behave exactly as before.
+
+### P7.0 closure §6: internal enquiry priority and targets (24 Dec 2026)
+
+- New admin route `POST /admin/partner-billing/enquiries/:id/priority` (`partner_billing`), body `{ priority, reason }`,
+  priority one of `standard | duplicate_charge | unauthorised_charge | paid_not_applied`; reason at least 5 characters.
+  400 `invalid_priority` / `reason_required`, 404, 409 `enquiry_closed`. Writes event `billing_enquiry_priority_set`
+  `{ from, fromSource, to, reason }`. Changes no financial record; sends nothing.
+- Admin enquiry views (`GET /admin/partner-billing/enquiries[/:id]`) gain `internal: { priority, source (staff | category | default),
+  target { amount, unit (working_days | hours), configured }, dueAt, respondedAt, state (due | overdue | met | missed |
+  closed_without_reply), internalOnly: true, prioritySetBy, prioritySetAt }`. Partner views do not change.
+- Suggested class when staff have not set one: `unrecognised_payment` → `unauthorised_charge`; `payment_not_confirmed` →
+  `paid_not_applied`; anything else `standard`. `duplicate_charge` is only set by staff.
+- Queue order: open priority cases, then open finance cases, then the rest (each by last activity), as before otherwise.
+- Configuration: `PARTNER_ENQUIRY_TARGET_STANDARD` (default `1d`, the owner's one working day), `PARTNER_ENQUIRY_TARGET_DUPLICATE_CHARGE`,
+  `PARTNER_ENQUIRY_TARGET_UNAUTHORISED_CHARGE`, `PARTNER_ENQUIRY_TARGET_PAID_NOT_APPLIED` (each `<n>d` working days or `<n>h`
+  hours; unset = the standard target; no faster figure is assumed), `PARTNER_SUPPORT_HOLIDAYS` (YYYY-MM-DD list; working
+  days are Monday to Friday in Africa/Dar_es_Salaam). Migration `20270504090000-partner-enquiry-priority` (additive).
+- Rule 6: new admin endpoint; no pricing, payout, settlement, check-in or auth change.
