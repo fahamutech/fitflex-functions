@@ -100,10 +100,10 @@ test('G8: objective is optional, validated, stored on the terms and frozen once 
 test('G2: a rejection carries partner-visible required changes; the internal note and reviewer identity stay with FitFlex', async () => {
   const w = await world();
   const c = await submitted(w.owner, w.g);
-  const badRc = await hit('POST', `${A}/${c.id}/reject`, W.admin, { version: c.version, reason: 'Needs changes', requiredChanges: [{ field: 'payout', message: 'Remove' }] });
+  const badRc = await hit('POST', `${A}/${c.id}/reject`, W.admin, { version: c.version, reasonCategory: 'reward_details', reason: 'Needs changes', requiredChanges: [{ field: 'payout', message: 'Remove' }] });
   assert.equal(badRc.status, 422);
   const r = await hit('POST', `${A}/${c.id}/reject`, W.admin, {
-    version: c.version, reason: 'The reward terms need two changes',
+    version: c.version, reasonCategory: 'reward_details', reason: 'The reward terms need two changes',
     requiredChanges: [{ field: 'terms', message: 'State that one reward is given per member' }, { message: 'Use a clearer reward photo' }],
     internalNote: NOTE,
   });
@@ -163,7 +163,7 @@ test('G2: an admin connected to the gym can neither approve, reject nor lift its
   const w = await world();
   const connected = await persona('admin', [], { gymIds: [w.g] });
   const c = await submitted(w.owner, w.g);
-  const rj = await hit('POST', `${A}/${c.id}/reject`, connected, { version: c.version, reason: 'Please change the reward' });
+  const rj = await hit('POST', `${A}/${c.id}/reject`, connected, { version: c.version, reason: 'Please change the reward', reasonCategory: 'reward_details', requiredChanges: [{ message: 'Describe the reward clearly' }] });
   assert.deepEqual([rj.status, rj.body.error], [403, 'self_approval']);
   const ap = await hit('POST', `${A}/${c.id}/approve`, connected, { version: c.version });
   assert.deepEqual([ap.status, ap.body.error], [403, 'self_approval']);
@@ -293,7 +293,7 @@ test('G2 sweep: no partner write or read answer and no member route carries revi
 test('migration: down fails closed while review evidence exists; up is additive', async () => {
   const w = await world();
   const c = await submitted(w.owner, w.g);
-  await hit('POST', `${A}/${c.id}/reject`, W.admin, { version: c.version, reason: 'Please change the reward', internalNote: NOTE });
+  await hit('POST', `${A}/${c.id}/reject`, W.admin, { version: c.version, reason: 'Please change the reward', reasonCategory: 'reward_details', requiredChanges: [{ message: 'Describe the reward clearly' }], internalNote: NOTE });
   await assert.rejects(db.transaction(async trx => { await m71b.down(trx); }), /fails closed/);
   const cols = (await db.raw(`SELECT column_name FROM information_schema.columns WHERE table_name = 'LoyaltyCampaignTerms'
     AND column_name IN ('objective','requiredChanges','internalNote','passExposureAckBy','passExposureAckAt','passExposureNote','passExposureScope')`)).rows;

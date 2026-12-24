@@ -1195,6 +1195,80 @@ export function checkReviewInput(body) {
   return fields.length ? { fields } : { value: { requiredChanges, internalNote } };
 }
 
+// ── D-R129 (M75-D5): rejection feedback the gym can act on ────────────────────────────────────────────────────────────
+/** Why FitFlex sent a campaign back. Draft list pending founder confirmation (see the decision register). */
+export const REJECTION_REASON_CATEGORIES = Object.freeze(['information_unclear', 'reward_details', 'eligibility_rules', 'dates_duration',
+  'stock_or_cost', 'content_or_image', 'policy_compliance', 'other']);
+export const REJECTION_LIMITS = Object.freeze({ explanationMin: 10, explanationMax: 500 });
+
+/**
+ * D-R129: a rejection needs a category, a partner-facing explanation (10–500) and at least one required change. A change
+ * without a `field` is a general, campaign-level correction. The internal note stays FitFlex-only (checkReviewInput).
+ * → { value: { category, explanation, requiredChanges, internalNote } } | { fields }.
+ */
+export function checkRejectionInput(body) {
+  const fields = [];
+  const category = body?.reasonCategory;
+  if (category == null || category === '') fields.push({ path: 'reasonCategory', code: 'required' });
+  else if (!REJECTION_REASON_CATEGORIES.includes(category)) fields.push({ path: 'reasonCategory', code: 'invalid' });
+  const explanation = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  if (!explanation) fields.push({ path: 'reason', code: 'required' });
+  else if (explanation.length < REJECTION_LIMITS.explanationMin || explanation.length > REJECTION_LIMITS.explanationMax) fields.push({ path: 'reason', code: 'length' });
+  const review = checkReviewInput(body);
+  if (review.fields) fields.push(...review.fields);
+  else if (!review.value.requiredChanges) fields.push({ path: 'requiredChanges', code: 'required' });
+  return fields.length ? { fields } : { value: { category, explanation, requiredChanges: review.value.requiredChanges, internalNote: review.value.internalNote } };
+}
+
+/**
+ * D-R129: what a gym may read about a rejected terms version. Pure.
+ * A reason is shown only when its record says it was written for the gym (`decisionReasonPartnerFacing`); older
+ * records whose classification is not confirmed show no free text, only the safe fallback the screens carry.
+ * → null (not rejected) | { category, explanation, explanationAvailable, requiredChanges, legacy }
+ */
+export function partnerRejection(t) {
+  if (!t || t.status !== 'rejected') return null;
+  const partnerFacing = t.decisionReasonPartnerFacing === true;
+  const explanation = partnerFacing && typeof t.decisionReason === 'string' && t.decisionReason.trim() ? t.decisionReason.trim() : null;
+  const requiredChanges = Array.isArray(t.requiredChanges) ? t.requiredChanges.map(c => ({ field: c.field ?? null, scope: c.field ? 'field' : 'campaign', message: c.message })) : [];
+  return { category: t.rejectionCategory ?? null, explanation, explanationAvailable: Boolean(explanation), requiredChanges, legacy: !t.rejectionCategory };
+}
+
+// ── D-R131 / D-R132 / D-R133: one primary business status, from stored state only ─────────────────────────────────────
+export const CAMPAIGN_PRIMARY_STATUSES = Object.freeze(['terminated', 'fitflex_restricted', 'termination_review', 'gym_paused', 'enrolment_closed', 'active']);
+/**
+ * The single primary business status of a running campaign and what each restriction means for joining, earning and
+ * redeeming. Precedence (D-R131): terminated > FitFlex suspended or restricted > under termination review > gym paused >
+ * enrolment closed > active. Draft, pending, scheduled, rejected, closing (ended), completed and cancelled are not
+ * business statuses here (`primary` is null, except a terminated campaign, which stays terminated whatever its state).
+ * A termination proposal alone changes nothing a member can do (D-R132). Pure.
+ * → { primary, restrictions: [...], operations: { enrolment, earning, redemption } }  (operations values: true | false | null = not applicable)
+ */
+export function campaignPresentation({ campaign: c, terminationProposed = false }) {
+  if (!c) return { primary: null, restrictions: [], operations: { enrolment: null, earning: null, redemption: null } };
+  const running = ['active', 'paused'].includes(c.status);
+  const terminated = Boolean(c.terminatedAt);
+  const heldByFitflex = c.status === 'paused' && c.holdBy && c.holdBy !== 'owner';
+  const heldByGym = c.status === 'paused' && c.holdBy === 'owner';
+  const closed = Boolean(c.enrolmentClosedAt) && running;
+  const review = Boolean(terminationProposed) && !terminated && ['scheduled', 'active', 'paused'].includes(c.status);
+  const restrictions = [];
+  if (terminated) restrictions.push('terminated');
+  if (heldByFitflex) restrictions.push('fitflex_restricted');
+  if (review) restrictions.push('termination_review');
+  if (heldByGym) restrictions.push('gym_paused');
+  if (closed) restrictions.push('enrolment_closed');
+  const primary = restrictions[0] ?? (c.status === 'active' ? 'active' : null);
+  const final = ['completed', 'cancelled'].includes(c.status);
+  const redemptionBlocked = c.status === 'paused' && holdBlocksRedemption(c.holdKind);
+  const operations = terminated
+    ? { enrolment: false, earning: false, redemption: final ? null : !redemptionBlocked }
+    : running || c.status === 'closing'
+      ? { enrolment: c.status === 'active' && !c.enrolmentClosedAt, earning: c.status === 'active', redemption: !redemptionBlocked }
+      : { enrolment: null, earning: null, redemption: null };
+  return { primary, restrictions, operations };
+}
+
 /** Does this terms version reach FitFlex Pass visitors? */
 export const reachesPassVisitors = terms => Array.isArray(terms?.eligibleCategories) && terms.eligibleCategories.includes('platform_pass');
 
