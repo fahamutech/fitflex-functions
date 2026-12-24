@@ -19,7 +19,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerProviderPaymentService as pay, partnerBillingLifecycle as lifecycle, partnerPlanService as plans } from '../src/bootstrap/services.mjs';
 import { partnerProviderCheckoutOn, partnerProviderAdminOn, partnerProviderReconcileOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { partnerContract } from '../src/shared/partner-response-contract.mjs';
+import { partnerContract, partnerErrorBody } from '../src/shared/partner-response-contract.mjs';
 
 const created = new Date().toISOString();
 const BASE = '/admin/partner-billing/provider';
@@ -62,7 +62,7 @@ const own = work => (req, res) => answer(res, async () => {
   if (mine.error) return mine;
   // P6.1 §4: partner answers go through the partner response contract.
   const out = await work(req, mine);
-  return out?.error ? out : partnerContract(out, 'provider');
+  return out?.error ? partnerErrorBody(out) : partnerContract(out, 'provider');
 });
 
 // ── Partner ─────────────────────────────────────────────────────────────────

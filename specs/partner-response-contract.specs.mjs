@@ -78,3 +78,21 @@ test('every partner route file answers through a named family (no ungrouped part
   }
   for (const f of ['partner-addons.mjs', 'partner-billing.mjs', 'partner-centre.mjs', 'partner-plans.mjs', 'partner-provider-payments.mjs', 'partner-usage.mjs']) assert.ok(users.includes(f), f);
 });
+
+test('P7.0 final acceptance (independent re-review M-1, M-2): refusals lose internal keys too; provider cost and the internal payment request never reach a partner', () => {
+  const refusal = C.partnerErrorBody({ error: 'covered_by_commercial_arrangement', status: 409, arrangementId: 'arr_1', reason: 'x', detail: { billingAccountId: 'pba_1', field: 'plan' } });
+  assert.deepEqual(refusal, { error: 'covered_by_commercial_arrangement', status: 409, reason: 'x', detail: { field: 'plan' } });
+  for (const k of ['providerCostTzs', 'paymentRequestId']) {
+    assert.ok(C.PARTNER_INTERNAL_KEYS.has(k), k);
+    for (const [g, keys] of Object.entries(PARTNER_ALLOWED_KEYS)) assert.equal(keys.includes(k), false, `${g}:${k}`);
+  }
+  assert.deepEqual(C.partnerContract({ rows: [{ id: 'e1', providerCostTzs: 12 }] }, 'usage'), { rows: [{ id: 'e1' }] });
+  assert.deepEqual(C.partnerContract({ notice: { id: 'n1', paymentRequestId: 'pr_1' } }, 'billing'), { notice: { id: 'n1' } });
+  // Every partner route file passes a refusal through partnerErrorBody (no raw `o?.error ? o :` bypass).
+  const dir = path.join(root, 'functions');
+  for (const f of ['partner-addons.mjs', 'partner-billing.mjs', 'partner-centre.mjs', 'partner-plans.mjs', 'partner-provider-payments.mjs', 'partner-usage.mjs']) {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    assert.equal(/(\w+)\?\.error \? \1 :/.test(src), false, `${f} returns a refusal unfiltered`);
+    assert.ok(src.includes('partnerErrorBody('), f);
+  }
+});

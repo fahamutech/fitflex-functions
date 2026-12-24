@@ -18,7 +18,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerCentreService as svc } from '../src/bootstrap/services.mjs';
 import { partnerCentreOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { partnerContract } from '../src/shared/partner-response-contract.mjs';
+import { partnerContract, partnerErrorBody } from '../src/shared/partner-response-contract.mjs';
 import { PARTNER_PLAN_ROLES } from '../src/shared/partner-plans.mjs';
 
 const created = new Date().toISOString();
@@ -46,7 +46,7 @@ async function answer(res, work) {
 }
 // P6.1 §4: every partner answer goes through the partner response contract; admin answers do not.
 const GROUP = 'centre'; // P7.0 §5 allow-list family
-const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o, GROUP); });
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? partnerErrorBody(o) : partnerContract(o, GROUP); });
 const text = v => (typeof v === 'string' ? v : undefined);
 const body = req => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 

@@ -19,7 +19,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerBillingService as billing, partnerBillingLifecycle as lifecycle, partnerPlanService as plans } from '../src/bootstrap/services.mjs';
 import { partnerBillingOn, partnerBillingJobsOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { partnerContract } from '../src/shared/partner-response-contract.mjs';
+import { partnerContract, partnerErrorBody } from '../src/shared/partner-response-contract.mjs';
 import { csvDocument } from '../src/shared/csv-export.mjs';
 import { CONFIG_REQUEST_KINDS, FINANCIAL_REQUEST_KINDS, PROPOSED_TEST_POLICY, SUBSCRIPTION_TRANSITIONS, PAYMENT_METHODS, TAX_TREATMENTS, BILLING_PERIODS } from '../src/shared/partner-billing.mjs';
 import { renderPartnerInvoicePdf } from '../src/shared/partner-invoice-pdf.mjs';
@@ -261,7 +261,7 @@ export const partnerInvoiceDetailView = d => (d.error ? d : {
 });
 // P6.1 §4: partner answers also pass the partner response contract (defence in depth over the explicit views above).
 const GROUP = 'billing'; // P7.0 §5 allow-list family
-const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o, GROUP); });
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? partnerErrorBody(o) : partnerContract(o, GROUP); });
 const ownInvoice = async (mine, id) => {
   if (mine.empty) return { error: 'not_found', status: 404 };
   const detail = await billing.invoiceDetail(id);

@@ -35,6 +35,9 @@ export const PARTNER_INTERNAL_KEYS = Object.freeze(new Set([
   // P7.0 closure §5 allow-list review: a payment notice's submitter and a usage dispute's raiser are user ids (a staff
   // member's when FitFlex recorded it; the role says who); source-system keys of usage events are not the partner's.
   'submittedBy', 'raisedBy', 'correlationId', 'idempotencyKey', 'authorizationRef',
+  // P7.0 final acceptance, independent re-review M-2: what a provider charged FitFlex (reveals the margin) and the
+  // internal PaymentRequest behind a partner's payment notice.
+  'providerCostTzs', 'paymentRequestId',
 ]));
 
 /** The partner endpoint families with their own allow-list. */
@@ -88,6 +91,11 @@ function project(value, allowed, group) {
   }
   return out;
 }
+/**
+ * Independent re-review M-1: a refusal goes to the partner too. Its extra fields lose every internal key at any depth
+ * (e.g. the arrangement id of a protected commitment). Error extras are refusal detail, not allow-listed data.
+ */
+export const partnerErrorBody = o => partnerContract(o, null);
 /** Entitlement sources whose `id` is an internal commercial record (an add-on's id is the partner's own holding). */
 export const INTERNAL_SOURCES = Object.freeze(new Set(['arrangement', 'override', 'cohort']));
 

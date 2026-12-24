@@ -702,7 +702,9 @@ export function createPartnerCentreService({
     const q = db('PartnerBillingSetup').orderBy('submittedAt', 'asc').limit(Math.min(Math.max(Number(limit) || 100, 1), 200));
     if (status === 'needs_filing') {
       // P7.0 L-3 reconciliation: approved details that asked for a tax configuration nobody has filed yet.
-      q.where({ status: 'approved' }).whereNotNull('requestedJurisdiction').whereNull('jurisdictionRequestId');
+      // Independent re-review L-a: a linked request that was rejected or cancelled leaves nothing filed, so it counts too.
+      q.where({ status: 'approved' }).whereNotNull('requestedJurisdiction').where(w => w.whereNull('jurisdictionRequestId')
+        .orWhereNotExists(db('PartnerFinancialRequest').whereRaw('"PartnerFinancialRequest".id = "PartnerBillingSetup"."jurisdictionRequestId"').whereIn('status', ['pending', 'approved']).select(db.raw('1'))));
     } else if (status !== 'all') {
       if (!['submitted', 'correction_required', 'approved', 'superseded'].includes(status)) return fail('invalid_filter', 400, { field: 'status' });
       q.where({ status });
@@ -754,7 +756,12 @@ export function createPartnerCentreService({
       return { status: 200, row: r };
     });
     if (out.error) return out;
-    const jurisdiction = await fileSetupJurisdiction(out.row.id, actor, { canFileJurisdiction });
+    // Independent re-review L-c: approval has committed; a filing failure is reported, not turned into a 503 (the
+    // "Tax filing missing" list and the recovery route pick it up).
+    const jurisdiction = await fileSetupJurisdiction(out.row.id, actor, { canFileJurisdiction }).catch((err) => {
+      console.error('[partner-centre] setup jurisdiction filing failed:', err?.name || 'error');
+      return { filed: false, reason: 'filing_failed' };
+    });
     return { status: 200, setup: setupShape(await db('PartnerBillingSetup').where({ id: out.row.id }).first(), { admin: true }), jurisdiction };
   }
 
@@ -773,6 +780,9 @@ export function createPartnerCentreService({
       if (!r) return { filed: false, reason: 'not_found' };
       if (r.status !== 'approved') return { filed: false, reason: 'setup_not_approved' };
       if (!r.requestedJurisdiction) return { filed: false, reason: 'none_requested' };
+      // Independent re-review L-b: one filing at a time per account (two setups of one account approved at once would
+      // otherwise each miss the other's pending request). An advisory lock: the request is created on another connection.
+      await trx.raw('select pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner-setup-jurisdiction:${r.billingAccountId}`]);
       const account = await trx('PartnerBillingAccount').where({ id: r.billingAccountId }).first();
       const current = await B.jurisdictionAt(account, now(), trx);
       if (r.requestedJurisdiction === current) return { filed: false, reason: 'already_applies' };
@@ -787,6 +797,12 @@ export function createPartnerCentreService({
         return { filed: true, linked: true, requestId: pending.id, needsSecondApprover: true };
       }
       if (!canFileJurisdiction) return { filed: false, reason: 'commercial_maker_required' };
+      // Independent re-review M-3: the recovery route files a NEW tax request only for an account that has billing
+      // authority now (a setup approved before L-1, or an owner who has since lost every designation, is refused).
+      if (account?.subjectType === 'gym_owner' && typeof plans.authorityGuard === 'function') {
+        const denied = await plans.authorityGuard({ self: true, subjectType: account.subjectType, subjectId: account.subjectId }, { usageOnly: true })(trx);
+        if (denied) return { filed: false, reason: 'billing_authority_required' };
+      }
       const req = await billing.createRequest({ kind: 'tax_jurisdiction_change', payload: { billingAccountId: r.billingAccountId, jurisdiction: r.requestedJurisdiction },
         reason: `Billing setup ${r.reference} approved by finance: requested tax configuration.`, actor });
       if (req.error) return { filed: false, reason: req.error };

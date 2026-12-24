@@ -15,7 +15,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerUsageService as usage, partnerPlanService as plans, opsService } from '../src/bootstrap/services.mjs';
 import { partnerUsageOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { partnerContract } from '../src/shared/partner-response-contract.mjs';
+import { partnerContract, partnerErrorBody } from '../src/shared/partner-response-contract.mjs';
 
 const created = new Date().toISOString();
 const BASE = '/admin/partner-usage';
@@ -104,7 +104,7 @@ async function own(req, res, work) {
     if (!subject.self) return res.status(403).json({ error: 'acl_forbidden' });
     const account = await usage.ownAccount(subject);
     // P6.1 §4: partner answers pass the partner response contract (no reviewer, request or account identifiers).
-    return answer(res, async () => { const o = await work(subject, account); return o?.error ? o : partnerContract(o, 'usage'); });
+    return answer(res, async () => { const o = await work(subject, account); return o?.error ? partnerErrorBody(o) : partnerContract(o, 'usage'); });
   } catch (err) {
     console.error('[partner-usage] failed:', err?.name || 'error');
     return res.status(503).json({ error: 'partner_usage_unavailable' });
@@ -124,7 +124,10 @@ export const partnerOwnOverageRequest = mineRoute('post', '/overage-authorizatio
   if (!a.authorised && !a.scope?.usageOnly) return { error: a.reason, status: 409 };
   // Security re-review H-2: only the named fields; the account is always the caller's own.
   const b = body(req);
-  return usage.requestOwnOverage({ subject, account, capTzs: b.capTzs, expiresAt: b.expiresAt, meterId: b.meterId ?? null, actor: req.user.sub });
+  const out = await usage.requestOwnOverage({ subject, account, capTzs: b.capTzs, expiresAt: b.expiresAt, meterId: b.meterId ?? null, actor: req.user.sub });
+  // Independent re-review M-2: the partner learns that the request is with FitFlex, not its internal request id.
+  if (out?.error || !out?.request) return out;
+  return { status: out.status ?? 200, request: { status: out.request.status, summary: out.request.summary ?? null } };
 });
 
 // ── Scheduled ────────────────────────────────────────────────────────────────

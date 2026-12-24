@@ -22,7 +22,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerAddOnService as addOns, partnerPlanService as plans } from '../src/bootstrap/services.mjs';
 import { partnerAddOnsOn, partnerAddOnsSelfServiceOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { partnerContract, partnerAddOnOffers, partnerAddOnHeld, partnerAddOnPreview } from '../src/shared/partner-response-contract.mjs';
+import { partnerContract, partnerErrorBody, partnerAddOnOffers, partnerAddOnHeld, partnerAddOnPreview } from '../src/shared/partner-response-contract.mjs';
 
 const created = new Date().toISOString();
 const BASE = '/admin/partner-addons';
@@ -108,7 +108,7 @@ const own = (work, view = o => partnerContract(o, 'addons'), { commercial = fals
       const refused = await authorised(subject, { usageOrderOf: usageOrder ? body(req).addOnVersionId : null });
       if (refused) return res.status(refused.status).json({ error: refused.error });
     }
-    return await answer(res, async () => { const o = await work(req, subject); return o?.error ? o : view(o); });
+    return await answer(res, async () => { const o = await work(req, subject); return o?.error ? partnerErrorBody(o) : view(o); });
   } catch (err) {
     console.error('[partner-addons] failed:', err?.message);
     return res.status(503).json({ error: 'partner_addons_unavailable' });

@@ -894,6 +894,38 @@ test('P7.0 L-1: an undesignated gym owner may send billing details, but finance 
   assert.equal(ap.setup.state, 'approved'); assert.equal(ap.jurisdiction.filed, true);
 });
 
+test('P7.0 final acceptance (independent re-review M-3, L-a): recovery files a new tax request only with billing authority now; a rejected filing returns to the reconciliation list', async () => {
+  // M-3: approved while designated (by a reviewer who may not file), then the designation moves to a co-owner.
+  const g = await gym();
+  const o = await user('gym_operator', { gymId: g, gymIds: [g] });
+  const co = await user('gym_operator', { gymId: g, gymIds: [g] });
+  const claims = { sub: o, userType: 'gym_operator', gymIds: [g] };
+  await commercial('billing_owner_set', { gymId: g, ownerUserId: o, commitmentsReviewed: true });
+  partnerPlanService.invalidate();
+  const s = ok(await api('POST', `${PC}/billing-setup`, claims, { legalName: 'Spec Gym M3 Ltd', addressLine: 'Plot 9, Test Road', region: 'Dodoma', requestedJurisdiction: 'TZ-P6' }), 201).setup;
+  const a = ok(await api('POST', `${B}/setups/${s.id}/approve`, A.billing));
+  assert.equal(a.jurisdiction.reason, 'commercial_maker_required');
+  await commercial('billing_owner_set', { gymId: g, ownerUserId: co, commitmentsReviewed: true });
+  partnerPlanService.invalidate();
+  const refused = ok(await api('POST', `${B}/setups/${s.id}/file-jurisdiction`, A.billingCfg));
+  assert.equal(refused.jurisdiction.filed, false); assert.equal(refused.jurisdiction.reason, 'billing_authority_required');
+  const accountId = (await db('PartnerBillingSetup').where({ id: s.id }).first()).billingAccountId;
+  assert.equal(await db('PartnerFinancialRequest').where({ kind: 'tax_jurisdiction_change', billingAccountId: accountId }).first(), undefined, 'no tax request was filed');
+
+  // L-a: a trainer's filing that the second person rejects puts the setup back on the "Tax filing missing" list.
+  const t = await user('trainer'); const T = { sub: t, userType: 'trainer' };
+  const ts = ok(await api('POST', `${PC}/billing-setup`, T, { legalName: `Spec Coach La ${t.slice(-4)}`, addressLine: 'Plot 5, Test Road', region: 'Mbeya', requestedJurisdiction: 'TZ-P6' }), 201).setup;
+  ok(await api('POST', `${B}/setups/${ts.id}/approve`, A.billing));
+  const filed = ok(await api('POST', `${B}/setups/${ts.id}/file-jurisdiction`, A.billingCfg)).jurisdiction;
+  assert.equal(filed.filed, true);
+  const missing = async () => ok(await api('GET', `${B}/setups?status=needs_filing`, A.view)).setups.some(x => x.id === ts.id);
+  assert.equal(await missing(), false);
+  ok(await api('POST', `${B}/requests/${filed.requestId}/decide`, A.cfgChecker, { decision: 'reject', note: 'Spec: rejected' }));
+  assert.equal(await missing(), true, 'nothing is filed any more, so it is listed again');
+  const again = ok(await api('POST', `${B}/setups/${ts.id}/file-jurisdiction`, A.billingCfg)).jurisdiction;
+  assert.equal(again.filed, true); assert.notEqual(again.requestId, filed.requestId);
+});
+
 test('P7.0 L-3: a tax configuration an approved setup asked for is filed once: recovery, reconciliation list, repeat and concurrent presses, and a request filed another way is linked', async () => {
   const submit = async () => {
     const t = await user('trainer'); const T = { sub: t, userType: 'trainer' };
