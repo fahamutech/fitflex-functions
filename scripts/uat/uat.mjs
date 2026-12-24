@@ -33,6 +33,7 @@ import pg from 'pg';
 import {
   API_PLACEHOLDER, PARTNER_COMMERCIAL_UAT_FLAGS, PARTNER_COMMERCIAL_UAT_NEVER, PORTS, UAT_DB, backendEnv, bonjourName, certificateFacts, createCa, defaultDbFor, homePaths, insideRepository,
   instanceConflict, instanceOf, issueServerCert, localAddresses, newUatEnv, otherInstances, portsFor, readEnvFile, roleFor, serverNames, uatHome,
+  rewardsPortalEnv, rewardsCampaignsOn, REWARDS_CAMPAIGNS_UAT_FLAGS,
 } from './uat-lib.mjs';
 
 const FUNCTIONS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -238,6 +239,7 @@ async function health() {
   if (s.UAT_REWARDS === 'true') {
     const flags = String(spawnSync('ps', ['eww', '-o', 'command=', '-p', String(st.backend?.pid ?? 0)], { encoding: 'utf8' }).stdout || '');
     check('Rewards UAT switches on in the backend', ['LOYALTY', 'LOYALTY_REDEEM', 'LOYALTY_ISSUANCE'].every(f => flags.includes(` ${f}=true`)), 'UAT_REWARDS=true');
+    if (rewardsCampaignsOn(s)) check('Rewards campaign-management profile on in the backend (D-R122)', REWARDS_CAMPAIGNS_UAT_FLAGS.every(f => flags.includes(` ${f}=true`)), 'UAT_REWARDS_CAMPAIGNS=true');
   }
   {
     // P7.0 §8: the partner commercial switches are exactly the runbook's, and the money switches are never on.
@@ -337,7 +339,8 @@ function buildPortal() {
     PATH: process.env.PATH, HOME: process.env.HOME, NEXT_TELEMETRY_DISABLED: '1',
     NEXT_PUBLIC_API_BASE: API_PLACEHOLDER, NEXT_PUBLIC_FITFLEX_ENV: 'uat', NEXT_PUBLIC_GYM_DIRECTORY: 'true',
     // M6f: the partner Rewards screens (M6e) only in a Rewards UAT build; production builds never read uat.env.
-    ...(s.UAT_REWARDS === 'true' ? { NEXT_PUBLIC_LOYALTY_PARTNER_REDEMPTION: 'true' } : {}),
+    // D-R122: the campaign screens (M7) only in the optional campaign profile (UAT_REWARDS_CAMPAIGNS=true).
+    ...rewardsPortalEnv(s),
     // P7.0 §8: the partner Plans & billing screens only in a partner commercial UAT build.
     ...(s.UAT_PARTNER_COMMERCIAL === 'true' ? { NEXT_PUBLIC_PARTNER_COMMERCIAL: 'true', NEXT_PUBLIC_PARTNER_COMMERCIAL_CENTRE: 'true' } : {}),
   };
