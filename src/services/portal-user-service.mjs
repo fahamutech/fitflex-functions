@@ -13,7 +13,9 @@ import { normalizeEmail, sameEmail } from '../shared/identifiers.mjs';
  */
 export const SUPER_ADMIN_GRANT_ONLY_SCOPES = Object.freeze(['partner_commercial_approve', 'partner_billing_verify', 'partner_billing_approve', 'partner_finance_approve',
   // FitFlex Rewards M6b A1 (founder, 2026-12-21): deciding reward cases. Holding it never lets anyone pass it on.
-  'loyalty_redemption_admin']);
+  'loyalty_redemption_admin',
+  // Flexi knowledge base (AI-2B): the three grants that approve or publish what the assistant says.
+  'knowledge_translation_review', 'knowledge_review', 'knowledge_publish']);
 
 /**
  * FitFlex Rewards M6b A1: scopes only a super-admin may also TAKE AWAY, including by deleting the account that holds
@@ -77,6 +79,10 @@ export const PORTAL_ACL_SCOPES = [
   // FitFlex Rewards M6 (F-M6-6): deciding redemption corrections and member disputes. Separate from `loyalty`, never granted
   // automatically, and an admin linked to the issuing gym or who raised the correction cannot decide it.
   'loyalty_redemption_admin',
+  // Flexi knowledge base (AI-2B, behind AI_KNOWLEDGE_ADMIN): seeing, writing, translating, checking a translation,
+  // reviewing and publishing what the assistant may say are six separate grants. Nobody holds one until it is given;
+  // super-admins included (the knowledge service asks for the stored grant, not for super-admin status).
+  'knowledge_view', 'knowledge_author', 'knowledge_translate', 'knowledge_translation_review', 'knowledge_review', 'knowledge_publish',
 ];
 
 /** Shortest password accepted when an admin replaces the start password (Firebase's own floor is 6). */

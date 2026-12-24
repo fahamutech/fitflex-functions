@@ -261,6 +261,11 @@ import { mustChangeStartCredential } from '../shared/credential-change.mjs';
 import { createHeroImageService } from '../services/hero-image-service.mjs';
 import { createPgHeroImageStore } from '../infra/hero-image-store-pg.mjs';
 import { db } from '../infra/knex-store.mjs';
+import { createKnowledgeStore } from '../assistant/knowledge/knowledge-store.mjs';
+import { createKnowledgeRetrieval } from '../assistant/knowledge/knowledge-retrieval.mjs';
+import { createKnowledgeAdminService } from '../assistant/knowledge/knowledge-admin-service.mjs';
+import { PRODUCT_REGISTER } from '../assistant/product-availability.mjs';
+import { RUNTIME_CONTROL_NAMES, wireRuntimeProbes } from '../assistant/runtime-controls.mjs';
 import knexFactory from 'knex';
 import { createGymReferences } from '../infra/gym-references-pg.mjs';
 import { createGymVisibility } from '../services/gym-visibility.mjs';
@@ -2112,3 +2117,13 @@ export const loyaltyRedemptionCaseService = createLoyaltyRedemptionCaseService({
 // Website intake (dormant: routes behind WEBSITE_INTAKE): the public website's lead forms and button counts, moved here
 // from the website's own Supabase project. WEBSITE_INTAKE.md.
 export const websiteIntakeService = createWebsiteIntakeService({ db, sms: smsService });
+
+// Flexi knowledge base (AI-2B). Dormant: its only routes (functions/assistant-knowledge-admin.mjs) answer 404 unless
+// AI_KNOWLEDGE_ADMIN is on, and no customer-facing route, job or assistant endpoint uses it. Staff permissions are
+// read from the stored account on every request; nobody has one until it is granted.
+wireRuntimeProbes({ liveCollection: () => azampaySettings()?.environment === 'live' });
+const assistantKnowledgeStore = createKnowledgeStore({ db, knownProducts: Object.keys(PRODUCT_REGISTER), knownControls: RUNTIME_CONTROL_NAMES });
+export const assistantKnowledgeAdminService = createKnowledgeAdminService({
+  store: assistantKnowledgeStore, retrieval: createKnowledgeRetrieval({ db }), db,
+  readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
+});

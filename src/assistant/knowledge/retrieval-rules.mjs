@@ -1,0 +1,345 @@
+// Flexi (AI-2B) · finding the approved article that answers a question, with no model, no embeddings and no
+// external service: plain text matching whose every number can be explained. Pure rules (no database, no clock of
+// its own); knowledge-retrieval.mjs loads the rows and calls `decide`.
+//
+// The order of work, which is what keeps restricted content out of sight:
+//   1 every article in force is checked for THIS caller (content rules, then the product's availability);
+//   2 only the ones that may be shown are matched and ranked, so a restricted article can never be an answer, a
+//     suggestion, a count or a reference;
+//   3 only when nothing showable matches are the others looked at, and then just to choose which safe sentence to
+//     say ("sign in", "not available"); none of their words, names or reasons leave this module in `customer`.
+//
+// Scores are MATCH POINTS from 0 to 100. They order candidates and are compared with fixed thresholds. They are not
+// probabilities and say nothing about how likely an answer is to be right.
+import { versionInForce, servableContent, translationProblem, NOT_SERVABLE, KB_LOCALES } from './knowledge-rules.mjs';
+import { evaluateAvailability, REASONS } from '../product-availability.mjs';
+
+/** Internal outcome of a retrieval (admin diagnostics and logs). */
+export const OUTCOMES = Object.freeze({
+  HIGH_CONFIDENCE: 'high_confidence', MULTIPLE_PLAUSIBLE: 'multiple_plausible', INSUFFICIENT: 'insufficient_information',
+  NO_MATCH: 'no_approved_match', UNSUPPORTED: 'unsupported', RESTRICTED: 'restricted', UNAVAILABLE: 'temporarily_unavailable',
+  HUMAN_REQUESTED: 'human_requested',
+});
+/** What a customer is given. Nothing else is ever sent to one. */
+export const CUSTOMER_KINDS = Object.freeze(['answer', 'clarify', 'say_more', 'no_answer', 'sign_in_required', 'not_for_role',
+  'not_available', 'unavailable_now', 'unsupported', 'handoff']);
+
+/**
+ * The thresholds, in match points. Chosen from the synthetic benchmark (docs/ai/flexi-ai2b-benchmark.md), where the
+ * evidence for each is set out; change them only with a benchmark run.
+ *   answer    at or above: good enough to answer, if it also leads the next candidate by `lead`
+ *   lead      how far ahead of the runner-up the best candidate must be to be answered without asking
+ *   plausible at or above: worth offering as "did you mean"; below it a candidate is ignored
+ *   spread    candidates within this many points of the best are offered together
+ *   options   the most choices put to a person at once
+ *   focus     when matched on the words of a question: the share of that question's own subject words that were
+ *             asked about. Below it the article is about more than was asked, so it is offered, not asserted
+ */
+export const THRESHOLDS = Object.freeze({ answer: 72, lead: 10, plausible: 45, spread: 25, options: 3, focus: 0.6 });
+/** Points for the exact tiers. An exact stable key beats an exact question, which beats an alternative question. */
+export const TIER = Object.freeze({ key: 100, question: 96, alternative: 92, phraseMax: 88, keywordMax: 70, titleMax: 60 });
+
+// Words that carry no subject. Recognising a Kiswahili function word is not writing Kiswahili: nothing here is shown.
+const STOP = new Set(('a an the is are was were be been am do does did can could will would should shall may might i you we they he she it '
+  + 'my your our their me us this that these those what where when why how which who whom to of in on at and or for with about from by as '
+  + 'please hi hello hey thanks thank there here any some have has had get got if so but not no yes its im '
+  + 'need want like know tell one '
+  + 'nataka naomba nahitaji naweza kuona kupata kujua nisaidie '
+  + 'na ni ya wa za la kwa cha vya katika hii hiyo hizi huyu je tafadhali habari mimi wewe sisi yangu yako zangu changu langu wangu '
+  + 'nini gani vipi wapi lini nani kama au pia tu sana kwamba ili hapana ndiyo sawa asante').split(' '));
+
+/** Lower case, accents removed, punctuation to spaces. "Où?" and "ou" are the same question. */
+export function normalise(text) {
+  return String(text ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+/** A plural or a possessive is the same word: passes → pass, gyms → gym, companies → company. Nothing cleverer. */
+export function stem(word) {
+  if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`;
+  if (word.length > 4 && /(ss|x|ch|sh)es$/.test(word)) return word.slice(0, -2);
+  if (word.length > 3 && word.endsWith('s') && !word.endsWith('ss') && !word.endsWith('us')) return word.slice(0, -1);
+  return word;
+}
+/**
+ * Kiswahili terms from the APPROVED terminology glossary (docs/localization/fitflex-terminology-glossary.md, status
+ * Decided or Recommended) and the English word each stands for there. Used only to FIND an article when a question
+ * mixes the two languages ("nataka pasi", "oda yangu"); nothing is translated and nothing here is shown. A term is
+ * added only when the glossary has it. Subject to the same native review as the glossary itself.
+ */
+export const GLOSSARY_EQUIVALENTS = Object.freeze({
+  pasi: 'pass', uanachama: 'membership', mwanachama: 'member', wanachama: 'member', mpango: 'plan', mipango: 'plan', ziara: 'visit',
+  oda: 'order', malipo: 'payment', marejesho: 'refund', zawadi: 'reward', kipindi: 'session', vipindi: 'session', hatua: 'step',
+  skani: 'scan', mazoezi: 'workout', zoezi: 'exercise', ankara: 'invoice', risiti: 'receipt', darasa: 'class', madarasa: 'class',
+  lengo: 'goal', malengo: 'goal', maendeleo: 'progress', kalori: 'calorie', vifaa: 'equipment', msimamo: 'leaderboard',
+});
+/** The subject words of a text: normalised, stop words dropped, glossary terms read as their English word, stemmed, each once. */
+export function contentTokens(text) {
+  return [...new Set(normalise(text).split(' ').filter(w => w && !STOP.has(w)).map(w => GLOSSARY_EQUIVALENTS[w] ?? stem(w)))];
+}
+// Greetings and politeness around a question do not change the question.
+const POLITE = new Set('hi hello hey please thanks thank habari tafadhali naomba nataka nahitaji nisaidie kujua asante shikamoo mambo'.split(' '));
+/** The normalised text with greetings and politeness words taken off both ends: "Habari, what is FitFlex?" → "what is fitflex". */
+export function core(text) {
+  const words = normalise(text).split(' ').filter(Boolean);
+  while (words.length && POLITE.has(words[0])) words.shift();
+  while (words.length && POLITE.has(words.at(-1))) words.pop();
+  return words.join(' ');
+}
+
+/** Edit distance, counting a swap of two neighbouring letters as one slip, stopping early once past `max`. */
+export function slips(a, b, max = 2) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev2 = null; let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i]; let best = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let v = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + cost);
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+      row.push(v); if (v < best) best = v;
+    }
+    if (best > max) return max + 1;
+    prev2 = prev; prev = row;
+  }
+  return prev[b.length];
+}
+/**
+ * How well one asked word matches one written word: 1 the same, 0.8 one slip where the longer word has five letters
+ * or more and the shorter at least four ("chek" for "check"), 0.7 two slips in words of nine or more, otherwise 0.
+ * The first letter must agree, which is how people misspell and which stops "pass" matching "mass"; two four-letter
+ * words never match loosely, which stops "pass" matching "past".
+ */
+export function wordMatch(asked, written) {
+  if (asked === written) return 1;
+  if (asked[0] !== written[0] || Math.max(asked.length, written.length) < 5 || Math.min(asked.length, written.length) < 4) return 0;
+  const allowed = Math.min(asked.length, written.length) >= 9 ? 2 : 1;
+  const d = slips(asked, written, allowed);
+  if (d === 1) return 0.8;
+  return d === 2 && allowed === 2 ? 0.7 : 0;
+}
+
+/** Of the asked words, how much is found in `written` (0..1), and how much of `written` was used (0..1). */
+function coverage(asked, written) {
+  if (!asked.length || !written.length) return { asked: 0, written: 0, hits: 0 };
+  let sum = 0; let hits = 0; const used = new Set();
+  for (const a of asked) {
+    let best = 0; let which = null;
+    for (const w of written) { const m = wordMatch(a, w); if (m > best) { best = m; which = w; } }
+    if (best > 0) { sum += best; hits += 1; used.add(which); }
+  }
+  return { asked: sum / asked.length, written: used.size / written.length, hits };
+}
+
+/**
+ * Match points for one language's text of one article against a question.
+ * @returns {{ score: number, reason: string, detail: object }}
+ *   reason: stable_key | exact_question | alternative_question | question_words | alternative_words | keywords | title_words | none
+ */
+export function scoreText({ articleKey, words }, { flat, asked, key }) {
+  if (key && key === articleKey) return { score: TIER.key, reason: 'stable_key', detail: {} };
+  if (flat && flat === normalise(words.question)) return { score: TIER.question, reason: 'exact_question', detail: {} };
+  const alternatives = Array.isArray(words.alternativeQuestions) ? words.alternativeQuestions : [];
+  if (flat && alternatives.some(q => normalise(q) === flat)) return { score: TIER.alternative, reason: 'alternative_question', detail: {} };
+  if (!asked.length) return { score: 0, reason: 'none', detail: {} };
+
+  // A question (or one of its other phrasings): most of what was asked must be in it, and it must not be about much else.
+  let best = { score: 0, reason: 'none', detail: {} };
+  const phrase = (text, reason) => {
+    const c = coverage(asked, contentTokens(text));
+    const score = Math.round(TIER.phraseMax * (0.7 * c.asked + 0.3 * c.written));
+    if (score > best.score) best = { score, reason, detail: { askedCovered: +c.asked.toFixed(2), textCovered: +c.written.toFixed(2), wordsMatched: c.hits } };
+  };
+  phrase(words.question, 'question_words');
+  for (const q of alternatives) phrase(q, 'alternative_words');
+  // Keywords: only as strong as the share of the question they account for, and never enough on their own to answer.
+  const keywordTokens = [...new Set((Array.isArray(words.keywords) ? words.keywords : []).flatMap(contentTokens))];
+  const k = coverage(asked, keywordTokens);
+  const keywordScore = Math.round(TIER.keywordMax * k.asked);
+  if (keywordScore > best.score) best = { score: keywordScore, reason: 'keywords', detail: { askedCovered: +k.asked.toFixed(2), wordsMatched: k.hits } };
+  else if (best.score > 0 && k.asked >= 0.5) best = { ...best, score: Math.min(TIER.phraseMax + 2, best.score + 6), detail: { ...best.detail, keywordsAgree: true } };
+  const t = coverage(asked, contentTokens(words.title));
+  const titleScore = Math.round(TIER.titleMax * (0.7 * t.asked + 0.3 * t.written));
+  if (titleScore > best.score) best = { score: titleScore, reason: 'title_words', detail: { askedCovered: +t.asked.toFixed(2), textCovered: +t.written.toFixed(2), wordsMatched: t.hits } };
+  return best;
+}
+
+// A request for something Flexi must never do through a knowledge answer: move money, change an account, decide a
+// claim, or advise on health or law. Recognised so it is refused plainly and not "answered" by a nearby article.
+const DO = '(refund|reverse|cancel|approve|change|update|delete|close|upgrade|renew|book|pay|charge|transfer|send|reset)';
+const UNSUPPORTED = [
+  // An instruction to act ("cancel my pass", "can you refund me"), not a question about how something works.
+  new RegExp(`^(please )?${DO}\\b.{0,60}\\b(my|me|mine)\\b`),
+  new RegExp(`^(please )?(can|could|will|would) you (please )?${DO}\\b`),
+  new RegExp(`^(please )?i (want|need) you to ${DO}\\b`),
+  /\b(diagnos\w*|prescri\w*|medication|dosage|legal advice)\b/,
+  /\b(nilipie|nirudishie|nirejeshee|nighairie|nibadilishie|nifutie)\b/,
+];
+const PERSON = [/\b(speak|talk|chat)\b.{0,20}\b(to|with)\b.{0,20}\b(a |an )?(human|person|agent|someone|somebody|staff|representative|customer care)\b/,
+  /\b(human|real person|live agent|customer care)\b/, /\b(kuongea|niongee|kuzungumza|nizungumze)\b.{0,20}\b(na)\b.{0,10}\b(mtu|mhudumu)\b/];
+/** → 'unsupported' | 'human' | null, from the words of the request alone. */
+export function requestKind(text) {
+  const flat = core(text);
+  if (PERSON.some(re => re.test(flat))) return 'human';
+  if (UNSUPPORTED.some(re => re.test(flat))) return 'unsupported';
+  return null;
+}
+
+const C = NOT_SERVABLE;
+/** Why a blocked article is blocked, reduced to the one safe thing a customer may be told. Most specific first. */
+function customerKindFor(reasons) {
+  const has = (...codes) => codes.some(code => reasons.includes(code));
+  if (has(C.CONFIDENTIAL, REASONS.CONFIDENTIAL_CONTENT)) return 'no_answer';
+  if (has(C.NOT_PUBLISHED, C.SCHEDULED, C.EXPIRED, C.NOT_FOUND, C.LOCALE_UNKNOWN, REASONS.PRODUCT_UNKNOWN, REASONS.CLASSIFICATION_UNKNOWN)) return 'no_answer';
+  if (has(C.SUSPENDED)) return 'unavailable_now';
+  // A product that is not on offer is "not available" before sign-in or role is ever mentioned.
+  if (reasons.some(r => AVAILABILITY_BLOCKS.has(r))) return 'not_available';
+  if (has(C.SIGN_IN_REQUIRED, REASONS.SIGN_IN_REQUIRED)) return 'sign_in_required';
+  if (has(C.ROLE_NOT_ALLOWED, REASONS.ROLE_NOT_ALLOWED)) return 'not_for_role';
+  if (has(C.TRANSLATION_MISSING, C.TRANSLATION_UNAPPROVED, C.TRANSLATION_OUTDATED)) return 'no_answer';
+  return 'no_answer';
+}
+const AVAILABILITY_BLOCKS = new Set([REASONS.RUNTIME_CONTROL_OFF, REASONS.RUNTIME_CONTROL_UNKNOWN, REASONS.PRODUCT_NOT_LIVE,
+  REASONS.PRODUCT_RETIRED, REASONS.PILOT_NOT_ELIGIBLE, REASONS.INTERNAL_ONLY, REASONS.ENVIRONMENT_NOT_ALLOWED,
+  REASONS.BUSINESS_UNCONFIRMED, REASONS.BUSINESS_DECLINED, REASONS.COMMERCIALLY_UNAVAILABLE, REASONS.ELIGIBILITY_REFUSED,
+  REASONS.ELIGIBILITY_NOT_CONFIRMED, REASONS.PERMISSION_NOT_OFFERED, REASONS.ACTIONS_DISABLED, REASONS.CAPABILITY_UNKNOWN,
+  REASONS.KNOWLEDGE_PRODUCT_MISMATCH]);
+
+/**
+ * One article in force, checked for this caller: may it be shown, in which language, and if not, why.
+ * `row` = { articleKey, categoryKey, version (the version in force, with .translations) }.
+ */
+export function checkArticle(row, { locale, session, context, now, missingTranslation }) {
+  const { version } = row;
+  const translations = version.translations ?? [];
+  let served = locale;
+  let content = servableContent({ version, translations, locale, session, now });
+  let notice = null;
+  const translationReasons = [C.TRANSLATION_MISSING, C.TRANSLATION_UNAPPROVED, C.TRANSLATION_OUTDATED];
+  const languageGap = !content.servable && content.reasons.some(r => translationReasons.includes(r)) ? content.reasons[0] : null;
+  if (languageGap && locale !== 'en' && missingTranslation === 'english_with_notice') {
+    // Never a machine translation and never out-of-date words: the approved English, said to be English.
+    const english = servableContent({ version, translations, locale: 'en', session, now });
+    if (english.servable) { content = english; served = 'en'; notice = 'english_only'; }
+  }
+  const base = { articleKey: row.articleKey, categoryKey: row.categoryKey, version: version.version, productKey: version.productKey,
+    sourceRef: version.sourceRef ?? null, languageGap, allTexts: translations };
+  if (!content.servable) return { ...base, showable: false, reasons: content.reasons, availability: null };
+  const availability = evaluateAvailability({
+    productKey: version.productKey, permission: content.capability, register: context.register, environment: context.environment,
+    runtime: context.runtime, session, pilot: context.pilot ?? null, eligibility: context.eligibility ?? null,
+    commercial: context.commercial ?? null,
+    knowledge: { servable: true, productKey: content.productKey, requiredFlags: content.requiredFlags, sensitivity: content.sensitivity, capability: content.capability },
+  });
+  if (!availability.allowed) return { ...base, showable: false, reasons: [...availability.reasons], availability };
+  // Every approved, current language is used to FIND the article (people mix languages); only `served` is shown.
+  const searchable = KB_LOCALES.filter(l => translationProblem(translations, l) === null).map(l => translations.find(t => t.locale === l));
+  return { ...base, showable: true, reasons: [], availability, servedLocale: served, notice, words: content.translation, searchable };
+}
+
+const byScore = (a, b) => b.score - a.score || (a.articleKey < b.articleKey ? -1 : a.articleKey > b.articleKey ? 1 : 0);
+function rank(articles, asked, textsOf) {
+  const out = [];
+  for (const article of articles) {
+    let best = { score: 0, reason: 'none', detail: {}, matchedLocale: null };
+    for (const words of textsOf(article)) {
+      const s = scoreText({ articleKey: article.articleKey, words }, asked);
+      if (s.score > best.score) best = { ...s, matchedLocale: words.locale };
+    }
+    if (best.score > 0) out.push({ ...article, score: best.score, matchReason: best.reason, matchDetail: best.detail, matchedLocale: best.matchedLocale });
+  }
+  return out.sort(byScore);
+}
+
+/**
+ * Decide what to say.
+ * @param {object} q
+ *   rows      articles in force: [{ articleKey, categoryKey, versions: [version rows, each with .translations] }]
+ *   query     what was asked (free text), and/or `key` (a stable article key)
+ *   filters   { categoryKey?, productKey?, sourceRef? } narrow what is searched
+ *   locale    the language to answer in ('en' | 'sw'), already chosen by the caller
+ *   session   { sub, userType } from the verified session, or null
+ *   context   { environment, runtime, register, pilot?, eligibility?, commercial? } for product availability
+ *   now       Date
+ *   missingTranslation  'english_with_notice' (default) | 'refuse'
+ * @returns {{ outcome, customer, diagnostics }}  `customer` is the only part a customer-facing caller may use.
+ */
+export function decide({ rows = [], query = '', key = null, filters = {}, locale = 'en', session = null, context = {}, now = new Date(), missingTranslation = 'english_with_notice' } = {}) {
+  const T = THRESHOLDS;
+  const flat = core(query);
+  const asked = { flat, asked: contentTokens(query), key: typeof key === 'string' && key ? key : (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(String(query).trim()) ? String(query).trim() : null) };
+  const diagnostics = { query: { normalised: flat, words: asked.asked, key: asked.key }, locale, thresholds: T, considered: 0, showable: 0, candidates: [], blocked: [], reasonCodes: [] };
+  const done = (outcome, customer, extra = {}) => ({ outcome, customer: Object.freeze({ locale, ...customer }), diagnostics: { ...diagnostics, ...extra } });
+  if (!KB_LOCALES.includes(locale)) return done(OUTCOMES.NO_MATCH, { kind: 'no_answer', locale: 'en' }, { reasonCodes: [C.LOCALE_UNKNOWN] });
+
+  const kind = key ? null : requestKind(query);
+  if (kind === 'human') return done(OUTCOMES.HUMAN_REQUESTED, { kind: 'handoff' }, { reasonCodes: ['human_requested'] });
+  if (kind === 'unsupported') return done(OUTCOMES.UNSUPPORTED, { kind: 'unsupported' }, { reasonCodes: ['unsupported_request'] });
+  if (!key && !asked.asked.length) return done(OUTCOMES.INSUFFICIENT, { kind: 'say_more' }, { reasonCodes: ['no_subject_words'] });
+
+  // 1 · every article in force, checked for this caller.
+  const checked = [];
+  for (const row of rows) {
+    if (filters.categoryKey && row.categoryKey !== filters.categoryKey) continue;
+    const { version } = versionInForce(row.versions ?? [], now);
+    const subject = version ?? (row.versions ?? []).find(v => v.status === 'scheduled') ?? (row.versions ?? [])[0];
+    if (!subject) continue;
+    if (filters.productKey && subject.productKey !== filters.productKey) continue;
+    if (filters.sourceRef && subject.sourceRef !== filters.sourceRef) continue;
+    checked.push(checkArticle({ articleKey: row.articleKey, categoryKey: row.categoryKey, version: subject }, { locale, session, context, now, missingTranslation }));
+  }
+  const showable = checked.filter(a => a.showable);
+  diagnostics.considered = checked.length; diagnostics.showable = showable.length;
+
+  // 2 · only what may be shown is matched.
+  const ranked = rank(showable, asked, a => a.searchable).filter(c => c.score >= T.plausible);
+  const brief = c => ({ articleKey: c.articleKey, version: c.version, productKey: c.productKey, score: c.score, matchReason: c.matchReason, matchDetail: c.matchDetail, matchedLocale: c.matchedLocale, servedLocale: c.servedLocale, notice: c.notice });
+  diagnostics.candidates = ranked.slice(0, 10).map(brief);
+  const pick = c => ({ articleKey: c.articleKey, version: c.version, locale: c.servedLocale, title: c.words.title, question: c.words.question, answer: c.words.answer });
+  // What the question matches among the articles this caller may NOT be shown. Their text only chooses a safe
+  // sentence; none of it is shown. Looked at only when no showable article clearly answers.
+  const blockedAll = () => rank(checked.filter(c => !c.showable), asked, c => c.allTexts).filter(c => c.score >= T.answer);
+  // Only a block with its own sanctioned sentence (sign in, not for this account, not available, try later) may
+  // change what the customer is told. Content that is hidden outright (confidential, expired, not yet effective,
+  // unknown product) must be indistinguishable from content that does not exist, so it takes no part in the choice.
+  const blockedMatches = () => blockedAll().filter(c => customerKindFor(c.reasons) !== 'no_answer');
+  if (ranked.length) {
+    const [top, second] = ranked;
+    const tied = second && second.score === top.score;
+    // One word is not enough to be sure what is meant, unless it is exactly an approved question or a key.
+    const oneWord = asked.asked.length === 1 && top.score < TIER.alternative;
+    const unfocused = ['question_words', 'alternative_words'].includes(top.matchReason) && (top.matchDetail.textCovered ?? 1) < T.focus;
+    const clear = top.score >= T.answer && !tied && !oneWord && !unfocused && (!second || top.score - second.score >= T.lead);
+    if (clear) {
+      return done(OUTCOMES.HIGH_CONFIDENCE, { kind: 'answer', article: pick(top), notice: top.notice }, {
+        matched: brief(top), availability: top.availability, reasonCodes: top.notice ? [top.languageGap] : [],
+      });
+    }
+    // The question is plainly about something that may not be shown, and only loosely like something that may:
+    // say the safe sentence for it, and do not offer the loose match as if it were what was asked.
+    const hiddenTop = blockedMatches()[0];
+    if (!hiddenTop || hiddenTop.score - top.score < T.lead) {
+      const options = ranked.filter(c => top.score - c.score <= T.spread).slice(0, T.options);
+      // Two approved articles answering the very same question is a content fault to fix, not a choice to guess.
+      const conflict = Boolean(tied) && top.score >= TIER.alternative;
+      return done(OUTCOMES.MULTIPLE_PLAUSIBLE, { kind: 'clarify', options: options.map(c => ({ articleKey: c.articleKey, version: c.version, locale: c.servedLocale, title: c.words.title })) }, {
+        reasonCodes: [conflict ? 'conflicting_articles' : options.length > 1 ? 'several_candidates' : oneWord && top.score >= T.answer ? 'one_word_question' : unfocused && top.score >= T.answer ? 'question_is_broader_than_asked' : 'single_weak_candidate'], conflict,
+      });
+    }
+  }
+
+  // 3 · nothing showable matches. Was the question about something this caller may not be shown?
+  const blocked = blockedMatches();
+  diagnostics.blocked = blocked.slice(0, 10).map(c => ({ articleKey: c.articleKey, version: c.version, productKey: c.productKey, score: c.score, matchReason: c.matchReason, reasons: c.reasons, classification: c.availability?.classification ?? null }));
+  if (blocked.length) {
+    const top = blocked[0];
+    const customerKind = customerKindFor(top.reasons);
+    const outcome = customerKind === 'no_answer' ? OUTCOMES.NO_MATCH : customerKind === 'unavailable_now' ? OUTCOMES.UNAVAILABLE : OUTCOMES.RESTRICTED;
+    return done(outcome, { kind: customerKind }, { reasonCodes: [...top.reasons], availability: top.availability });
+  }
+  // Staff diagnostics only: say when the question matched something hidden outright. The customer reply is the same
+  // "no information" either way.
+  const hidden = blockedAll()[0];
+  if (hidden) diagnostics.blocked = [{ articleKey: hidden.articleKey, version: hidden.version, productKey: hidden.productKey, score: hidden.score, matchReason: hidden.matchReason, reasons: hidden.reasons, classification: hidden.availability?.classification ?? null }];
+  return done(OUTCOMES.NO_MATCH, { kind: 'no_answer' }, { reasonCodes: hidden ? [...hidden.reasons] : ['no_approved_match'] });
+}

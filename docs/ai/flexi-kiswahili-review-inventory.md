@@ -74,3 +74,54 @@ Kept in English without a glossary entry (please confirm): `app`, `chat`, `PIN`,
 ## Not yet written
 
 No Kiswahili exists for: trainer, event, activity, challenge, check-in history, booking, partner and admin answers (none are built), or for any real knowledge article (AI-2D).
+
+## AI-2B additions (24 December 2026)
+
+Automated tests check that these strings exist and are marked; that is not approval of their language quality. Only a native reviewer's decision in the table is.
+
+### New customer sentences (`src/assistant/knowledge/knowledge-copy.mjs`)
+
+Engineering did not write Kiswahili for these. Each Kiswahili value is the marker `[SW PENDING NATIVE REVIEW]` followed by the English, so it cannot be mistaken for a translation. The English is itself a draft for the owner to accept.
+
+| # | Key | English (draft) | Kiswahili (current) | Status | Reviewer decision | Approved text |
+|---:|---|---|---|---|---|---|
+| 57 | `KNOWLEDGE_COPY.clarifyOne` | I found one article that may be what you mean. Is this it? | Placeholder | Not translated; pending native review | | |
+| 58 | `KNOWLEDGE_COPY.clarifyMany` | I found more than one article that may help. Which of these do you mean? | Placeholder | Not translated; pending native review | | |
+| 59 | `KNOWLEDGE_COPY.sayMore` | Could you tell me a little more about what you need help with? | Placeholder | Not translated; pending native review | | |
+| 60 | `KNOWLEDGE_COPY.englishOnly` | This answer is available in English only for now. | Placeholder | Not translated; pending native review | | |
+
+Points for the reviewer on 57 and 58: the sentence must work for one article and for several (singular and plural), and the count is not stated in the sentence, so no number agreement is needed.
+
+### Glossary terms used to find articles (`GLOSSARY_EQUIVALENTS` in `retrieval-rules.mjs`)
+
+These are not shown to customers. When a question contains the Kiswahili term, retrieval reads it as the English word so that a mixed-language question can find an English article. Each pair is taken from the terminology glossary; the reviewer should confirm the pairing is safe for search.
+
+| Kiswahili | Read as | Kiswahili | Read as | Kiswahili | Read as |
+|---|---|---|---|---|---|
+| pasi | pass | uanachama | membership | mwanachama, wanachama | member |
+| mpango, mipango | plan | ziara | visit | oda | order |
+| malipo | payment | marejesho | refund | zawadi | reward |
+| kipindi, vipindi | session | hatua | step | skani | scan |
+| mazoezi | workout | zoezi | exercise | ankara | invoice |
+| risiti | receipt | darasa, madarasa | class | lengo, malengo | goal |
+| maendeleo | progress | kalori | calorie | vifaa | equipment |
+| msimamo | leaderboard | | | | |
+
+### Terminology that must stay distinct
+
+| Concept | Approved project term | Must not be confused with |
+|---|---|---|
+| Membership (being a member) | uanachama | a pass or a plan |
+| Subscription package bought from FitFlex | pasi (pass), with daraja for its tier | uanachama; mpango |
+| Workout or training plan | mpango (wa mazoezi) | pasi |
+| A visit to a gym | ziara; mahudhurio for attendance | kipindi (a session with a trainer) |
+
+Open question for the reviewer: "mpango" is read as "plan" for search. If members also say "mpango" for a pass, searches for passes may surface training-plan articles as a choice. The reviewer should say whether to keep, remove or split this pairing.
+
+### Counts and plurals
+
+No AI-2B sentence contains a number. The AI-1 sentences that do (for example "I found 2 gyms") are items 14 onward above and still need a reviewed form for one, two and many.
+
+### Synthetic test content
+
+Benchmark articles carry Kiswahili fields that are the same marker plus English. They exist only in test runs on disposable databases and are not part of this inventory.

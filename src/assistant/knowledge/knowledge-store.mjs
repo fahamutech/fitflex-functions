@@ -171,7 +171,10 @@ export function createKnowledgeStore({ db, now = () => new Date(), knownProducts
    * records the English it was written from; approved words can only be replaced on a draft.
    */
   async function saveTranslation(versionId, input, actor, { forNativeReview = false, expectedRevision = null } = {}) {
-    if (!can(actor, P.TRANSLATE) && !can(actor, P.AUTHOR)) return fail('permission_denied', 403, { needs: P.TRANSLATE });
+    // English is the source text and belongs to authors; every other language belongs to translators (AI-2B: a
+    // translator could previously rewrite the English of a draft, and an author could write a translation).
+    const needs = input?.locale === 'en' ? P.AUTHOR : P.TRANSLATE;
+    if (!can(actor, needs)) return fail('permission_denied', 403, { needs });
     const problems = validateTranslation(input);
     if (problems.length) return fail('invalid_translation', 400, { problems });
     return db.transaction(async (trx) => {

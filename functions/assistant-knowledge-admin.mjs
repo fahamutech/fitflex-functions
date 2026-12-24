@@ -1,0 +1,96 @@
+// Flexi knowledge base · staff API (AI-2B). What the assistant may say is written, translated, reviewed, published
+// and withdrawn here, and the retrieval simulator shows what it would answer. Backend only: the portal screens are
+// AI-2C, and there is NO customer-facing assistant endpoint.
+//
+// DORMANT unless AI_KNOWLEDGE_ADMIN is set: every route answers 404 feature_disabled before sign-in is checked. The
+// switch is separate from the customer assistant's switches, and turning it on shows nothing to any customer.
+// Guard: admin sign-in, then the admin ACL (any knowledge_* scope opens the route for portal staff), then the service
+// asks for the exact stored permission the step needs. That last check applies to super-admins too: nobody may write or
+// publish assistant knowledge until the permission is granted to their account.
+// Design: docs/ai/flexi-ai2b-retrieval-and-admin-api.md.
+import '../src/bootstrap/init.mjs';
+import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
+import { assistantKnowledgeAdminService as svc } from '../src/bootstrap/services.mjs';
+import { requireAiKnowledgeAdmin } from '../src/shared/feature-flags.mjs';
+import { chain, routeGuard } from '../src/shared/route-guard.mjs';
+
+const created = new Date().toISOString();
+const BASE = '/admin/assistant/knowledge';
+// One composed function per route (never a literal array: the BFast runtime of 2026-12-10 500s on array guards).
+// eslint-disable-next-line max-len
+const guard = method => routeGuard(method, chain(requireAiKnowledgeAdmin, requireAuth('admin'), requireAcl('knowledge_view', 'knowledge_author', 'knowledge_translate', 'knowledge_translation_review', 'knowledge_review', 'knowledge_publish')));
+const OFF = '404 feature_disabled unless AI_KNOWLEDGE_ADMIN is on.';
+
+function send(res, out) {
+  if (out?.error) {
+    const { error, status, ...rest } = out;
+    return res.status(status ?? 400).json({ error, ...rest });
+  }
+  return res.json(out);
+}
+async function answer(res, work) {
+  try {
+    return send(res, await work());
+  } catch (err) {
+    console.error('[assistant-knowledge-admin] failed:', err?.message);
+    return res.status(503).json({ error: 'knowledge_unavailable' });
+  }
+}
+const route = (method, path, description, call, requestSample) => ({
+  created, method, path: `${BASE}${path}`, description: `${description} ${OFF}`, ...(requestSample ? { requestSample } : {}),
+  onGuard: guard(method),
+  onRequest: (req, res) => answer(res, () => call(req)),
+});
+const step = (action, needs, what, sample) => route('post', `/versions/:versionId/${action.replace(/_/g, '-')}`,
+  `Staff (\`${needs}\`): ${what}`, req => svc.act(req.user, req.params.versionId, action, req.body || {}), sample);
+
+export const adminKnowledgeCategories = route('get', '/categories',
+  'Staff (any knowledge permission): the knowledge categories KB-01 … KB-20, the languages and the lifecycle states.',
+  req => svc.categories(req.user));
+export const adminKnowledgeArticles = route('get', '/articles',
+  'Staff (any knowledge permission): list and search articles. Query: q (key, title or question), categoryKey, status, productKey, limit (≤200), offset.',
+  req => svc.list(req.user, req.query || {}));
+export const adminKnowledgeArticle = route('get', '/articles/:articleId',
+  'Staff (any knowledge permission): one article with every version, every language and its history.',
+  req => svc.get(req.user, req.params.articleId));
+export const adminKnowledgeArticleHistory = route('get', '/articles/:articleId/history',
+  'Staff (any knowledge permission): who did what to this article, in order.',
+  req => svc.history(req.user, req.params.articleId));
+export const adminKnowledgeArticleCreate = route('post', '/articles',
+  'Staff (`knowledge_author`): create an article as a draft. Body: { articleKey, categoryKey, audience, authorisedRoles?, productKey, requiredFlags?, sensitivity?, capability?, sourceRef, sourceVersion?, sourceVerifiedAt?, effectiveAt?, expiresAt?, translations: [{ locale, title, question, answer, alternativeQuestions?, keywords? }] }. English is required.',
+  req => svc.create(req.user, req.body || {}),
+  { articleKey: 'synthetic-example', categoryKey: 'KB-01', audience: 'public', productKey: 'company_info', sourceRef: 'synthetic source', translations: [{ locale: 'en', title: 'Synthetic title', question: 'Synthetic question?', answer: 'Synthetic answer.' }] });
+export const adminKnowledgeVersionCreate = route('post', '/articles/:articleId/versions',
+  'Staff (`knowledge_author`): start a new draft version from the latest one, or restore archived content by passing { fromVersionId }. A restored version is a draft and is reviewed again.',
+  req => svc.newVersion(req.user, req.params.articleId, req.body || {}));
+export const adminKnowledgeVersionEdit = route('put', '/versions/:versionId',
+  'Staff (`knowledge_author`): edit a draft\'s controls (audience, product, dates, source, sensitivity, capability). Body may carry expectedRevision; 409 stale_revision if someone else changed it first.',
+  req => svc.editControls(req.user, req.params.versionId, req.body || {}));
+export const adminKnowledgeTranslationSave = route('put', '/versions/:versionId/translations/:locale',
+  'Staff (`knowledge_author` for English, `knowledge_translate` for other languages): write one language\'s words. Changing the English withdraws the approval of every other language. Body: { title, question, answer, alternativeQuestions?, keywords?, forNativeReview?, expectedRevision? }. Translations are written by people; nothing is machine-translated.',
+  req => svc.saveWords(req.user, req.params.versionId, req.params.locale, req.body || {}));
+export const adminKnowledgeTranslationApprove = route('post', '/versions/:versionId/translations/:locale/approve',
+  'Staff (`knowledge_translation_review`): approve one language\'s words, English included. Never by the person who wrote them; 409 translation_out_of_date if the English has changed since.',
+  req => svc.approveWords(req.user, req.params.versionId, req.params.locale, req.body || {}));
+
+export const adminKnowledgeSubmit = step('submit', 'knowledge_author', 'send a draft for review.');
+export const adminKnowledgeRequestChanges = step('request_changes', 'knowledge_review', 'send it back to the author. Body: { reason }. Not by the author.', { reason: 'Synthetic: check the source' });
+export const adminKnowledgeApprove = step('approve', 'knowledge_review', 'approve it. Not by the author. Sensitive content needs a verified source.');
+export const adminKnowledgeReopen = step('reopen', 'knowledge_author', 'take an approved version back to draft to change it. Body: { reason }.', { reason: 'Synthetic: wording change' });
+export const adminKnowledgePublish = step('publish', 'knowledge_publish', 'publish an approved version. With a start date in the future it is stored as scheduled and the version in force keeps answering until then. Sensitive content: not by its author or its reviewer. 409 schedule_leaves_gap unless { acknowledgeGap: true }.');
+export const adminKnowledgeSchedule = route('post', '/versions/:versionId/schedule',
+  'Staff (`knowledge_publish`): publish for a later date. Body: { effectiveAt } must be in the future and equal the reviewed start date; the dates are not changed here.',
+  req => svc.schedule(req.user, req.params.versionId, req.body || {}), { effectiveAt: '2027-02-01T00:00:00Z' });
+export const adminKnowledgeUnschedule = step('unschedule', 'knowledge_publish', 'stop a scheduled version before it starts; it returns to approved. Body: { reason }.', { reason: 'Synthetic: date moved' });
+export const adminKnowledgeSuspend = step('suspend', 'knowledge_publish', 'stop serving a published version at once, keeping it. Body: { reason }.', { reason: 'Synthetic: under review' });
+export const adminKnowledgeResume = step('resume', 'knowledge_publish', 'serve a suspended version again.');
+export const adminKnowledgeWithdraw = step('withdraw', 'knowledge_publish', 'withdraw a published, suspended or scheduled version. Body: { reason }.', { reason: 'Synthetic: no longer correct' });
+export const adminKnowledgeDiscard = step('discard', 'knowledge_author', 'archive a version that was never published. Body: { reason }.', { reason: 'Synthetic: not needed' });
+export const adminKnowledgeArchive = step('archive', 'knowledge_publish', 'archive a withdrawn version.');
+
+export const adminKnowledgeProducts = route('get', '/products',
+  'Staff (any knowledge permission): the product register (classification, business confirmation, runtime controls) and what Flexi may do about each product for a guest right now. Reads only.',
+  req => svc.products(req.user));
+export const adminKnowledgeSimulate = route('post', '/simulate',
+  'Staff (any knowledge permission): what would Flexi answer? A dry run for a made-up caller. Body: { query?, key?, locale?, as?: guest | member | gym_owner | trainer | vendor, filters?, assume?: { environment?, controls?, products?, pilotMember?, eligible?, commerciallyAvailable? } }. Returns the matched article, version, language, match reason and points, restrictions, availability decision, reason codes and the proposed customer reply. No account is looked up, no customer record is read and no setting is changed.',
+  req => svc.simulate(req.user, req.body || {}), { query: 'What is FitFlex?', locale: 'en', as: 'guest' });
