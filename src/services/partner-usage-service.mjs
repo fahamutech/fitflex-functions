@@ -388,6 +388,13 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     // The allocation is funded under the meter's own authorisation when there is one (it is the narrower promise).
     return { ...best, auth: meterAuth || accountAuth };
   }
+  /** P7.0 §4: null when the event may be funded; otherwise how the gym's billing was attributed (never designated here). */
+  async function attributionHeld(account, e) {
+    if (account.subjectType !== 'gym_owner' || e.contextType !== 'gym' || !e.contextId || typeof plans?.billingOwnerOfGym !== 'function') return null;
+    const b = await plans.billingOwnerOfGym(e.contextId, { detail: true });
+    if (b?.basis === 'designated' && b.ownerId === account.subjectId) return null;
+    return b?.basis === 'designated' ? 'designated_to_another_owner' : (b?.basis || 'no_owner_account');
+  }
   /**
    * Fund one verified event: allowance → packs (earliest expiry first) → explicitly authorised overage → exception (no
    * charge). Serialised per account and meter (advisory lock), so concurrent events can never overdraw a balance.
@@ -401,6 +408,17 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
     // usage approved after review, the open period at approval).
     const period = await trx('PartnerUsagePeriod').where({ id: invoicePeriodId || e.periodId }).first();
     const entitlement = e.entitlementPeriodId ? await trx('PartnerUsagePeriod').where({ id: e.entitlementPeriodId }).first() : period;
+    // P7.0 §4 (owner, 24 Dec 2026): a gym's usage is funded by a gym-owner account only while that gym's billing owner is
+    // explicitly designated to that account. Usage attributed through the payout-owner or oldest-owner fallback is
+    // recorded (operational visibility) but funded by nothing: no allowance, pack or overage, so no charge and no
+    // obligation. It opens an unfunded-usage exception for finance to resolve once the gym is designated.
+    const held = await attributionHeld(account, e);
+    if (held) {
+      const row = { id: uid('pua'), eventId: e.id, billingAccountId: account.id, meterId: meter.id, periodId: period.id, entitlementPeriodId: entitlement.id, funding: 'exception', fundingId: null, quantity: num(e.quantity), reason: 'billing_owner_not_designated', dedupeKey: `alloc:${e.id}:0`, isTest: true };
+      await trx('PartnerUsageAllocation').insert(row);
+      await openException(trx, { kind: 'unfunded_usage', billingAccountId: account.id, meterId: meter.id, eventId: e.id, periodId: period.id, dedupeKey: `unfunded:${e.id}`, detail: { quantity: row.quantity, reason: row.reason, obligation: 'none', attribution: held, gymId: e.contextId } });
+      return [row];
+    }
     const { allowances, defaultUnlimited, resolved } = await allowancesFor(trx, account, meter, entitlement, at);
     const unlimited = defaultUnlimited || allowances.some(a => a.remaining === UNLIMITED);
     const packs = unlimited ? [] : await usablePacks(trx, account.id, meter.id, at, { lock: true });

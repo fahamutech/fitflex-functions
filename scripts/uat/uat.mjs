@@ -31,7 +31,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import pg from 'pg';
 import {
-  API_PLACEHOLDER, PORTS, UAT_DB, backendEnv, bonjourName, certificateFacts, createCa, defaultDbFor, homePaths, insideRepository,
+  API_PLACEHOLDER, PARTNER_COMMERCIAL_UAT_FLAGS, PARTNER_COMMERCIAL_UAT_NEVER, PORTS, UAT_DB, backendEnv, bonjourName, certificateFacts, createCa, defaultDbFor, homePaths, insideRepository,
   instanceConflict, instanceOf, issueServerCert, localAddresses, newUatEnv, otherInstances, portsFor, readEnvFile, roleFor, serverNames, uatHome,
   rewardsPortalEnv, rewardsCampaignsOn, REWARDS_CAMPAIGNS_UAT_FLAGS,
 } from './uat-lib.mjs';
@@ -141,8 +141,9 @@ function localGet(url, { ca } = {}) {
     const req = mod.get(url, { ca, timeout: 8000, servername: net.isIP(u.hostname) ? undefined : u.hostname }, res => {
       let body = ''; res.setEncoding('utf8'); res.on('data', d => { if (body.length < 400_000) body += d; }); res.on('end', () => resolve({ status: res.statusCode, body }));
     });
-    req.on('error', e => resolve({ status: 0, error: e.code || e.message }));
-    req.on('timeout', () => { req.destroy(); resolve({ status: 0, error: 'timeout' }); });
+    // body is always a string, so a page that cannot be reached fails its check instead of crashing health (UAT 17 Dec).
+    req.on('error', e => resolve({ status: 0, body: '', error: e.code || e.message }));
+    req.on('timeout', () => { req.destroy(); resolve({ status: 0, body: '', error: 'timeout' }); });
   });
 }
 
@@ -240,6 +241,13 @@ async function health() {
     check('Rewards UAT switches on in the backend', ['LOYALTY', 'LOYALTY_REDEEM', 'LOYALTY_ISSUANCE'].every(f => flags.includes(` ${f}=true`)), 'UAT_REWARDS=true');
     if (rewardsCampaignsOn(s)) check('Rewards campaign-management profile on in the backend (D-R122)', REWARDS_CAMPAIGNS_UAT_FLAGS.every(f => flags.includes(` ${f}=true`)), 'UAT_REWARDS_CAMPAIGNS=true');
   }
+  {
+    // P7.0 §8: the partner commercial switches are exactly the runbook's, and the money switches are never on.
+    const flags = String(spawnSync('ps', ['eww', '-o', 'command=', '-p', String(st.backend?.pid ?? 0)], { encoding: 'utf8' }).stdout || '');
+    const never = PARTNER_COMMERCIAL_UAT_NEVER.filter(f => flags.includes(` ${f}=`));
+    check('Partner money switches off (provider, attestation, notifications, enforcement, auto-issue)', never.length === 0, never.length ? `found ${never.join(', ')}` : 'none set');
+    if (s.UAT_PARTNER_COMMERCIAL === 'true') check('Partner commercial UAT switches on in the backend', PARTNER_COMMERCIAL_UAT_FLAGS.every(f => flags.includes(` ${f}=true`)), 'UAT_PARTNER_COMMERCIAL=true');
+  }
   const page = await localGet(`https://${host}:${PT.portal}/uat-sign-in/`, { ca: caPem });
   check('HTTPS portal sign-in page', page.status === 200, `https://${host}:${PT.portal}/uat-sign-in/`);
   const redeem = await new Promise(resolve => {
@@ -333,6 +341,8 @@ function buildPortal() {
     // M6f: the partner Rewards screens (M6e) only in a Rewards UAT build; production builds never read uat.env.
     // D-R122: the campaign screens (M7) only in the optional campaign profile (UAT_REWARDS_CAMPAIGNS=true).
     ...rewardsPortalEnv(s),
+    // P7.0 §8: the partner Plans & billing screens only in a partner commercial UAT build.
+    ...(s.UAT_PARTNER_COMMERCIAL === 'true' ? { NEXT_PUBLIC_PARTNER_COMMERCIAL: 'true', NEXT_PUBLIC_PARTNER_COMMERCIAL_CENTRE: 'true' } : {}),
   };
   say(`• Building the UAT portal in ${repo} (a few minutes)…`);
   const r = spawnSync('npx', ['next', 'build'], { cwd: repo, env, stdio: 'inherit' });

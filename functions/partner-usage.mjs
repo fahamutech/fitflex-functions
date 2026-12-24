@@ -120,7 +120,8 @@ export const partnerOwnUsageDispute = mineRoute('post', '/disputes', 'Body { eve
 export const partnerOwnOverageRequest = mineRoute('post', '/overage-authorizations', 'Needs PARTNER_ADDONS_SELF_SERVICE (off): 404 self_service_disabled. Overage is authorised by an administrator from the partner\'s written authorisation.', async (req, subject, account) => {
   // P6.1 §3: asking for postpaid usage is a commercial commitment: explicit billing authority only.
   const a = typeof plans.commercialAuthorityOf === 'function' ? await plans.commercialAuthorityOf(subject) : { authorised: true };
-  if (!a.authorised) return { error: a.reason, status: 409 };
+  // OD-1 (24 Dec 2026): usage-scoped authority is enough here: usage is funded only at gyms designated to this account.
+  if (!a.authorised && !a.scope?.usageOnly) return { error: a.reason, status: 409 };
   // Security re-review H-2: only the named fields; the account is always the caller's own.
   const b = body(req);
   return usage.requestOwnOverage({ subject, account, capTzs: b.capTzs, expiresAt: b.expiresAt, meterId: b.meterId ?? null, actor: req.user.sub });
