@@ -746,7 +746,10 @@ export const FULFILMENT_NOTICE_HOURS = 24;
 export const FULFILMENT_DUPLICATE_HOURS = 24;
 export const STAFF_SCOPE_MANAGE = 'loyalty_manage';
 
-/** A gym-side user's Loyalty role: owner, manager (loyalty_manage), staff (loyalty_redeem), or null. */
+/**
+ * A gym-side user's CAMPAIGN role: owner, manager (loyalty_manage), staff (loyalty_redeem only), or null. This role says
+ * nothing about redemption for a manager: use gymLoyaltyAccess (D-R119) for that.
+ */
 export function gymLoyaltyRole(user) {
   if (user?.userType === 'gym_operator') return 'owner';
   if (user?.userType !== 'gym_staff') return null;
@@ -754,6 +757,21 @@ export function gymLoyaltyRole(user) {
   if (acl.includes(STAFF_SCOPE_MANAGE)) return 'manager';
   if (acl.includes(STAFF_SCOPE_REDEEM)) return 'staff';
   return null;
+}
+
+/**
+ * D-R119: campaign management and redemption are two independent permissions. Owners hold both. Staff hold exactly the
+ * scopes the owner gave them: loyalty_manage → manage, loyalty_redeem → redeem, both → both, neither → neither. Nothing
+ * is implied by the other scope or by any unrelated one.
+ * → { role, manage, redeem } (role as gymLoyaltyRole; null when the person has neither).
+ */
+export function gymLoyaltyAccess(user) {
+  if (user?.userType === 'gym_operator') return { role: 'owner', manage: true, redeem: true };
+  if (user?.userType !== 'gym_staff') return { role: null, manage: false, redeem: false };
+  const acl = Array.isArray(user.aclPermissions) ? user.aclPermissions : [];
+  const manage = acl.includes(STAFF_SCOPE_MANAGE);
+  const redeem = acl.includes(STAFF_SCOPE_REDEEM);
+  return { role: manage ? 'manager' : redeem ? 'staff' : null, manage, redeem };
 }
 
 export const CAPABILITIES = Object.freeze({
@@ -775,13 +793,24 @@ export const CAPABILITIES = Object.freeze({
   'campaign.terminate': ['admin'],                   // M7-1E (D-R106): two independent administrators
   'report.view': ['owner', 'manager', 'admin'],
   'participants.view': ['owner', 'manager', 'admin'], // minimal fields only (D-R10)
-  'reward.redeem': ['owner', 'manager', 'staff'],    // staff see only what fulfilment needs
+  'reward.redeem': ['owner', 'staff'],               // D-R119: 'staff' = holds loyalty_redeem. A manager redeems only when they hold loyalty_redeem too (partnerCapabilities)
   'stamps.adjust': ['admin'],
   'reward.review': ['admin'],
   'gym.enable': ['admin'],
   'enrolment.self': ['member'],
 });
 export const can = (role, capability) => Boolean(CAPABILITIES[capability]?.includes(role));
+
+/**
+ * D-R119: what a gym-side person may do, from their access (gymLoyaltyAccess). Campaign capabilities follow the role and
+ * need `manage`; `reward.redeem` follows `redeem` alone. So a manager without loyalty_redeem never reports it, a manager
+ * with it does, and redeem-only staff report nothing else.
+ */
+export function partnerCapabilities(access) {
+  const caps = access?.manage ? Object.keys(CAPABILITIES).filter(cap => cap !== 'reward.redeem' && can(access.role, cap)) : [];
+  if (access?.redeem) caps.push('reward.redeem');
+  return caps;
+}
 
 // ── M7-1A partner permissions (D-R92..D-R94) ─────────────────────────────────
 

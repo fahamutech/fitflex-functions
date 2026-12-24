@@ -137,7 +137,7 @@ export const ownerLoyaltyCampaignOverview = route('get', `${GYM}/campaign-overvi
   ({ actor, gymId }) => svc.overview({ actor, gymId }));
 
 export const ownerLoyaltyCampaignSettings = route('get', `${GYM}/campaign-settings`, 'settings',
-  'G6: what this gym may set and what you may do → { settings: { gymId, enablement, availableCategories, features, limits, passDefaults, passWindows, welcomeMax, objectives, pauseReasonCategories, qualifyingSources, rewardTypes, fixed, you: { role, capabilities } } }. Read-only.',
+  'G6: what this gym may set and what you may do → { settings: { gymId, enablement, availableCategories, features, limits, passDefaults, passWindows, welcomeMax, objectives, pauseReasonCategories, qualifyingSources, rewardTypes, fixed, you: { role, permissions: { manage, redeem } (D-R119), capabilities } } }. Read-only.',
   ({ actor, gymId }) => svc.settings({ actor, gymId }));
 
 export const ownerLoyaltyCampaignCancelPreview = route('get', `${ONE}/cancel-preview`, 'cancelPreview',

@@ -262,7 +262,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     // not (or no longer) theirs answers not_your_gym, which campaign routes report as campaign_not_found (no probing).
     if (!gyms.includes(gymId) || !tokenGyms.includes(gymId)) return fail('not_your_gym', 403);
     if (!role || role === 'staff') return fail('acl_forbidden', 403, { requiredScope: R.STAFF_SCOPE_MANAGE });
-    return { actor: { ...actor, role, gymIds: [gymId] } };
+    return { actor: { ...actor, role, gymIds: [gymId], access: R.gymLoyaltyAccess(u) } };
   }
 
   /** partnerActor + load: the refreshed actor and the campaign (locked when asked). */
@@ -711,7 +711,9 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       limits: { ...R.TERMS_LIMITS, ...limits }, passDefaults: R.PASS_DEFAULTS, passWindows: R.PASS_WINDOWS, welcomeMax: R.WELCOME_MAX,
       objectives: R.CAMPAIGN_OBJECTIVES, pauseReasonCategories: R.PAUSE_REASON_CATEGORIES, qualifyingSources: { default: R.DEFAULT_QUALIFYING_SOURCES, verified: R.VERIFIED_SOURCES },
       rewardTypes: ['in_kind'], fixed: { rewardsPerMember: 1, maxStampsPerDay: 1, fundedBy: 'partner', cashValue: false, transferable: false },
-      you: { role, capabilities: Object.keys(R.CAPABILITIES).filter(cap => R.can(role, cap)) },
+      // D-R119: redemption is its own permission. `reward.redeem` is listed only for the owner and for staff who hold
+      // loyalty_redeem; holding loyalty_manage never implies it. `permissions` states the two plainly for the screens.
+      you: { role, capabilities: R.partnerCapabilities(who.actor.access), permissions: { manage: Boolean(who.actor.access?.manage), redeem: Boolean(who.actor.access?.redeem) } },
     } };
   }
 
