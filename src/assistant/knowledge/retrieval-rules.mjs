@@ -298,7 +298,11 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
   const pick = c => ({ articleKey: c.articleKey, version: c.version, locale: c.servedLocale, title: c.words.title, question: c.words.question, answer: c.words.answer });
   // What the question matches among the articles this caller may NOT be shown. Their text only chooses a safe
   // sentence; none of it is shown. Looked at only when no showable article clearly answers.
-  const blockedMatches = () => rank(checked.filter(c => !c.showable), asked, c => c.allTexts).filter(c => c.score >= T.answer);
+  const blockedAll = () => rank(checked.filter(c => !c.showable), asked, c => c.allTexts).filter(c => c.score >= T.answer);
+  // Only a block with its own sanctioned sentence (sign in, not for this account, not available, try later) may
+  // change what the customer is told. Content that is hidden outright (confidential, expired, not yet effective,
+  // unknown product) must be indistinguishable from content that does not exist, so it takes no part in the choice.
+  const blockedMatches = () => blockedAll().filter(c => customerKindFor(c.reasons) !== 'no_answer');
   if (ranked.length) {
     const [top, second] = ranked;
     const tied = second && second.score === top.score;
@@ -333,5 +337,9 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
     const outcome = customerKind === 'no_answer' ? OUTCOMES.NO_MATCH : customerKind === 'unavailable_now' ? OUTCOMES.UNAVAILABLE : OUTCOMES.RESTRICTED;
     return done(outcome, { kind: customerKind }, { reasonCodes: [...top.reasons], availability: top.availability });
   }
-  return done(OUTCOMES.NO_MATCH, { kind: 'no_answer' }, { reasonCodes: ['no_approved_match'] });
+  // Staff diagnostics only: say when the question matched something hidden outright. The customer reply is the same
+  // "no information" either way.
+  const hidden = blockedAll()[0];
+  if (hidden) diagnostics.blocked = [{ articleKey: hidden.articleKey, version: hidden.version, productKey: hidden.productKey, score: hidden.score, matchReason: hidden.matchReason, reasons: hidden.reasons, classification: hidden.availability?.classification ?? null }];
+  return done(OUTCOMES.NO_MATCH, { kind: 'no_answer' }, { reasonCodes: hidden ? [...hidden.reasons] : ['no_approved_match'] });
 }

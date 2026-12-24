@@ -65,6 +65,10 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
   const list = (user, { q = null, categoryKey = null, status = null, productKey = null, limit = 50, offset = 0 } = {}) => as(user, ANY, async () => {
     const take = Math.min(Math.max(Number.parseInt(limit, 10) || 50, 1), 200);
     const skip = Math.max(Number.parseInt(offset, 10) || 0, 0);
+    // Control characters cannot be stored in text and are never part of a search; a NUL would make the database refuse the query.
+    // eslint-disable-next-line no-control-regex
+    if (typeof q === 'string') q = q.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200) || null;
+    else if (q != null) q = null;
     if (categoryKey && !Object.hasOwn(KB_CATEGORIES, categoryKey)) return fail('categoryKey');
     if (status && !STORED_STATUSES.includes(status)) return fail('status');
     const query = db(A).select(`${A}.id`, `${A}.articleKey`, `${A}.categoryKey`, `${A}.updatedAt`);
