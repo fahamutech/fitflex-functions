@@ -246,5 +246,5 @@ With `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (off), `issueIfStandard` issues the d
 - Configuration: `PARTNER_ENQUIRY_TARGET_STANDARD` (default `1d`, the owner's one working day), `PARTNER_ENQUIRY_TARGET_DUPLICATE_CHARGE`,
   `PARTNER_ENQUIRY_TARGET_UNAUTHORISED_CHARGE`, `PARTNER_ENQUIRY_TARGET_PAID_NOT_APPLIED` (each `<n>d` working days or `<n>h`
   hours; unset = the standard target; no faster figure is assumed), `PARTNER_SUPPORT_HOLIDAYS` (YYYY-MM-DD list; working
-  days are Monday to Friday in Africa/Dar_es_Salaam). Migration `20270502090000-partner-enquiry-priority` (additive).
+  days are Monday to Friday in Africa/Dar_es_Salaam). Migration `20270504090000-partner-enquiry-priority` (additive).
 - Rule 6: new admin endpoint; no pricing, payout, settlement, check-in or auth change.
