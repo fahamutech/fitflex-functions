@@ -1,5 +1,5 @@
 // Flexi AI-2B · the staff knowledge API over real HTTP. Every route file in functions/ is mounted on an Express app
-// with the BFast mounting code the server itself uses, and each of the 23 knowledge routes is called through a socket
+// with the BFast mounting code the server itself uses, and each of the 26 knowledge routes (23 from AI-2B, 3 added in AI-2C) is called through a socket
 // with real signed sessions and accounts stored in the isolated CI database. Synthetic rows only, removed afterwards.
 // (specs/assistant-ai2b-admin.specs.mjs covers the service and the guards in process; this file is the HTTP layer.)
 import { test, after, before, beforeEach } from 'node:test';
@@ -109,15 +109,15 @@ const ROUTES = [
   ['GET', '/categories'], ['GET', '/articles'], ['GET', '/articles/x'], ['GET', '/articles/x/history'], ['POST', '/articles'], ['POST', '/articles/x/versions'],
   ['PUT', '/versions/x'], ['PUT', '/versions/x/translations/en'], ['POST', '/versions/x/translations/en/approve'],
   ...['submit', 'request-changes', 'approve', 'reopen', 'publish', 'unschedule', 'suspend', 'resume', 'withdraw', 'discard', 'archive', 'schedule'].map(s => ['POST', `/versions/x/${s}`]),
-  ['GET', '/products'], ['POST', '/simulate'],
+  ['GET', '/products'], ['POST', '/simulate'], ['GET', '/overview'], ['GET', '/readiness'], ['GET', '/me'],
 ];
 const hit = ([method, url], as) => call(method, `${BASE}${url}`, { as, ...(method === 'GET' ? {} : { body: {} }) });
 
-test('route discovery: exactly 23 knowledge routes are mounted, all under /admin, and no customer assistant route exists', async () => {
+test('route discovery: exactly 26 knowledge routes are mounted, all under /admin, and no customer assistant route exists', async () => {
   const mounted = Object.values(functions).filter(f => f.onRequest && typeof f.path === 'string');
   const knowledge = mounted.filter(f => f.path.startsWith(BASE));
-  assert.equal(knowledge.length, 23);
-  assert.equal(ROUTES.length, 23, 'this spec calls every one of them');
+  assert.equal(knowledge.length, 26);
+  assert.equal(ROUTES.length, 26, 'this spec calls every one of them');
   assert.deepEqual(knowledge.map(f => `${f.method.toUpperCase()} ${f.path.replace(BASE, '').replace(/:[A-Za-z]+/g, 'x').replace('translations/x', 'translations/en')}`).sort(), ROUTES.map(r => r.join(' ')).sort());
   for (const f of knowledge) assert.ok(f.onGuard, `${f.path} has a guard`);
   // No route anywhere in the backend is a customer-facing assistant, chat or AI endpoint.
@@ -209,7 +209,7 @@ test('permission enforcement: staff without a knowledge permission, super-admins
   for (const as of ['viewer', 'author', 'translator', 'reviewer']) {
     for (const s of ['publish', 'schedule', 'unschedule', 'suspend', 'resume', 'withdraw', 'archive']) assert.deepEqual(await denied(as, 'POST', `/versions/${v}/${s}`, { reason: 'Synthetic', effectiveAt: '2030-01-01T00:00:00Z' }), ['knowledge_publish']);
   }
-  for (const as of ['viewer', 'author', 'translator', 'reviewer', 'publisher']) for (const url of ['/categories', '/articles', `/articles/${made.articleId}`, `/articles/${made.articleId}/history`, '/products']) okay(await get(url, as), `${as} ${url}`);
+  for (const as of ['viewer', 'author', 'translator', 'reviewer', 'publisher']) for (const url of ['/categories', '/articles', `/articles/${made.articleId}`, `/articles/${made.articleId}/history`, '/products', '/overview', '/readiness', '/me']) okay(await get(url, as), `${as} ${url}`);
   const unchanged = okay(await get(`/articles/${made.articleId}`, 'viewer'));
   assert.deepEqual([unchanged.versions.length, unchanged.versions[0].status, unchanged.events.length], [1, 'draft', 1], 'none of the refused calls changed anything');
 });
@@ -291,7 +291,7 @@ test('response contracts: the shape of every read', async () => {
   for (const k of ['id', 'version', 'status', 'displayState', 'revision', 'audience', 'authorisedRoles', 'productKey', 'requiredFlags', 'sensitivity', 'capability', 'approvalPolicy', 'sourceRef', 'authorId', 'reviewerId', 'publishedBy', 'publishedAt', 'effectiveAt', 'expiresAt', 'translations']) assert.ok(k in v, k);
   for (const k of ['locale', 'title', 'question', 'answer', 'alternativeQuestions', 'keywords', 'reviewStatus', 'translatedBy', 'reviewedBy']) assert.ok(k in v.translations[0], k);
   const history = okay(await get(`/articles/${made.articleId}/history`, 'viewer'));
-  assert.deepEqual(keys(history), ['articleId', 'events']);
+  assert.deepEqual(keys(history), ['actors', 'articleId', 'events']);
   for (const k of ['action', 'actorId', 'at', 'versionId', 'fromStatus', 'toStatus', 'reason']) assert.ok(k in history.events[0], k);
   const products = okay(await get('/products', 'viewer'));
   assert.equal(products.products.length, 25);

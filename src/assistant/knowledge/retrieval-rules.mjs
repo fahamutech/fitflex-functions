@@ -11,7 +11,7 @@
 //
 // Scores are MATCH POINTS from 0 to 100. They order candidates and are compared with fixed thresholds. They are not
 // probabilities and say nothing about how likely an answer is to be right.
-import { versionInForce, servableContent, translationProblem, NOT_SERVABLE, KB_LOCALES } from './knowledge-rules.mjs';
+import { versionInForce, servableContent, translationProblem, NOT_SERVABLE, KB_LOCALES, needsOwnLanguage } from './knowledge-rules.mjs';
 import { evaluateAvailability, REASONS } from '../product-availability.mjs';
 
 /** Internal outcome of a retrieval (admin diagnostics and logs). */
@@ -196,6 +196,7 @@ function customerKindFor(reasons) {
   if (reasons.some(r => AVAILABILITY_BLOCKS.has(r))) return 'not_available';
   if (has(C.SIGN_IN_REQUIRED, REASONS.SIGN_IN_REQUIRED)) return 'sign_in_required';
   if (has(C.ROLE_NOT_ALLOWED, REASONS.ROLE_NOT_ALLOWED)) return 'not_for_role';
+  if (has(C.OWN_LANGUAGE_REQUIRED)) return 'handoff';
   if (has(C.TRANSLATION_MISSING, C.TRANSLATION_UNAPPROVED, C.TRANSLATION_OUTDATED)) return 'no_answer';
   return 'no_answer';
 }
@@ -217,13 +218,29 @@ export function checkArticle(row, { locale, session, context, now, missingTransl
   let notice = null;
   const translationReasons = [C.TRANSLATION_MISSING, C.TRANSLATION_UNAPPROVED, C.TRANSLATION_OUTDATED];
   const languageGap = !content.servable && content.reasons.some(r => translationReasons.includes(r)) ? content.reasons[0] : null;
+  // Sensitive knowledge (payments, refunds, commissions, insurance, privacy, terms) is shown only in an approved
+  // version of the reader's own language. Where there is none, the reader is sent to support, never to the English.
+  const ownLanguageOnly = needsOwnLanguage({ categoryKey: row.categoryKey, productKey: version.productKey, sensitivity: version.sensitivity });
+  let supportInstead = false;
   if (languageGap && locale !== 'en' && missingTranslation === 'english_with_notice') {
     // Never a machine translation and never out-of-date words: the approved English, said to be English.
     const english = servableContent({ version, translations, locale: 'en', session, now });
-    if (english.servable) { content = english; served = 'en'; notice = 'english_only'; }
+    if (english.servable && ownLanguageOnly) supportInstead = english;
+    else if (english.servable) { content = english; served = 'en'; notice = 'english_only'; }
   }
   const base = { articleKey: row.articleKey, categoryKey: row.categoryKey, version: version.version, productKey: version.productKey,
     sourceRef: version.sourceRef ?? null, languageGap, allTexts: translations };
+  if (supportInstead) {
+    // Only when the English could have been shown to this caller at all; otherwise the ordinary refusal stands.
+    const e = supportInstead;
+    const wouldShow = evaluateAvailability({
+      productKey: version.productKey, permission: e.capability, register: context.register, environment: context.environment,
+      runtime: context.runtime, session, pilot: context.pilot ?? null, eligibility: context.eligibility ?? null, commercial: context.commercial ?? null,
+      knowledge: { servable: true, productKey: e.productKey, requiredFlags: e.requiredFlags, sensitivity: e.sensitivity, capability: e.capability },
+    });
+    if (!wouldShow.allowed) return { ...base, showable: false, reasons: [...wouldShow.reasons], availability: wouldShow };
+    return { ...base, showable: false, reasons: [languageGap, C.OWN_LANGUAGE_REQUIRED], availability: wouldShow };
+  }
   if (!content.servable) return { ...base, showable: false, reasons: content.reasons, availability: null };
   const availability = evaluateAvailability({
     productKey: version.productKey, permission: content.capability, register: context.register, environment: context.environment,

@@ -48,8 +48,17 @@ export const adminKnowledgeCategories = route('get', '/categories',
   'Staff (any knowledge permission): the knowledge categories KB-01 … KB-20, the languages and the lifecycle states.',
   req => svc.categories(req.user));
 export const adminKnowledgeArticles = route('get', '/articles',
-  'Staff (any knowledge permission): list and search articles. Query: q (key, title or question), categoryKey, status, productKey, limit (≤200), offset.',
+  'Staff (any knowledge permission): list and search articles. Query: q (key, title or question), categoryKey, status, productKey, state, audience, sensitivity, sensitive, synthetic, locale, translation, expiringWithinDays, limit (≤200), offset.',
   req => svc.list(req.user, req.query || {}));
+export const adminKnowledgeOverview = route('get', '/overview',
+  'Staff (any knowledge permission): dashboard counts read from the knowledge tables (by state, translation, category, recent activity, coming expiry), with synthetic demonstration records counted apart. No usage figures exist while the customer assistant is off.',
+  req => svc.overview(req.user));
+export const adminKnowledgeReadiness = route('get', '/readiness',
+  'Staff (any knowledge permission): the planned FAQ inventory (planning data, not knowledge) with readiness, missing decisions and what has been written since.',
+  req => svc.readiness(req.user));
+export const adminKnowledgeMe = route('get', '/me',
+  'Staff (any knowledge permission): the caller\'s own knowledge permissions as stored on the account.',
+  req => svc.me(req.user));
 export const adminKnowledgeArticle = route('get', '/articles/:articleId',
   'Staff (any knowledge permission): one article with every version, every language and its history.',
   req => svc.get(req.user, req.params.articleId));

@@ -58,7 +58,7 @@ async function published(over = {}) {
 test('the routes: all under /admin/assistant/knowledge, off by default, behind the admin sign-in when on, and separate from the customer assistant', async () => {
   const saved = { ...process.env };
   const routes = Object.entries(await import('../functions/assistant-knowledge-admin.mjs'));
-  assert.equal(routes.length, 23);
+  assert.equal(routes.length, 26);   // 23 from AI-2B + overview, readiness, me (AI-2C)
   const runGuards = async (ep) => {
     const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
     const req = { method: String(ep.method).toUpperCase(), headers: {}, params: {}, query: {}, body: {} };

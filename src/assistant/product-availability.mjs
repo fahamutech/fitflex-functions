@@ -55,6 +55,28 @@ export const ENVIRONMENTS = Object.freeze(['production', 'uat', 'test', 'develop
  * It can only take away. A confirmed product whose switch is off is still off.
  */
 export const CONFIRMATION_STATES = Object.freeze(['unconfirmed', 'confirmed', 'declined']);
+/**
+ * Granular business confirmation (owner decision AI-2C 2.1). A level is a NAME for a set of the six capability
+ * permissions, so the business can confirm a product "for education only" or "for discovery" in one word. It is
+ * not a second authorisation system: it is read by `confirmationOf` into the same `covers(permission)` answer that
+ * `confirmedFor` gives, and everything else (classification, runtime controls, sign-in, role, eligibility, commercial
+ * restrictions, the product's own `permissions` list) is decided exactly as before and can still refuse.
+ *   restricted     nothing
+ *   educational    explain, direct
+ *   discovery      + recommend, show
+ *   personalised   + retrieve_personal
+ *   transactional  + initiate_action
+ * A level counts only on a `confirmed` entry. A confirmed entry that records a level is held to it for EVERY
+ * permission; an entry without one behaves as it always has. No entry in the shipped register records a level.
+ */
+export const CONFIRMATION_LEVELS = Object.freeze({
+  restricted: Object.freeze([]),
+  educational: Object.freeze(['explain', 'direct']),
+  discovery: Object.freeze(['explain', 'direct', 'recommend', 'show']),
+  personalised: Object.freeze(['explain', 'direct', 'recommend', 'show', 'retrieve_personal']),
+  transactional: Object.freeze(['explain', 'direct', 'recommend', 'show', 'retrieve_personal', 'initiate_action']),
+});
+export const CONFIRMATION_LEVEL_NAMES = Object.freeze(Object.keys(CONFIRMATION_LEVELS));
 /** What an unconfirmed product is held back from: recommendations, offers and transactions. */
 export const NEEDS_CONFIRMATION = Object.freeze(['recommend', 'show', 'initiate_action']);
 /** What Flexi may still do about a retired product, and only when its register entry says so. */
@@ -132,8 +154,32 @@ export const PRODUCT_REGISTER = Object.freeze({
 export function confirmationOf(product) {
   const c = product?.confirmation;
   const status = CONFIRMATION_STATES.includes(c?.status) ? c.status : 'unconfirmed';
-  const only = Array.isArray(c?.confirmedFor) && c.confirmedFor.length ? c.confirmedFor : null;
-  return { status, covers: permission => status === 'confirmed' && (!only || only.includes(permission)) };
+  // A recorded level that cannot be read is the lowest one: unknown never widens.
+  const level = c?.level == null || status !== 'confirmed' ? null : (Object.hasOwn(CONFIRMATION_LEVELS, c.level) ? c.level : 'restricted');
+  const listed = Array.isArray(c?.confirmedFor) && c.confirmedFor.length ? c.confirmedFor : null;
+  const inLevel = permission => !level || CONFIRMATION_LEVELS[level].includes(permission);
+  return { status, level, covers: permission => status === 'confirmed' && inLevel(permission) && (!listed || listed.includes(permission)) };
+}
+
+/**
+ * The level a register entry amounts to today, for display: the highest level whose every permission the product
+ * offers and the business has confirmed. `recorded` is the level written in the entry, if any. Evaluates nothing
+ * about switches or callers.
+ */
+export function confirmationLevelOf(product) {
+  const c = confirmationOf(product);
+  const offered = product?.permissions ?? [];
+  const reach = name => CONFIRMATION_LEVELS[name].filter(p => offered.includes(p));
+  let effective = 'restricted';
+  if (c.status !== 'declined') {
+    for (const name of CONFIRMATION_LEVEL_NAMES) {
+      const needs = reach(name);
+      // explain and direct never needed confirmation; the rest do.
+      const held = needs.every(p => (NEEDS_CONFIRMATION.includes(p) || c.level ? c.covers(p) : true));
+      if (held && needs.length > reach(effective).length) effective = name;
+    }
+  }
+  return { recorded: c.level, effective, confirmedPermissions: PERMISSIONS.filter(p => offered.includes(p) && c.covers(p)) };
 }
 
 const refuse = (classification, ...reasons) => Object.freeze({ allowed: false, classification, reasons: Object.freeze([...new Set(reasons)]) });
@@ -189,7 +235,7 @@ export function evaluateAvailability({
 
   if (!(product.permissions ?? []).includes(permission)) return refuse(classification, R.PERMISSION_NOT_OFFERED);
   // Built and switched on is not the same as commercially ready.
-  if (NEEDS_CONFIRMATION.includes(permission) && !confirmation.covers(permission)) return refuse(classification, R.BUSINESS_UNCONFIRMED);
+  if ((NEEDS_CONFIRMATION.includes(permission) || confirmation.level) && !confirmation.covers(permission)) return refuse(classification, R.BUSINESS_UNCONFIRMED);
   const personal = permission === 'retrieve_personal' || permission === 'initiate_action';
   if (personal) {
     if (!session) return refuse(classification, R.SIGN_IN_REQUIRED);
@@ -238,7 +284,7 @@ export function registerSummary(register = PRODUCT_REGISTER) {
     return {
       productKey, classification: p.classification, controls: [...(p.controls ?? [])], permissions: [...(p.permissions ?? [])],
       personalRoles: [...(p.personalRoles ?? [])], eligibility: p.eligibility === true, commercial: p.commercial === true,
-      confirmation: c.status, confirmedFor: p.confirmation?.confirmedFor ?? null, confirmedBy: p.confirmation?.by ?? null,
+      confirmation: c.status, confirmationLevel: confirmationLevelOf(p), confirmedFor: p.confirmation?.confirmedFor ?? null, confirmedBy: p.confirmation?.by ?? null,
       confirmedAt: p.confirmation?.at ?? null, evidence: p.confirmation?.evidence ?? null,
       discontinuation: p.discontinuation ? { explain: p.discontinuation.explain === true, alternatives: [...(p.discontinuation.alternatives ?? [])] } : null,
     };

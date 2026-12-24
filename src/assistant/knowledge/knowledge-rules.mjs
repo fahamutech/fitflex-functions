@@ -44,6 +44,18 @@ export const KB_CAPABILITIES = Object.freeze(['explain', 'recommend', 'direct'])
 /** Categories whose content always needs the enhanced approval (owner decision 2.2). */
 export const SENSITIVE_CATEGORIES = Object.freeze(['KB-06', 'KB-15', 'KB-16', 'KB-19', 'KB-20']);
 /** standard: author + a different reviewer. enhanced: also a publisher who is neither, and a verified source. */
+/**
+ * Products whose articles are sensitive whatever category they were filed under (owner decision AI-2C 2.2):
+ * payments, refunds, commissions and charging, insurance, privacy, terms and contractual commitments.
+ */
+export const SENSITIVE_PRODUCTS = Object.freeze(['payments', 'refunds', 'insurance', 'privacy', 'terms', 'partner_plans']);
+/**
+ * Must this article be shown only in an approved version of the reader's own language? True for sensitive
+ * knowledge: there, approved English is NOT offered in place of a missing Kiswahili text; the reader is sent to
+ * support instead. Low-risk knowledge may be shown in approved English with a notice.
+ */
+export const needsOwnLanguage = ({ categoryKey, productKey, sensitivity = 'public' } = {}) =>
+  SENSITIVE_CATEGORIES.includes(categoryKey) || SENSITIVE_PRODUCTS.includes(productKey) || sensitivity !== 'public';
 export const approvalPolicyFor = ({ categoryKey, sensitivity = 'public' } = {}) =>
   (SENSITIVE_CATEGORIES.includes(categoryKey) || sensitivity !== 'public' ? 'enhanced' : 'standard');
 
@@ -189,6 +201,7 @@ export const NOT_SERVABLE = Object.freeze({
   NOT_FOUND: 'article_not_found', NOT_PUBLISHED: 'article_not_published', SCHEDULED: 'article_not_yet_effective',
   EXPIRED: 'article_expired', SUSPENDED: 'article_suspended', TRANSLATION_MISSING: 'translation_missing',
   TRANSLATION_UNAPPROVED: 'translation_not_approved', TRANSLATION_OUTDATED: 'translation_out_of_date',
+  OWN_LANGUAGE_REQUIRED: 'approved_language_version_required',
   SIGN_IN_REQUIRED: 'sign_in_required', ROLE_NOT_ALLOWED: 'role_not_allowed', LOCALE_UNKNOWN: 'locale_unknown',
   CONFIDENTIAL: 'confidential_content',
 });
