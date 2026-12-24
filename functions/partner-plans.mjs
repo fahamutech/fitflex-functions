@@ -44,7 +44,8 @@ async function answer(res, work) {
 }
 
 // P6.1 §4: partner answers go through the partner response contract.
-const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o); });
+const GROUP = 'plans'; // P7.0 §5 allow-list family
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o, GROUP); });
 
 export const partnerPlanCatalogue = {
   created, method: 'get', path: '/partner/plans',

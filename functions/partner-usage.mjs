@@ -104,7 +104,7 @@ async function own(req, res, work) {
     if (!subject.self) return res.status(403).json({ error: 'acl_forbidden' });
     const account = await usage.ownAccount(subject);
     // P6.1 §4: partner answers pass the partner response contract (no reviewer, request or account identifiers).
-    return answer(res, async () => { const o = await work(subject, account); return o?.error ? o : partnerContract(o); });
+    return answer(res, async () => { const o = await work(subject, account); return o?.error ? o : partnerContract(o, 'usage'); });
   } catch (err) {
     console.error('[partner-usage] failed:', err?.name || 'error');
     return res.status(503).json({ error: 'partner_usage_unavailable' });

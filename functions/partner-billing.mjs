@@ -260,7 +260,8 @@ export const partnerInvoiceDetailView = d => (d.error ? d : {
   creditNotes: (d.creditNotes || []).map(c => pick(c, ['id', 'number', 'totalTzs', 'netTzs', 'taxTzs', 'disposition', 'issuedAt'])),
 });
 // P6.1 §4: partner answers also pass the partner response contract (defence in depth over the explicit views above).
-const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o); });
+const GROUP = 'billing'; // P7.0 §5 allow-list family
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o, GROUP); });
 const ownInvoice = async (mine, id) => {
   if (mine.empty) return { error: 'not_found', status: 404 };
   const detail = await billing.invoiceDetail(id);

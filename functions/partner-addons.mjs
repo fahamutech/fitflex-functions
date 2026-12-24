@@ -91,8 +91,16 @@ async function authorised(subject, { usageOrderOf = null } = {}) {
   if (a.scope?.usageOnly && usageOrderOf && await addOns.isUsageOnlyVersion(usageOrderOf)) return null;
   return { error: a.reason, status: 409 };
 }
+// P7.0 L-2: the same authority, read again INSIDE the add-on transaction (under the gym billing-owner locks). A usage-only
+// pack order (OD-1) accepts usage-scoped authority; everything else needs full authority. For an order it answers a
+// Promise (the catalogue is read once to decide whether the version is usage-only); the route awaits it.
+function guardFor(subject, usageVersionId = null) {
+  if (typeof plans.authorityGuard !== 'function') return null;
+  if (!usageVersionId) return plans.authorityGuard(subject);
+  return addOns.isUsageOnlyVersion(usageVersionId).then(usageOnly => plans.authorityGuard(subject, { usageOnly }));
+}
 // P6.1 §4: every partner answer passes an explicit partner response contract (`view`).
-const own = (work, view = partnerContract, { commercial = false, usageOrder = false } = {}) => async (req, res) => {
+const own = (work, view = o => partnerContract(o, 'addons'), { commercial = false, usageOrder = false } = {}) => async (req, res) => {
   try {
     const subject = await mine(req);
     if (subject.error) return res.status(subject.status).json({ error: subject.error });
@@ -114,7 +122,7 @@ export const partnerOwnAddOns = {
 export const partnerOwnAddOnOrder = {
   created, method: 'post', path: '/partner/addons/orders',
   description: 'PARTNER_ADDONS. Purchase intent. Body { addOnVersionId, quantity?, billingPeriod?, startsAt? }: the caller orders an add-on for their own account. 409 self_service_disabled unless PARTNER_ADDONS_SELF_SERVICE is on (it is not: live partner purchases are not authorised). Creates a draft invoice; nothing is active until a payment is verified and approved.',
-  onGuard: partner('post'), onRequest: own((req, subject) => addOns.order({ ...body(req), subjectType: subject.subjectType, subjectId: subject.subjectId, billingAccountId: null, actor: req.user.sub, role: 'partner' }), partnerAddOnHeld, { commercial: true, usageOrder: true }),
+  onGuard: partner('post'), onRequest: own(async (req, subject) => addOns.order({ ...body(req), subjectType: subject.subjectType, subjectId: subject.subjectId, billingAccountId: null, actor: req.user.sub, role: 'partner', authorize: await guardFor(subject, body(req).addOnVersionId) }), partnerAddOnHeld, { commercial: true, usageOrder: true }),
 };
 
 const ownInstance = (work, opts = { commercial: true }) => own(async (req, subject) => work(req, (await addOns.ownAccountId(subject)) || '-', subject), partnerAddOnHeld, opts);
@@ -131,15 +139,15 @@ export const partnerOwnAddOnPreview = {
 export const partnerOwnAddOnCancel = {
   created, method: 'post', path: '/partner/addons/:id/cancel',
   description: 'PARTNER_ADDONS. Body { reason }: the caller withdraws their unpaid order, or books the end of their recurring add-on for the period end. Another account\'s add-on: 404.',
-  onGuard: partner('post'), onRequest: ownInstance((req, accountId) => addOns.cancel({ id: req.params.id, reason: body(req).reason, actor: req.user.sub, billingAccountId: accountId })),
+  onGuard: partner('post'), onRequest: ownInstance((req, accountId, subject) => addOns.cancel({ id: req.params.id, reason: body(req).reason, actor: req.user.sub, billingAccountId: accountId, authorize: guardFor(subject) })),
 };
 export const partnerOwnAddOnResume = {
   created, method: 'post', path: '/partner/addons/:id/resume',
   description: 'PARTNER_ADDONS. The caller withdraws a booked cancellation before the period ends. Another account\'s add-on: 404.',
-  onGuard: partner('post'), onRequest: ownInstance((req, accountId) => addOns.resume({ id: req.params.id, actor: req.user.sub, billingAccountId: accountId })),
+  onGuard: partner('post'), onRequest: ownInstance((req, accountId, subject) => addOns.resume({ id: req.params.id, actor: req.user.sub, billingAccountId: accountId, authorize: guardFor(subject) })),
 };
 export const partnerOwnAddOnRenew = {
   created, method: 'post', path: '/partner/addons/:id/renew',
   description: 'PARTNER_ADDONS. Early renewal of the caller\'s own add-on. 409 self_service_disabled unless PARTNER_ADDONS_SELF_SERVICE is on.',
-  onGuard: partner('post'), onRequest: ownInstance((req, accountId) => (partnerAddOnsSelfServiceOn() ? addOns.renewNow({ id: req.params.id, actor: req.user.sub, billingAccountId: accountId }) : { error: 'self_service_disabled', status: 409 })),
+  onGuard: partner('post'), onRequest: ownInstance((req, accountId, subject) => (partnerAddOnsSelfServiceOn() ? addOns.renewNow({ id: req.params.id, actor: req.user.sub, billingAccountId: accountId, authorize: guardFor(subject) }) : { error: 'self_service_disabled', status: 409 })),
 };

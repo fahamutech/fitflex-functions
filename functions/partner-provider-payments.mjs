@@ -62,7 +62,7 @@ const own = work => (req, res) => answer(res, async () => {
   if (mine.error) return mine;
   // P6.1 §4: partner answers go through the partner response contract.
   const out = await work(req, mine);
-  return out?.error ? out : partnerContract(out);
+  return out?.error ? out : partnerContract(out, 'provider');
 });
 
 // ── Partner ─────────────────────────────────────────────────────────────────

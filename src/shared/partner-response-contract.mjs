@@ -1,4 +1,4 @@
-// Partner response contracts (P6.1 §4, finding O-5).
+// Partner response contracts (P6.1 §4, finding O-5; P7.0 closure §5 allow-lists).
 //
 // Everything a gym owner, trainer, vendor or their staff reads goes through here before it leaves the server.
 // Two layers:
@@ -7,7 +7,15 @@
 //   2. `partnerContract(body)`: a recursive guard applied by every partner route. It removes, at any depth, keys that
 //      are never a partner's business: staff and approver identifiers, request and decision references, agreement and
 //      arrangement identifiers, other account identifiers, finance notes, provider references and evidence.
+//   3. P7.0 closure §5: an explicit ALLOW-LIST per partner endpoint family (`partner-response-allowlist.mjs`): a key
+//      that is not named there for that family does not leave, so a field added to a service later is withheld until
+//      someone reviews it and adds it. The deny-list above still applies first. Map keys that are data (entitlement keys
+//      such as `gym.photos`, and `*`) are not field names and pass.
+//      Under the test runner on the isolated CI database an unlisted key is an error (the CI contract check); in any
+//      other process it is dropped and its NAME (never its value) is logged once.
 // Admin routes never use this module: administrative auditability is unchanged.
+import fs from 'node:fs';
+import { PARTNER_ALLOWED_KEYS } from './partner-response-allowlist.mjs';
 
 /** Keys a partner response never carries, at any depth. */
 export const PARTNER_INTERNAL_KEYS = Object.freeze(new Set([
@@ -24,11 +32,47 @@ export const PARTNER_INTERNAL_KEYS = Object.freeze(new Set([
   // Provider internals.
   'providerTransactionId', 'providerReference', 'providerRef', 'externalId', 'rawPayload', 'payload', 'callback', 'signature',
   'msisdn', 'phone', 'phoneNumber', 'fingerprint',
+  // P7.0 closure §5 allow-list review: a payment notice's submitter and a usage dispute's raiser are user ids (a staff
+  // member's when FitFlex recorded it; the role says who); source-system keys of usage events are not the partner's.
+  'submittedBy', 'raisedBy', 'correlationId', 'idempotencyKey', 'authorizationRef',
 ]));
 
-/** Removes every internal key at any depth. Arrays and plain objects are copied; other values pass through. */
-export function partnerContract(value) {
-  if (Array.isArray(value)) return value.map(partnerContract);
+/** The partner endpoint families with their own allow-list. */
+export const PARTNER_RESPONSE_GROUPS = Object.freeze(Object.keys(PARTNER_ALLOWED_KEYS));
+const ALLOWED = Object.fromEntries(Object.entries(PARTNER_ALLOWED_KEYS).map(([g, keys]) => [g, new Set(keys)]));
+/** Keys that are data, not field names: entitlement keys (`gym.photos`, `trainer.clients`, `vendor.stock`) and the wildcard. */
+export const PARTNER_DATA_KEY = /^(\*|(gym|trainer|vendor)\.[a-z0-9_]+)$/;
+
+/** strict (test runner on the isolated CI database, or PARTNER_CONTRACT_STRICT=1) | record (PARTNER_CONTRACT_RECORD=<file>) | drop */
+export function partnerContractMode(env = process.env) {
+  if (env.PARTNER_CONTRACT_RECORD) return 'record';
+  if (env.PARTNER_CONTRACT_STRICT === '1') return 'strict';
+  if (env.PARTNER_CONTRACT_STRICT !== '0' && env.FITFLEX_USE_CI_DB === '1' && env.NODE_TEST_CONTEXT) return 'strict';
+  return 'drop';
+}
+const warned = new Set();
+function unlisted(group, key) {
+  const mode = partnerContractMode();
+  if (mode === 'strict') {
+    const err = new Error(`partner response contract: "${key}" is not on the ${group} allow-list`);
+    err.code = 'partner_contract_unlisted_key';
+    console.error(`[partner-contract] unlisted key ${group}:${key}`);
+    throw err;
+  }
+  if (mode === 'record') { try { fs.appendFileSync(process.env.PARTNER_CONTRACT_RECORD, `${group}\t${key}\n`); } catch { /* recording is best effort */ } return; }
+  if (!warned.has(`${group}:${key}`)) { warned.add(`${group}:${key}`); console.warn(`[partner-contract] withheld unlisted key ${group}:${key}`); }
+}
+
+/**
+ * Removes every internal key at any depth and, with a `group`, every key that family's allow-list does not name.
+ * Arrays and plain objects are copied; other values pass through.
+ */
+export function partnerContract(value, group = null) {
+  if (group != null && !ALLOWED[group]) throw new Error(`unknown partner response group: ${group}`);
+  return project(value, group ? ALLOWED[group] : null, group);
+}
+function project(value, allowed, group) {
+  if (Array.isArray(value)) return value.map(v => project(v, allowed, group));
   if (!value || typeof value !== 'object' || value instanceof Date || Buffer.isBuffer(value)) return value;
   // P7.0 §4: an entitlement source ("included by ...") names its kind, never the internal record behind it: an
   // arrangement, override or cohort id is FitFlex's commercial record, not the partner's.
@@ -36,7 +80,8 @@ export function partnerContract(value) {
   const out = {};
   for (const [k, v] of Object.entries(value)) {
     if (PARTNER_INTERNAL_KEYS.has(k) || (internalSource && k === 'id')) continue;
-    out[k] = partnerContract(v);
+    if (allowed && !allowed.has(k) && !PARTNER_DATA_KEY.test(k)) { unlisted(group, k); continue; }
+    out[k] = project(v, allowed, group);
   }
   return out;
 }
@@ -64,12 +109,12 @@ export const partnerAddOnInstanceView = i => (i ? { ...pick(i, PARTNER_ADDON_INS
 
 /** GET /partner/addons: the offers. */
 export function partnerAddOnOffers(body) {
-  if (!body || body.error || !Array.isArray(body.addOns)) return partnerContract(body);
-  return partnerContract({ ...body, addOns: body.addOns.map(o => ({ ...o, addOn: partnerAddOnView(o.addOn), version: partnerAddOnVersionView(o.version) })) });
+  if (!body || body.error || !Array.isArray(body.addOns)) return partnerContract(body, 'addons');
+  return partnerContract({ ...body, addOns: body.addOns.map(o => ({ ...o, addOn: partnerAddOnView(o.addOn), version: partnerAddOnVersionView(o.version) })) }, 'addons');
 }
 /** GET /partner/addons/mine and single-instance answers (order, cancel, resume, renew). */
 export function partnerAddOnHeld(body) {
-  if (!body || body.error) return partnerContract(body);
+  if (!body || body.error) return partnerContract(body, 'addons');
   const out = { ...body };
   if (Array.isArray(out.addOns)) out.addOns = out.addOns.map(partnerAddOnInstanceView);
   if (out.instance) out.instance = partnerAddOnInstanceView(out.instance);
@@ -77,11 +122,11 @@ export function partnerAddOnHeld(body) {
   // An order answer: the internal charge record stays inside; the draft invoice is shown by its partner fields only.
   if ('charge' in out) delete out.charge;
   if (out.invoice) out.invoice = pick(out.invoice, PARTNER_ORDER_INVOICE_FIELDS);
-  return partnerContract(out);
+  return partnerContract(out, 'addons');
 }
 /** POST /partner/addons/preview: entitlement sources become their kind only (no arrangement or add-on record ids). */
 export function partnerAddOnPreview(body) {
-  if (!body || body.error) return partnerContract(body);
+  if (!body || body.error) return partnerContract(body, 'addons');
   const kindOf = s => (s && typeof s === 'object' ? (s.source ?? null) : s ?? null);
   return partnerContract({
     ...body,
@@ -89,5 +134,5 @@ export function partnerAddOnPreview(body) {
     entitlements: Array.isArray(body.entitlements) ? body.entitlements.map(({ steps, ...e }) => ({ ...e, sourceBefore: kindOf(e.sourceBefore), sourceAfter: kindOf(e.sourceAfter) })) : body.entitlements,
     protectedCommitments: Array.isArray(body.protectedCommitments) ? body.protectedCommitments.map(p => ({ kind: p.kind })) : body.protectedCommitments,
     commercialTerms: Array.isArray(body.commercialTerms) ? body.commercialTerms.map(t => ({ kind: t.kind, percent: t.percent ?? null, protected: t.protected === true })) : body.commercialTerms,
-  });
+  }, 'addons');
 }
