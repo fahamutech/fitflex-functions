@@ -60,6 +60,9 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     objective: t.objective ?? null,
     createdBy: t.createdBy, createdAt: iso(t.createdAt), submittedBy: t.submittedBy, submittedAt: iso(t.submittedAt),
     decidedBy: t.decidedBy, decidedAt: iso(t.decidedAt), decisionReason: t.decisionReason, requiredChanges: t.requiredChanges ?? null,
+    // D-R129: the rejection category, and whether the reason was written for the gym (older records: not confirmed).
+    rejectionCategory: t.rejectionCategory ?? null, decisionReasonPartnerFacing: t.decisionReasonPartnerFacing === true,
+    rejection: R.partnerRejection(t),
     // FitFlex only (removed by partnerView): reviewer note and the FitFlex Pass exposure review (G2, G11).
     internalNote: t.internalNote ?? null, passExposureAckBy: t.passExposureAckBy ?? null, passExposureAckAt: iso(t.passExposureAckAt),
     passExposureNote: t.passExposureNote ?? null, passExposureScope: t.passExposureScope ?? null,
@@ -141,7 +144,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   const TERMS_PUBLIC = ['id', 'version', 'status', 'name', 'description', 'rewardName', 'rewardDescription', 'terms', 'rewardImageUrl',
     'qualifyingActivity', 'qualifyingSources', 'eligibleCategories', 'stampsRequired', 'maxStampsPerDay', 'rewardsPerMember',
     'rewardValidityDays', 'estimatedCostTzs', 'rewardType', 'visibility', 'proposedEndsAt', 'passVisitsRequired', 'passWindowDays',
-    'welcomeCredits', 'objective', 'createdAt', 'submittedAt', 'decidedAt', 'decisionReason', 'requiredChanges'];
+    'welcomeCredits', 'objective', 'createdAt', 'submittedAt', 'decidedAt', 'decisionReason', 'requiredChanges', 'rejectionCategory', 'rejection'];
   const CAMPAIGN_PUBLIC = ['id', 'gymId', 'status', 'displayStatus', 'holdBy', 'holdKind', 'holdReason', 'holdReasonCategory',
     'redemptionWhileHeld', 'endReason', 'startsAt', 'endsAt', 'attendanceCutoffAt', 'finalisedAt', 'inventoryTotal', 'committedCount',
     'fundedBy', 'passExposureReviewedInventory', 'enrolmentClosed', 'enrolmentClosedAt', 'enrolmentCloseCategory', 'enrolmentCloseReason', 'terminated', 'terminatedAt',
@@ -151,16 +154,24 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     if (!t) return null;
     return {
       ...pick(t, TERMS_PUBLIC),
+      // D-R129: a decision reason is shown only when its record says it was written for the gym.
+      decisionReason: t.decisionReasonPartnerFacing === true ? t.decisionReason ?? null : null,
       createdByActor: actorLabel(people, t.createdBy), submittedByActor: t.submittedBy ? actorLabel(people, t.submittedBy) : null,
       decidedBy: t.decidedAt ? { kind: 'fitflex_team', name: 'FitFlex Team' } : null,
     };
   }
-  function partnerCampaign(c, people, viewerId) {
+  function partnerCampaign(c, people, viewerId, reviews = null) {
     const out = { ...pick(c, CAMPAIGN_PUBLIC), currentTerms: partnerTerms(c.currentTerms, people), openTerms: partnerTerms(c.openTerms, people),
       createdByActor: actorLabel(people, c.createdBy), createdByYou: Boolean(viewerId) && c.createdBy === viewerId };
     if (c.enrolmentClosedBy) out.enrolmentClosedByActor = actorLabel(people, c.enrolmentClosedBy);
     if (Array.isArray(c.termsVersions)) out.termsVersions = c.termsVersions.map(t => partnerTerms(t, people));
     if (c.changed !== undefined) out.changed = c.changed;
+    // D-R131: one primary business status with each restriction's consequence. D-R132: a neutral note that FitFlex is
+    // reviewing the campaign — never the category, the reason, the explanation or who proposed it.
+    const review = reviews?.get(c.id) ?? null;
+    const p = R.campaignPresentation({ campaign: { ...c, terminatedAt: c.terminatedAt, enrolmentClosedAt: c.enrolmentClosedAt }, terminationProposed: Boolean(review) });
+    out.primaryStatus = p.primary; out.restrictions = p.restrictions; out.operations = p.operations;
+    out.terminationReview = p.restrictions.includes('termination_review') ? { underReview: true, since: iso(review.initiatedAt) } : null;
     return out;
   }
   // Event data a gym may see (everything else in LoyaltyEvent.data stays internal).
@@ -168,11 +179,16 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     'holdBy', 'holdKind', 'liftedHold', 'endsAtFrom', 'endsAtTo', 'discarded', 'attendanceCutoffAt', 'redemption', 'handover', 'termsVersion',
     'enrolmentClosed', 'closeCategory', 'earningEndsAt', 'termination', 'terminationCategory'];
   const PARTNER_HISTORY_ENTITIES = ['campaign', 'terms', 'interruption'];
-  function partnerHistory(rows, people) {
+  const isRejectionEvent = e => (e.entityType === 'terms' && e.to === 'rejected')
+    || (e.entityType === 'campaign' && e.data && typeof e.data === 'object' && Object.hasOwn(e.data, 'requiredChangesCount'));
+  function partnerHistory(rows, people, shownReasons = new Set()) {
     return rows.filter(e => PARTNER_HISTORY_ENTITIES.includes(e.entityType)).map(e => ({
       at: e.at, entityType: e.entityType, termsId: e.termsId ?? null, from: e.from, to: e.to,
-      actor: actorLabel(people, e.actorId, e.actorRole), reason: e.reason ?? null,
-      data: e.data && typeof e.data === 'object' ? pick(e.data, HISTORY_DATA) : {},
+      actor: actorLabel(people, e.actorId, e.actorRole),
+      // D-R129: the free text of a FitFlex rejection is shown only when its terms record says it was written for the gym.
+      reason: isRejectionEvent(e) && !shownReasons.has(e.termsId) ? null : e.reason ?? null,
+      data: e.data && typeof e.data === 'object'
+        ? pick(e.data, ['proposed', 'rejected', 'withdrawn'].includes(e.data.termination) ? HISTORY_DATA.filter(k => k !== 'terminationCategory') : HISTORY_DATA) : {},
     }));
   }
   /** Rebuild a partner route's answer from allow-lists. Errors and plain answers pass through. */
@@ -188,10 +204,19 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     if (Array.isArray(out.campaigns)) out.campaigns.forEach(collect);
     if (Array.isArray(out.history)) out.history.forEach(e => ids.push(e.actorId));
     const people = await peopleOf(db, ids);
+    const campaignIds = [out.campaign?.id, ...(Array.isArray(out.campaigns) ? out.campaigns.map(c => c?.id) : [])].filter(Boolean);
+    const reviews = new Map(campaignIds.length
+      ? (await db('LoyaltyCampaignTermination').whereIn('campaignId', campaignIds).where({ status: 'proposed' }).select('campaignId', 'initiatedAt')).map(plain).map(t => [t.campaignId, t])
+      : []);
     const res = { ...out };
-    if (out.campaign) res.campaign = partnerCampaign(out.campaign, people, viewerId);
-    if (Array.isArray(out.campaigns)) res.campaigns = out.campaigns.map(c => partnerCampaign(c, people, viewerId));
-    if (Array.isArray(out.history)) res.history = partnerHistory(out.history, people);
+    if (out.campaign) res.campaign = partnerCampaign(out.campaign, people, viewerId, reviews);
+    if (Array.isArray(out.campaigns)) res.campaigns = out.campaigns.map(c => partnerCampaign(c, people, viewerId, reviews));
+    if (Array.isArray(out.history)) {
+      const termsIds = [...new Set(out.history.filter(isRejectionEvent).map(e => e.termsId).filter(Boolean))];
+      const shown = termsIds.length
+        ? (await db('LoyaltyCampaignTerms').whereIn('id', termsIds).where({ decisionReasonPartnerFacing: true }).select('id')).map(t => t.id) : [];
+      res.history = partnerHistory(out.history, people, new Set(shown));
+    }
     return res;
   }
 
@@ -565,7 +590,8 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
         read: Boolean(n.readAt), readAt: iso(n.readAt), actionRequired: n.actionRequired, resolved: Boolean(n.resolvedAt), resolvedAt: iso(n.resolvedAt),
         resolution: n.resolution ?? null, resolvedBy: n.resolvedBy ? actorLabel(people, n.resolvedBy) : null,
         acknowledgeable: Boolean(R.NOTICE_KINDS[n.kind]?.acknowledge) && n.actionRequired && !n.resolvedAt && (n.audience !== 'owner' || me.role === 'owner'),
-        data: n.data || {} })),
+        // D-R132: while FitFlex is only reviewing, the gym is not told the category under consideration.
+        data: n.kind === 'termination_under_review' ? {} : n.data || {} })),
     } };
   }
   async function visibleNotice(q, { actor, gymId, noticeId, lock = false }) {
@@ -620,6 +646,10 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       .where(b => b.whereNotIn('status', ['cancelled', 'completed']).orWhere('updatedAt', '>=', recent))
       .orderBy('createdAt', 'desc').limit(LIST_MAX)).map(plain);
     const ids = rows.map(r => r.id);
+    // D-R132: campaigns FitFlex is reviewing for a possible termination (the gym is told only that a review is open).
+    const reviews = new Map(ids.length
+      ? (await db('LoyaltyCampaignTermination').whereIn('campaignId', ids).where({ status: 'proposed' }).select('campaignId', 'initiatedAt')).map(plain).map(x => [x.campaignId, x])
+      : []);
     const [terms, rewardRows, enrolRows] = ids.length ? await Promise.all([
       db('LoyaltyCampaignTerms').whereIn('campaignId', ids).orderBy('version').then(r => r.map(plain)),
       db('LoyaltyReward').whereIn('campaignId', ids).groupBy('campaignId', 'status').select('campaignId', 'status').count({ n: '*' }),
@@ -652,7 +682,15 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       return { id: c.id, status: c.status, displayStatus: v.displayStatus, name: t?.name ?? null, rewardName: t?.rewardName ?? null, objective: t?.objective ?? null,
         startsAt: v.startsAt, endsAt: v.endsAt, holdBy: c.holdBy ?? null, holdKind: c.holdKind ?? null, holdReasonCategory: c.holdReasonCategory ?? null,
         version: c.version, termsVersion: t?.version ?? null, openChange: open?.status ?? null, activeMembers, inventory: inv, inventoryWarning: warning, attention,
-        enrolmentClosed: Boolean(c.enrolmentClosedAt), enrolmentClosedAt: iso(c.enrolmentClosedAt) };
+        enrolmentClosed: Boolean(c.enrolmentClosedAt), enrolmentClosedAt: iso(c.enrolmentClosedAt),
+        // D-R131 / D-R133: one primary business status; a terminated campaign says so, with what is still owed to members.
+        terminated: Boolean(c.terminatedAt), terminatedAt: iso(c.terminatedAt), finalisedAt: iso(c.finalisedAt),
+        outstandingCommitments: inv.reservedProgressing + inv.issuedOutstanding + inv.underReview,
+        ...(() => {
+          const p = R.campaignPresentation({ campaign: c, terminationProposed: reviews.has(c.id) });
+          return { primaryStatus: p.primary, restrictions: p.restrictions, operations: p.operations,
+            terminationReview: p.restrictions.includes('termination_review') ? { underReview: true, since: iso(reviews.get(c.id).initiatedAt) } : null };
+        })() };
     });
     // Nested (not a top-level `campaigns`): these are summaries already free of people ids, not full campaign views.
     return { overview: { gymId, asOf: at.toISOString(), totals, campaigns } };
@@ -1284,7 +1322,7 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
         await record(trx, { actor, at, entityType: 'terms', entityId: prior.id, campaign: c, termsId: prior.id, fromState: 'approved', toState: 'superseded', data: { supersededBy: pending.id } });
       }
       await trx('LoyaltyCampaignTerms').where({ id: pending.id }).update({ status: 'approved', decidedBy: actor.id, decidedAt: at, decisionReason: r.value,
-        internalNote: review.value.internalNote, ...(exposure || {}), updatedAt: at });
+        decisionReasonPartnerFacing: r.value ? true : null, internalNote: review.value.internalNote, ...(exposure || {}), updatedAt: at });
       const patch = first ? { status: 'scheduled' } : {};
       // The reviewed inventory is what this approval covered; terms that no longer reach Pass visitors clear it.
       patch.passExposureReviewedInventory = passReach ? c.inventoryTotal : null;
@@ -1301,10 +1339,11 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
   }
 
   async function reject({ actor, campaignId, body }) {
-    const r = reasonOf(body, { required: true });
-    if (r.error) return fail('validation_failed', 422, { fields: [{ path: 'reason', code: r.error }] });
-    const review = R.checkReviewInput(body); // G2: partner-visible required changes + FitFlex-only internal note
-    if (review.fields) return fail('validation_failed', 422, { fields: review.fields });
+    // D-R129: a category, a partner-facing explanation and at least one required change; the internal note stays FitFlex-only.
+    const input = R.checkRejectionInput(body);
+    if (input.fields) return fail('validation_failed', 422, { fields: input.fields });
+    const r = { value: input.value.explanation };
+    const review = { value: { requiredChanges: input.value.requiredChanges, internalNote: input.value.internalNote } };
     const at = now();
     return tx(async (trx) => {
       const found = await load(trx, { actor, campaignId, lock: true });
@@ -1316,11 +1355,13 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
       if (await selfInterest(trx, actor.id, c, pending)) return fail('self_approval', 403); // M7-1B: a connected admin decides nothing
       const first = c.status === 'pending_approval';
       await trx('LoyaltyCampaignTerms').where({ id: pending.id }).update({ status: 'rejected', decidedBy: actor.id, decidedAt: at, decisionReason: r.value,
+        rejectionCategory: input.value.category, decisionReasonPartnerFacing: true,
         requiredChanges: review.value.requiredChanges ? JSON.stringify(review.value.requiredChanges) : null, internalNote: review.value.internalNote, updatedAt: at });
       const next = await bump(trx, c, first ? { status: 'draft' } : {}, at);
-      await record(trx, { actor, at, entityType: 'terms', entityId: pending.id, campaign: next, termsId: pending.id, fromState: 'pending_approval', toState: 'rejected', reason: r.value });
+      await record(trx, { actor, at, entityType: 'terms', entityId: pending.id, campaign: next, termsId: pending.id, fromState: 'pending_approval', toState: 'rejected', reason: r.value,
+        data: { reasonCategory: input.value.category } });
       await record(trx, { actor, at, entityType: 'campaign', entityId: c.id, campaign: next, termsId: pending.id, fromState: c.status, toState: next.status, reason: r.value,
-        data: { revision: !first, requiredChangesCount: review.value.requiredChanges?.length ?? 0 }, action: first ? 'loyalty.campaign_rejected' : 'loyalty.campaign_revision_rejected',
+        data: { revision: !first, requiredChangesCount: review.value.requiredChanges?.length ?? 0, reasonCategory: input.value.category }, action: first ? 'loyalty.campaign_rejected' : 'loyalty.campaign_revision_rejected',
         before: { status: c.status }, after: { status: next.status, requiredChanges: review.value.requiredChanges, internalNote: review.value.internalNote } });
       if (first) await redraft(trx, next, pending, actor, at, 'rejected');
       return { campaign: view(plain(await trx('LoyaltyCampaign').where({ id: c.id }).first()), await loadTerms(trx, c.id)) };

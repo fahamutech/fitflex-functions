@@ -324,7 +324,7 @@ test('approve: nobody approves a campaign of a gym they are connected to (same p
 test('reject: needs a reason; the campaign goes back to draft (shown rejected) with an editable copy, and can be resubmitted', async () => {
   const c = await submitted(C.ownerA, C.gymA);
   assert.equal((await hit('POST', `${A}/${c.id}/reject`, C.admin, { version: c.version })).status, 422);
-  const r = await hit('POST', `${A}/${c.id}/reject`, C.admin, { version: c.version, reason: 'Reward description unclear' });
+  const r = await hit('POST', `${A}/${c.id}/reject`, C.admin, { version: c.version, reason: 'Reward description unclear', reasonCategory: 'reward_details', requiredChanges: [{ message: 'Describe the reward clearly' }] });
   assert.equal(r.body.campaign.status, 'draft'); assert.equal(r.body.campaign.displayStatus, 'rejected');
   assert.equal(r.body.campaign.openTerms.version, 2); assert.equal(r.body.campaign.openTerms.status, 'draft');
   const v1 = await db('LoyaltyCampaignTerms').where({ campaignId: c.id, version: 1 }).first();
@@ -396,7 +396,7 @@ test('versioning: approved terms stay; a revision needs approval, applies to fut
   // A rejected revision leaves the campaign as it was.
   const rv2 = await hit('POST', `${P(g)}/${c.id}/revisions`, owner, { version: ap.body.campaign.version, rewardValidityDays: 10 });
   const sub2 = await hit('POST', `${P(g)}/${c.id}/submit`, owner, { version: rv2.body.campaign.version });
-  const rj = await hit('POST', `${A}/${c.id}/reject`, C.admin, { version: sub2.body.campaign.version, reason: 'Shorter validity disadvantages members' });
+  const rj = await hit('POST', `${A}/${c.id}/reject`, C.admin, { version: sub2.body.campaign.version, reason: 'Shorter validity disadvantages members', reasonCategory: 'reward_details', requiredChanges: [{ message: 'Describe the reward clearly' }] });
   assert.equal(rj.body.campaign.status, 'scheduled'); assert.equal(rj.body.campaign.currentTerms.rewardValidityDays, 30);
   const hist = await hit('GET', `${P(g)}/${c.id}/history`, owner);
   assert.ok(hist.body.history.some(h => h.entityType === 'terms' && h.to === 'superseded'));

@@ -33,7 +33,7 @@ after(async () => {
 });
 
 const U = (c, suffix = '') => `${P(c.gymId)}/${c.id}${suffix}`;
-const REJECT = { reason: 'The reward terms need one change', requiredChanges: [{ field: 'terms', message: 'State that one reward is given per member' }], internalNote: 'checked against pilot rules' };
+const REJECT = { reasonCategory: 'reward_details', reason: 'The reward terms need one change', requiredChanges: [{ field: 'terms', message: 'State that one reward is given per member' }], internalNote: 'checked against pilot rules' };
 const terms = id => db('LoyaltyCampaignTerms').where({ campaignId: id }).orderBy('version');
 async function world() {
   const g = await gym();
