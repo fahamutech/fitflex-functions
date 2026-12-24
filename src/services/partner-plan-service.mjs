@@ -152,10 +152,14 @@ export function createPartnerPlanService({
       if (!owners.some(o => o.id === row.ownerUserId)) { undecided = true; continue; }
       if (row.ownerUserId === subject.subjectId) designatedToMe.push(gymId); else elsewhere = true;
     }
-    // Security re-review M-3 (OD-1, conservative): while any of the owner's gyms has no billing owner decided, their
-    // account buys nothing, so a purchase can never reach a gym whose billing was not decided.
     if (designatedToMe.length && !undecided) return { authorised: true, basis: 'designated', gymIds: designatedToMe };
-    if (designatedToMe.length) return { authorised: false, reason: 'billing_owner_not_designated', gymIds: gyms };
+    // OD-1 (owner decision, 24 Dec 2026): authority at the affected scope. Plans and entitlement add-ons belong to the
+    // whole owner account (one PartnerBillingAccount, no location scope), and the owner acts at every one of their gyms
+    // with that account, so while any of their gyms is undecided they stay refused (conservative, as in M-3). Usage is
+    // different: a gym's usage is funded only when that gym is designated to the funding account (usage-service
+    // `allocate`), so prepaid usage packs and postpaid overage cover bought now can only ever be used at the gyms in
+    // `scope.gymIds`. `scope` names that narrower authority; it never makes `authorised` true.
+    if (designatedToMe.length) return { authorised: false, reason: 'billing_owner_not_designated', gymIds: gyms, scope: { usageOnly: true, gymIds: designatedToMe } };
     return { authorised: false, reason: elsewhere ? 'billed_to_another_owner' : 'billing_owner_not_designated', gymIds: gyms };
   }
 

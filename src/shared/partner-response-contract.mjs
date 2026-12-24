@@ -20,7 +20,7 @@ export const PARTNER_INTERNAL_KEYS = Object.freeze(new Set([
   // Finance and review notes written by FitFlex.
   'reviewNote', 'verificationNote', 'fulfilmentNote', 'internalNote', 'financeNote', 'decisionNote', 'renewalStopReason',
   // Accounts and subscriptions behind the scenes.
-  'billingAccountId', 'alignedSubscriptionId', 'subjectId',
+  'billingAccountId', 'alignedSubscriptionId', 'subjectId', 'overrideId', 'cohortId',
   // Provider internals.
   'providerTransactionId', 'providerReference', 'providerRef', 'externalId', 'rawPayload', 'payload', 'callback', 'signature',
   'msisdn', 'phone', 'phoneNumber', 'fingerprint',
@@ -30,10 +30,18 @@ export const PARTNER_INTERNAL_KEYS = Object.freeze(new Set([
 export function partnerContract(value) {
   if (Array.isArray(value)) return value.map(partnerContract);
   if (!value || typeof value !== 'object' || value instanceof Date || Buffer.isBuffer(value)) return value;
+  // P7.0 §4: an entitlement source ("included by ...") names its kind, never the internal record behind it: an
+  // arrangement, override or cohort id is FitFlex's commercial record, not the partner's.
+  const internalSource = typeof value.source === 'string' && INTERNAL_SOURCES.has(value.source);
   const out = {};
-  for (const [k, v] of Object.entries(value)) if (!PARTNER_INTERNAL_KEYS.has(k)) out[k] = partnerContract(v);
+  for (const [k, v] of Object.entries(value)) {
+    if (PARTNER_INTERNAL_KEYS.has(k) || (internalSource && k === 'id')) continue;
+    out[k] = partnerContract(v);
+  }
   return out;
 }
+/** Entitlement sources whose `id` is an internal commercial record (an add-on's id is the partner's own holding). */
+export const INTERNAL_SOURCES = Object.freeze(new Set(['arrangement', 'override', 'cohort']));
 
 const pick = (row, keys) => Object.fromEntries(keys.filter(k => row && k in row).map(k => [k, row[k]]));
 

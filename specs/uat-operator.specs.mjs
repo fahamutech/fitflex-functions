@@ -191,3 +191,15 @@ test('Rewards UAT: off by default; on only with UAT_REWARDS=true and a well-form
   // No production integration ever comes in through this profile.
   assert.ok(!Object.keys(on).some(k => /^(FIREBASE_|AZAMPAY_|SELCOM_|BEEM_|WHATSAPP_|SMTP_|MAILGUN_|SENDGRID_)/.test(k)));
 });
+
+// P7.0 §8 (24 Dec 2026): partner commercial UAT switches only when the owner turns them on; the money switches never.
+test('Partner commercial UAT: off by default; on only with UAT_PARTNER_COMMERCIAL=true; provider, attestation, notifications, enforcement and auto-issue never', async () => {
+  const { backendEnv, PARTNER_COMMERCIAL_UAT_FLAGS, PARTNER_COMMERCIAL_UAT_NEVER } = await import('../scripts/uat/uat-lib.mjs');
+  const uat = { UAT_DB_ROLE: 'fitflex_uat_app', UAT_DB_PASSWORD: 'p', FITFLEX_EXPECTED_DB: 'fitflex_uat_pcc', JWT_SECRET: 'j' };
+  const off = backendEnv({ uat, baseEnv: { PATH: '/bin' } });
+  for (const f of [...PARTNER_COMMERCIAL_UAT_FLAGS, ...PARTNER_COMMERCIAL_UAT_NEVER]) assert.equal(off[f], undefined, f);
+  const on = backendEnv({ uat: { ...uat, UAT_PARTNER_COMMERCIAL: 'true', PARTNER_BILLING_PROVIDER_PAYMENTS: 'true', PARTNER_PLANS_ENFORCE: 'true' }, baseEnv: { PATH: '/bin', PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED: '1' } });
+  for (const f of PARTNER_COMMERCIAL_UAT_FLAGS) assert.equal(on[f], 'true', f);
+  for (const f of PARTNER_COMMERCIAL_UAT_NEVER) assert.equal(on[f], undefined, `${f} never comes from uat.env or the operator's shell`);
+  assert.ok(!Object.keys(on).some(k => /^(FIREBASE_|AZAMPAY_|SELCOM_|BEEM_|WHATSAPP_|SMTP_|MAILGUN_|SENDGRID_)/.test(k)));
+});

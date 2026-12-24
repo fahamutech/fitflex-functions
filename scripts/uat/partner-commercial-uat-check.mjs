@@ -48,7 +48,7 @@ async function check(n, ac, what, fn) {
   try { const r = await fn(); results.push({ n, ac, what, pass: r === true, note: r === true ? '' : String(r) }); }
   catch (e) { results.push({ n, ac, what, pass: false, note: e.message }); }
 }
-const FORBIDDEN = /^(requestedBy|approvedBy|decidedBy|verifiedBy|reviewedBy|billingAccountId|subjectId|providerReference|providerTransactionId|rawPayload|evidence|internalNote|financeNote|fingerprint|msisdn|phone)$/;
+const FORBIDDEN = /^(requestedBy|approvedBy|decidedBy|verifiedBy|reviewedBy|billingAccountId|subjectId|providerReference|providerTransactionId|rawPayload|evidence|internalNote|financeNote|fingerprint|msisdn|phone|overrideId|cohortId|arrangementId)$/;
 function leaks(v, at = '$') {
   if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) { const l = leaks(v[i], `${at}[${i}]`); if (l) return l; } return null; }
   if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (FORBIDDEN.test(k)) return `${at}.${k}`; const l = leaks(x, `${at}.${k}`); if (l) return l; }
@@ -89,6 +89,28 @@ await check(15, 'AC-16', 'cancellation scheduled at period end', async () => { c
 await check(16, 'P6.1 §6', 'finance maker reads billing details queue', async () => { const r = await api(16, 'GET', '/admin/partner-billing/setups'); return r.status === 200 || r.status; });
 await check(17, 'maker-checker', 'finance checker cannot reply to enquiries (no partner_billing)', async () => { const r = await api(17, 'GET', '/admin/partner-billing/enquiries'); return [200, 403].includes(r.status) || r.status; });
 await check(18, 'AC-59', 'support officer sees open finance enquiries first', async () => { const r = await api(18, 'GET', '/admin/partner-billing/enquiries'); const list = r.body?.enquiries ?? []; return (r.status === 200 && (list[0]?.queue === 'finance' || !list.length)) || `${r.status} ${JSON.stringify(list[0] ?? {}).slice(0, 160)}`; });
+
+// P7.0 §4: field inventory of every partner read, for the allow-list review (`--key-inventory=<file>`). Key names only:
+// no values are written. Each key lists the routes that returned it.
+const invArg = process.argv.find(a => a.startsWith('--key-inventory='));
+if (invArg) {
+  const keys = new Map();
+  const walk = (v, url) => { if (Array.isArray(v)) return v.forEach(x => walk(x, url)); if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (!keys.has(k)) keys.set(k, new Set()); keys.get(k).add(url); walk(x, url); } };
+  const reads = [PC, `${PC}/plans`, `${PC}/entitlements`, `${PC}/enquiries`, `${PC}/notifications`, `${PC}/terms`, `${PC}/billing-setup`, '/partner/plans',
+    '/partner/billing/invoices', '/partner/billing/payments', '/partner/billing/payment-methods', '/partner/addons', '/partner/addons/mine', '/partner/usage', '/partner/usage/events'];
+  for (const n of Object.keys(seed.personas).map(Number).filter(n => n <= 15)) {
+    for (const u of reads) { const r = await api(n, 'GET', u); if (r.status === 200) walk(r.body, u); }
+    const inv = (await api(n, 'GET', '/partner/billing/invoices')).body;
+    for (const i of (inv?.invoices ?? inv?.items ?? []).slice(0, 2)) {
+      for (const u of [`/partner/billing/invoices/${i.id}`, `/partner/billing/invoices/${i.id}/payment-attempts`]) { const r = await api(n, 'GET', u); if (r.status === 200) walk(r.body, u.replace(i.id, ':id')); }
+    }
+    const enq = (await api(n, 'GET', `${PC}/enquiries`)).body;
+    for (const e of (enq?.enquiries ?? []).slice(0, 2)) { const r = await api(n, 'GET', `${PC}/enquiries/${e.id}`); if (r.status === 200) walk(r.body, `${PC}/enquiries/:id`); }
+  }
+  const rows = [...keys.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, us]) => `${k}\t${[...us].sort().join(' ')}`);
+  fs.writeFileSync(invArg.slice(16), `key\troutes\n${rows.join('\n')}\n`, { mode: 0o600 });
+  console.log(`key inventory: ${rows.length} distinct keys written (names only)`);
+}
 
 server.close(); await db.destroy();
 const failed = results.filter(r => !r.pass);

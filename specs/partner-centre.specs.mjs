@@ -743,3 +743,47 @@ test('P6.1 §3: the ownership impact script is read-only and counts undesignated
   assert.throws(() => execFileSync(process.execPath, [path.join(root, 'scripts/partner-billing-ownership-impact.mjs')], { cwd: root, env: { ...process.env, FITFLEX_USE_CI_DB: '1', DATABASE_URL_CI: 'postgres://x@127.0.0.1:1/fitflex_live' }, stdio: 'pipe' }), /status 3|Command failed/);
   void b;
 });
+
+test('P7.0 §4: an entitlement source names its kind, never the internal arrangement, override or cohort record behind it', async () => {
+  const { partnerContract } = await import('../src/shared/partner-response-contract.mjs');
+  const out = partnerContract({ addOns: [{ eligibility: { ok: false, error: 'addon_already_included', includedBy: [
+    { key: 'gym.web_page', source: 'arrangement', id: 'parr_internal', protected: true },
+    { key: 'gym.photos', source: 'override', overrideId: 'pov_internal' },
+    { key: 'gym.promotions', source: 'cohort', id: 'pco_internal', cohortId: 'pco_internal' },
+    { key: 'gym.staff_seats', source: 'addon', id: 'pai_own', instanceIds: ['pai_own'] },
+  ] } }] });
+  const s = JSON.stringify(out);
+  for (const internal of ['parr_internal', 'pov_internal', 'pco_internal']) assert.ok(!s.includes(internal), internal);
+  assert.ok(s.includes('"source":"arrangement"') && s.includes('"protected":true'), 'the kind and the protection stay');
+  assert.ok(s.includes('pai_own'), 'the partner\'s own add-on holding is theirs to see');
+});
+
+test('P7.0 §5: at the financial enquiry limit a new discrepancy about a named record is accepted as an escalation; anything else points to the open cases, whose history stays readable', async () => {
+  const p = await trainer();
+  const sub = ok(await api('POST', `${B}/subscriptions`, A.billing, { subjectType: 'trainer', subjectId: p.id, planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+  const inv = await db('PartnerInvoice').where({ billingAccountId: p.accountId }).first();
+  process.env.PARTNER_ENQUIRY_MAX_OPEN_FINANCIAL = '1';
+  try {
+    const first = ok(await api('POST', `${PC}/enquiries`, p.claims, { category: 'payment_not_confirmed', message: 'I paid but it shows unpaid.', relatedType: 'invoice', relatedId: inv.id }), 201).enquiry;
+    // At the limit, a general payment question (no record named) is pointed to the open case.
+    const general = await api('POST', `${PC}/enquiries`, p.claims, { category: 'unrecognised_payment', message: 'There is a payment I do not recognise.' });
+    assert.equal(general.status, 409); assert.equal(general.body.error, 'too_many_open_financial_enquiries');
+    assert.deepEqual(general.body.openFinancialEnquiries, [{ enquiryId: first.id, reference: first.reference }]);
+    assert.equal(general.body.escalation, 'name_the_invoice_or_payment');
+    // A new discrepancy about another record of their own is accepted as an escalation, in the finance queue.
+    const esc = ok(await api('POST', `${PC}/enquiries`, p.claims, { category: 'invoice_discrepancy', message: 'The subscription charge differs from the quote.', relatedType: 'subscription', relatedId: sub.subscription.id }), 201);
+    assert.equal(esc.escalated, true); assert.equal(esc.enquiry.queue, 'finance');
+    const ev = await db('PartnerBillingEvent').where({ refType: 'billing_enquiry', refId: esc.enquiry.id, kind: 'billing_enquiry_opened' }).first();
+    assert.equal(ev.data.escalatedOverLimit, true);
+    // The same record again is still a duplicate (one case per record), and another partner's record is not theirs.
+    assert.equal((await api('POST', `${PC}/enquiries`, p.claims, { category: 'invoice_discrepancy', message: 'Again about the same subscription.', relatedType: 'subscription', relatedId: sub.subscription.id })).body.error, 'duplicate_enquiry');
+    const q = await trainer();
+    const qs = ok(await api('POST', `${B}/subscriptions`, A.billing, { subjectType: 'trainer', subjectId: q.id, planVersionId: PLAN.versionId, billingPeriod: 'monthly' }), 201);
+    assert.equal((await api('POST', `${PC}/enquiries`, p.claims, { category: 'invoice_discrepancy', message: 'Somebody else\'s subscription here.', relatedType: 'subscription', relatedId: qs.subscription.id })).status, 404);
+    // History stays readable and open to follow-ups.
+    const mine = ok(await api('GET', `${PC}/enquiries`, p.claims)).enquiries.map(e => e.id);
+    assert.ok(mine.includes(first.id) && mine.includes(esc.enquiry.id));
+    ok(await api('GET', `${PC}/enquiries/${first.id}`, p.claims));
+    ok(await api('POST', `${PC}/enquiries/${first.id}/messages`, p.claims, { message: 'Adding the receipt number from my bank.' }));
+  } finally { delete process.env.PARTNER_ENQUIRY_MAX_OPEN_FINANCIAL; }
+});

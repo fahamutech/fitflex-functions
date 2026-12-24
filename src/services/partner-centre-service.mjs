@@ -136,7 +136,7 @@ export function createPartnerCentreService({
     const counts = features.reduce((c, f) => ({ ...c, [f.status]: (c[f.status] ?? 0) + 1 }), {});
     const base = {
       status: 200, isTestData: true, restrictionsApplied: false,
-      viewer: { role: w.owner ? 'billing_owner' : 'staff', partnerType: w.subject.partnerType, ...(w.subject.gymId ? { gymId: w.subject.gymId } : {}), billingAuthority: w.billedElsewhere ? billingReason(w) : (w.authority?.basis ?? 'own_account'), ...(w.billedElsewhere ? (billingReason(w) === 'billed_to_another_owner' ? { gymBilledToAnotherOwner: true } : { billingOwnerNotDesignated: true }) : {}) },
+      viewer: { role: w.owner ? 'billing_owner' : 'staff', partnerType: w.subject.partnerType, ...(w.subject.gymId ? { gymId: w.subject.gymId } : {}), billingAuthority: w.billedElsewhere ? billingReason(w) : (w.authority?.basis ?? 'own_account'), ...(w.billedElsewhere ? (billingReason(w) === 'billed_to_another_owner' ? { gymBilledToAnotherOwner: true } : { billingOwnerNotDesignated: true }) : {}), ...(w.owner && w.authority?.scope?.usageOnly ? { usagePurchasingOnly: true } : {}) },
       plan: planView(r.plan, r.version), isDefaultPlan: r.isDefaultPlan === true, entitlementCounts: counts,
       protectedBenefits: w.owner ? features.some(f => f.origin === 'arrangement' && f.protected) || (r.commercialTerms || []).some(t => t.protected) : false,
     };
@@ -144,6 +144,8 @@ export function createPartnerCentreService({
     const account = w.account;
     const sections = {
       entitlements: true, plans: true, subscriptionActions: on('selfService') && !w.billedElsewhere, billing: on('billing'), addOns: on('addOns'), addOnOrdering: on('addOnsSelfService') && !w.billedElsewhere,
+      // OD-1: a partly designated owner may order prepaid usage packs (usage is funded at designated gyms only).
+      usagePackOrdering: on('addOnsSelfService') && (!w.billedElsewhere || w.authority?.scope?.usageOnly === true),
       usage: on('usage'), payments: on('payments'), providerCheckout: on('checkout'), enquiries: true, notices: on('billing'),
     };
     // P6.1 §6: where the account's billing setup stands (operational access never depends on it).
@@ -539,14 +541,20 @@ export function createPartnerCentreService({
       const financial = FINANCIAL_ENQUIRY_CATEGORIES.includes(body.category);
       const counted = openRows.filter(e => FINANCIAL_ENQUIRY_CATEGORIES.includes(e.category) === financial).length;
       const max = financial ? limits.openFinancialEnquiries : limits.openOrdinaryEnquiries;
-      if (counted >= max) return fail(financial ? 'too_many_open_financial_enquiries' : 'too_many_open_enquiries', 409, { max, ...(financial ? {} : { financialCategoriesStillOpen: FINANCIAL_ENQUIRY_CATEGORIES }) });
+      // P7.0 §5 (owner, 24 Dec 2026): at the financial limit, a genuine NEW payment discrepancy is never turned away. One
+      // about a specific invoice or payment of the partner's own that has no open case (duplicates were answered above)
+      // is accepted as an escalation; the number of such records bounds it. Anything else is pointed to the open cases,
+      // whose full history stays readable and open to follow-ups.
+      const openFinancial = () => openRows.filter(e => FINANCIAL_ENQUIRY_CATEGORIES.includes(e.category)).map(e => ({ enquiryId: e.id, reference: e.reference }));
+      const escalated = financial && counted >= max && relatedType != null;
+      if (counted >= max && !escalated) return fail(financial ? 'too_many_open_financial_enquiries' : 'too_many_open_enquiries', 409, { max, ...(financial ? { openFinancialEnquiries: openFinancial(), escalation: 'name_the_invoice_or_payment' } : { financialCategoriesStillOpen: FINANCIAL_ENQUIRY_CATEGORIES }) });
       const at = now(); const id = B.uid('penq');
       await trx('PartnerBillingEnquiry').insert({ id, reference: enquiryRef(), billingAccountId: account.id, category: body.category, relatedType, relatedId: relatedId == null ? null : String(relatedId),
         status: 'open', createdBy: claims.sub, createdAt: at, updatedAt: at, isTest: true });
       await trx('PartnerBillingEnquiryMessage').insert({ id: B.uid('penm'), enquiryId: id, authorRole: 'partner', authorId: claims.sub, body: message, createdAt: at });
-      await B.event(trx, { kind: 'billing_enquiry_opened', billingAccountId: account.id, refType: 'billing_enquiry', refId: id, actor: claims.sub, data: { category: body.category, relatedType } });
+      await B.event(trx, { kind: 'billing_enquiry_opened', billingAccountId: account.id, refType: 'billing_enquiry', refId: id, actor: claims.sub, data: { category: body.category, relatedType, ...(escalated ? { escalatedOverLimit: true } : {}) } });
       const row = await trx('PartnerBillingEnquiry').where({ id }).first();
-      return { status: 201, enquiry: enquiryShape(row, await trx('PartnerBillingEnquiryMessage').where({ enquiryId: id }).orderBy('createdAt')) };
+      return { status: 201, ...(escalated ? { escalated: true } : {}), enquiry: enquiryShape(row, await trx('PartnerBillingEnquiryMessage').where({ enquiryId: id }).orderBy('createdAt')) };
     });
   }
   async function myEnquiries(claims) {

@@ -1277,7 +1277,16 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     };
   }
 
+  /** OD-1: true only for a prepaid usage pack whose version grants no feature and no limit (usage-scoped by design). */
+  async function isUsageOnlyVersion(addOnVersionId) {
+    const v = typeof addOnVersionId === 'string' ? await db('PartnerAddOnVersion').where({ id: addOnVersionId }).first('kind', 'grants') : null;
+    if (!v || v.kind !== 'consumption_pack') return false;
+    const g = v.grants || {};
+    return !Object.keys(g.features || {}).length && !Object.keys(g.limits || {}).length;
+  }
+
   return {
+    isUsageOnlyVersion,
     applyCharge, onChargeCancelled, advanceAll, raiseAlignedCharges, reviewRedundancy,
     catalogue, saveFamily, createAddOn, updateAddOn, saveDraft, order, cancel, resume, changeQuantity, setFulfilment, renewNow,
     simulate, instances, orders, events, availableFor, mine, ownAccountId, overview, report,

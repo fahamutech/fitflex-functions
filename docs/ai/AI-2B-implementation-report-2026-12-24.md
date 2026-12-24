@@ -154,3 +154,20 @@ None. No paid service, account or API was used.
 6. First real articles drafted from the 36 unblocked inventory items, through the real approval flow, on a non-production database.
 
 Not recommended yet: any customer-facing endpoint, a real model, or WhatsApp.
+
+---
+
+## Addendum (24 December 2026, after owner conditional acceptance)
+
+**Source control.** AI-2A (fahamutech/fitflex-functions#501) was brought up to date with `release-candidate` (`64015be`), its CI passed on that head, and it was merged into `release-candidate` as `7271dbc`. It is not on `main`. This branch keeps the original AI-2B commit `5373006`, adds the hardening commit `d729006`, and merges the updated `release-candidate` (`a2cd44c`).
+
+**HTTP-level verification (owner brief §3).** `specs/assistant-ai2b-http.specs.mjs` mounts every route file with the BFast mounting code on a local server and calls all 23 knowledge routes through a socket, with real signed sessions and accounts stored in a fresh isolated database. 14 tests: route discovery (exactly 23, all under `/admin`, no customer assistant route), switch off (404 `feature_disabled` for everyone, before sign-in), the API working with every customer AI switch off, authentication (no session, tampered, expired, one-step token, non-staff, suspended), permission enforcement per route and per write, revocation on the next request, validation and error handling (no 500), response contracts, the whole lifecycle with its audit history, approval independence and sensitive content, concurrent publication and stale edits, pagination and filtering, inference, and simulation isolation.
+
+**Two defects it found, both fixed in `d729006`.**
+
+1. *Inference of hidden content.* An exact question for an article hidden outright (confidential, internal, expired, not yet effective) was answered "no information", while a made-up question on the same subject could be offered a loosely related public article. The difference showed that something hidden matched. Now content that has no sentence of its own takes no part in the choice: the customer reply is byte-for-byte the same as for a subject that does not exist, for every kind of caller, by question, key or keyword. Staff diagnostics still say what matched.
+2. *Search text with a control character.* A NUL byte in `q` made the database refuse the query and the list route answer 503. Control characters are now removed from the search text.
+
+**A point for the owner.** Sign-in required, not for this account, not available and temporarily unavailable each have their own sentence, as the AI-2B brief asked. They therefore differ from "no information", and tell a guest that a subject exists for another audience or is not on offer yet. They carry no article text, title, count or product name. If the business would rather these also read as "no information", it is a one-line change per case.
+
+**Not covered here.** The same routes under the real `bfast fs serve` process are exercised by the AI-2C portal tests, which start the backend that way.

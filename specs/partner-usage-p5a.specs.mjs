@@ -88,9 +88,9 @@ async function trainer({ planVersionId = null } = {}) {
   return { subjectType: 'trainer', subjectId: id, account, claims: { sub: id, userType: 'trainer' } };
 }
 /** A meter for these specs with one approved, implemented version. */
-async function meter({ billable = true, implementationStatus = 'implemented', precision = 0 } = {}) {
+async function meter({ billable = true, implementationStatus = 'implemented', precision = 0, partnerTypes = ['trainer'] } = {}) {
   const key = `spec.pu_${tag()}`;
-  const m = ok(await upost('/meters', { key, name: `PU meter ${key}`, partnerTypes: ['trainer'], unit: 'unit', sourceSystem: 'spec', sourceEventType: 'unit_used' }, A.cfgMaker), 201).meter;
+  const m = ok(await upost('/meters', { key, name: `PU meter ${key}`, partnerTypes, unit: 'unit', sourceSystem: 'spec', sourceEventType: 'unit_used' }, A.cfgMaker), 201).meter;
   made.meters.push(m.id);
   const v = ok(await upost(`/meters/${m.id}/versions`, { implementationStatus, billable, quantityPrecision: precision, completionRule: 'completed', reconciliationPolicy: 'internal_record' }, A.cfgMaker), 201).version;
   await approved('usage_meter_version_publish', { versionId: v.id });
@@ -211,6 +211,8 @@ after(async () => {
   await db('PartnerPlan').whereIn('id', made.plans).del();
   await db('AuditLog').whereIn('actor', staff).del();
   await db('User').whereIn('id', made.users).del();
+  const puGyms = await db('Gym').where('name', 'like', 'PU gym %').pluck('id');
+  if (puGyms.length) await db('PartnerGymBillingOwner').whereIn('gymId', puGyms).del();
   await db('Gym').where('name', 'like', 'PU gym %').del();
   await db('PartnerUsageOutbox').where('sourceId', 'like', 'p5a_%').del();
   await db('PartnerUsageCaptureSwitch').where({ id: 'capture' }).update({ enabled: false });
@@ -218,8 +220,8 @@ after(async () => {
   await db.destroy();
 });
 
-async function addOnPack(meters) {
-  const a = ok(await api('POST', `${X}/catalogue`, A.cfgMaker, { key: `pu.${tag()}`, name: `PU pack ${tag()}`, family: 'engagement', partnerTypes: ['trainer'] }), 201).addOn;
+async function addOnPack(meters, partnerTypes = ['trainer']) {
+  const a = ok(await api('POST', `${X}/catalogue`, A.cfgMaker, { key: `pu.${tag()}`, name: `PU pack ${tag()}`, family: 'engagement', partnerTypes }), 201).addOn;
   made.addOns.push(a.id);
   const v = ok(await api('POST', `${X}/catalogue/${a.id}/versions`, A.cfgMaker, { kind: 'consumption_pack', grants: { meters }, mergeMethod: 'none', billingModel: 'complimentary', durationDays: 30, maxQuantity: 3 }), 201).version;
   await approved('addon_version_publish', { versionId: v.id });
@@ -627,4 +629,69 @@ test('R-16 capture isolation: fail-closed by default; in isolate mode the operat
     delete process.env.PARTNER_USAGE_ADAPTERS;
     assert.equal(await usage.syncCaptureSwitch(), false);
   }
+});
+
+// ── P7.0 §3 / §4 (owner decisions, 24 Dec 2026) ──────────────────────────────
+test('OD-1 / P7.0 §4: a gym\'s usage is funded only while that gym is designated to the funding account; fallback attribution is held (no charge); usage purchases are allowed at the designated scope only', async () => {
+  on();
+  const m = await meter({ partnerTypes: ['gym'] });
+  await rate(m, 50);
+  const g1 = uid('gym'); const g2 = uid('gym');
+  await db('Gym').insert([g1, g2].map(id => ({ id, name: `PU gym ${id.slice(-4)}`, tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() })));
+  const o = await user('gym_operator', { gymId: g1, gymIds: [g1, g2] });
+  ok(await bill('/accounts/tax-jurisdiction', { subjectType: 'gym_owner', subjectId: o, jurisdiction: 'TZ-PUTEST' }));
+  await commercial('billing_owner_set', { gymId: g1, ownerUserId: o, commitmentsReviewed: true });
+  partnerPlanService.invalidate();
+  const account = await db('PartnerBillingAccount').where({ subjectType: 'gym_owner', subjectId: o }).first();
+  const p = { subjectType: 'gym_owner', subjectId: o, account, claims: { sub: o, userType: 'gym_operator', gymIds: [g1, g2] } };
+  // Authority: refused for the account-wide products, with a usage-only scope naming the designated gym.
+  const a = await partnerPlanService.commercialAuthorityOf({ subjectType: 'gym_owner', subjectId: o, self: true });
+  assert.equal(a.authorised, false); assert.equal(a.reason, 'billing_owner_not_designated');
+  assert.deepEqual(a.scope, { usageOnly: true, gymIds: [g1] });
+  // g2 has no designation: billing attribution falls back to o (oldest owner), but that is attribution, not authority.
+  assert.deepEqual(await partnerPlanService.billingOwnerOfGym(g2, { detail: true }).then(b => [b.ownerId, b.basis]), [o, 'oldest_owner']);
+  await authorise(p, 100_000);
+  const at1 = await record(p, m, uid('od1'), { quantity: 2, contextType: 'gym', contextId: g1 });
+  const at2 = await record(p, m, uid('od1'), { quantity: 3, contextType: 'gym', contextId: g2 });
+  const funded = async id => (await fundingOf(id)).every(([f]) => f !== 'exception');
+  assert.ok(await funded(at1.event.id), 'the designated gym is funded by the owner\'s account as usual');
+  assert.deepEqual(await fundingOf(at2.event.id), [['exception', 3]], 'the undesignated gym is never funded by the owner\'s account');
+  const held = await db('PartnerUsageAllocation').where({ eventId: at2.event.id }).first();
+  assert.equal(held.reason, 'billing_owner_not_designated');
+  assert.equal((await liveRatings(at2.event.id)).length, 0, 'no rating, so no charge and no obligation');
+  const ex = await db('PartnerUsageException').where({ eventId: at2.event.id, kind: 'unfunded_usage' }).first();
+  assert.ok(ex); assert.equal(ex.detail.obligation, 'none'); assert.equal(ex.detail.attribution, 'oldest_owner'); assert.equal(ex.detail.gymId, g2);
+  // Usage that is not tied to a gym and trainer/vendor usage are unaffected (checked by the rest of this file).
+  // Partner routes: a usage-only owner may ask for overage cover and order a usage pack, but not an entitlement add-on.
+  for (const f of ['PARTNER_ADDONS_SELF_SERVICE']) process.env[f] = '1';
+  try {
+    const ov = await api('POST', '/partner/usage/overage-authorizations', p.claims, { capTzs: 5000, expiresAt: new Date(Date.now() + 10 * DAY).toISOString() });
+    assert.ok([200, 201].includes(ov.status), JSON.stringify(ov.body));
+    const pack = await addOnPack({ [m.key]: 100 }, ['gym']);
+    const packOrder = await api('POST', '/partner/addons/orders', p.claims, { addOnVersionId: pack.versionId });
+    assert.notEqual(packOrder.body.error, 'billing_owner_not_designated', 'authority passed for a usage-only pack');
+    assert.equal(packOrder.body.error, 'addon_not_for_sale', 'then the ordinary checks run (this spec pack is complimentary)');
+    const cap = ok(await api('POST', `${X}/catalogue`, A.cfgMaker, { key: `pu.${tag()}`, name: `PU cap ${tag()}`, family: 'engagement', partnerTypes: ['gym'] }), 201).addOn;
+    made.addOns.push(cap.id);
+    const cv = ok(await api('POST', `${X}/catalogue/${cap.id}/versions`, A.cfgMaker, { kind: 'additive_capacity', grants: { limits: { 'gym.staff_seats': 2 } }, mergeMethod: 'add', billingModel: 'complimentary', durationDays: 30 }), 201).version;
+    await approved('addon_version_publish', { versionId: cv.id });
+    assert.equal((await api('POST', '/partner/addons/orders', p.claims, { addOnVersionId: cv.id })).body.error, 'billing_owner_not_designated', 'an entitlement add-on would reach every gym: refused');
+  } finally { delete process.env.PARTNER_ADDONS_SELF_SERVICE; }
+  // Once g2 is designated to o, its new usage is funded normally; the held event stays held for finance to resolve.
+  await commercial('billing_owner_set', { gymId: g2, ownerUserId: o, commitmentsReviewed: true });
+  partnerPlanService.invalidate();
+  assert.equal((await partnerPlanService.commercialAuthorityOf({ subjectType: 'gym_owner', subjectId: o, self: true })).authorised, true);
+  const after2 = await record(p, m, uid('od1'), { quantity: 1, contextType: 'gym', contextId: g2 });
+  assert.ok(await funded(after2.event.id));
+  assert.deepEqual(await fundingOf(at2.event.id), [['exception', 3]]);
+  // Designated to ANOTHER owner: o's account never funds it either.
+  const g3 = uid('gym');
+  await db('Gym').insert({ id: g3, name: `PU gym ${g3.slice(-4)}`, tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+  const other = await user('gym_operator', { gymId: g3, gymIds: [g3] });
+  await db('User').where({ id: o }).update({ gymIds: [g1, g2, g3] });
+  await commercial('billing_owner_set', { gymId: g3, ownerUserId: other, commitmentsReviewed: true });
+  partnerPlanService.invalidate();
+  const at3 = await record(p, m, uid('od1'), { quantity: 1, contextType: 'gym', contextId: g3 });
+  assert.deepEqual(await fundingOf(at3.event.id), [['exception', 1]]);
+  assert.equal((await db('PartnerUsageException').where({ eventId: at3.event.id }).first()).detail.attribution, 'designated_to_another_owner');
 });

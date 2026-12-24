@@ -240,6 +240,7 @@ export function backendEnv({ uat, baseEnv = process.env, extra = {} }) {
     VERIFICATION_EMAIL_PROVIDER: 'fake', VERIFICATION_SMS_PROVIDER: 'fake',
     FITFLEX_ADMIN_EMAILS: 'uat-admin@example.test', KYC_ENFORCEMENT: 'off', ZEBRA_BASE_URL: 'http://127.0.0.1:9',
     ...rewardsEnv(uat),
+    ...partnerCommercialEnv(uat),
     ...extra,
   };
 }
@@ -256,6 +257,21 @@ export function rewardsEnv(uat) {
   const key = String(uat.UAT_LOYALTY_CODE_HMAC_KEYS || '');
   if (!/^uat[a-z0-9]*:[0-9a-f]{64}$/.test(key)) throw new Error('UAT_REWARDS=true needs UAT_LOYALTY_CODE_HMAC_KEYS="uat1:<64 hex characters>" in uat.env (a UAT-only key).');
   return { ...Object.fromEntries(REWARDS_UAT_FLAGS.map(f => [f, 'true'])), LOYALTY_CODE_HMAC_KEYS: key };
+}
+
+/**
+ * Partner Commercial Centre UAT (P7.0 §8; switch list from the P6.1 runbook §3), only when the owner turned it on in
+ * uat.env (UAT_PARTNER_COMMERCIAL=true). The money switches that must stay off are never added here, whatever uat.env
+ * says: no provider payments, no amount attestation, no notifications, no enforcement, no automatic issuance.
+ */
+export const PARTNER_COMMERCIAL_UAT_FLAGS = Object.freeze(['PARTNER_PLANS', 'PARTNER_COMMERCIAL', 'PARTNER_BILLING', 'PARTNER_BILLING_INVOICING',
+  'PARTNER_BILLING_PAYMENTS', 'PARTNER_COMMERCIAL_CENTRE', 'PARTNER_SUBSCRIPTION_SELF_SERVICE', 'PARTNER_ADDONS', 'PARTNER_ADDONS_SELF_SERVICE', 'PARTNER_USAGE']);
+export const PARTNER_COMMERCIAL_UAT_NEVER = Object.freeze(['PARTNER_PLANS_ENFORCE', 'PARTNER_BILLING_NOTIFICATIONS', 'PARTNER_BILLING_PROVIDER_PAYMENTS',
+  'PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED', 'PARTNER_BILLING_STANDARD_AUTO_ISSUE', 'PARTNER_BILLING_PROVIDER', 'PARTNER_BILLING_PROVIDER_CHECKOUT',
+  'PARTNER_BILLING_PROVIDER_INITIATION']);
+export function partnerCommercialEnv(uat) {
+  if (uat?.UAT_PARTNER_COMMERCIAL !== 'true') return {};
+  return Object.fromEntries(PARTNER_COMMERCIAL_UAT_FLAGS.map(f => [f, 'true']));
 }
 
 /** Replace the build-time placeholder with the address the phone used (only if that address is one we serve). */
