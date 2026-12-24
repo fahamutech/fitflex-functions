@@ -238,6 +238,23 @@ disposable.
 - A stated production environment name, and a pilot input.
 - Still no customer endpoint, no real model.
 
+## 22. Addendum: hardening after conditional acceptance (24 December 2026)
+
+The owner conditionally accepted AI-2A and asked for the foundation to be hardened before retrieval is built on it.
+That work is on this branch and is described in `flexi-ai2a-knowledge-foundation.md` §12. Where it differs from the
+sections above, §12 is current. In short:
+
+- A future-dated replacement no longer removes the current answer early (`scheduled` state).
+- A newer English text makes an older translation out of date; it is not served until redone and approved.
+- Simultaneous edits, approvals, publications, withdrawals and restorations are protected and tested.
+- The environment is worked out from existing settings only; unknown or contradictory means refused.
+- Business confirmation is separate from engineering classification; everything is unconfirmed except `support`.
+- Sensitive content needs a verified source and a third, independent publisher.
+- Insurance is PLANNED, not UNKNOWN. Payments need live collection, not the sandbox.
+
+Tests on this branch after hardening: 28 + 21 AI-2A, 56 AI-1, all passing. Full-suite figures for the hardened
+branch are in the AI-2B report.
+
 ## Final status
 
 | Control | Status | Evidence |

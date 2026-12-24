@@ -87,6 +87,9 @@ Every row is synthetic until AI-2D. The migration's `down` refuses to run while 
 
 ## 4. Lifecycle
 
+> Changed by the hardening (§12): **scheduled** is now a stored state, so nine states are stored and only **expired**
+> is worked out from the dates.
+
 Eight states are stored. **Expired** and **scheduled** are worked out from the dates when the article is read, so no
 job has to run for an article to stop being served at its expiry.
 
@@ -204,7 +207,7 @@ Operations.** "Live state" is what the project notes record, not something this 
 | `gym_directory` | DISABLED | `GYM_DIRECTORY` | Flag off in live. |
 | `partner_plans` | DISABLED | `PARTNER_PLANS` | On release-candidate only. |
 | `programmes` | DISABLED | `PROGRAMMES_CATALOGUE` | Flag off. |
-| `insurance` | UNKNOWN | none | No insurance product exists in the code. |
+| `insurance` | PLANNED | none | No insurance product exists in the code. Owner decision 2.5: planned and commercially unconfirmed; nothing may be said about it. |
 | `partner_insights` | PLANNED | none | |
 
 Further controls an article can name: `EVENTS_REGISTRATION`, `PARTNER_COMMERCIAL_CENTRE`, `SHOP_HOME_V2`,
@@ -329,3 +332,162 @@ Rules:
 | AI-2C | Portal screens of §9 and the playground of §10; the six permissions; `AuditLog` rows |
 | AI-2D | Writing the first articles from §8, English first, Kiswahili through native review; owner decisions for the D-rated categories |
 | AI-2E | Integration tests, UAT on an isolated database, closure report |
+
+## 12. AI-2A hardening (24 December 2026)
+
+Asked for by the owner in "AI-1 Final Closure, AI-2A Conditional Acceptance and AI-2B Implementation Authorisation"
+(§2 and §3), before retrieval is built on this foundation. Where this section and an earlier one differ, this one is
+current. The migration had not been merged anywhere and had run only on disposable local databases, so it was
+amended in place and not followed by a second migration.
+
+### 12.1 Scheduled publication
+
+**The fault that was there.** Publishing a version replaced the served version at once, whatever the new version's
+start date. A replacement dated for next month took the current answer away today and served nothing until then.
+
+**Now.** Publishing a version that starts in the future puts it in a stored state, `scheduled`. The version in force
+stays in force.
+
+| Moment | What answers |
+|---|---|
+| Before version 2's start | Version 1 |
+| At the start instant and after | Version 2, alone |
+| Never | Both, or neither by accident |
+
+- Which version applies is worked out from the dates every time it is read (`versionInForce`). No job has to run and
+  nothing has to be written for the change to happen on time.
+- The stored rows catch up at the next change to the article (`settle`): version 2 becomes `published`, version 1
+  becomes `archived` and records what replaced it, in one transaction, with two history lines by `system`.
+- A period runs from `effectiveAt` (included) to `expiresAt` (excluded). Both boundaries are tested to the
+  millisecond.
+- **Gaps.** If the version in force ends before the replacement starts, publishing is refused with
+  `schedule_leaves_gap` and both dates. Passing `acknowledgeGap: true` records that the gap is intended.
+- One waiting version per article, held by the database's "one in preparation" index, which now includes `scheduled`.
+- `unschedule` returns a scheduled version to `approved` (the review stands; the publication is undone). `withdraw`
+  works on a scheduled version too. Both need a reason.
+
+### 12.2 Translation versioning
+
+**The fault that was there.** A new version copied every translation with its approval. If the English was then
+edited, the Kiswahili stayed approved while describing the old English: an out-of-date price or policy could have
+been served in Kiswahili.
+
+**Now.** Every translation records a fingerprint of the English text it was written from (`sourceHash`).
+
+| Event | Effect |
+|---|---|
+| English edited in a draft | Every other language in that version loses its approval; history line `translation_invalidated` |
+| Approving a translation written from older English | Refused: `translation_out_of_date` |
+| Reading a translation whose fingerprint does not match the current English | Refused: `translation_out_of_date`, even if the row says approved |
+| Reading a translation whose English is not approved | Refused: `translation_not_approved` |
+| No translation in the language asked for | Refused: `translation_missing` |
+
+Nothing is ever generated. A refusal carries a reason and no words. What the customer is told instead (the approved
+English with a notice, or a person) is decided in retrieval (AI-2B). A version already in force keeps its own
+translations, consistent with its own English, until the new version takes over.
+
+### 12.3 Concurrent operations
+
+Every change takes the **article** row lock first and the version row second, always in that order. Two changes to
+one article therefore run one after the other, and cannot deadlock.
+
+Each version carries a `revision` number that goes up on every change to it or to its words. A change may state the
+revision it was made against; if someone else changed the version in between, it is refused with `stale_revision`
+and told the current revision.
+
+| Race (each run 6 times on separate connections) | Result |
+|---|---|
+| Two edits of one draft | One saved, one `stale_revision`; the stored value is the winner's, whole |
+| Two approvals | One recorded; the other `invalid_transition`; the reviewer on record is the one told yes |
+| Two publications | One; the other `invalid_transition` |
+| Publication of version 2 against withdrawal of version 1 | Version 2 live either way; version 1 withdrawn or superseded, never both |
+| Publication against suspension | Version 1 superseded; one served version |
+| Publication against withdrawal of the same version | Live or withdrawn, never lost |
+| Two translation approvals | One; the other `already_approved`. Different languages at once both succeed |
+| Two restorations of archived content | One new draft; the other `open_version_exists` |
+
+After every race the spec checks: at most one served version, at most one in preparation, and each version's history
+is an unbroken chain ending where its row is. Should the code ever be wrong, the database's own unique indexes and
+check constraints still refuse a second served version, a second one in preparation, and a self-approval.
+
+### 12.4 Environment
+
+`resolveEnvironment()` uses only the settings FitFlex already uses for this purpose, and introduces none.
+
+| Settings | Environment |
+|---|---|
+| `NODE_ENV=production` | production (as `src/auth/jwt.mjs` and the Firebase code already read it) |
+| `FITFLEX_ENV=uat` | UAT (as the UAT database guard defines it) |
+| `FITFLEX_USE_CI_DB=1` | test |
+| `NODE_ENV=development` | development |
+| None of these | **unknown, refused** (`environment_not_stated`). Production is never assumed |
+| Two that disagree (UAT with production, UAT with the CI database, CI database with production) | **unknown, refused**, with the reason |
+| `FITFLEX_ENV` set to anything but `uat` | **unknown, refused** |
+
+**For the owner:** whether the live server sets `NODE_ENV=production` cannot be seen from the code. If it does not,
+Flexi refuses everything there until it is set, which is the safe direction.
+
+### 12.5 Business confirmation (owner decision 2.1)
+
+A product's engineering classification and the business's confirmation are now two separate things.
+
+| State | Meaning | What Flexi may do |
+|---|---|---|
+| `unconfirmed` (default) | Nobody in the business has confirmed it is commercially ready | Explain in general terms, point to it, show a signed-in person their own records. **No** recommendation, **no** offers or prices, **no** transaction, **no** commercial content |
+| `confirmed` | Confirmed by a named owner, for everything or for listed capabilities | Whatever classification, switches and entitlement allow |
+| `declined` | The business has said it is not on offer | Nothing |
+
+- Confirmation can only take away. A confirmed product whose switch is off is still off.
+- All 25 products are `unconfirmed` except `support`, whose destination the owner approved (AI-1C decision 1.6).
+- The same truth feeds AI-1: an unconfirmed product is reported `unconfirmed`, not `live`, so AI-1 offers nothing
+  for it.
+- The register to complete is `flexi-product-confirmation-register.md` (delivered with AI-2B).
+
+### 12.6 Approval (owner decision 2.2)
+
+| Content | Rule | Held by |
+|---|---|---|
+| Standard | Author and a different reviewer. A reviewer who was explicitly given the publish permission may publish what they approved | Code and database |
+| Sensitive | Also a verified source before approval, and a publisher who neither wrote nor reviewed it: three people | Code and database (`approvalPolicy = enhanced`) |
+| Any translation | Approved by someone other than its translator | Code and database |
+
+Sensitive means: category KB-06 (payments and refunds), KB-15 (insurance), KB-16 (commissions and partner
+settlements), KB-19 (privacy), KB-20 (terms), or any article whose `sensitivity` is not `public`.
+
+### 12.7 Commercial sensitivity (owner decision 2.6)
+
+Each version states how sensitive its words are.
+
+| `sensitivity` | Example | Served by retrieval |
+|---|---|---|
+| `public` | What a pass is | Yes |
+| `commercial` | Prices, payment channels, refund timelines | Only once the business has confirmed the product |
+| `partner_confidential` | One partner's contract terms | **Never** |
+| `internal` | Internal commercial rules, administrative configuration | **Never** |
+
+Each version also states what its answer does (`capability`: explain, recommend or direct). An answer that
+recommends is held to the recommendation rule even when only an explanation was asked for. Knowledge can never be
+the basis for reading someone's records or starting an action.
+
+### 12.8 Other owner decisions
+
+| Decision | How it is met |
+|---|---|
+| 2.3 Rewards | Unchanged and still isolated: the Rewards switch is not read, so Rewards is unknown to Flexi and refused. The minimum change to integrate it read-only is set out in the AI-2B report for approval; nothing in the Rewards module or its guard test was touched |
+| 2.4 Payments | `payments` now needs two controls: the payments switch **and** live collection. The sandbox, incomplete live settings, or nobody having told the assistant, all count as "no". Payment channels and timelines are `commercial` content |
+| 2.5 Insurance | Classified PLANNED, unconfirmed, with no permitted behaviour. KB-15 is kept |
+| 2.7 Retired products | Nothing is said unless the register entry carries the business's approval to say it has ended and what to use instead. Then: explain and direct only |
+
+### 12.9 Tests
+
+| Spec | Tests | Result |
+|---|---:|---|
+| `assistant-ai2a-policy.specs.mjs` (no database) | 28 (was 20) | Pass |
+| `assistant-ai2a-knowledge-db.specs.mjs` (disposable local database) | 21 (was 13) | Pass |
+| AI-1 specs on this branch | 56 | Pass |
+
+Migration: rolled back and re-applied with the migration tool on a fresh database built from release-candidate
+`a6c74c3` (368 → 364 → 368 tables; 217 → 216 → 217 migrations). The spec also compares every other table's columns,
+constraints, indexes and row counts before and after: unchanged. No foreign key joins the knowledge tables to any
+existing table.
+

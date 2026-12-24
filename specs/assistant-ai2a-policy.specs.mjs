@@ -7,12 +7,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   KB_CATEGORIES, STATUS, STORED_STATUSES, DISPLAY_STATES, TRANSITIONS, KB_PERMISSIONS as P, planTransition, displayState,
-  servableContent, validateArticleControls, validateTranslation, NOT_SERVABLE as N,
+  servableContent, validateArticleControls, validateTranslation, NOT_SERVABLE as N, versionInForce, translationProblem, textHash,
+  approvalPolicyFor, SENSITIVE_CATEGORIES,
 } from '../src/assistant/knowledge/knowledge-rules.mjs';
 import {
   CLASSIFICATIONS, PERMISSIONS, REASONS as R, PRODUCT_REGISTER, evaluateAvailability, availabilityMatrix, productTruthFor,
+  confirmationOf, registerSummary, NEEDS_CONFIRMATION,
 } from '../src/assistant/product-availability.mjs';
-import { RUNTIME_CONTROLS, RUNTIME_CONTROL_NAMES, readRuntimeControls, runtimeEnvironment } from '../src/assistant/runtime-controls.mjs';
+import { RUNTIME_CONTROLS, RUNTIME_CONTROL_NAMES, readRuntimeControls, runtimeEnvironment, resolveEnvironment, wireRuntimeProbes } from '../src/assistant/runtime-controls.mjs';
+import { azampaySettings } from '../src/integrations/payments/azampay.mjs';
+import { isUatMode } from '../src/infra/uat-database-guard.mjs';
 import { evaluateCapability } from '../src/assistant/capability-policy.mjs';
 import { isDirectoryOnly, COMMERCIAL } from '../src/shared/gym-state.mjs';
 
@@ -21,19 +25,27 @@ const NOW = new Date('2027-01-10T09:00:00Z');
 const author = { id: 'syn_author', permissions: [P.AUTHOR] };
 const reviewer = { id: 'syn_reviewer', permissions: [P.REVIEW] };
 const publisher = { id: 'syn_publisher', permissions: [P.PUBLISH] };
-const en = (reviewStatus = 'approved') => ({ locale: 'en', title: 'Synthetic title', question: 'Synthetic question?', answer: 'Synthetic answer.', reviewStatus });
-const sw = (reviewStatus = 'approved') => ({ locale: 'sw', title: '[SW PENDING] title', question: '[SW PENDING] question?', answer: '[SW PENDING] answer.', reviewStatus });
+const EN_TEXT = { title: 'Synthetic title', question: 'Synthetic question?', answer: 'Synthetic answer.' };
+const en = (reviewStatus = 'approved', over = {}) => { const t = { locale: 'en', ...EN_TEXT, reviewStatus, ...over }; return { ...t, sourceHash: textHash(t) }; };
+// A Kiswahili row records the English it was written from (by default, the English above).
+const sw = (reviewStatus = 'approved', from = EN_TEXT) => ({ locale: 'sw', title: '[SW PENDING] title', question: '[SW PENDING] question?', answer: '[SW PENDING] answer.', reviewStatus, sourceHash: textHash(from) });
 const version = (over = {}) => ({
   id: 'v1', articleId: 'a1', version: 1, status: STATUS.DRAFT, audience: 'public', authorisedRoles: [], productKey: 'syn_live',
-  requiredFlags: [], sourceRef: 'synthetic source', authorId: author.id, effectiveAt: null, expiresAt: null, ...over,
+  requiredFlags: [], sourceRef: 'synthetic source', authorId: author.id, effectiveAt: null, expiresAt: null,
+  sensitivity: 'public', capability: 'explain', approvalPolicy: 'standard', revision: 1, ...over,
 });
 const published = (over = {}) => version({ status: STATUS.PUBLISHED, reviewerId: reviewer.id, reviewedAt: NOW, publishedBy: publisher.id, publishedAt: NOW, ...over });
 
 // A synthetic register, so the tests do not depend on how real products are classified.
 const REG = Object.freeze({
-  syn_live: { classification: 'LIVE', controls: [], permissions: ['explain', 'recommend', 'show', 'direct', 'retrieve_personal', 'initiate_action'], personalRoles: ['member'] },
-  syn_flagged: { classification: 'LIVE', controls: ['SYN_SWITCH'], permissions: ['explain', 'show', 'direct'] },
-  syn_pilot: { classification: 'PILOT', controls: [], permissions: ['explain', 'show'] },
+  syn_live: { classification: 'LIVE', controls: [], permissions: ['explain', 'recommend', 'show', 'direct', 'retrieve_personal', 'initiate_action'], personalRoles: ['member'], confirmation: { status: 'confirmed' } },
+  syn_flagged: { classification: 'LIVE', controls: ['SYN_SWITCH'], permissions: ['explain', 'show', 'direct'], confirmation: { status: 'confirmed' } },
+  // The same product as syn_live, but nobody in the business has confirmed it / it is confirmed in part / it is declined.
+  syn_unconfirmed: { classification: 'LIVE', controls: [], permissions: ['explain', 'recommend', 'show', 'direct', 'retrieve_personal', 'initiate_action'], personalRoles: ['member'] },
+  syn_part_confirmed: { classification: 'LIVE', controls: [], permissions: ['explain', 'recommend', 'show', 'direct'], confirmation: { status: 'confirmed', confirmedFor: ['show'] } },
+  syn_declined: { classification: 'LIVE', controls: [], permissions: ['explain', 'show'], confirmation: { status: 'declined' } },
+  syn_retired_notice: { classification: 'RETIRED', controls: [], permissions: ['explain', 'recommend', 'direct', 'initiate_action'], personalRoles: ['member'], confirmation: { status: 'confirmed' }, discontinuation: { explain: true, alternatives: ['syn_live'] } },
+  syn_pilot: { classification: 'PILOT', controls: [], permissions: ['explain', 'show'], confirmation: { status: 'confirmed' } },
   syn_internal: { classification: 'INTERNAL_TESTING', controls: [], permissions: ['explain'] },
   syn_dev: { classification: 'DEVELOPMENT', controls: [], permissions: ['explain'] },
   syn_disabled: { classification: 'DISABLED', controls: ['SYN_SWITCH'], permissions: ['explain'] },
@@ -41,21 +53,24 @@ const REG = Object.freeze({
   syn_retired: { classification: 'RETIRED', controls: [], permissions: ['explain'] },
   syn_unknown: { classification: 'UNKNOWN', controls: [], permissions: ['explain'] },
   syn_typo: { classification: 'LIVE-ISH', controls: [], permissions: ['explain'] },
-  syn_gym_offer: { classification: 'LIVE', controls: [], permissions: ['explain', 'show', 'direct', 'retrieve_personal'], personalRoles: ['member'], eligibility: true, commercial: true },
+  syn_gym_offer: { classification: 'LIVE', controls: [], permissions: ['explain', 'show', 'direct', 'retrieve_personal'], personalRoles: ['member'], eligibility: true, commercial: true, confirmation: { status: 'confirmed' } },
 });
 const member = { sub: 'syn_mem_1', userType: 'member' };
 const ask = (productKey, permission, over = {}) => evaluateAvailability({ productKey, permission, register: REG, environment: 'test', runtime: { SYN_SWITCH: true }, ...over });
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
-test('lifecycle: the nine states of the brief exist; expired and scheduled are worked out from dates, not stored', () => {
-  assert.deepEqual(STORED_STATUSES, ['draft', 'pending_review', 'changes_requested', 'approved', 'published', 'suspended', 'withdrawn', 'archived']);
+test('lifecycle: the nine states of the brief exist, plus scheduled; expired is worked out from dates, not stored', () => {
+  assert.deepEqual(STORED_STATUSES, ['draft', 'pending_review', 'changes_requested', 'approved', 'scheduled', 'published', 'suspended', 'withdrawn', 'archived']);
   for (const s of ['draft', 'pending_review', 'changes_requested', 'approved', 'published', 'suspended', 'expired', 'withdrawn', 'archived']) assert.ok(DISPLAY_STATES.includes(s), s);
   assert.equal(Object.keys(KB_CATEGORIES).length, 20);
   assert.equal(displayState(published(), NOW), 'published');
   assert.equal(displayState(published({ effectiveAt: '2027-02-01T00:00:00Z' }), NOW), 'scheduled');
   assert.equal(displayState(published({ expiresAt: '2027-01-10T09:00:00Z' }), NOW), 'expired', 'the end instant itself is already expired');
   assert.equal(displayState(version({ status: 'approved', expiresAt: '2020-01-01T00:00:00Z' }), NOW), 'approved');
+  // A scheduled version is in force from its start instant, tidied in the database or not.
+  assert.equal(displayState(version({ status: 'scheduled', effectiveAt: '2027-01-10T09:00:00.001Z' }), NOW), 'scheduled');
+  assert.equal(displayState(version({ status: 'scheduled', effectiveAt: '2027-01-10T09:00:00Z' }), NOW), 'published', 'the start instant itself is in force');
   assert.equal(displayState({ status: 'nonsense' }, NOW), null);
 });
 
@@ -94,7 +109,7 @@ test('lifecycle: every transition that is not in the table is refused', () => {
       checked += 1;
     }
   }
-  assert.equal(checked, 80);
+  assert.equal(checked, 99);
   // The shortcuts that matter most, by name.
   const bad = (from, action) => planTransition(version({ status: from, authorId: 'x' }), action, { actor, now: NOW, reason: 'because', translations: [en()] }).error;
   assert.equal(bad('draft', 'publish'), 'invalid_transition');
@@ -144,9 +159,11 @@ test('content: only a published, in-date version with approved words in the aske
   assert.equal(ok.servable, true);
   assert.equal(ok.translation.answer, 'Synthetic answer.');
   const why = (v, extra = {}) => servableContent({ version: v, translations: [en(), sw()], locale: 'en', now: NOW, ...extra });
-  for (const status of ['draft', 'pending_review', 'changes_requested', 'approved', 'suspended', 'withdrawn', 'archived']) {
+  for (const status of ['draft', 'pending_review', 'changes_requested', 'approved', 'withdrawn', 'archived']) {
     assert.deepEqual(why(version({ status })), { servable: false, reasons: [N.NOT_PUBLISHED] }, status);
   }
+  assert.deepEqual(why(version({ status: 'suspended' })).reasons, [N.SUSPENDED]);
+  assert.deepEqual(why(version({ status: 'scheduled', effectiveAt: '2027-03-01T00:00:00Z' })).reasons, [N.SCHEDULED]);
   assert.deepEqual(why(published({ expiresAt: '2027-01-09T00:00:00Z' })).reasons, [N.EXPIRED]);
   assert.deepEqual(why(published({ effectiveAt: '2027-03-01T00:00:00Z' })).reasons, [N.SCHEDULED]);
   assert.equal(why(published({ effectiveAt: '2027-01-01T00:00:00Z', expiresAt: '2027-02-01T00:00:00Z' })).servable, true);
@@ -262,6 +279,7 @@ test('availability: what Flexi may do is graded; personal data needs the right s
   assert.deepEqual(ask('syn_live', 'initiate_action', { session: member }).reasons, [R.ACTIONS_DISABLED]);
   assert.deepEqual(ask('syn_live', 'initiate_action', { session: member, actionsOn: 'true' }).reasons, [R.ACTIONS_DISABLED]);
   assert.equal(ask('syn_live', 'initiate_action', { session: member, actionsOn: true }).allowed, true);
+  // (syn_live is business-confirmed in this synthetic register; the unconfirmed case has its own test.)
   const matrix = availabilityMatrix({ productKey: 'syn_live', register: REG, environment: 'test', runtime: {}, session: null });
   assert.deepEqual(Object.entries(matrix).map(([k, v]) => [k, v.allowed]), [['explain', true], ['recommend', true], ['show', true], ['direct', true], ['retrieve_personal', false], ['initiate_action', false]]);
 });
@@ -290,7 +308,7 @@ test('knowledge cannot switch a capability on: a published, approved article nev
   const article = (productKey, over = {}) => {
     const c = servableContent({ version: published({ productKey, ...over }), translations: [en()], locale: 'en', session: member, now: NOW });
     assert.equal(c.servable, true, 'the article itself is perfectly publishable');
-    return { servable: true, productKey: c.productKey, requiredFlags: c.requiredFlags };
+    return { servable: true, productKey: c.productKey, requiredFlags: c.requiredFlags, sensitivity: c.sensitivity, capability: over.asks ?? c.capability };
   };
   // Disabled, planned, unknown and unregistered products.
   assert.deepEqual(ask('syn_disabled', 'explain', { knowledge: article('syn_disabled') }).reasons, [R.PRODUCT_NOT_LIVE]);
@@ -308,8 +326,11 @@ test('knowledge cannot switch a capability on: a published, approved article nev
   // Entitlement, role, pilot and actions are untouched by content.
   assert.deepEqual(ask('syn_live', 'retrieve_personal', { knowledge: article('syn_live') }).reasons, [R.SIGN_IN_REQUIRED]);
   assert.deepEqual(ask('syn_live', 'initiate_action', { session: member, knowledge: article('syn_live') }).reasons, [R.ACTIONS_DISABLED]);
+  // An article only ever explains, recommends or directs: it cannot be the basis for reading records or acting.
+  assert.deepEqual(ask('syn_live', 'initiate_action', { session: member, actionsOn: true, knowledge: article('syn_live') }).reasons, [R.PERMISSION_NOT_OFFERED]);
+  assert.deepEqual(ask('syn_live', 'retrieve_personal', { session: member, knowledge: article('syn_live') }).reasons, [R.PERMISSION_NOT_OFFERED]);
   assert.deepEqual(ask('syn_pilot', 'explain', { knowledge: article('syn_pilot') }).reasons, [R.PILOT_NOT_ELIGIBLE]);
-  assert.deepEqual(ask('syn_gym_offer', 'retrieve_personal', { session: member, commercial: { available: true }, eligibility: { allowed: false }, knowledge: article('syn_gym_offer') }).reasons, [R.ELIGIBILITY_REFUSED]);
+  assert.deepEqual(ask('syn_gym_offer', 'retrieve_personal', { session: member, commercial: { available: true }, eligibility: { allowed: false }, knowledge: article('syn_gym_offer') }).reasons, [R.ELIGIBILITY_REFUSED, R.PERMISSION_NOT_OFFERED]);
   // And content that is not servable takes away even from a live product.
   assert.deepEqual(ask('syn_live', 'explain', { knowledge: { servable: false, reasons: [N.EXPIRED] } }).reasons, [R.KNOWLEDGE_NOT_SERVABLE]);
   assert.deepEqual(ask('syn_live', 'explain', { knowledge: null }).reasons, [R.KNOWLEDGE_NOT_SERVABLE]);
@@ -336,14 +357,16 @@ test('register: every product is well formed, and every control it names is eith
     for (const c of product.controls) if (!RUNTIME_CONTROL_NAMES.includes(c)) unwired.push(`${key}:${c}`);
   }
   assert.deepEqual(unwired, ['rewards:REWARDS_PROGRAMME'], 'see the note in product-availability.mjs');
-  assert.equal(PRODUCT_REGISTER.insurance.classification, 'UNKNOWN', 'there is no insurance product in the code');
+  assert.equal(PRODUCT_REGISTER.insurance.classification, 'PLANNED', 'owner decision 2.5: planned and commercially unconfirmed');
+  assert.deepEqual(PRODUCT_REGISTER.insurance.permissions, [], 'nothing may be said about insurance');
+  assert.equal(Object.keys(PRODUCT_REGISTER).length, 25);
   for (const fn of Object.values(RUNTIME_CONTROLS)) assert.equal(typeof fn(), 'boolean');
 });
 
 test('register: with the switches as they are by default, switched-off products are refused and stay refused with an article', () => {
   const saved = {};
   const names = ['GYM_DIRECTORY', 'EVENTS_MODULE', 'PARTNER_PLANS', 'PROGRAMMES_CATALOGUE', 'AZAMPAY_PAYMENTS', 'GYM_CUSTOM_PASSES'];
-  for (const n of names) { saved[n] = process.env[n]; delete process.env[n]; }
+  for (const n of [...names, 'AZAMPAY_ENV']) { saved[n] = process.env[n]; delete process.env[n]; }
   try {
     const runtime = readRuntimeControls();
     assert.ok(names.every(n => runtime[n] === false));
@@ -353,7 +376,7 @@ test('register: with the switches as they are by default, switched-off products 
     assert.deepEqual(q('events').reasons, [R.RUNTIME_CONTROL_OFF], 'LIVE by classification, but its switch is off here');
     assert.deepEqual(q('rewards').reasons, [R.PRODUCT_NOT_LIVE]);
     assert.deepEqual(q('gym_directory', { knowledge: { servable: true, productKey: 'gym_directory', requiredFlags: [] } }).reasons, [R.PRODUCT_NOT_LIVE]);
-    assert.deepEqual(q('insurance').reasons, [R.CLASSIFICATION_UNKNOWN]);
+    assert.deepEqual(q('insurance').reasons, [R.PRODUCT_NOT_LIVE]);
     assert.deepEqual(q('partner_insights').reasons, [R.PRODUCT_NOT_LIVE]);
     // The switch decides, in both directions, and only for products classified LIVE.
     process.env.EVENTS_MODULE = 'true'; process.env.GYM_DIRECTORY = 'true';
@@ -362,22 +385,245 @@ test('register: with the switches as they are by default, switched-off products 
     assert.deepEqual(q('gym_directory', { runtime: on }).reasons, [R.PRODUCT_NOT_LIVE], 'a switch alone does not make a product LIVE: Product must classify it');
     // One truth for AI-1 too.
     const truth = productTruthFor({ runtime });
-    assert.deepEqual([truth.platform_pass, truth.events, truth.rewards, truth.partner_insights, truth.insurance], ['live', 'disabled', 'disabled', 'planned', 'disabled']);
-    assert.equal(productTruthFor({ runtime: on }).events, 'live');
+    // Built and switched on is still not `live` for AI-1 until the business confirms it; only `support` is confirmed.
+    assert.deepEqual([truth.platform_pass, truth.events, truth.rewards, truth.partner_insights, truth.insurance, truth.support], ['unconfirmed', 'disabled', 'disabled', 'planned', 'planned', 'live']);
+    assert.equal(productTruthFor({ runtime: on }).events, 'unconfirmed');
+    const confirmed = { ...PRODUCT_REGISTER, events: { ...PRODUCT_REGISTER.events, confirmation: { status: 'confirmed' } } };
+    assert.equal(productTruthFor({ register: confirmed, runtime: on }).events, 'live');
+    assert.equal(productTruthFor({ register: confirmed, runtime }).events, 'disabled', 'confirmed by the business, but its switch is off: off');
     const flags = { AI_ASSISTANT: true, AI_PUBLIC_ASSISTANT: true, AI_MEMBER_ASSISTANT: true };
     assert.deepEqual(evaluateCapability('me.rewards', { flags, session: member, productTruth: truth }), { allowed: false, reason: 'feature_unavailable' });
-    assert.deepEqual(evaluateCapability('passes.read', { flags, session: null, productTruth: truth }), { allowed: true });
+    assert.deepEqual(evaluateCapability('passes.read', { flags, session: null, productTruth: truth }), { allowed: false, reason: 'feature_unavailable' }, 'the pass catalogue is an offer: not shown until the business confirms the product');
+    assert.deepEqual(evaluateCapability('support.contact', { flags, session: null, productTruth: truth }), { allowed: true });
   } finally {
-    for (const n of names) { if (saved[n] === undefined) delete process.env[n]; else process.env[n] = saved[n]; }
+    for (const n of [...names, 'AZAMPAY_ENV']) { if (saved[n] === undefined) delete process.env[n]; else process.env[n] = saved[n]; }
   }
 });
 
-test('environment: named from the settings the backend already has; not stated means refused', () => {
-  assert.equal(runtimeEnvironment({ FITFLEX_ENV: 'uat', NODE_ENV: 'production' }), 'uat');
-  assert.equal(runtimeEnvironment({ FITFLEX_USE_CI_DB: '1' }), 'test');
-  assert.equal(runtimeEnvironment({ NODE_ENV: 'production' }), 'production');
-  assert.equal(runtimeEnvironment({}), null);
-  assert.deepEqual(evaluateAvailability({ productKey: 'support', permission: 'explain', environment: runtimeEnvironment({}), runtime: {} }).reasons, [R.ENVIRONMENT_NOT_ALLOWED]);
+test('environment: worked out only from the settings FitFlex already uses; not stated or contradictory means refused', () => {
+  const env = e => [resolveEnvironment(e).environment, resolveEnvironment(e).problem];
+  assert.deepEqual(env({ NODE_ENV: 'production' }), ['production', null]);
+  assert.deepEqual(env({ FITFLEX_ENV: 'uat', NODE_ENV: 'development' }), ['uat', null]);
+  assert.deepEqual(env({ FITFLEX_ENV: 'uat' }), ['uat', null]);
+  assert.deepEqual(env({ FITFLEX_USE_CI_DB: '1' }), ['test', null]);
+  assert.deepEqual(env({ FITFLEX_USE_CI_DB: '1', NODE_ENV: 'test' }), ['test', null]);
+  assert.deepEqual(env({ NODE_ENV: 'development' }), ['development', null]);
+  // Production is never inferred from what is missing.
+  assert.deepEqual(env({}), [null, 'environment_not_stated']);
+  assert.deepEqual(env({ NODE_ENV: '' }), [null, 'environment_not_stated']);
+  assert.deepEqual(env({ NODE_ENV: 'prod' }), [null, 'node_env_not_recognised']);
+  assert.deepEqual(env({ NODE_ENV: 'staging' }), [null, 'node_env_not_recognised']);
+  // Settings that contradict each other: the same combinations the UAT database guard refuses.
+  assert.deepEqual(env({ FITFLEX_ENV: 'uat', NODE_ENV: 'production' }), [null, 'uat_with_production_node_env']);
+  assert.deepEqual(env({ FITFLEX_ENV: 'uat', FITFLEX_USE_CI_DB: '1' }), [null, 'uat_with_ci_database']);
+  assert.deepEqual(env({ FITFLEX_USE_CI_DB: '1', NODE_ENV: 'production' }), [null, 'ci_database_with_production_node_env']);
+  assert.deepEqual(env({ FITFLEX_ENV: 'production', NODE_ENV: 'production' }), [null, 'fitflex_env_not_recognised'], 'FITFLEX_ENV means UAT and nothing else today');
+  assert.deepEqual(env({ FITFLEX_ENV: 'UAT' }), [null, 'fitflex_env_not_recognised']);
+  assert.equal(runtimeEnvironment({ FITFLEX_ENV: 'uat', NODE_ENV: 'production' }), null);
+  for (const e of [{}, { NODE_ENV: 'prod' }, { FITFLEX_ENV: 'uat', NODE_ENV: 'production' }]) {
+    assert.deepEqual(evaluateAvailability({ productKey: 'support', permission: 'explain', environment: runtimeEnvironment(e), runtime: {} }).reasons, [R.ENVIRONMENT_NOT_ALLOWED]);
+  }
+  // UAT means here exactly what it means to the UAT database guard.
+  for (const e of [{}, { FITFLEX_ENV: 'uat' }, { FITFLEX_ENV: 'UAT' }, { FITFLEX_ENV: 'uat ' }, { FITFLEX_ENV: 'production' }]) {
+    assert.equal(resolveEnvironment(e).environment === 'uat', isUatMode(e), JSON.stringify(e));
+  }
+  // No competing setting was introduced: the resolver reads these three names and no others.
+  const src = fs.readFileSync(path.join(root, 'src/assistant/runtime-controls.mjs'), 'utf8');
+  assert.deepEqual([...new Set([...src.matchAll(/env\.([A-Z][A-Z0-9_]+)/g)].map(m => m[1]))].sort(), ['FITFLEX_ENV', 'FITFLEX_USE_CI_DB', 'NODE_ENV']);
+});
+
+// ── AI-2A hardening (owner's AI-2B authorisation §2, §3) ─────────────────────
+
+test('scheduled publication: a future-dated replacement waits, and the version in force stays in force until then', () => {
+  const v1 = published({ id: 'v1', version: 1 });
+  const v2 = version({ id: 'v2', version: 2, status: 'approved', reviewerId: reviewer.id, reviewedAt: NOW, effectiveAt: '2027-02-01T00:00:00Z' });
+  const plan = planTransition(v2, 'publish', { actor: publisher, now: NOW, translations: [en()], current: v1 });
+  assert.deepEqual([plan.ok, plan.patch.status, plan.event.toStatus], [true, 'scheduled', 'scheduled']);
+  assert.equal(planTransition(version({ status: 'approved', reviewerId: reviewer.id, reviewedAt: NOW, effectiveAt: '2027-01-10T09:00:00Z' }), 'publish', { actor: publisher, now: NOW, translations: [en()] }).patch.status, 'published', 'a start that has arrived publishes at once');
+  const scheduled = { ...v2, status: 'scheduled', publishedBy: publisher.id, publishedAt: NOW };
+  const at = iso => versionInForce([v1, scheduled], new Date(iso));
+  // Before the start: version 1, and nothing has been replaced.
+  assert.deepEqual([at('2027-01-10T09:00:00Z').version.id, at('2027-01-10T09:00:00Z').replaced.length], ['v1', 0]);
+  assert.equal(at('2027-01-31T23:59:59.999Z').version.id, 'v1');
+  // From the start instant: version 2 only. Never both, never neither.
+  assert.deepEqual([at('2027-02-01T00:00:00Z').version.id, at('2027-02-01T00:00:00Z').replaced.map(v => v.id)], ['v2', ['v1']]);
+  for (const iso of ['2027-01-10T09:00:00Z', '2027-01-31T23:59:59.999Z', '2027-02-01T00:00:00Z', '2027-06-01T00:00:00Z']) {
+    const now = new Date(iso);
+    const inForce = versionInForce([v1, scheduled], now).version;
+    const served = [v1, scheduled].filter(v => v.id === inForce.id && servableContent({ version: v, translations: [en()], locale: 'en', now }).servable);
+    assert.equal(served.length, 1, `exactly one version answers at ${iso}`);
+  }
+  // A suspended version is replaced by a scheduled one in the same way; a scheduled one alone is nothing yet.
+  assert.equal(versionInForce([{ ...v1, status: 'suspended' }, scheduled], new Date('2027-02-01T00:00:00Z')).version.id, 'v2');
+  assert.equal(versionInForce([scheduled], NOW).version, null);
+  assert.equal(versionInForce([], NOW).version, null);
+  // Withdrawing or unscheduling is how a scheduled version is stopped.
+  assert.equal(planTransition(scheduled, 'unschedule', { actor: publisher, now: NOW, reason: 'date moved' }).patch.status, 'approved');
+  assert.equal(planTransition(scheduled, 'unschedule', { actor: publisher, now: NOW }).error, 'reason_required');
+  assert.equal(planTransition(scheduled, 'withdraw', { actor: publisher, now: NOW, reason: 'wrong text' }).patch.status, 'withdrawn');
+  assert.equal(planTransition(scheduled, 'activate', { actor: publisher, now: NOW }).error, 'system_only');
+});
+
+test('scheduled publication: a replacement that would leave days with no answer is refused unless that is acknowledged', () => {
+  const v1 = published({ id: 'v1', version: 1, expiresAt: '2027-01-20T00:00:00Z' });
+  const next = over => version({ id: 'v2', version: 2, status: 'approved', reviewerId: reviewer.id, reviewedAt: NOW, ...over });
+  const go = (v, extra = {}) => planTransition(v, 'publish', { actor: publisher, now: NOW, translations: [en()], current: v1, ...extra });
+  const gap = go(next({ effectiveAt: '2027-02-01T00:00:00Z' }));
+  assert.deepEqual([gap.ok, gap.error, gap.currentExpiresAt, gap.effectiveAt], [false, 'schedule_leaves_gap', '2027-01-20T00:00:00.000Z', '2027-02-01T00:00:00.000Z']);
+  assert.equal(go(next({ effectiveAt: '2027-02-01T00:00:00Z' }), { acknowledgeGap: true }).patch.status, 'scheduled');
+  assert.equal(go(next({ effectiveAt: '2027-02-01T00:00:00Z' }), { acknowledgeGap: 'yes' }).error, 'schedule_leaves_gap', 'only an explicit true');
+  // Starting exactly when the old one ends, or before, leaves no gap.
+  assert.equal(go(next({ effectiveAt: '2027-01-20T00:00:00Z' })).patch.status, 'scheduled');
+  assert.equal(go(next({ effectiveAt: '2027-01-15T00:00:00Z' })).patch.status, 'scheduled');
+  // Expiry boundaries: a period runs from its start (included) to its end (excluded).
+  const window = published({ effectiveAt: '2027-01-10T09:00:00Z', expiresAt: '2027-01-10T10:00:00Z' });
+  const state = iso => displayState(window, new Date(iso));
+  assert.deepEqual(['2027-01-10T08:59:59.999Z', '2027-01-10T09:00:00Z', '2027-01-10T09:59:59.999Z', '2027-01-10T10:00:00Z'].map(state), ['scheduled', 'published', 'published', 'expired']);
+});
+
+test('translation versioning: a newer English text makes an older Kiswahili translation out of date, whatever its approval says', () => {
+  const oldEnglish = EN_TEXT;
+  const newEnglish = { ...EN_TEXT, answer: 'Synthetic answer, changed: the price is different now.' };
+  assert.notEqual(textHash(oldEnglish), textHash(newEnglish));
+  assert.equal(textHash({ ...oldEnglish, title: `  ${oldEnglish.title} ` }), textHash(oldEnglish), 'surrounding spaces do not count as a change');
+  const v2 = [en('approved', newEnglish), sw('approved', oldEnglish)];
+  assert.equal(translationProblem(v2, 'en'), null);
+  assert.equal(translationProblem(v2, 'sw'), N.TRANSLATION_OUTDATED);
+  assert.deepEqual(servableContent({ version: published(), translations: v2, locale: 'sw', now: NOW }), { servable: false, reasons: [N.TRANSLATION_OUTDATED] });
+  // Redone from the new English and approved again: fit.
+  assert.equal(translationProblem([en('approved', newEnglish), sw('approved', newEnglish)], 'sw'), null);
+  // A translation of English that is not itself approved is not shown either.
+  assert.equal(translationProblem([en('draft'), sw('approved')], 'sw'), N.TRANSLATION_UNAPPROVED);
+  assert.equal(translationProblem([sw('approved')], 'sw'), N.TRANSLATION_UNAPPROVED, 'no English at all');
+  assert.equal(translationProblem([en()], 'sw'), N.TRANSLATION_MISSING);
+  assert.equal(translationProblem([en(), sw('pending_native_review')], 'sw'), N.TRANSLATION_UNAPPROVED);
+  // Nothing is generated: the refusal carries no words in any language.
+  const out = servableContent({ version: published(), translations: v2, locale: 'sw', now: NOW });
+  assert.ok(!('translation' in out) && !/Synthetic|SW PENDING/.test(JSON.stringify(out)));
+});
+
+test('approval: standard content needs two people; sensitive content needs a verified source and a third, independent publisher', () => {
+  assert.deepEqual(SENSITIVE_CATEGORIES, ['KB-06', 'KB-15', 'KB-16', 'KB-19', 'KB-20'], 'payments and refunds, insurance, commissions and settlements, privacy, terms');
+  assert.equal(approvalPolicyFor({ categoryKey: 'KB-05', sensitivity: 'public' }), 'standard');
+  for (const categoryKey of SENSITIVE_CATEGORIES) assert.equal(approvalPolicyFor({ categoryKey, sensitivity: 'public' }), 'enhanced', categoryKey);
+  for (const sensitivity of ['commercial', 'partner_confidential', 'internal']) assert.equal(approvalPolicyFor({ categoryKey: 'KB-05', sensitivity }), 'enhanced', sensitivity);
+  const both = { id: 'syn_reviewer', permissions: [P.REVIEW, P.PUBLISH] };
+  const authorWithAll = { id: author.id, permissions: Object.values(P) };
+  const approved = over => version({ status: 'approved', reviewerId: reviewer.id, reviewedAt: NOW, sourceVerifiedAt: NOW, ...over });
+  const publish = (v, actor) => planTransition(v, 'publish', { actor, now: NOW, translations: [en()] });
+  // Standard: a reviewer who was explicitly given both permissions may publish what they approved.
+  assert.equal(publish(approved(), both).ok, true);
+  assert.equal(publish(approved(), reviewer).error, 'permission_denied', 'review alone does not publish');
+  // ... and the author still cannot approve their own, with every permission there is.
+  assert.equal(planTransition(version({ status: 'pending_review' }), 'approve', { actor: authorWithAll, now: NOW }).error, 'author_cannot_review_own_article');
+  // Sensitive: the publisher wrote nothing and reviewed nothing.
+  const sensitive = approved({ approvalPolicy: 'enhanced' });
+  assert.equal(publish(sensitive, both).error, 'independent_publisher_required');
+  assert.equal(publish(sensitive, authorWithAll).error, 'independent_publisher_required');
+  assert.equal(publish(sensitive, publisher).ok, true);
+  // Sensitive: not approved until someone has verified the source.
+  const pending = version({ status: 'pending_review', approvalPolicy: 'enhanced', sourceVerifiedAt: null });
+  assert.equal(planTransition(pending, 'approve', { actor: reviewer, now: NOW }).error, 'source_verification_required');
+  assert.equal(planTransition({ ...pending, sourceVerifiedAt: NOW }, 'approve', { actor: reviewer, now: NOW }).ok, true);
+  assert.equal(planTransition({ ...pending, approvalPolicy: 'standard' }, 'approve', { actor: reviewer, now: NOW }).ok, true);
+  assert.deepEqual(validateArticleControls({ articleKey: 'syn-a', categoryKey: 'KB-16', audience: 'public', productKey: 'syn_live', sourceRef: 'synthetic', sensitivity: 'secret', capability: 'initiate_action' }), ['sensitivity', 'capability']);
+});
+
+test('business confirmation: built and switched on is not commercially ready; an unconfirmed product is not recommended, offered or transacted', () => {
+  assert.deepEqual(NEEDS_CONFIRMATION, ['recommend', 'show', 'initiate_action']);
+  const all = { session: member, actionsOn: true };
+  const allowed = key => Object.fromEntries(PERMISSIONS.map(p => [p, ask(key, p, all).allowed]));
+  assert.deepEqual(allowed('syn_live'), { explain: true, recommend: true, show: true, direct: true, retrieve_personal: true, initiate_action: true });
+  assert.deepEqual(allowed('syn_unconfirmed'), { explain: true, recommend: false, show: false, direct: true, retrieve_personal: true, initiate_action: false });
+  for (const p of NEEDS_CONFIRMATION) assert.deepEqual(ask('syn_unconfirmed', p, all).reasons, [R.BUSINESS_UNCONFIRMED], p);
+  // Confirmed for one thing is confirmed for that thing only.
+  assert.equal(ask('syn_part_confirmed', 'show').allowed, true);
+  assert.deepEqual(ask('syn_part_confirmed', 'recommend').reasons, [R.BUSINESS_UNCONFIRMED]);
+  // Declined: nothing at all.
+  for (const p of PERMISSIONS) assert.deepEqual(ask('syn_declined', p, all).reasons, [R.BUSINESS_DECLINED], p);
+  // Confirmation can only take away: it never beats a switch, a classification or an entitlement.
+  assert.deepEqual(ask('syn_flagged', 'show', { runtime: { SYN_SWITCH: false } }).reasons, [R.RUNTIME_CONTROL_OFF]);
+  const confirmedButOff = { ...REG, syn_disabled: { ...REG.syn_disabled, confirmation: { status: 'confirmed' } } };
+  assert.deepEqual(ask('syn_disabled', 'explain', { register: confirmedButOff }).reasons, [R.PRODUCT_NOT_LIVE]);
+  assert.deepEqual(ask('syn_gym_offer', 'show', { commercial: { available: false } }).reasons, [R.COMMERCIALLY_UNAVAILABLE]);
+  // An unreadable confirmation is unconfirmed.
+  for (const confirmation of [undefined, null, 'confirmed', { status: 'yes' }, { status: 'CONFIRMED' }, {}]) assert.equal(confirmationOf({ confirmation }).status, 'unconfirmed', JSON.stringify(confirmation));
+  // The real register: nothing is declared commercially ready by Engineering. Only the support destination, which the owner approved.
+  const real = registerSummary();
+  assert.equal(real.length, 25);
+  assert.deepEqual(real.filter(p => p.confirmation !== 'unconfirmed').map(p => [p.productKey, p.confirmation]), [['support', 'confirmed']]);
+  assert.ok(real.find(p => p.productKey === 'support').evidence);
+});
+
+test('commercial and confidential content: commercial words wait for the business; a partner\'s terms and internal rules are never served', () => {
+  const article = (productKey, sensitivity, capability = 'explain') => ({ servable: true, productKey, requiredFlags: [], sensitivity, capability });
+  // General information about an unconfirmed product may be explained; its commercial terms may not.
+  assert.equal(ask('syn_unconfirmed', 'explain', { knowledge: article('syn_unconfirmed', 'public') }).allowed, true);
+  assert.deepEqual(ask('syn_unconfirmed', 'explain', { knowledge: article('syn_unconfirmed', 'commercial') }).reasons, [R.BUSINESS_UNCONFIRMED]);
+  assert.equal(ask('syn_live', 'explain', { knowledge: article('syn_live', 'commercial') }).allowed, true);
+  // Never, for anyone, however confirmed the product: one partner's terms and internal commercial rules.
+  for (const sensitivity of ['partner_confidential', 'internal', 'made_up']) {
+    for (const session of [null, member, { sub: 'syn_admin', userType: 'admin' }]) {
+      assert.deepEqual(ask('syn_live', 'explain', { session, knowledge: article('syn_live', sensitivity) }).reasons, [R.CONFIDENTIAL_CONTENT], `${sensitivity} ${session?.userType}`);
+    }
+    assert.deepEqual(servableContent({ version: published({ sensitivity }), translations: [en()], locale: 'en', session: member, now: NOW }).reasons, [N.CONFIDENTIAL]);
+  }
+  // An article that recommends is held to the recommendation rule, even when only an explanation was asked for.
+  assert.deepEqual(ask('syn_unconfirmed', 'explain', { knowledge: article('syn_unconfirmed', 'public', 'recommend') }).reasons, [R.PERMISSION_NOT_OFFERED]);
+  assert.deepEqual(ask('syn_unconfirmed', 'recommend', { knowledge: article('syn_unconfirmed', 'public', 'recommend') }).reasons, [R.BUSINESS_UNCONFIRMED]);
+  assert.equal(ask('syn_live', 'recommend', { knowledge: article('syn_live', 'public', 'recommend') }).allowed, true);
+  assert.deepEqual(ask('syn_live', 'explain', { knowledge: article('syn_live', 'public', 'teleport') }).reasons, [R.CAPABILITY_UNKNOWN]);
+});
+
+test('retired products: only an approved "this has ended, use that instead"; never a recommendation or an action', () => {
+  const all = { session: member, actionsOn: true };
+  // Without the business's approval to say so: nothing.
+  for (const p of PERMISSIONS) assert.deepEqual(ask('syn_retired', p, all).reasons, [R.PRODUCT_RETIRED], p);
+  // With it: explain and direct, and nothing else, whatever the entry lists.
+  assert.equal(ask('syn_retired_notice', 'explain').allowed, true);
+  assert.equal(ask('syn_retired_notice', 'direct').allowed, true);
+  for (const p of ['recommend', 'show', 'retrieve_personal', 'initiate_action']) assert.deepEqual(ask('syn_retired_notice', p, all).reasons, [R.PRODUCT_RETIRED], p);
+  assert.deepEqual(registerSummary(REG).find(p => p.productKey === 'syn_retired_notice').discontinuation, { explain: true, alternatives: ['syn_live'] });
+  assert.equal(productTruthFor({ register: REG, runtime: { SYN_SWITCH: true } }).syn_retired_notice, 'retired', 'AI-1 never offers a retired product');
+});
+
+test('payments: the aggregator being integrated is not money being collected; the sandbox never counts as live', () => {
+  assert.deepEqual(PRODUCT_REGISTER.payments.controls, ['AZAMPAY_PAYMENTS', 'AZAMPAY_LIVE_COLLECTION']);
+  const names = ['AZAMPAY_PAYMENTS', 'AZAMPAY_ENV', 'AZAMPAY_APP_NAME', 'AZAMPAY_CLIENT_ID', 'AZAMPAY_CLIENT_SECRET', 'AZAMPAY_AUTH_URL', 'AZAMPAY_CHECKOUT_URL', 'AZAMPAY_CALLBACK_USER', 'AZAMPAY_CALLBACK_PASSWORD'];
+  const saved = Object.fromEntries(names.map(n => [n, process.env[n]]));
+  const set = values => { for (const n of names) delete process.env[n]; Object.assign(process.env, values); };
+  const pay = () => evaluateAvailability({ productKey: 'payments', permission: 'explain', environment: 'test', runtime: readRuntimeControls() });
+  // Nobody has told the assistant: no.
+  assert.equal(readRuntimeControls().AZAMPAY_LIVE_COLLECTION, false);
+  // The fact comes from the payment integration's own settings reader, handed in the way start-up code will hand it in.
+  wireRuntimeProbes({ liveCollection: () => azampaySettings()?.environment === 'live' });
+  const synthetic = { AZAMPAY_APP_NAME: 'syn-app', AZAMPAY_CLIENT_ID: 'syn-client', AZAMPAY_CLIENT_SECRET: 'syn-not-a-secret' };
+  try {
+    set({});
+    assert.deepEqual(pay().reasons, [R.RUNTIME_CONTROL_OFF]);
+    // The switch on and the sandbox answering: still not a live payment service.
+    set({ AZAMPAY_PAYMENTS: 'true', ...synthetic });
+    assert.deepEqual([readRuntimeControls().AZAMPAY_PAYMENTS, readRuntimeControls().AZAMPAY_LIVE_COLLECTION], [true, false]);
+    assert.deepEqual(pay().reasons, [R.RUNTIME_CONTROL_OFF]);
+    set({ AZAMPAY_PAYMENTS: 'true', AZAMPAY_ENV: 'sandbox', ...synthetic });
+    assert.equal(pay().allowed, false);
+    // "live" without the live hosts is the existing closed, misconfigured state: also no.
+    set({ AZAMPAY_PAYMENTS: 'true', AZAMPAY_ENV: 'live', ...synthetic });
+    assert.equal(readRuntimeControls().AZAMPAY_LIVE_COLLECTION, false);
+    // Only complete live settings count (synthetic values; nothing is contacted).
+    set({ AZAMPAY_PAYMENTS: 'true', AZAMPAY_ENV: 'live', ...synthetic, AZAMPAY_AUTH_URL: 'https://auth.synthetic.invalid', AZAMPAY_CHECKOUT_URL: 'https://checkout.synthetic.invalid', AZAMPAY_CALLBACK_USER: 'syn-user', AZAMPAY_CALLBACK_PASSWORD: 'syn-not-a-password' });
+    assert.equal(readRuntimeControls().AZAMPAY_LIVE_COLLECTION, true);
+    assert.equal(pay().allowed, true, 'a general explanation; offers and transactions still wait for business confirmation');
+    assert.deepEqual(evaluateAvailability({ productKey: 'payments', permission: 'explain', environment: 'test', runtime: readRuntimeControls(), knowledge: { servable: true, productKey: 'payments', sensitivity: 'commercial', capability: 'explain' } }).reasons, [R.BUSINESS_UNCONFIRMED], 'payment channels and timelines are commercial content');
+    // A probe that throws or answers anything but true is "no".
+    wireRuntimeProbes({ liveCollection: () => { throw new Error('synthetic'); } });
+    assert.equal(readRuntimeControls().AZAMPAY_LIVE_COLLECTION, false);
+    wireRuntimeProbes({ liveCollection: () => 'yes' });
+    assert.equal(readRuntimeControls().AZAMPAY_LIVE_COLLECTION, false);
+  } finally {
+    wireRuntimeProbes({ liveCollection: () => false });
+    for (const n of names) { if (saved[n] === undefined) delete process.env[n]; else process.env[n] = saved[n]; }
+  }
 });
 
 // ── Dormancy ─────────────────────────────────────────────────────────────────
@@ -400,6 +646,9 @@ test('dormant: no route, job or start-up code reaches the AI-2A modules; they ca
     const src = fs.readFileSync(path.join(root, f), 'utf8');
     assert.doesNotMatch(src, /\bfetch\(|https?:\/\/|node:(http|https|net|child_process)|process\.env\.[A-Z_]*(KEY|SECRET|TOKEN)/, f);
     for (const m of src.matchAll(/(?:db|trx)\(\s*['"](\w+)['"]\s*\)/g)) assert.match(m[1], /^AssistantArticle(Version|Translation|Event)?$/, `${f} touches ${m[1]}`);
+    // Tables named through a constant: every such constant is one of the four knowledge tables.
+    for (const m of src.matchAll(/const ([A-Z]) = '(\w+)';/g)) assert.match(m[2], /^AssistantArticle(Version|Translation)?$/, `${f} names ${m[2]}`);
+    for (const m of src.matchAll(/(?:db|trx)\(\s*([A-Za-z_]\w*)\s*\)/g)) assert.match(m[1], /^[VTA]$/, `${f} reads a table through ${m[1]}`);
   }
   // The policy and the rules are pure: no database, no clock of their own, no environment.
   for (const f of [mine[0], mine[2]]) assert.doesNotMatch(fs.readFileSync(path.join(root, f), 'utf8'), /process\.env|Date\.now\(|new Date\(\)|knex|from '\.\.\/\.\.\/infra|from '\.\.\/infra/, f);

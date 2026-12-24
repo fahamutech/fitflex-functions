@@ -7,8 +7,25 @@ import {
   partnerPlansOn, partnerCentreOn, programmesCatalogueOn, shopHomeV2On, webGymProfileOn, webQrCheckinOn,
 } from '../shared/feature-flags.mjs';
 
+// Facts this module must not work out for itself, because the code that owns them can reach a network or a database
+// and the assistant imports neither. The start-up code hands them in once (wireRuntimeProbes); until it does, each
+// answers "no".
+const probes = { liveCollection: () => false };
+/**
+ *   liveCollection  () => boolean: money is collected for real, i.e. the payment settings are complete AND point at
+ *                   the live environment (src/integrations/payments/azampay.mjs `azampaySettings().environment`).
+ */
+export function wireRuntimeProbes({ liveCollection } = {}) {
+  if (typeof liveCollection === 'function') probes.liveCollection = liveCollection;
+}
+/** UAT exactly as src/infra/uat-database-guard.mjs defines it (`isUatMode`); a spec holds the two together. */
+const isUatMode = env => env.FITFLEX_ENV === 'uat';
+
 export const RUNTIME_CONTROLS = Object.freeze({
   AZAMPAY_PAYMENTS: azampayPaymentsOn,
+  // Money is collected for real. The sandbox, settings that cannot be read, or nobody having wired the probe, is
+  // "no" (owner decision 2.4: a sandbox integration is not a live payment service).
+  AZAMPAY_LIVE_COLLECTION: () => { try { return probes.liveCollection() === true; } catch { return false; } },
   EVENTS_MODULE: eventsModuleOn,
   EVENTS_REGISTRATION: eventsRegistrationOn,
   GYM_CUSTOM_PASSES: gymCustomPassesOn,
@@ -28,12 +45,35 @@ export function readRuntimeControls() {
   return Object.freeze(Object.fromEntries(RUNTIME_CONTROL_NAMES.map(name => [name, RUNTIME_CONTROLS[name]() === true])));
 }
 
-/** The environment name the availability policy understands, from the settings the backend already has. */
-export function runtimeEnvironment(env = process.env) {
-  if (String(env.FITFLEX_ENV ?? '').trim().toLowerCase() === 'uat') return 'uat';
-  if (env.FITFLEX_USE_CI_DB === '1') return 'test';
+/**
+ * Which environment this process is, worked out ONLY from the settings FitFlex already uses for that purpose:
+ *   NODE_ENV=production   production, as src/auth/jwt.mjs, the Firebase and the dev-login code already read it
+ *   FITFLEX_ENV=uat       UAT, as src/infra/uat-database-guard.mjs defines it (never with NODE_ENV=production or the
+ *                         CI database switch: the UAT guard refuses those, and so does this)
+ *   FITFLEX_USE_CI_DB=1   the isolated test database (knexfile.cjs)
+ *   NODE_ENV=development  a developer's machine
+ * No new setting is introduced. Nothing is assumed: when none of these says what the environment is, or two of them
+ * disagree, the answer is `null` with the reason, and the availability policy refuses. In particular a missing
+ * NODE_ENV is never taken to mean production.
+ * @returns {{ environment: 'production'|'uat'|'test'|'development'|null, problem: null|string }}
+ */
+export function resolveEnvironment(env = process.env) {
   const node = String(env.NODE_ENV ?? '').trim().toLowerCase();
-  if (node === 'production') return 'production';
-  if (node === 'test' || node === 'development') return node;
-  return null;   // not stated: the policy refuses
+  const fitflex = String(env.FITFLEX_ENV ?? '').trim();
+  const ci = env.FITFLEX_USE_CI_DB === '1';
+  const no = problem => Object.freeze({ environment: null, problem });
+  const yes = environment => Object.freeze({ environment, problem: null });
+  if (fitflex && !isUatMode(env)) return no('fitflex_env_not_recognised');
+  if (isUatMode(env)) {
+    if (node === 'production') return no('uat_with_production_node_env');
+    if (ci) return no('uat_with_ci_database');
+    return yes('uat');
+  }
+  if (ci) return node === 'production' ? no('ci_database_with_production_node_env') : yes('test');
+  if (node === 'production') return yes('production');
+  if (node === 'test' || node === 'development') return yes(node);
+  return no(node ? 'node_env_not_recognised' : 'environment_not_stated');
 }
+
+/** The environment name the availability policy understands, or null when it cannot be told (the policy refuses). */
+export const runtimeEnvironment = (env = process.env) => resolveEnvironment(env).environment;

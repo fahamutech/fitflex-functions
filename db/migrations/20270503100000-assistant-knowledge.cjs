@@ -12,12 +12,23 @@
 //
 // Rules the database itself holds, whatever code runs against it:
 //   - an article key is unique; a version number is unique per article;
-//   - at most ONE version of an article is being served (published or suspended) and at most ONE is in preparation;
+//   - at most ONE version of an article is being served (published or suspended) and at most ONE is in preparation
+//     or waiting for its start date (scheduled);
 //   - nobody reviews their own version, and nobody approves their own translation (maker-checker);
-//   - a version cannot be approved without a reviewer, published without a publisher, or withdrawn without a reason.
-// "Expired" and "scheduled" are not stored: they follow from effectiveAt / expiresAt at read time, so no job has to
-// run for an article to stop being served.
-const STATUSES = ['draft', 'pending_review', 'changes_requested', 'approved', 'published', 'suspended', 'withdrawn', 'archived'];
+//   - a version cannot be approved without a reviewer, published or scheduled without a publisher, or withdrawn
+//     without a reason;
+//   - sensitive content (approvalPolicy = enhanced) is published by someone who neither wrote nor reviewed it, and
+//     only once its source has been verified.
+// AI-2A hardening (owner instruction "AI-1 Final Closure, AI-2A Conditional Acceptance and AI-2B Implementation
+// Authorisation"; this migration had not been merged anywhere, so it was amended in place):
+//   - `scheduled`: a version published with a future start date waits in this state, and the version in force stays
+//     in force until then. Which version applies is worked out from the dates when it is read, so no job has to run;
+//   - `revision`: counts every change to a version or its words, so two people editing at once cannot overwrite
+//     each other without noticing;
+//   - `sourceHash` on a translation: the English text it was written from. When the English changes, the other
+//     languages no longer match and are not served until they are redone and approved.
+// "Expired" is not stored: it follows from expiresAt at read time.
+const STATUSES = ['draft', 'pending_review', 'changes_requested', 'approved', 'scheduled', 'published', 'suspended', 'withdrawn', 'archived'];
 const list = values => values.map(v => `'${v}'`).join(',');
 
 exports.up = async function up(knex) {
@@ -57,6 +68,10 @@ exports.up = async function up(knex) {
     t.timestamp('withdrawnAt', { useTz: true });
     t.text('withdrawalReason');
     t.text('supersededByVersionId');
+    t.integer('revision').notNullable().defaultTo(1);              // optimistic lock: every change adds one
+    t.text('sensitivity').notNullable().defaultTo('public');       // public | commercial | partner_confidential | internal
+    t.text('capability').notNullable().defaultTo('explain');       // what the answer does: explain | recommend | direct
+    t.text('approvalPolicy').notNullable().defaultTo('standard');  // standard | enhanced (sensitive content)
     t.timestamp('createdAt', { useTz: true }).notNullable().defaultTo(knex.fn.now());
     t.timestamp('updatedAt', { useTz: true }).notNullable().defaultTo(knex.fn.now());
     t.unique(['articleId', 'version']);
@@ -69,13 +84,19 @@ exports.up = async function up(knex) {
     AND "productKey" ~ '^[a-z][a-z0-9_]{1,60}$' AND char_length("sourceRef") BETWEEN 3 AND 500
     -- Maker-checker: the reviewer is never the author.
     AND ("reviewerId" IS NULL OR "reviewerId" <> "authorId")
-    AND (status NOT IN ('approved','published','suspended') OR ("reviewerId" IS NOT NULL AND "reviewedAt" IS NOT NULL))
-    AND (status NOT IN ('published','suspended') OR ("publishedBy" IS NOT NULL AND "publishedAt" IS NOT NULL))
+    AND (status NOT IN ('approved','scheduled','published','suspended') OR ("reviewerId" IS NOT NULL AND "reviewedAt" IS NOT NULL))
+    AND (status NOT IN ('scheduled','published','suspended') OR ("publishedBy" IS NOT NULL AND "publishedAt" IS NOT NULL))
+    AND (status <> 'scheduled' OR "effectiveAt" IS NOT NULL)
+    AND revision >= 1 AND sensitivity IN ('public','commercial','partner_confidential','internal')
+    AND capability IN ('explain','recommend','direct') AND "approvalPolicy" IN ('standard','enhanced')
+    -- Sensitive content: an independent publisher, and a verified source before it can be approved.
+    AND ("approvalPolicy" <> 'enhanced' OR "publishedBy" IS NULL OR ("publishedBy" <> "authorId" AND "publishedBy" <> "reviewerId"))
+    AND ("approvalPolicy" <> 'enhanced' OR status NOT IN ('approved','scheduled','published','suspended') OR "sourceVerifiedAt" IS NOT NULL)
     AND (status <> 'withdrawn' OR ("withdrawnBy" IS NOT NULL AND "withdrawnAt" IS NOT NULL AND char_length(btrim(coalesce("withdrawalReason", ''))) >= 3))
     AND ("expiresAt" IS NULL OR "effectiveAt" IS NULL OR "expiresAt" > "effectiveAt"))`);
   // One version served, one in preparation: an approved text is never silently overwritten, it is superseded.
   await knex.raw(`CREATE UNIQUE INDEX assistant_article_version_one_served ON "AssistantArticleVersion" ("articleId") WHERE status IN ('published','suspended')`);
-  await knex.raw(`CREATE UNIQUE INDEX assistant_article_version_one_open ON "AssistantArticleVersion" ("articleId") WHERE status IN ('draft','pending_review','changes_requested','approved')`);
+  await knex.raw(`CREATE UNIQUE INDEX assistant_article_version_one_open ON "AssistantArticleVersion" ("articleId") WHERE status IN ('draft','pending_review','changes_requested','approved','scheduled')`);
 
   await knex.schema.createTable('AssistantArticleTranslation', (t) => {
     t.text('id').primary();
@@ -86,6 +107,7 @@ exports.up = async function up(knex) {
     t.text('answer').notNullable();
     t.jsonb('alternativeQuestions').notNullable().defaultTo('[]');
     t.jsonb('keywords').notNullable().defaultTo('[]');
+    t.text('sourceHash').notNullable();                            // the English text these words were written from
     t.text('reviewStatus').notNullable().defaultTo('draft');       // draft | pending_native_review | approved
     t.text('translatedBy').notNullable();
     t.text('reviewedBy');
@@ -97,7 +119,7 @@ exports.up = async function up(knex) {
   await knex.raw(`ALTER TABLE "AssistantArticleTranslation" ADD CONSTRAINT assistant_article_translation_ck CHECK (
     locale IN ('en','sw') AND "reviewStatus" IN ('draft','pending_native_review','approved')
     AND char_length(btrim(title)) BETWEEN 3 AND 200 AND char_length(btrim(question)) BETWEEN 3 AND 400 AND char_length(btrim(answer)) BETWEEN 3 AND 2000
-    AND jsonb_typeof("alternativeQuestions") = 'array' AND jsonb_typeof(keywords) = 'array'
+    AND jsonb_typeof("alternativeQuestions") = 'array' AND jsonb_typeof(keywords) = 'array' AND "sourceHash" ~ '^[0-9a-f]{64}$'
     -- A translation is approved by someone other than the person who wrote it.
     AND ("reviewedBy" IS NULL OR "reviewedBy" <> "translatedBy")
     AND (("reviewStatus" = 'approved') = ("reviewedBy" IS NOT NULL AND "reviewedAt" IS NOT NULL)))`);
