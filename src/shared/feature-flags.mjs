@@ -1158,3 +1158,27 @@ export function requireWebsiteIntake(req, res, next) {
  */
 export const partnerCentreOn = () => partnerPlansOn() && on('PARTNER_COMMERCIAL_CENTRE');
 export const partnerSubscriptionSelfServiceOn = () => partnerCentreOn() && partnerBillingOn() && on('PARTNER_SUBSCRIPTION_SELF_SERVICE');
+
+/**
+ * Flexi, the FitFlex assistant · AI-1 foundation (docs/ai/flexi-ai1-foundation.md). Mock-only and in-process: no route,
+ * no table and no provider call exists yet, so these switches currently gate nothing a customer can reach.
+ *   AI_ASSISTANT            umbrella. Off: the assistant service answers feature_disabled before anything else runs.
+ *   AI_PUBLIC_ASSISTANT     answers for callers without a session (and public topics for signed-in callers).
+ *   AI_MEMBER_ASSISTANT     a signed-in caller's own records (plan, payments, orders).
+ *   AI_LIVE_INFERENCE       a paid external model. No live provider exists in AI-1; on or off, only the mock answers.
+ *   AI_PARTNER_ASSISTANT    gym owner / trainer / vendor tools (AI-7; none exist yet).
+ *   AI_WHATSAPP_ASSISTANT   the WhatsApp channel (AI-8; not wired).
+ *   AI_ACTIONS              anything that writes (AI-9; no write tool exists).
+ * Every switch needs AI_ASSISTANT. Fail closed: only 1 / true / on / yes switch one on; a missing, empty or
+ * unrecognised value ("enabled", "maybe", "2") is off, and a name outside this list is always off.
+ */
+export const AI_ASSISTANT_FLAGS = Object.freeze(['AI_ASSISTANT', 'AI_PUBLIC_ASSISTANT', 'AI_MEMBER_ASSISTANT',
+  'AI_LIVE_INFERENCE', 'AI_PARTNER_ASSISTANT', 'AI_WHATSAPP_ASSISTANT', 'AI_ACTIONS']);
+/** The assistant switches as booleans, read from `env` (the process environment unless a spec passes its own). */
+export function aiAssistantFlags(env = process.env) {
+  const set = name => TRUE_VALUES.has(String(env?.[name] ?? '').trim().toLowerCase());
+  const umbrella = set('AI_ASSISTANT');
+  return Object.freeze(Object.fromEntries(AI_ASSISTANT_FLAGS.map(name => [name, umbrella && set(name)])));
+}
+/** True when the named assistant switch (and the umbrella) is on. Unknown names are off. */
+export const aiAssistantFlagOn = (name, env = process.env) => aiAssistantFlags(env)[name] === true;
