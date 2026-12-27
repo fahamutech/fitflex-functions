@@ -21,6 +21,7 @@ import { RUNTIME_CONTROL_NAMES, readRuntimeControls, resolveEnvironment } from '
 // Planning data (AI-2C): generated from the planning documents by src/assistant/planning/build-planning-data.mjs. Not knowledge.
 const planning = createRequire(import.meta.url);
 const FAQ_INVENTORY = Object.freeze(planning('../planning/faq-inventory.json').items);
+const KNOWLEDGE_DECISIONS = Object.freeze(planning('../planning/knowledge-decisions.json').decisions);
 const PRODUCT_NOTES = Object.freeze(Object.fromEntries(planning('../planning/product-register-notes.json').products.map(n => [n.productKey, n])));
 /** How one language of a version stands, for staff: missing | draft | pending_native_review | approved | outdated. */
 export const TRANSLATION_VIEWS = Object.freeze(['missing', 'draft', 'pending_native_review', 'approved', 'outdated']);
@@ -307,6 +308,14 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
         needsEnglish: items.filter(i => !i.article).length, needsKiswahili: items.length - items.filter(i => i.article && written[i.articleKey].versions[0]?.languageStatus.sw === 'approved').length,
       },
       bySensitivity: tally(i => i.sensitivity), byOwner: tally(i => i.businessOwner), byCategory: tally(i => i.categoryKey), byAudience: tally(i => i.audience),
+      // AI-2D3: the open business decisions, each with the questions it holds, most blocking first. `owners` are the
+      // PROPOSED owners from the planning document; nobody is assigned by this list.
+      decisions: KNOWLEDGE_DECISIONS.map((d) => {
+        const held = items.filter(i => i.decisionId === d.id);
+        return { id: d.id, wave: d.wave, question: d.question, owners: [...new Set(held.map(i => i.businessOwner).filter(Boolean))].sort(),
+          questions: held.length, blocked: held.filter(i => i.planningState === 'blocked').length, drafted: held.filter(i => i.planningState === 'drafted').length,
+          articleKeys: held.map(i => i.articleKey) };
+      }).sort((x, y) => y.blocked - x.blocked || (x.id < y.id ? -1 : 1)),
       items,
     };
   });

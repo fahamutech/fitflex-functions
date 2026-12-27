@@ -19,6 +19,15 @@ export const KNOWLEDGE_COPY = Object.freeze({
   // new in AI-2D2 (§4.3). The second sentence is the released app's own wording (momo.endedBody): no status is stated,
   // no time is promised, and nobody is told to pay again.
   paymentCare: pending('I can\'t check a payment from here. If money has already left your account, do not pay again: contact FitFlex support.'),
+  // new in AI-2D3 (§4): one conservative sentence set per KIND of payment concern. Proposed wording for owner review.
+  // Each names the kind of concern as the person described it ("It sounds like…"), never a transaction or its status;
+  // none promises a refund, a time or a case; none asks for a PIN, a password or card details.
+  paymentPending: pending(`It sounds like you are asking about a payment that shows as pending. I can't see or check payments from here. Please don't pay again for the same thing while it shows as pending. ${COPY.support.en}`),
+  paymentFailed: pending(`It sounds like you are asking about a payment that did not go through. I can't see or check payments from here, so I can't tell you what happened to it. Before you try again, check whether money left your account; if it did, please don't pay again. ${COPY.support.en}`),
+  paymentDuplicate: pending(`It sounds like you are asking about being charged more than once. I can't see or check payments from here, and I can't confirm what was charged. Please don't pay again. ${COPY.support.en}`),
+  paymentNoConfirmation: pending(`It sounds like you paid and have not seen a confirmation. I can't see or check payments from here. Please don't pay again for the same thing. ${COPY.support.en}`),
+  paymentRefund: pending(`It sounds like you are asking about a refund. I can't see payments or decide refunds from here, and I can't tell you whether or when a refund would be made. ${COPY.support.en}`),
+  paymentReceipt: pending(`It sounds like you are asking about a receipt. I can't see payments or send receipts from here. ${COPY.support.en}`),
   // reused from AI-1
   noAnswer: COPY.noInformation,
   signIn: COPY.signIn,
@@ -29,6 +38,12 @@ export const KNOWLEDGE_COPY = Object.freeze({
   unavailableNow: COPY.cannotAnswer,
   unsupported: COPY.unsupported,
   handoff: COPY.support,
+});
+
+/** payment concern (retrieval-rules.mjs `paymentConcern`) → the sentence set for it. */
+export const PAYMENT_COPY = Object.freeze({
+  payment_pending: 'paymentPending', payment_failed: 'paymentFailed', duplicate_deduction: 'paymentDuplicate', missing_payment_confirmation: 'paymentNoConfirmation',
+  refund_enquiry: 'paymentRefund', missing_receipt: 'paymentReceipt', unknown_payment_status: 'paymentCare',
 });
 
 /** customer kind → { message, actions } (actions by name; the caller turns them into its own action objects). */
@@ -65,9 +80,10 @@ export function customerReply(customer) {
     return { kind: 'clarify', locale, text: say(options.length === 1 ? 'clarifyOne' : 'clarifyMany'), notice: null, article: null, options, actions: ['support'] };
   }
   const plan = PLAN[customer.kind] ?? PLAN.no_answer;
-  // A payment question Flexi cannot answer: the conservative payment wording, with the support destination.
+  // A payment question Flexi cannot answer: the conservative wording for that kind of concern, with the support
+  // destination. An unrecognised concern gets the general payment sentence.
   if (customer.topic === 'payment' && ['no_answer', 'not_available', 'unavailable_now'].includes(customer.kind)) {
-    return { kind: customer.kind, locale, text: say('paymentCare'), notice: null, article: null, options: [], actions: ['support'] };
+    return { kind: customer.kind, locale, text: say(PAYMENT_COPY[customer.concern] ?? 'paymentCare'), notice: null, article: null, options: [], actions: ['support'] };
   }
   return { kind: Object.hasOwn(PLAN, customer.kind) ? customer.kind : 'no_answer', locale, text: say(plan.message), notice: null, article: null, options: [], actions: [...plan.actions] };
 }
