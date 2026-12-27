@@ -207,6 +207,9 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
       awaitingNativeReview: count(rows, a => open(a) && a.versions[0].languageStatus.sw === 'pending_native_review'),
       englishAwaitingApproval: count(rows, a => open(a) && a.versions[0].languageStatus.en !== 'approved'),
       sensitive: count(rows, a => a.versions[0]?.approvalPolicy === 'enhanced'),
+      // Language coverage of what is written: the newest version's text in that language is approved and current.
+      englishApproved: count(rows, a => a.versions[0]?.languageStatus.en === 'approved'),
+      kiswahiliApproved: count(rows, a => a.versions[0]?.languageStatus.sw === 'approved'),
     });
     const at = +now();
     const events = await db('AssistantArticleEvent').orderBy('at', 'desc').orderBy('seq', 'desc').limit(15)
@@ -228,8 +231,27 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
         .sort((x, y) => +new Date(x.inForceExpiresAt) - +new Date(y.inForceExpiresAt)).slice(0, 20)
         .map(a => ({ articleId: a.id, articleKey: a.articleKey, title: a.title, expiresAt: a.inForceExpiresAt, synthetic: a.synthetic })),
       products: { total: register.length, confirmed: count(register, p => p.confirmation === 'confirmed'), awaitingConfirmation: count(register, p => p.confirmation === 'unconfirmed'), declined: count(register, p => p.confirmation === 'declined') },
-      planning: { planned: FAQ_INVENTORY.length, readyToDraft: count(FAQ_INVENTORY, i => i.readiness === 'ready_to_draft'), blocked: count(FAQ_INVENTORY, i => i.readiness === 'blocked') },
+      planning: {
+        planned: FAQ_INVENTORY.length, readyToDraft: count(FAQ_INVENTORY, i => i.readiness === 'ready_to_draft'), blocked: count(FAQ_INVENTORY, i => i.readiness === 'blocked'),
+        // Planned questions that now have a REAL article, and a published one. A synthetic record never counts.
+        written: count(FAQ_INVENTORY, i => real.some(a => a.articleKey === i.articleKey)),
+        inForce: count(FAQ_INVENTORY, i => real.some(a => a.articleKey === i.articleKey && a.inForceVersionId != null)),
+      },
       usage: { available: false, reason: 'not_collected_customer_assistant_is_off' },
+    };
+  });
+
+  /** Every recorded step, newest first, a page at a time (the dashboard's "View all activity"). Read-only. */
+  const activity = (user, query = {}) => as(user, ANY, async () => {
+    const limit = Math.min(200, Math.max(1, Number.parseInt(query.limit, 10) || 50));
+    const offset = Math.max(0, Number.parseInt(query.offset, 10) || 0);
+    const [{ count: total }] = await db('AssistantArticleEvent').count({ count: '*' });
+    const events = await db('AssistantArticleEvent').orderBy('at', 'desc').orderBy('seq', 'desc').limit(limit).offset(offset)
+      .select('articleId', 'versionId', 'action', 'actorId', 'at', 'fromStatus', 'toStatus', 'reason');
+    const keyOf = Object.fromEntries((await catalogue()).map(a => [a.id, a]));
+    return {
+      events: events.map(e => ({ ...e, articleKey: keyOf[e.articleId]?.articleKey ?? null, synthetic: keyOf[e.articleId]?.synthetic ?? false })),
+      actors: await actorsOf(events), total: Number(total), limit, offset,
     };
   });
 
@@ -411,5 +433,5 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
     };
   });
 
-  return { actorOf, categories, list, overview, readiness, me, get, history, create, newVersion, editControls, saveWords, approveWords, act, schedule, products, simulate };
+  return { actorOf, categories, list, overview, activity, readiness, me, get, history, create, newVersion, editControls, saveWords, approveWords, act, schedule, products, simulate };
 }

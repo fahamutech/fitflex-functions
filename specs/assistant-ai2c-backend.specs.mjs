@@ -241,7 +241,19 @@ test('the dashboard counts what is stored, keeps synthetic records apart, and in
   assert.equal(after.byCategory.length, 20);
   assert.equal(after.byCategory.reduce((n, c) => n + c.planned, 0), 100);
   assert.deepEqual(after.products, { total: 25, confirmed: 1, awaitingConfirmation: 24, declined: 0 });
-  assert.deepEqual(after.planning, { planned: 100, readyToDraft: 36, blocked: 64 });
+  assert.deepEqual(after.planning, { planned: 100, readyToDraft: 36, blocked: 64, written: 0, inForce: 0 }, 'synthetic records never count as written planned questions');
+  assert.equal(typeof after.knowledge.englishApproved, 'number'); assert.equal(typeof after.knowledge.kiswahiliApproved, 'number');
+  assert.ok(after.knowledge.englishApproved <= after.knowledge.articles && after.synthetic.englishApproved <= after.synthetic.articles);
+  // The full activity list: paged, newest first, refused without a knowledge permission, and it writes nothing.
+  const eventsBefore = Number((await db('AssistantArticleEvent').count({ c: '*' }))[0].c);
+  const page = ok(await svc.activity(viewer, { limit: 2, offset: 0 }));
+  assert.equal(page.total, eventsBefore); assert.ok(page.events.length <= 2); assert.equal(page.limit, 2);
+  if (page.events.length === 2) assert.ok(+new Date(page.events[0].at) >= +new Date(page.events[1].at));
+  const next = ok(await svc.activity(viewer, { limit: 2, offset: 2 }));
+  assert.ok(next.events.every(e => !page.events.some(x => x.at === e.at && x.action === e.action && x.versionId === e.versionId && x.articleId === e.articleId) || eventsBefore < 3));
+  assert.equal(ok(await svc.activity(viewer, { limit: 9999 })).limit, 200);
+  assert.deepEqual([(await svc.activity(u('syn_c_none'))).status, (await svc.activity(u('syn_c_none'))).error], [403, 'knowledge_permission_required']);
+  assert.equal(Number((await db('AssistantArticleEvent').count({ c: '*' }))[0].c), eventsBefore);
   assert.deepEqual(after.usage, { available: false, reason: 'not_collected_customer_assistant_is_off' });
   assert.ok(after.recentActivity.length > 0 && after.recentActivity.length <= 15);
   assert.ok(after.recentActivity.some(e => e.articleKey === `${run}-real-one` && e.action === 'created'));

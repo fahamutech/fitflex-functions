@@ -58,7 +58,7 @@ async function published(over = {}) {
 test('the routes: all under /admin/assistant/knowledge, off by default, behind the admin sign-in when on, and separate from the customer assistant', async () => {
   const saved = { ...process.env };
   const routes = Object.entries(await import('../functions/assistant-knowledge-admin.mjs'));
-  assert.equal(routes.length, 26);   // 23 from AI-2B + overview, readiness, me (AI-2C)
+  assert.equal(routes.length, 27);   // 23 from AI-2B + overview, readiness, me, activity (AI-2C)
   const runGuards = async (ep) => {
     const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
     const req = { method: String(ep.method).toUpperCase(), headers: {}, params: {}, query: {}, body: {} };
@@ -97,7 +97,7 @@ test('the routes: all under /admin/assistant/knowledge, off by default, behind t
   // Methods and paths are what the report lists; none is a customer path.
   const listed = routes.map(([, ep]) => `${ep.method.toUpperCase()} ${ep.path.replace('/admin/assistant/knowledge', '')}`).sort();
   assert.deepEqual(listed, [
-    'GET /articles', 'GET /articles/:articleId', 'GET /articles/:articleId/history', 'GET /categories', 'GET /me', 'GET /overview', 'GET /products', 'GET /readiness',
+    'GET /activity', 'GET /articles', 'GET /articles/:articleId', 'GET /articles/:articleId/history', 'GET /categories', 'GET /me', 'GET /overview', 'GET /products', 'GET /readiness',
     'POST /articles', 'POST /articles/:articleId/versions', 'POST /simulate',
     'POST /versions/:versionId/approve', 'POST /versions/:versionId/archive', 'POST /versions/:versionId/discard', 'POST /versions/:versionId/publish',
     'POST /versions/:versionId/reopen', 'POST /versions/:versionId/request-changes', 'POST /versions/:versionId/resume', 'POST /versions/:versionId/schedule',

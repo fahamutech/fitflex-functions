@@ -53,6 +53,9 @@ export const adminKnowledgeArticles = route('get', '/articles',
 export const adminKnowledgeOverview = route('get', '/overview',
   'Staff (any knowledge permission): dashboard counts read from the knowledge tables (by state, translation, category, recent activity, coming expiry), with synthetic demonstration records counted apart. No usage figures exist while the customer assistant is off.',
   req => svc.overview(req.user));
+export const adminKnowledgeActivity = route('get', '/activity',
+  'Staff (any knowledge permission): every recorded knowledge step, newest first. Query: limit (≤200, default 50), offset. Read-only.',
+  req => svc.activity(req.user, req.query || {}));
 export const adminKnowledgeReadiness = route('get', '/readiness',
   'Staff (any knowledge permission): the planned FAQ inventory (planning data, not knowledge) with readiness, missing decisions and what has been written since.',
   req => svc.readiness(req.user));
