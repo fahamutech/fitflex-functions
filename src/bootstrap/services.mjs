@@ -2121,7 +2121,7 @@ export const websiteIntakeService = createWebsiteIntakeService({ db, sms: smsSer
 // Flexi knowledge base (AI-2B). Dormant: its only routes (functions/assistant-knowledge-admin.mjs) answer 404 unless
 // AI_KNOWLEDGE_ADMIN is on, and no customer-facing route, job or assistant endpoint uses it. Staff permissions are
 // read from the stored account on every request; nobody has one until it is granted.
-wireRuntimeProbes({ liveCollection: () => azampaySettings()?.environment === 'live' });
+wireRuntimeProbes({ liveCollection: () => azampaySettings()?.environment === 'live', rewardsOn: () => loyaltyFlags().loyalty === true });
 const assistantKnowledgeStore = createKnowledgeStore({ db, knownProducts: Object.keys(PRODUCT_REGISTER), knownControls: RUNTIME_CONTROL_NAMES });
 export const assistantKnowledgeAdminService = createKnowledgeAdminService({
   store: assistantKnowledgeStore, retrieval: createKnowledgeRetrieval({ db }), db,
