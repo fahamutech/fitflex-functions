@@ -330,6 +330,11 @@ test('saved scenarios: every one runs and passes; drafts and customer results ar
   assert.equal(out.summary.overall, 'incomplete');
   assert.deepEqual(TARGET_300, { en: 100, sw: 100, mixed: 100 });
   assert.deepEqual([SAVED.future300.status, SAVED.future300.held.sw, SAVED.future300.held.mixed, SAVED.future300.independentReviewer], ['incomplete', 0, 0, null]);
+  // AI-2D2: what those passes are evidence of. 31 draft isolation + 31 draft preview, and NO customer-answer accuracy.
+  assert.deepEqual([out.summary.evidence.draft_isolation.passed, out.summary.evidence.draft_preview.passed, out.summary.evidence.synthetic_approved.total, out.summary.evidence.actual_approved.total, out.summary.evidence.independent.total, out.summary.evidence.unclassified.total], [DRAFTS.length, DRAFTS.length, 0, 0, 0, 0]);
+  assert.deepEqual(out.summary.customerAnswerAccuracy, { total: 0, passed: 0, failed: 0, status: 'no_evidence', basis: 'answer scenarios over actual approved knowledge only' });
+  assert.deepEqual(Object.values(out.summary.independent).map(l => [l.total, l.status]), [[0, 'incomplete'], [0, 'incomplete'], [0, 'incomplete']]);
+  assert.deepEqual(SAVED.future300.held, { en: 0, sw: 0, mixed: 0 }, 'draft isolation scenarios are not counted towards the 300');
 });
 
 test('evaluation rules: a draft can never pass a test that needs publication, and a wrong expectation fails with its reason', async () => {

@@ -84,3 +84,65 @@ test('the planning inventory reconciles: 100 planned, 31 ready, 69 blocked, with
   }
   assert.equal(n(i => (i.originalReadiness ?? i.readiness) === 'ready_to_draft'), 36, 'the first plan is still readable from the data');
 });
+
+// ── evaluation: four kinds of evidence, never mixed (§10) ────────────────────
+import { CATEGORIES_300, CATEGORY_NAMES, EVIDENCE_TIERS, coverageMatrix, evaluateScenario, evidenceTier, runEvaluation, validateScenario } from '../src/assistant/evaluation/knowledge-evaluation.mjs';
+import { ENQUIRIES } from './support/assistant-ai2b-benchmark.mjs';
+
+const SAVED = createRequire(import.meta.url)('../src/assistant/evaluation/saved-scenarios-batch-1.json');
+const simResult = ({ kind = 'answer', key = 'k', actualRecord, served = true }) => ({
+  simulated: true, proposedCustomerResponse: { kind, article: kind === 'answer' ? { articleKey: key, locale: 'en' } : null, options: [] }, restrictions: [], reasonCodes: [],
+  customerDisplay: { eligible: served, kind, checks: { servedByKnowledgeRules: served, actualRecord, realConditions: true, customerChannel: false } },
+});
+
+test('evaluation: the 300-question structure has the thirteen categories, 100 per language set', () => {
+  assert.deepEqual(CATEGORY_NAMES, ['exact', 'paraphrased', 'misspellings', 'short', 'ambiguous', 'mixed_language', 'incorrect_assumptions', 'unsupported_features',
+    'disabled_products', 'restricted_roles', 'commercially_sensitive', 'missing_knowledge', 'support_referrals']);
+  assert.equal(Object.values(CATEGORIES_300).reduce((a, b) => a + b, 0), 100);
+  assert.deepEqual(EVIDENCE_TIERS, ['draft_isolation', 'draft_preview', 'synthetic_approved', 'actual_approved', 'independent']);
+  assert.deepEqual(SAVED.future300.categories, CATEGORIES_300);
+});
+
+test('evaluation: a passing draft isolation test is never customer-answer accuracy, and cannot be written to expect an answer', async () => {
+  assert.deepEqual([...new Set(SAVED.scenarios.map(evidenceTier))].sort(), ['draft_isolation', 'draft_preview']);
+  const iso = { id: 'iso.1', set: 'published', language: 'en', evidence: 'draft_isolation', category: 'exact', query: 'What is FitFlex?', expect: { kind: 'no_answer', notArticleKey: 'what-is-fitflex' } };
+  const out = await runEvaluation({ scenarios: [iso], simulate: async () => simResult({ kind: 'no_answer', served: false }), preview: async () => null });
+  assert.equal(out.results[0].pass, true);
+  assert.deepEqual([out.summary.evidence.draft_isolation.passed, out.summary.customerAnswerAccuracy.total, out.summary.customerAnswerAccuracy.status], [1, 0, 'no_evidence']);
+  assert.deepEqual(validateScenario({ ...iso, expect: { kind: 'answer', articleKey: 'what-is-fitflex' } }), ['draft_isolation_cannot_expect_an_answer']);
+  assert.deepEqual(validateScenario({ ...iso, evidence: 'draft_preview' }), ['evidence_does_not_match_set']);
+  assert.deepEqual(validateScenario({ ...iso, category: 'easy' }), ['category']);
+});
+
+test('evaluation: synthetic and actual approved knowledge are scored apart; a synthetic answer never passes an actual-knowledge scenario', async () => {
+  const syn = { id: 'syn.1', set: 'published', language: 'en', evidence: 'synthetic_approved', category: 'exact', query: 'q', expect: { kind: 'answer', articleKey: 'k' } };
+  const act = { ...syn, id: 'act.1', evidence: 'actual_approved' };
+  assert.deepEqual(evaluateScenario(syn, simResult({ actualRecord: false })).failures, []);
+  assert.deepEqual(evaluateScenario(syn, simResult({ actualRecord: true })).failures, ['synthetic_scenario_was_answered_from_an_actual_record']);
+  assert.deepEqual(evaluateScenario(act, simResult({ actualRecord: false })).failures, ['answer_is_from_a_synthetic_record']);
+  assert.deepEqual(evaluateScenario(act, simResult({ actualRecord: true })).failures, []);
+  const out = await runEvaluation({ scenarios: [syn, act], simulate: async b => simResult({ actualRecord: false }), preview: async () => null });
+  // The synthetic pass is counted as synthetic; accuracy is read from the actual-knowledge scenario alone, and it failed.
+  assert.deepEqual([out.summary.evidence.synthetic_approved.passed, out.summary.customerAnswerAccuracy.total, out.summary.customerAnswerAccuracy.passed, out.summary.customerAnswerAccuracy.status], [1, 1, 0, 'failing']);
+});
+
+test('evaluation: the independent set needs a named reviewer, and an incomplete language set is never complete', async () => {
+  const ind = { id: 'ind.1', set: 'published', language: 'sw', evidence: 'independent', category: 'short', query: 'q', expect: { kind: 'answer', articleKey: 'k' } };
+  assert.deepEqual(validateScenario(ind), ['independent_needs_a_named_reviewer']);
+  const named = { ...ind, reviewer: 'Named reviewer' };
+  assert.deepEqual(validateScenario(named), []);
+  const out = await runEvaluation({ scenarios: [named], simulate: async () => simResult({ actualRecord: true }), preview: async () => null });
+  assert.deepEqual(out.summary.independent.sw, { total: 1, passed: 1, failed: 0, target: 100, status: 'incomplete' });
+  assert.deepEqual([out.summary.independent.en.status, out.summary.independent.mixed.status, out.summary.overall], ['incomplete', 'incomplete', 'incomplete']);
+});
+
+test('evaluation coverage: the 120 benchmark and the 62 saved scenarios are preserved and counted as what they are', () => {
+  assert.equal(ENQUIRIES.length, 120);
+  assert.equal(SAVED.scenarios.length, 62);
+  const m = coverageMatrix(SAVED.scenarios);
+  assert.deepEqual(m.independentHeld, { en: 0, sw: 0, mixed: 0 });
+  assert.deepEqual(m.status, { en: 'incomplete', sw: 'incomplete', mixed: 'incomplete' });
+  const exact = m.rows.find(r => r.category === 'exact');
+  assert.deepEqual([exact.held.en.draftIsolation, exact.held.en.draftPreview, exact.held.en.actualApproved, exact.held.en.independent, exact.target.en], [31, 31, 0, 0, 12]);
+  assert.equal(m.rows.reduce((n, r) => n + r.target.sw, 0), 100);
+});
