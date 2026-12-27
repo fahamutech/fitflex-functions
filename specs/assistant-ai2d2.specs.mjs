@@ -146,3 +146,13 @@ test('evaluation coverage: the 120 benchmark and the 62 saved scenarios are pres
   assert.deepEqual([exact.held.en.draftIsolation, exact.held.en.draftPreview, exact.held.en.actualApproved, exact.held.en.independent, exact.target.en], [31, 31, 0, 0, 12]);
   assert.equal(m.rows.reduce((n, r) => n + r.target.sw, 0), 100);
 });
+
+// ── the prepared documents are what their generators produce today ───────────
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+test('AI-2D2 documents are current: review pack, decision sheets, product matrix, Kiswahili pack and coverage matrix', () => {
+  const cwd = fileURLToPath(new URL('..', import.meta.url));
+  for (const py of ['build-knowledge-revision', 'build-ai2d2-decision-sheets', 'build-ai2d2-product-matrix']) execFileSync('python3', [`scripts/assistant/${py}.py`, '--check'], { cwd });
+  for (const js of ['src/assistant/planning/build-kiswahili-review-pack.mjs', 'src/assistant/evaluation/build-coverage-matrix.mjs']) execFileSync('node', [js, '--check'], { cwd });
+});
