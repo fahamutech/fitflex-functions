@@ -433,5 +433,56 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
     };
   });
 
-  return { actorOf, categories, list, overview, activity, readiness, me, get, history, create, newVersion, editControls, saveWords, approveWords, act, schedule, products, simulate };
+  /**
+   * Draft preview (AI-2D1). How ONE version's words would read to a customer, for the staff who write and check them.
+   *   body: { locale? }
+   * It is built from that version's stored words and nothing else: retrieval is not called, no question is matched,
+   * nothing is written, and the version's status, approvals and dates are not touched. So a preview can never make an
+   * unpublished article answer a customer question: the only way into customer retrieval is still approval,
+   * publication and the in-force date (knowledge-retrieval.mjs). The result says so in `mode` and `customerEligible`,
+   * and lists what still stands between this version and publication.
+   * People who only hold the view permission are refused: the preview is for those who write, translate or decide.
+   */
+  const PREVIEW_PERMISSIONS = [P.AUTHOR, P.REVIEW, P.PUBLISH, P.TRANSLATE, P.TRANSLATION_REVIEW];
+  const previewDraft = (user, versionId, body) => as(user, PREVIEW_PERMISSIONS, async () => {
+    const locale = body?.locale ?? 'en';
+    if (!KB_LOCALES.includes(locale)) return fail('locale');
+    const row = typeof versionId === 'string' ? await db('AssistantArticleVersion').where({ id: versionId }).first() : null;
+    if (!row) return fail('version_not_found', 404);
+    const found = await store.inspect(row.articleId);
+    const version = found?.versions.find(v => v.id === versionId);
+    if (!version) return fail('version_not_found', 404);
+    const words = version.translations.find(t => t.locale === locale) ?? null;
+    const english = version.translations.find(t => t.locale === 'en') ?? null;
+    const inForce = found.inForceVersionId === version.id;
+    const synthetic = isSynthetic({ articleKey: found.article.articleKey, sourceRef: version.sourceRef });
+    // What still stands between these words and a customer. Read-only facts about this version; nothing is decided here.
+    const outstanding = [];
+    if (!english) outstanding.push('english_text_missing');
+    if (!words) outstanding.push('language_text_missing');
+    else if (words.reviewStatus !== 'approved') outstanding.push('language_not_approved');
+    if (!['approved', 'scheduled', 'published'].includes(version.status)) outstanding.push('version_not_approved');
+    if (!['scheduled', 'published'].includes(version.status)) outstanding.push('version_not_published');
+    if (version.approvalPolicy === 'enhanced' && !version.sourceVerifiedAt) outstanding.push('source_not_verified');
+    if (!inForce) outstanding.push('not_in_force');
+    return {
+      preview: true,
+      // 'draft_preview' for anything a customer cannot be served; 'in_force' when this exact version is the one being served.
+      mode: inForce && !outstanding.length ? 'in_force' : 'draft_preview',
+      customerEligible: inForce && !outstanding.length,
+      synthetic,
+      article: { articleId: found.article.id, articleKey: found.article.articleKey, categoryKey: found.article.categoryKey },
+      version: { versionId: version.id, version: version.version, status: version.status, displayState: version.displayState, revision: version.revision,
+        productKey: version.productKey, audience: version.audience, authorisedRoles: version.authorisedRoles ?? [], sensitivity: version.sensitivity,
+        capability: version.capability, requiredFlags: version.requiredFlags ?? [], sourceRef: version.sourceRef, sourceVerifiedAt: version.sourceVerifiedAt ?? null },
+      locale,
+      languageStatus: words?.reviewStatus ?? 'missing',
+      // The words exactly as stored, in the shape a customer reply has. No fallback to another language: a missing
+      // language is shown as missing, never filled in.
+      response: words ? { kind: 'answer', locale, title: words.title, question: words.question, text: words.answer, notice: null, options: [], actions: [] } : null,
+      outstanding,
+    };
+  });
+
+  return { actorOf, categories, list, overview, activity, readiness, me, get, history, create, newVersion, editControls, saveWords, approveWords, act, schedule, products, simulate, previewDraft };
 }

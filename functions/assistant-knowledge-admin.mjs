@@ -100,6 +100,9 @@ export const adminKnowledgeWithdraw = step('withdraw', 'knowledge_publish', 'wit
 export const adminKnowledgeDiscard = step('discard', 'knowledge_author', 'archive a version that was never published. Body: { reason }.', { reason: 'Synthetic: not needed' });
 export const adminKnowledgeArchive = step('archive', 'knowledge_publish', 'archive a withdrawn version.');
 
+export const adminKnowledgeDraftPreview = route('post', '/versions/:versionId/preview',
+  'Staff (`knowledge_author`, `knowledge_review`, `knowledge_publish`, `knowledge_translate` or `knowledge_translation_review`; not view-only): how ONE version would read to a customer. Body: { locale? }. Built from that version\'s stored words only: retrieval is not called and nothing is written, so a preview never makes unpublished words answer a customer. The result is marked `draft_preview` with `customerEligible: false` unless this exact version is the one in force.',
+  req => svc.previewDraft(req.user, req.params.versionId, req.body || {}), { locale: 'en' });
 export const adminKnowledgeProducts = route('get', '/products',
   'Staff (any knowledge permission): the product register (classification, business confirmation, runtime controls) and what Flexi may do about each product for a guest right now. Reads only.',
   req => svc.products(req.user));

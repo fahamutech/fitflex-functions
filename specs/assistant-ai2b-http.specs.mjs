@@ -1,5 +1,5 @@
 // Flexi AI-2B · the staff knowledge API over real HTTP. Every route file in functions/ is mounted on an Express app
-// with the BFast mounting code the server itself uses, and each of the 27 knowledge routes (23 from AI-2B, 4 added in AI-2C) is called through a socket
+// with the BFast mounting code the server itself uses, and each of the 28 knowledge routes (23 from AI-2B, 4 added in AI-2C, the draft preview in AI-2D1) is called through a socket
 // with real signed sessions and accounts stored in the isolated CI database. Synthetic rows only, removed afterwards.
 // (specs/assistant-ai2b-admin.specs.mjs covers the service and the guards in process; this file is the HTTP layer.)
 import { test, after, before, beforeEach } from 'node:test';
@@ -109,15 +109,15 @@ const ROUTES = [
   ['GET', '/categories'], ['GET', '/articles'], ['GET', '/articles/x'], ['GET', '/articles/x/history'], ['POST', '/articles'], ['POST', '/articles/x/versions'],
   ['PUT', '/versions/x'], ['PUT', '/versions/x/translations/en'], ['POST', '/versions/x/translations/en/approve'],
   ...['submit', 'request-changes', 'approve', 'reopen', 'publish', 'unschedule', 'suspend', 'resume', 'withdraw', 'discard', 'archive', 'schedule'].map(s => ['POST', `/versions/x/${s}`]),
-  ['GET', '/products'], ['POST', '/simulate'], ['GET', '/overview'], ['GET', '/readiness'], ['GET', '/me'], ['GET', '/activity'],
+  ['GET', '/products'], ['POST', '/simulate'], ['POST', '/versions/x/preview'], ['GET', '/overview'], ['GET', '/readiness'], ['GET', '/me'], ['GET', '/activity'],
 ];
 const hit = ([method, url], as) => call(method, `${BASE}${url}`, { as, ...(method === 'GET' ? {} : { body: {} }) });
 
-test('route discovery: exactly 27 knowledge routes are mounted, all under /admin, and no customer assistant route exists', async () => {
+test('route discovery: exactly 28 knowledge routes are mounted, all under /admin, and no customer assistant route exists', async () => {
   const mounted = Object.values(functions).filter(f => f.onRequest && typeof f.path === 'string');
   const knowledge = mounted.filter(f => f.path.startsWith(BASE));
-  assert.equal(knowledge.length, 27);
-  assert.equal(ROUTES.length, 27, 'this spec calls every one of them');
+  assert.equal(knowledge.length, 28);
+  assert.equal(ROUTES.length, 28, 'this spec calls every one of them');
   assert.deepEqual(knowledge.map(f => `${f.method.toUpperCase()} ${f.path.replace(BASE, '').replace(/:[A-Za-z]+/g, 'x').replace('translations/x', 'translations/en')}`).sort(), ROUTES.map(r => r.join(' ')).sort());
   for (const f of knowledge) assert.ok(f.onGuard, `${f.path} has a guard`);
   // No route anywhere in the backend is a customer-facing assistant, chat or AI endpoint.

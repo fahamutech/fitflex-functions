@@ -749,7 +749,15 @@ test('AC-25: nothing existing uses the assistant, and it adds no route', () => {
   // AI-2B (owner authorisation of 24 Dec 2026, §7) adds exactly two users, both for STAFF: the knowledge
   // administration routes and the start-up code that builds their service. No customer route, job or script uses
   // the assistant, and nothing reads the customer-facing switches.
-  assert.deepEqual(users.sort(), ['functions/assistant-knowledge-admin.mjs', 'src/bootstrap/services.mjs'], 'only the staff knowledge API uses the assistant');
+  // AI-2D1 (owner authorisation "AI-2D1 Implementation", §8: "a repeatable, idempotent local draft import procedure")
+  // adds one more, also for STAFF: a local tool that calls the staff knowledge API over HTTP as a signed-in author.
+  // It imports no assistant module (checked below), refuses any address but this machine, and is held to the same
+  // rule as the other two: it must not reach the customer assistant.
+  assert.deepEqual(users.sort(), ['functions/assistant-knowledge-admin.mjs', 'scripts/assistant/import-knowledge-drafts.mjs', 'src/bootstrap/services.mjs'], 'only the staff knowledge API, and the local staff tool that calls it, use the assistant');
+  const importer = readFileSync(join(root, 'scripts', 'assistant', 'import-knowledge-drafts.mjs'), 'utf8');
+  assert.deepEqual(importsOf(importer).filter(i => !i.startsWith('node:')), [], 'the import tool imports nothing but Node built-ins: no assistant module, no database');
+  assert.match(importer, /const LOCAL = \/\^http:\\\/\\\/\(localhost\|127\\\.0\\\.0\\\.1\|\\\[::1\\\]\)/, 'local addresses only');
+  assert.deepEqual([...importer.matchAll(/request\('(GET|POST|PUT|DELETE)', `\$\{BASE\}([^`?]*)/g)].map(m => `${m[1]} ${m[2]}`).sort(), ['GET /articles', 'POST /articles'], 'it reads the list and creates drafts; it calls no other route');
   for (const file of users) assert.doesNotMatch(readFileSync(join(root, file), 'utf8'), /aiAssistantFlag|AI_ASSISTANT|assistant-service|createAssistantService|assistant\/mock-|assistant\/provider/, `${file} must not reach the customer assistant`);
   // bfast mounts exported objects that have a path and a handler. The assistant exports none.
   for (const file of assistantFiles()) assert.doesNotMatch(source(file), /\bonRequest\b|\bonGuard\b|method:\s*'(get|post|put|delete)'/, file);
