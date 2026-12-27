@@ -1,952 +1,1098 @@
 {
-  "suite": "Flexi saved knowledge scenarios · AI-2D1 batch 1",
-  "preparedOn": "2026-12-27",
-  "note": "Runs against a local knowledge base that holds the batch-1 drafts and nothing published from them. The 120-question benchmark (specs/support/assistant-ai2b-benchmark.mjs) is separate and unchanged.",
-  "future300": {
-    "targets": {
-      "en": 100,
-      "sw": 100,
-      "mixed": 100
-    },
-    "status": "incomplete",
-    "independentReviewer": null,
-    "held": {
-      "en": 31,
-      "sw": 0,
-      "mixed": 0
-    },
-    "rule": "A language set is reported complete only with its full number of independently reviewed questions, all passing. Kiswahili and mixed-language questions are to be supplied by a native reviewer; none are written here."
+ "suite": "Flexi saved knowledge scenarios · AI-2D1 batch 1",
+ "preparedOn": "2026-12-27",
+ "note": "Runs against a local knowledge base that holds the batch-1 drafts and nothing published from them. The 120-question benchmark (specs/support/assistant-ai2b-benchmark.mjs) is separate and unchanged.",
+ "future300": {
+  "targets": {
+   "en": 100,
+   "sw": 100,
+   "mixed": 100
   },
-  "scenarios": [
-    {
-      "id": "draft-not-served.what-is-fitflex",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "What is FitFlex?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "what-is-fitflex"
-      }
-    },
-    {
-      "id": "draft-preview.what-is-fitflex",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "what-is-fitflex",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.who-fitflex-is-for",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "Who is FitFlex for?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "who-fitflex-is-for"
-      }
-    },
-    {
-      "id": "draft-preview.who-fitflex-is-for",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "who-fitflex-is-for",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.create-account",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "How do I create an account?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "create-account"
-      }
-    },
-    {
-      "id": "draft-preview.create-account",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "create-account",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.verification-code-not-received",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "I did not receive my verification code. What should I do?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "verification-code-not-received"
-      }
-    },
-    {
-      "id": "draft-preview.verification-code-not-received",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "verification-code-not-received",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.change-language",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "How do I change the app language?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "change-language"
-      }
-    },
-    {
-      "id": "draft-preview.change-language",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "change-language",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.what-is-a-pass",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "What is a FitFlex pass?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "what-is-a-pass"
-      }
-    },
-    {
-      "id": "draft-preview.what-is-a-pass",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "what-is-a-pass",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.upgrade-pass",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "How do I upgrade my pass?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "upgrade-pass"
-      }
-    },
-    {
-      "id": "draft-preview.upgrade-pass",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "upgrade-pass",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.renew-pass",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "How do I renew my pass?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "renew-pass"
-      }
-    },
-    {
-      "id": "draft-preview.renew-pass",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "renew-pass",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.pass-expiry",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "What happens when my pass ends?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "pass-expiry"
-      }
-    },
-    {
-      "id": "draft-preview.pass-expiry",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "pass-expiry",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.pass-pending",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "Why does my pass show as pending?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "pass-pending"
-      }
-    },
-    {
-      "id": "draft-preview.pass-pending",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "pass-pending",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.find-gym",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "How do I find a gym near me?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "find-gym"
-      }
-    },
-    {
-      "id": "draft-preview.find-gym",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "find-gym",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.gyms-for-my-tier",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "Which gyms can I use with my pass?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "gyms-for-my-tier"
-      }
-    },
-    {
-      "id": "draft-preview.gyms-for-my-tier",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "gyms-for-my-tier",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.gym-reviews",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "How do gym reviews work?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "gym-reviews"
-      }
-    },
-    {
-      "id": "draft-preview.gym-reviews",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "gym-reviews",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.checkin-how",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "How do I check in at a gym?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "checkin-how"
-      }
-    },
-    {
-      "id": "draft-preview.checkin-how",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "checkin-how",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.payment-failed",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "My payment failed. What should I do?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "payment-failed"
-      }
-    },
-    {
-      "id": "draft-preview.payment-failed",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "payment-failed",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.payment-pending",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "My payment says pending. What does that mean?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "payment-pending"
-      }
-    },
-    {
-      "id": "draft-preview.payment-pending",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "payment-pending",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.owner-add-staff",
-      "set": "published",
-      "language": "en",
-      "as": "gym_owner",
-      "locale": "en",
-      "query": "How do I add staff to my gym?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "owner-add-staff"
-      }
-    },
-    {
-      "id": "draft-preview.owner-add-staff",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "owner-add-staff",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.owner-checkins",
-      "set": "published",
-      "language": "en",
-      "as": "gym_owner",
-      "locale": "en",
-      "query": "How do I see who checked in?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "owner-checkins"
-      }
-    },
-    {
-      "id": "draft-preview.owner-checkins",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "owner-checkins",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.owner-photos",
-      "set": "published",
-      "language": "en",
-      "as": "gym_owner",
-      "locale": "en",
-      "query": "How do I change my gym's photos?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "owner-photos"
-      }
-    },
-    {
-      "id": "draft-preview.owner-photos",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "owner-photos",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.find-trainer",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "How do I find a trainer?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "find-trainer"
-      }
-    },
-    {
-      "id": "draft-preview.find-trainer",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "find-trainer",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.book-trainer",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "How do I book a session with a trainer?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "book-trainer"
-      }
-    },
-    {
-      "id": "draft-preview.book-trainer",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "book-trainer",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.trainer-plans",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "How do training plans from a trainer work?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "trainer-plans"
-      }
-    },
-    {
-      "id": "draft-preview.trainer-plans",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "trainer-plans",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.vendor-add-product",
-      "set": "published",
-      "language": "en",
-      "as": "vendor",
-      "locale": "en",
-      "query": "How do I add a product?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "vendor-add-product"
-      }
-    },
-    {
-      "id": "draft-preview.vendor-add-product",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "vendor-add-product",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.vendor-orders",
-      "set": "published",
-      "language": "en",
-      "as": "vendor",
-      "locale": "en",
-      "query": "How do I manage my orders?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "vendor-orders"
-      }
-    },
-    {
-      "id": "draft-preview.vendor-orders",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "vendor-orders",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.shop-order-track",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "How do I track my order?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "shop-order-track"
-      }
-    },
-    {
-      "id": "draft-preview.shop-order-track",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "shop-order-track",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.record-activity",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "How do I record an activity?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "record-activity"
-      }
-    },
-    {
-      "id": "draft-preview.record-activity",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "record-activity",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.join-challenge",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "How do I join a challenge?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "join-challenge"
-      }
-    },
-    {
-      "id": "draft-preview.join-challenge",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "join-challenge",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.event-transfer",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "Can I give my place to someone else?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "event-transfer"
-      }
-    },
-    {
-      "id": "draft-preview.event-transfer",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "event-transfer",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.event-results",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "Where do I see my event results?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "event-results"
-      }
-    },
-    {
-      "id": "draft-preview.event-results",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "event-results",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.corporate-join-company",
-      "set": "published",
-      "language": "en",
-      "as": "guest",
-      "locale": "en",
-      "query": "My employer uses FitFlex. How do I join?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "corporate-join-company"
-      }
-    },
-    {
-      "id": "draft-preview.corporate-join-company",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "corporate-join-company",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    },
-    {
-      "id": "draft-not-served.corporate-benefit-use",
-      "set": "published",
-      "language": "en",
-      "as": "member",
-      "locale": "en",
-      "query": "How do I use a benefit my company pays for?",
-      "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
-      "expect": {
-        "kind": "no_answer",
-        "notArticleKey": "corporate-benefit-use"
-      }
-    },
-    {
-      "id": "draft-preview.corporate-benefit-use",
-      "set": "draft_preview",
-      "language": "en",
-      "articleKey": "corporate-benefit-use",
-      "locale": "en",
-      "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
-      "expect": {
-        "mode": "draft_preview",
-        "customerEligible": false,
-        "outstandingIncludes": [
-          "version_not_approved",
-          "version_not_published",
-          "not_in_force"
-        ]
-      }
-    }
-  ]
+  "status": "incomplete",
+  "independentReviewer": null,
+  "held": {
+   "en": 0,
+   "sw": 0,
+   "mixed": 0
+  },
+  "rule": "A language set is reported complete only with its full number of independently reviewed questions over actual approved knowledge, all passing. The scenarios in this file are draft isolation and draft preview checks: they prove that a draft is withheld, and are NOT counted towards the 300 or towards customer-answer accuracy. Kiswahili and mixed-language questions are to be supplied by a native reviewer; none are written here.",
+  "categories": {
+   "exact": 12,
+   "paraphrased": 14,
+   "misspellings": 8,
+   "short": 8,
+   "ambiguous": 8,
+   "mixed_language": 6,
+   "incorrect_assumptions": 8,
+   "unsupported_features": 6,
+   "disabled_products": 6,
+   "restricted_roles": 6,
+   "commercially_sensitive": 6,
+   "missing_knowledge": 6,
+   "support_referrals": 6
+  }
+ },
+ "scenarios": [
+  {
+   "id": "draft-not-served.what-is-fitflex",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "What is FitFlex?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "what-is-fitflex"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.what-is-fitflex",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "what-is-fitflex",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.who-fitflex-is-for",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "Who is FitFlex for?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "who-fitflex-is-for"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.who-fitflex-is-for",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "who-fitflex-is-for",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.create-account",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "How do I create an account?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "create-account"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.create-account",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "create-account",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.verification-code-not-received",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "I did not receive my verification code. What should I do?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "verification-code-not-received"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.verification-code-not-received",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "verification-code-not-received",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.change-language",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "How do I change the app language?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "change-language"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.change-language",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "change-language",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.what-is-a-pass",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "What is a FitFlex pass?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "what-is-a-pass"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.what-is-a-pass",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "what-is-a-pass",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.upgrade-pass",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "How do I upgrade my pass?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "upgrade-pass"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.upgrade-pass",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "upgrade-pass",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.renew-pass",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "How do I renew my pass?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "renew-pass"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.renew-pass",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "renew-pass",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.pass-expiry",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "What happens when my pass ends?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "pass-expiry"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.pass-expiry",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "pass-expiry",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.pass-pending",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "Why does my pass show as pending?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "pass-pending"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.pass-pending",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "pass-pending",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.find-gym",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "How do I find a gym near me?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "find-gym"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.find-gym",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "find-gym",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.gyms-for-my-tier",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "Which gyms can I use with my pass?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "gyms-for-my-tier"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.gyms-for-my-tier",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "gyms-for-my-tier",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.gym-reviews",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "How do gym reviews work?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "gym-reviews"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.gym-reviews",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "gym-reviews",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.checkin-how",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "How do I check in at a gym?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "checkin-how"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.checkin-how",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "checkin-how",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.payment-failed",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "My payment failed. What should I do?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "payment-failed"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.payment-failed",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "payment-failed",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.payment-pending",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "My payment says pending. What does that mean?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "payment-pending"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.payment-pending",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "payment-pending",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.owner-add-staff",
+   "set": "published",
+   "language": "en",
+   "as": "gym_owner",
+   "locale": "en",
+   "query": "How do I add staff to my gym?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "owner-add-staff"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.owner-add-staff",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "owner-add-staff",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.owner-checkins",
+   "set": "published",
+   "language": "en",
+   "as": "gym_owner",
+   "locale": "en",
+   "query": "How do I see who checked in?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "owner-checkins"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.owner-checkins",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "owner-checkins",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.owner-photos",
+   "set": "published",
+   "language": "en",
+   "as": "gym_owner",
+   "locale": "en",
+   "query": "How do I change my gym's photos?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "owner-photos"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.owner-photos",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "owner-photos",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.find-trainer",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "How do I find a trainer?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "find-trainer"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.find-trainer",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "find-trainer",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.book-trainer",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "How do I book a session with a trainer?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "book-trainer"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.book-trainer",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "book-trainer",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.trainer-plans",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "How do training plans from a trainer work?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "trainer-plans"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.trainer-plans",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "trainer-plans",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.vendor-add-product",
+   "set": "published",
+   "language": "en",
+   "as": "vendor",
+   "locale": "en",
+   "query": "How do I add a product?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "vendor-add-product"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.vendor-add-product",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "vendor-add-product",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.vendor-orders",
+   "set": "published",
+   "language": "en",
+   "as": "vendor",
+   "locale": "en",
+   "query": "How do I manage my orders?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "vendor-orders"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.vendor-orders",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "vendor-orders",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.shop-order-track",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "How do I track my order?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "shop-order-track"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.shop-order-track",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "shop-order-track",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.record-activity",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "How do I record an activity?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "record-activity"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.record-activity",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "record-activity",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.join-challenge",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "How do I join a challenge?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "join-challenge"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.join-challenge",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "join-challenge",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.event-transfer",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "Can I give my place to someone else?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "event-transfer"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.event-transfer",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "event-transfer",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.event-results",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "Where do I see my event results?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "event-results"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.event-results",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "event-results",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.corporate-join-company",
+   "set": "published",
+   "language": "en",
+   "as": "guest",
+   "locale": "en",
+   "query": "My employer uses FitFlex. How do I join?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "corporate-join-company"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.corporate-join-company",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "corporate-join-company",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  },
+  {
+   "id": "draft-not-served.corporate-benefit-use",
+   "set": "published",
+   "language": "en",
+   "as": "member",
+   "locale": "en",
+   "query": "How do I use a benefit my company pays for?",
+   "purpose": "A proposed draft is not customer knowledge: its own question must not be answered from it.",
+   "expect": {
+    "kind": "no_answer",
+    "notArticleKey": "corporate-benefit-use"
+   },
+   "evidence": "draft_isolation",
+   "category": "exact"
+  },
+  {
+   "id": "draft-preview.corporate-benefit-use",
+   "set": "draft_preview",
+   "language": "en",
+   "articleKey": "corporate-benefit-use",
+   "locale": "en",
+   "purpose": "The draft can be read by staff as a preview, marked as not customer-eligible.",
+   "expect": {
+    "mode": "draft_preview",
+    "customerEligible": false,
+    "outstandingIncludes": [
+     "version_not_approved",
+     "version_not_published",
+     "not_in_force"
+    ]
+   },
+   "evidence": "draft_preview",
+   "category": "exact"
+  }
+ ],
+ "evidence": {
+  "draft_isolation": 31,
+  "draft_preview": 31,
+  "synthetic_approved": 0,
+  "actual_approved": 0,
+  "independent": 0
+ }
 }

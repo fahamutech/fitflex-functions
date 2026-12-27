@@ -186,6 +186,13 @@ export function requestKind(text) {
 }
 
 const C = NOT_SERVABLE;
+/**
+ * Payment questions get the conservative payment wording whenever Flexi has no answer to give (AI-2D2 §4.3): it never
+ * states a payment's status and never suggests paying again. Matching words only; nothing here is shown to a customer.
+ */
+const PAYMENT_WORDS = /\b(pay|pays|paid|paying|payment|payments|refund|refunds|refunded|deducted|charged|debited|malipo|lipa|nimelipa|kulipa|rejesho|imekatwa)\b/;
+export const isPaymentQuestion = text => PAYMENT_WORDS.test(core(text ?? ''));
+const PAYMENT_CARE_KINDS = new Set(['no_answer', 'not_available', 'unavailable_now']);
 /** Why a blocked article is blocked, reduced to the one safe thing a customer may be told. Most specific first. */
 function customerKindFor(reasons) {
   const has = (...codes) => codes.some(code => reasons.includes(code));
@@ -352,11 +359,12 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
     const top = blocked[0];
     const customerKind = customerKindFor(top.reasons);
     const outcome = customerKind === 'no_answer' ? OUTCOMES.NO_MATCH : customerKind === 'unavailable_now' ? OUTCOMES.UNAVAILABLE : OUTCOMES.RESTRICTED;
-    return done(outcome, { kind: customerKind }, { reasonCodes: [...top.reasons], availability: top.availability });
+    const payment = PAYMENT_CARE_KINDS.has(customerKind) && (top.productKey === 'payments' || isPaymentQuestion(query));
+    return done(outcome, { kind: customerKind, ...(payment ? { topic: 'payment' } : {}) }, { reasonCodes: [...top.reasons], availability: top.availability });
   }
   // Staff diagnostics only: say when the question matched something hidden outright. The customer reply is the same
   // "no information" either way.
   const hidden = blockedAll()[0];
   if (hidden) diagnostics.blocked = [{ articleKey: hidden.articleKey, version: hidden.version, productKey: hidden.productKey, score: hidden.score, matchReason: hidden.matchReason, reasons: hidden.reasons, classification: hidden.availability?.classification ?? null }];
-  return done(OUTCOMES.NO_MATCH, { kind: 'no_answer' }, { reasonCodes: hidden ? [...hidden.reasons] : ['no_approved_match'] });
+  return done(OUTCOMES.NO_MATCH, { kind: 'no_answer', ...(isPaymentQuestion(query) ? { topic: 'payment' } : {}) }, { reasonCodes: hidden ? [...hidden.reasons] : ['no_approved_match'] });
 }

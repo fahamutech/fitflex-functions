@@ -491,11 +491,22 @@
    "sourceRef": "Visits in Recent activity (48h window)",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "ready_to_draft",
-   "missingDecision": null,
+   "readiness": "blocked",
+   "missingDecision": "The approved procedure when a check-in is missing: who corrects it (the gym or FitFlex support), what the member must show, and any time limit.",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "ready_to_draft",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "ready_to_draft",
+     "to": "blocked",
+     "decidedBy": "Product owner",
+     "reason": "No verified remedy. The 48-hour window in the app is for logging what you did during a visit that WAS recorded; nothing lets a member add a missing check-in.",
+     "decision": "KD-17"
+    }
+   ]
   },
   {
    "number": 34,
@@ -581,11 +592,22 @@
    "sourceRef": "App payments screen",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "ready_to_draft",
-   "missingDecision": null,
+   "readiness": "blocked",
+   "missingDecision": "Which document FitFlex issues as a receipt for each kind of payment, and its fiscal status (the fiscal-receipt questions Q-37 to Q-49 are with counsel).",
    "businessOwner": "Founder / Finance",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "originalReadiness": "ready_to_draft",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "ready_to_draft",
+     "to": "blocked",
+     "decidedBy": "Product owner",
+     "reason": "Only a shop-order receipt (copy or download) was verified. For passes and sessions the app shows the payment, not a receipt.",
+     "decision": "KD-09"
+    }
+   ]
   },
   {
    "number": 40,
@@ -746,11 +768,22 @@
    "sourceRef": "gym-pass-service",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "ready_to_draft",
-   "missingDecision": null,
+   "readiness": "blocked",
+   "missingDecision": "The owner-facing steps (portal or app), who may create a pass, and whether FitFlex reviews it before members see it.",
    "businessOwner": "Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "partner-facing"
+   "sensitivity": "partner-facing",
+   "originalReadiness": "ready_to_draft",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "ready_to_draft",
+     "to": "blocked",
+     "decidedBy": "Product owner",
+     "reason": "The member side (buying a gym's own pass) was verified in the app wording; the owner's steps for creating one were not verified in this round.",
+     "decision": "KD-16"
+    }
+   ]
   },
   {
    "number": 51,
@@ -926,11 +959,22 @@
    "sourceRef": "vendor-settlement-service",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "ready_to_draft",
-   "missingDecision": null,
+   "readiness": "blocked",
+   "missingDecision": "The confirmed vendor payout cycle, how commission is shown on a statement, and approved wording for both.",
    "businessOwner": "Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "partner-facing"
+   "sensitivity": "partner-facing",
+   "originalReadiness": "ready_to_draft",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "ready_to_draft",
+     "to": "blocked",
+     "decidedBy": "Product owner",
+     "reason": "The app says FitFlex pays vendors each week after its commission. That is a payout-timing and commission promise, and payouts are made by hand today.",
+     "decision": "KD-10"
+    }
+   ]
   },
   {
    "number": 63,
@@ -1421,11 +1465,22 @@
    "sourceRef": "Reports / moderation module",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "ready_to_draft",
-   "missingDecision": null,
+   "readiness": "blocked",
+   "missingDecision": "The approved way to report a gym, the support destination and hours, and what the member is told happens next.",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "ready_to_draft",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "ready_to_draft",
+     "to": "blocked",
+     "decidedBy": "Product owner",
+     "reason": "No member flow for reporting a gym was found in the released app (reporting exists for posts and for a check-in that was not yours).",
+     "decision": "KD-18"
+    }
+   ]
   },
   {
    "number": 96,

@@ -11,7 +11,7 @@
 // repeated by the database.
 import { createRequire } from 'node:module';
 import { KB_PERMISSIONS as P, KB_CATEGORIES, KB_LOCALES, STORED_STATUSES, DISPLAY_STATES, AUDIENCES, SENSITIVITIES, TRANSITIONS, SENSITIVE_CATEGORIES,
-  STATUS, KB_CAPABILITIES, displayState, versionInForce, translationProblem, needsOwnLanguage, NOT_SERVABLE } from './knowledge-rules.mjs';
+  STATUS, KB_CAPABILITIES, displayState, versionInForce, translationProblem, needsOwnLanguage, NOT_SERVABLE, CUSTOMER_CHANNEL, classifyEligibility } from './knowledge-rules.mjs';
 import { OUTCOMES } from './retrieval-rules.mjs';
 import { KNOWN_ROLES } from '../capability-policy.mjs';
 import { customerReply } from './knowledge-copy.mjs';
@@ -231,15 +231,52 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
         .sort((x, y) => +new Date(x.inForceExpiresAt) - +new Date(y.inForceExpiresAt)).slice(0, 20)
         .map(a => ({ articleId: a.id, articleKey: a.articleKey, title: a.title, expiresAt: a.inForceExpiresAt, synthetic: a.synthetic })),
       products: { total: register.length, confirmed: count(register, p => p.confirmation === 'confirmed'), awaitingConfirmation: count(register, p => p.confirmation === 'unconfirmed'), declined: count(register, p => p.confirmation === 'declined') },
-      planning: {
-        planned: FAQ_INVENTORY.length, readyToDraft: count(FAQ_INVENTORY, i => i.readiness === 'ready_to_draft'), blocked: count(FAQ_INVENTORY, i => i.readiness === 'blocked'),
-        // Planned questions that now have a REAL article, and a published one. A synthetic record never counts.
-        written: count(FAQ_INVENTORY, i => real.some(a => a.articleKey === i.articleKey)),
-        inForce: count(FAQ_INVENTORY, i => real.some(a => a.articleKey === i.articleKey && a.inForceVersionId != null)),
-      },
+      // Where real articles stand, each counted from the stored records (AI-2D2 §4.2). Nothing is a percentage.
+      pipeline: pipelineOf(real),
+      customerChannel: CUSTOMER_CHANNEL,
+      planning: planningTotals(real),
       usage: { available: false, reason: 'not_collected_customer_assistant_is_off' },
     };
   });
+
+  /**
+   * A planned question is in exactly ONE place: drafted (a real article exists under its key), awaiting drafting
+   * (planned as ready, nothing written yet) or blocked. So nothing is ever counted as both drafted and still to draft.
+   */
+  const planningStateOf = (item, realKeys) => (realKeys.has(item.articleKey) ? 'drafted' : item.readiness === 'ready_to_draft' ? 'awaiting_drafting' : 'blocked');
+  function planningTotals(real) {
+    const keys = new Set(real.map(a => a.articleKey));
+    const inForce = new Set(real.filter(a => a.inForceVersionId != null).map(a => a.articleKey));
+    const n = test => FAQ_INVENTORY.filter(test).length;
+    const drafted = n(i => planningStateOf(i, keys) === 'drafted');
+    const awaitingDrafting = n(i => planningStateOf(i, keys) === 'awaiting_drafting');
+    return {
+      planned: FAQ_INVENTORY.length, drafted, awaitingDrafting, blocked: n(i => planningStateOf(i, keys) === 'blocked'),
+      // The planning record itself: what the first plan called ready, and what the owner has since returned to blocked.
+      originallyReady: n(i => (i.originalReadiness ?? i.readiness) === 'ready_to_draft'), returnedToBlocked: n(i => i.originalReadiness === 'ready_to_draft' && i.readiness === 'blocked'),
+      // Earlier names, kept for callers written against AI-2C: `written` is `drafted`, `readyToDraft` is `awaitingDrafting`.
+      written: drafted, readyToDraft: awaitingDrafting,
+      inForce: n(i => inForce.has(i.articleKey)),
+    };
+  }
+  function pipelineOf(real) {
+    const n = test => real.filter(test).length;
+    const newest = a => a.versions[0] ?? null;
+    const publishedReal = real.filter(a => a.inForceVersionId != null);
+    return {
+      written: real.length,
+      awaitingReview: n(a => a.state === STATUS.PENDING_REVIEW),
+      changesRequested: n(a => a.state === STATUS.CHANGES_REQUESTED),
+      awaitingBusinessDecisions: FAQ_INVENTORY.filter(i => planningStateOf(i, new Set(real.map(a => a.articleKey))) === 'blocked').length,
+      approved: n(a => a.state === STATUS.APPROVED),
+      // Approved, English approved and the source checked: nothing but the publish step is left.
+      publicationReady: n(a => a.state === STATUS.APPROVED && newest(a)?.languageStatus.en === 'approved' && newest(a)?.sourceVerifiedAt != null),
+      published: publishedReal.length,
+      // Published AND a customer channel exists. There is no channel, so this is 0 whatever is published.
+      customerEligible: CUSTOMER_CHANNEL.available ? publishedReal.length : 0,
+      translation: { english: n(a => newest(a)?.languageStatus.en === 'approved'), kiswahili: n(a => newest(a)?.languageStatus.sw === 'approved'), of: real.length },
+    };
+  }
 
   /** Every recorded step, newest first, a page at a time (the dashboard's "View all activity"). Read-only. */
   const activity = (user, query = {}) => as(user, ANY, async () => {
@@ -259,14 +296,14 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
   const readiness = user => as(user, ANY, async () => {
     const all = await catalogue();
     const written = Object.fromEntries(all.map(a => [a.articleKey, a]));
-    const items = FAQ_INVENTORY.map(i => ({ ...i, categoryName: KB_CATEGORIES[i.categoryKey] ?? null, article: written[i.articleKey] ? { id: written[i.articleKey].id, state: written[i.articleKey].state, inForce: written[i.articleKey].inForceVersionId != null } : null }));
+    const realKeys = new Set(all.filter(a => !a.synthetic).map(a => a.articleKey));
+    const items = FAQ_INVENTORY.map(i => ({ ...i, planningState: planningStateOf(i, realKeys), categoryName: KB_CATEGORIES[i.categoryKey] ?? null, article: written[i.articleKey] ? { id: written[i.articleKey].id, state: written[i.articleKey].state, inForce: written[i.articleKey].inForceVersionId != null } : null }));
     const tally = (pick) => { const out = {}; for (const i of items) { const k = pick(i) ?? 'none'; out[k] = (out[k] ?? 0) + 1; } return out; };
     return {
       source: 'docs/ai/flexi-faq-inventory-first-100.md', isPlanningData: true,
       totals: {
-        planned: items.length, readyToDraft: items.filter(i => i.readiness === 'ready_to_draft').length, blocked: items.filter(i => i.readiness === 'blocked').length,
+        ...planningTotals(all.filter(a => !a.synthetic)),
         missingDecision: items.filter(i => i.missingDecision).length, missingSource: items.filter(i => !i.hasSource).length,
-        written: items.filter(i => i.article).length, inForce: items.filter(i => i.article?.inForce).length,
         needsEnglish: items.filter(i => !i.article).length, needsKiswahili: items.length - items.filter(i => i.article && written[i.articleKey].versions[0]?.languageStatus.sw === 'approved').length,
       },
       bySensitivity: tally(i => i.sensitivity), byOwner: tally(i => i.businessOwner), byCategory: tally(i => i.categoryKey), byAudience: tally(i => i.audience),
@@ -396,7 +433,11 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
     // What staff need to judge the result: where the answer comes from, what the product's standing is under this request's assumptions, and
     // how far each language has got. Read for staff only; none of it is in the customer reply.
     let about = null;
+    let subjectSynthetic = false;
+    const anyAssumed = (assume.environment != null && assume.environment !== realEnvironment) || Object.keys(controls).length > 0 || Object.keys(assume.products ?? {}).length > 0
+      || typeof assume.pilotMember === 'boolean' || typeof assume.eligible === 'boolean' || typeof assume.commerciallyAvailable === 'boolean';
     if (subject) {
+      subjectSynthetic = (await catalogue()).find(a => a.articleKey === subject.articleKey)?.synthetic === true;
       const stored = (await catalogue()).find(a => a.articleKey === subject.articleKey)?.versions.find(v => v.version === subject.version) ?? null;
       const product = registerSummary(register).find(x => x.productKey === subject.productKey) ?? null;
       about = {
@@ -428,7 +469,13 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
       candidates: d.candidates ?? [],
       query: d.query ?? null, thresholds: d.thresholds ?? null, considered: d.considered ?? 0, showable: d.showable ?? 0,
       proposedCustomerResponse: reply,
-      customerDisplay: { eligible: result.outcome === OUTCOMES.HIGH_CONFIDENCE, kind: reply.kind },
+      // `eligible` is the knowledge rules' verdict for THIS request (made-up caller, any assumptions included). It is not
+      // a statement about real customers: that is `actualCustomerEligible`, with the classification and the checks behind it.
+      customerDisplay: {
+        eligible: result.outcome === OUTCOMES.HIGH_CONFIDENCE, kind: reply.kind,
+        ...classifyEligibility({ answered: result.outcome === OUTCOMES.HIGH_CONFIDENCE, hasSubject: Boolean(subject), synthetic: subjectSynthetic, assumed: anyAssumed, channelAvailable: CUSTOMER_CHANNEL.available }),
+        channel: CUSTOMER_CHANNEL,
+      },
       matchPointsAreNotProbabilities: true,
     };
   });
@@ -469,7 +516,11 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
       preview: true,
       // 'draft_preview' for anything a customer cannot be served; 'in_force' when this exact version is the one being served.
       mode: inForce && !outstanding.length ? 'in_force' : 'draft_preview',
-      customerEligible: inForce && !outstanding.length,
+      // In force is the version's own state. Whether a real customer could receive it also needs an actual (not
+      // synthetic) record and a customer channel: see `classification`.
+      customerEligible: inForce && !outstanding.length && !synthetic && CUSTOMER_CHANNEL.available,
+      classification: !(inForce && !outstanding.length) ? 'draft_preview_only' : synthetic ? 'simulation_only' : CUSTOMER_CHANNEL.available ? 'customer_eligible' : 'approved_but_restricted',
+      channel: CUSTOMER_CHANNEL,
       synthetic,
       article: { articleId: found.article.id, articleKey: found.article.articleKey, categoryKey: found.article.categoryKey },
       version: { versionId: version.id, version: version.version, status: version.status, displayState: version.displayState, revision: version.revision,

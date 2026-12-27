@@ -350,7 +350,12 @@ test('simulation: roles, languages, product availability, pilot and feature assu
   assert.deepEqual([hit.outcome, hit.caller, hit.matched.articleKey, hit.matched.version, hit.matched.language, hit.matched.matchReason, hit.matched.matchPoints],
     ['high_confidence', { as: 'guest', role: null, signedIn: false, locale: 'en' }, `${run}-sim-public`, 1, 'en', 'exact_question', 96]);
   assert.deepEqual([hit.availability.allowed, hit.availability.classification, hit.availability.reasons, hit.reasonCodes, hit.restrictions], [true, 'LIVE', [], [], []]);
-  assert.deepEqual([hit.proposedCustomerResponse.kind, hit.proposedCustomerResponse.text, hit.customerDisplay], ['answer', 'Synthetic: public.', { eligible: true, kind: 'answer' }]);
+  assert.deepEqual([hit.proposedCustomerResponse.kind, hit.proposedCustomerResponse.text, hit.customerDisplay], ['answer', 'Synthetic: public.', {
+    // AI-2D2 §4.1: the rules served it for this made-up request, and it is still NOT customer-eligible: the record is synthetic and no customer channel exists.
+    eligible: true, kind: 'answer', classification: 'simulation_only', actualCustomerEligible: false,
+    checks: { servedByKnowledgeRules: true, actualRecord: false, realConditions: hit.customerDisplay.checks.realConditions, customerChannel: false },
+    channel: { available: false, reason: 'no_customer_channel' },
+  }]);
   assert.equal(hit.matchPointsAreNotProbabilities, true);
   assert.deepEqual(Object.keys(hit.productPermissions).sort(), ['direct', 'explain', 'initiate_action', 'recommend', 'retrieve_personal', 'show']);
   // By stable key, and in Kiswahili (no Kiswahili written: English with the notice).

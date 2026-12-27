@@ -105,7 +105,7 @@ D = [
   'Step counting and push are built; iOS push is not confirmed and neither has had a real-device check.', 'None found.',
   ['A. Real-device checks on Android and iPhone, then write.', 'B. Generic "check permissions" answers.'], 'A.', 'Product / Operations', 'Public', 'Legal: no. Finance: no', 'Low'),
 ]
-covered = sorted(n for d in D for n in d[2]); blocked = sorted(i['number'] for i in INV if i['readiness'] != 'ready_to_draft')
+covered = sorted(n for d in D for n in d[2]); blocked = sorted(i['number'] for i in INV if (i.get('originalReadiness') or i['readiness']) != 'ready_to_draft')  # the first plan's 64 (AI-2D2 keeps that on each item)
 assert covered == blocked, (set(blocked) - set(covered), set(covered) - set(blocked))
 assert sorted(n for d in D for n in d[3]) == sorted(n['number'] for n in E['notDrafted'])
 o = ["# Flexi · knowledge decision backlog\n", "Prepared 2026-12-27 for product owner review. **Every decision below is open. Nothing is accepted by this document, and every recommendation is a proposal.**\n",
