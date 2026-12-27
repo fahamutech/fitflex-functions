@@ -10,13 +10,17 @@ import {
 // Facts this module must not work out for itself, because the code that owns them can reach a network or a database
 // and the assistant imports neither. The start-up code hands them in once (wireRuntimeProbes); until it does, each
 // answers "no".
-const probes = { liveCollection: () => false };
+const probes = { liveCollection: () => false, rewardsOn: () => false };
 /**
  *   liveCollection  () => boolean: money is collected for real, i.e. the payment settings are complete AND point at
  *                   the live environment (src/integrations/payments/azampay.mjs `azampaySettings().environment`).
+ *   rewardsOn       () => boolean: the Rewards programme's own master switch says it is on, read by the function the
+ *                   programme itself uses. One yes/no fact: no gym, no member, no balance, and nothing is written.
+ *                   (Owner approval 2026-12-24, docs/ai/flexi-rewards-availability-proposal.md.)
  */
-export function wireRuntimeProbes({ liveCollection } = {}) {
+export function wireRuntimeProbes({ liveCollection, rewardsOn } = {}) {
   if (typeof liveCollection === 'function') probes.liveCollection = liveCollection;
+  if (typeof rewardsOn === 'function') probes.rewardsOn = rewardsOn;
 }
 /** UAT exactly as src/infra/uat-database-guard.mjs defines it (`isUatMode`); a spec holds the two together. */
 const isUatMode = env => env.FITFLEX_ENV === 'uat';
@@ -33,11 +37,14 @@ export const RUNTIME_CONTROLS = Object.freeze({
   PARTNER_PLANS: partnerPlansOn,
   PARTNER_COMMERCIAL_CENTRE: partnerCentreOn,
   PROGRAMMES_CATALOGUE: programmesCatalogueOn,
+  // Handed in at start-up; this file imports nothing from the Rewards module. Not wired, false, a probe that throws
+  // or anything but `true` is "no". "Yes" opens nothing on its own: classification, business confirmation and
+  // eligibility are decided elsewhere and still refuse first (product-availability.mjs).
+  REWARDS_PROGRAMME: () => { try { return probes.rewardsOn() === true; } catch { return false; } },
   SHOP_HOME_V2: shopHomeV2On,
   WEB_GYM_PROFILE: webGymProfileOn,
   WEB_QR_CHECKIN: webQrCheckinOn,
 });
-// Not here on purpose: the Rewards switches (see the note on `rewards` in product-availability.mjs).
 export const RUNTIME_CONTROL_NAMES = Object.freeze(Object.keys(RUNTIME_CONTROLS));
 
 /** → { NAME: boolean } for every known control, as the running process sees them now. */

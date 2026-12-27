@@ -137,9 +137,8 @@ export const PRODUCT_REGISTER = Object.freeze({
   privacy: { classification: 'LIVE', controls: [], permissions: ['explain', 'direct'] },
   terms: { classification: 'LIVE', controls: [], permissions: ['explain', 'direct'] },
   // Built, switch off in live.
-  // REWARDS_PROGRAMME is deliberately not wired in runtime-controls.mjs: the Rewards module has a guard spec that
-  // lists every file allowed to refer to it, and adding Flexi to that list is the owner's call. Until then the
-  // control is unknown here, and unknown is refused.
+  // REWARDS_PROGRAMME is one read-only yes/no handed in at start-up (runtime-controls.mjs `rewardsOn`). It can only
+  // take away: the entry stays DISABLED and unconfirmed, so a switch that is on still makes nothing available.
   rewards: { classification: 'DISABLED', controls: ['REWARDS_PROGRAMME'], permissions: ['explain', 'direct', 'retrieve_personal'], personalRoles: ['member'] },
   gym_directory: { classification: 'DISABLED', controls: ['GYM_DIRECTORY'], permissions: ['explain', 'show', 'direct'] },
   partner_plans: { classification: 'DISABLED', controls: ['PARTNER_PLANS'], permissions: ['explain', 'direct'] },
