@@ -76,7 +76,8 @@ async function campaign(gymId, owner, categories, reward, extra = {}) {
     stampsRequired: 3, inventoryTotal: 25, rewardValidityDays: 30, estimatedCostTzs: 1000, startsAt: eatDay(daysAgo(60)), endsAt: eatDay(daysAgo(-40)),
     eligibleCategories: categories, ...extra } }), 'draft').campaign;
   c = ok(await campaigns.submit({ actor, gymId, campaignId: c.id, body: { version: c.version } }), 'submit').campaign;
-  c = ok(await campaigns.approve({ actor: admin, campaignId: c.id, body: { version: c.version } }), 'approve').campaign;
+  // M7-1B (D-R101): terms that reach FitFlex Pass visitors need the reviewer's exposure acknowledgement.
+  c = ok(await campaigns.approve({ actor: admin, campaignId: c.id, body: { version: c.version, passExposureAcknowledged: true, passExposureNote: 'Demo review (synthetic)' } }), 'approve').campaign;
   clock = daysAgo(60);
   ok(await lifecycle.run(), 'lifecycle');
   return { id: c.id, terms: (await db('LoyaltyCampaignTerms').where({ campaignId: c.id, status: 'approved' }).first('id')).id, gymId };
@@ -94,10 +95,12 @@ const stamp = async (id, at) => { clock = new Date(+at + 60_000); ok(await stamp
 const mix = await gym('Mji Mkongwe Fitness (demo)', ['direct', 'platform_pass']);
 const direct = await gym('Ngome Kongwe Gym (demo)', ['direct']);
 const passGym = await gym('Forodhani Pass Studio (demo)', ['direct', 'platform_pass']);
-const owner = await user('gym_operator', 'Demo Owner Three', { gymIds: [mix, direct, passGym] });
+const visitsGym = await gym('Nungwi Beach Gym (demo)', ['direct', 'platform_pass']);
+const owner = await user('gym_operator', 'Demo Owner Three', { gymIds: [mix, direct, passGym, visitsGym] });
 const combined = await campaign(mix, owner, ['direct', 'platform_pass'], { en: 'Free protein bar', sw: 'Baa ya protini ya bure' }, { welcomeCredits: 2 });
 const directOnly = await campaign(direct, owner, ['direct'], { en: 'Free towel hire', sw: 'Taulo ya bure' });
 const passOnly = await campaign(passGym, owner, ['platform_pass'], { en: 'Free stretching class', sw: 'Darasa la kunyoosha mwili la bure' });
+const threeVisits = await campaign(visitsGym, owner, ['platform_pass'], { en: 'Free coconut water', sw: 'Maji ya dafu ya bure' }, { passVisitsRequired: 3 });
 
 // 1 · Pass visitor with a recent visit (not joined): discovers the combined and Pass-only campaigns, never the direct-only one.
 const passNew = await user('member', 'Demo Eli Mwinyi');
@@ -129,10 +132,13 @@ await sub(moved.id, 'direct_sub', daysAgo(8), daysAgo(-22), mix); await stamp(aw
 //      so joining credits only the recent one (1 of 3).
 const outside = await user('member', 'Demo Baraka Mussa');
 await sub(outside.id, 'platform_pass', daysAgo(50), daysAgo(-10)); await visit(outside.id, mix, daysAgo(45)); await visit(outside.id, mix, daysAgo(40)); await visit(outside.id, mix, daysAgo(35)); await visit(outside.id, mix, daysAgo(3));
+// 12 · one Pass visit where the campaign asks for three: sees the campaign and why it cannot be joined yet (U-13).
+const fewVisits = await user('member', 'Demo Rukia Said');
+await sub(fewVisits.id, 'platform_pass', daysAgo(20), daysAgo(-10)); await visit(fewVisits.id, visitsGym, daysAgo(2));
 
 const session = u => ({ user: { id: u.id, userType: u.userType, displayName: u.displayName }, token: sign({ sub: u.id, userType: u.userType, ...(u.gymIds ? { gymIds: u.gymIds } : {}) }) });
-const people = { passNew, passExpired, directM, creditsOff, credits, rejoin, moved, outside, owner3: owner };
+const people = { passNew, passExpired, directM, creditsOff, credits, rejoin, moved, outside, fewVisits, owner3: owner };
 const sessions = Object.fromEntries(Object.entries(people).map(([k, u]) => [k, session(u)]));
-fs.writeFileSync(out, JSON.stringify({ database: name, gyms: { mix, direct, passGym }, campaigns: { combined: combined.id, directOnly: directOnly.id, passOnly: passOnly.id }, sessions, made }, null, 2), { mode: 0o600 });
-console.log(`m5b demo ready in ${name}: 3 gyms (combined, direct-only, Pass-only campaigns), ${Object.keys(people).length - 1} members. Sessions written to the output file.`);
+fs.writeFileSync(out, JSON.stringify({ database: name, gyms: { mix, direct, passGym, visitsGym }, campaigns: { combined: combined.id, directOnly: directOnly.id, passOnly: passOnly.id, threeVisits: threeVisits.id }, sessions, made }, null, 2), { mode: 0o600 });
+console.log(`m5b demo ready in ${name}: 4 gyms (combined, direct-only, Pass-only and three-visits campaigns), ${Object.keys(people).length - 1} members. Sessions written to the output file.`);
 process.exit(0);

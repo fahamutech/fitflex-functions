@@ -14,7 +14,8 @@
 //             --all: every uat_gd_* account in the database, testers included (use when testing ends)
 //   list      the UAT staff accounts, with their unused links and last session cut-off
 //
-// Roles: rep (directory), supervisor (directory_manage), gyms (gyms only). Without --testers, one account per role
+// Roles: rep (directory), supervisor (directory_manage), gyms (gyms only), and only when named with --only=rewards:
+// rewards (loyalty), the FitFlex reviewer of partner campaigns. Without --testers, one account per role
 // (uat_gd_rep …); with --testers=t1,t2, one per role and tester (uat_gd_rep_t1 …) so several people can test at once.
 //
 // Safety: needs FITFLEX_ENV=uat; refuses NODE_ENV=production, FITFLEX_USE_CI_DB=1, any database not named
@@ -24,14 +25,14 @@
 import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
 import knexFactory from 'knex';
-import { createUatSignInService, ROLE_PERMISSIONS, LINK_MINUTES, SESSION_HOURS, UAT_ACCOUNT } from '../src/services/uat-sign-in-service.mjs';
+import { createUatSignInService, DEFAULT_ROLES, ROLE_PERMISSIONS, LINK_MINUTES, SESSION_HOURS, UAT_ACCOUNT } from '../src/services/uat-sign-in-service.mjs';
 
 export const COMMANDS = ['accounts', 'links', 'revoke', 'list'];
-const ROLE_NAMES = { rep: 'UAT Field Representative', supervisor: 'UAT Directory Supervisor', gyms: 'UAT Gyms Only' };
+const ROLE_NAMES = { rep: 'UAT Field Representative', supervisor: 'UAT Directory Supervisor', gyms: 'UAT Gyms Only', rewards: 'UAT Rewards Reviewer' };
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** The accounts for these testers and roles (made-up names, reserved .test addresses). */
-export function plannedStaff({ testers = [], roles = Object.keys(ROLE_PERMISSIONS) } = {}) {
+export function plannedStaff({ testers = [], roles = DEFAULT_ROLES } = {}) {
   const tags = testers.length ? testers : [null];
   return tags.flatMap(tag => roles.map(role => ({
     role,
@@ -61,7 +62,7 @@ export function checkSettings({ env, args }) {
   const testers = opt('testers')?.split(',').map(s => s.trim().toLowerCase()).filter(Boolean) ?? [];
   const badTester = testers.find(t => !/^[a-z0-9]{1,12}$/.test(t));
   if (badTester) return no(`--testers: "${badTester}" must be 1–12 letters or digits.`);
-  const roles = opt('only')?.split(',').map(s => s.trim()).filter(Boolean) ?? Object.keys(ROLE_PERMISSIONS);
+  const roles = opt('only')?.split(',').map(s => s.trim()).filter(Boolean) ?? DEFAULT_ROLES;
   const unknown = roles.filter(r => !ROLE_PERMISSIONS[r]);
   if (unknown.length) return no(`--only: unknown ${unknown.join(', ')} (use ${Object.keys(ROLE_PERMISSIONS).join(', ')}).`);
   let portal = null;

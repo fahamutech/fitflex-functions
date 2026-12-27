@@ -124,7 +124,8 @@ const staff = await user('gym_staff', 'Demo Reception', { gymIds: [main], aclPer
 // M6d permission matrix (M6D.1): a second receptionist (two staff confirming at once), a manager with loyalty_manage
 // only (refused), ordinary staff (refused), and staff of the second gym only (refused at the main gym).
 const staff2 = await user('gym_staff', 'Demo Reception Two', { gymIds: [main], aclPermissions: ['checkins', 'loyalty_redeem'] });
-const manager = await user('gym_staff', 'Demo Manager', { gymIds: [main], aclPermissions: ['members', 'loyalty_manage'] });
+// The manager also looks after the second gym, which has no campaign yet: that is where a new one can be made in the app.
+const manager = await user('gym_staff', 'Demo Manager', { gymIds: [main, second], aclPermissions: ['members', 'loyalty_manage'] });
 const ordinary = await user('gym_staff', 'Demo Trainer Desk', { gymIds: [main], aclPermissions: ['checkins', 'members'] });
 const secondStaff = await user('gym_staff', 'Demo Stone Town Desk', { gymIds: [second], aclPermissions: ['checkins', 'loyalty_redeem'] });
 // M6d: members with a reward ready, one per partner scenario (confirm, unavailable, cancel, expiry, regenerate, …).
@@ -133,6 +134,9 @@ for (const [key, n] of [['juma', 'Demo Juma'], ['khadija', 'Demo Khadija'], ['la
   extra[key] = await user('member', n);
   await membership(extra[key].id, main, daysAgo(64), daysAgo(-30));
 }
+// A member of the second gym with no card and no reward: joins the campaign made there during the test.
+const fresh = await user('member', 'Demo Salma Ali');
+await membership(fresh.id, second, daysAgo(30), daysAgo(-30));
 await membership(ready.id, main, daysAgo(64), daysAgo(-30));
 await membership(lapsed.id, main, daysAgo(64), daysAgo(5));
 await membership(older.id, main, daysAgo(64), daysAgo(-30));
@@ -160,7 +164,7 @@ const olderRef = ok(await redemption.confirm({ actor: partner, gymId: main, body
 const session = u => ({ user: { id: u.id, userType: u.userType, displayName: u.displayName }, token: sign({ sub: u.id, userType: u.userType, ...(u.gymIds ? { gymIds: u.gymIds } : {}), ...(u.aclPermissions ? { aclPermissions: u.aclPermissions } : {}), ...(u.portalUser ? { portalUser: true } : {}) }) });
 const sessions = { ready: session(ready), lapsed: session(lapsed), older: session(older), other: session(other), spare: session(spare), staff: session(staff), admin: session(admin),
   deciderA: session(deciders[0]), deciderB: session(deciders[1]), deciderC: session(deciders[2]),
-  owner: session(owner), staff2: session(staff2), manager: session(manager), ordinary: session(ordinary), secondStaff: session(secondStaff) };
+  owner: session(owner), staff2: session(staff2), manager: session(manager), ordinary: session(ordinary), secondStaff: session(secondStaff), fresh: session(fresh) };
 for (const [key, m] of Object.entries(extra)) sessions[key] = session(m);
 fs.writeFileSync(out, JSON.stringify({ database: name, gyms: { main, second }, campaigns: { smoothie: c.id }, rewards, references: { older: olderRef }, sessions, made }, null, 2), { mode: 0o600 });
 console.log(`m6c/m6d demo ready in ${name}: 2 gyms, 1 campaign, ${5 + Object.keys(extra).length} members with rewards, owner, 5 staff, support and 3 decision-makers. Sessions written to the output file.`);

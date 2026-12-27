@@ -9,6 +9,10 @@
 //   node scripts/uat/uat.mjs revoke [--testers=..] [--only=..] | --all   revoke unused links and end sessions on the server
 //                                        (--all: every UAT test account; use when testing ends)
 //   node scripts/uat/uat.mjs list             the test staff, unused links, last cut-off
+//   node scripts/uat/uat.mjs rewards-setup [--again]   made-up Rewards gyms, people and phone numbers beside the data already there
+//                                        (stops the backend; --again: a fresh set of people for another round)
+//   node scripts/uat/uat.mjs rewards-pins --session-starting   a new test PIN for the made-up Rewards people, printed once
+//   node scripts/uat/uat.mjs rewards-revoke | rewards-list | rewards-tick   end their sign-in | show them | start approved campaigns
 //   node scripts/uat/uat.mjs reset --yes      wipe and rebuild the made-up UAT data (stops the backend first)
 //   node scripts/uat/uat.mjs build-portal     rebuild the UAT portal (only after the portal code changes)
 //   node scripts/uat/uat.mjs ca               show the test certificate's fingerprint and where phones download it
@@ -328,6 +332,24 @@ function staff(sub) {
   runAsUat(s, 'scripts/uat-staff.mjs', [sub, `--expect-db=${s.FITFLEX_EXPECTED_DB}`, ...pass]);
 }
 
+// ── Rewards testers ────────────────────────────────────────────────────────────────────────────────────────
+function rewardsTesters(sub) {
+  if (sub === 'pins' && !flag('session-starting')) fail('A test PIN is made only when a testing session is starting. Add --session-starting.', 2);
+  requireGuardInBackend();
+  const s = loadSettings();
+  if (s.UAT_REWARDS !== 'true') fail(`Rewards is off in ${P.env}: set UAT_REWARDS=true and UAT_LOYALTY_CODE_HMAC_KEYS first (scripts/uat/README-rewards-testers.md).`, 2);
+  const extra = [];
+  if (sub === 'setup') {
+    stopAll(); // the seeds write past dates through the real services: nothing else may run on this database meanwhile
+    const dir = path.join(P.home, 'rewards-demo');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    extra.push(`--dir=${dir}`, ...(flag('again') ? ['--again'] : []));
+  }
+  if (sub === 'pins') extra.push('--session-starting');
+  runAsUat(s, 'scripts/uat/rewards-testers.mjs', [sub, `--expect-db=${s.FITFLEX_EXPECTED_DB}`, ...extra]);
+  if (sub === 'setup') say('Start the backend again with: node scripts/uat/uat.mjs start');
+}
+
 // ── portal ─────────────────────────────────────────────────────────────────────────────────────────────────
 function buildPortal() {
   const s = loadSettings();
@@ -432,6 +454,8 @@ async function teardown() {
   } else say(`• ${P.home} kept: it is not the instance's own folder (FITFLEX_UAT_HOME). Delete it by hand if it holds nothing else.`);
 }
 
-const COMMANDS = { setup, start, teardown, health: async () => { process.exitCode = (await health()) ? 0 : 1; }, links: () => staff('links'), revoke: () => staff('revoke'), list: () => staff('list'), reset, 'build-portal': buildPortal, ca: caInfo, stop: () => { stopAll(); say('Stopped.'); } };
+const COMMANDS = { setup, start, teardown, health: async () => { process.exitCode = (await health()) ? 0 : 1; }, links: () => staff('links'), revoke: () => staff('revoke'), list: () => staff('list'), reset,
+  'rewards-setup': () => rewardsTesters('setup'), 'rewards-pins': () => rewardsTesters('pins'), 'rewards-revoke': () => rewardsTesters('revoke'),
+  'rewards-list': () => rewardsTesters('list'), 'rewards-tick': () => rewardsTesters('tick'), 'build-portal': buildPortal, ca: caInfo, stop: () => { stopAll(); say('Stopped.'); } };
 if (!COMMANDS[command]) fail(`Say what to do: ${Object.keys(COMMANDS).join(', ')}.`, 2);
 await COMMANDS[command]();
