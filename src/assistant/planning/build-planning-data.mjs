@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Flexi (AI-2C) · turns the two approved planning documents into machine-readable files for the staff portal:
 //   docs/ai/flexi-faq-inventory-first-100.md      → src/assistant/planning/faq-inventory.json
+//   docs/ai/flexi-faq-inventory-status-changes.md  (later owner decisions, applied on top; the first plan is not edited)
 //   docs/ai/flexi-product-confirmation-register.md → src/assistant/planning/product-register-notes.json
 // The documents stay the source. Run after editing either: node src/assistant/planning/build-planning-data.mjs   (--check compares only)
 // Planning data is NOT knowledge: nothing here is an article, and nothing here is served to a customer.
@@ -25,6 +26,20 @@ export function build() {
       translation, sensitivity: sensitivity.toLowerCase().replace(/\s+/g, '_'),
     };
   });
+  // Later decisions (AI-2D2 §3). The first plan is never edited; each change is a row in the status-changes document
+  // and is applied here, keeping the original readiness and the history on the item.
+  for (const c of rows('docs/ai/flexi-faq-inventory-status-changes.md')) {
+    const [n, key, change, date, by, reason, missing, decision] = c.map(plain);
+    const item = inventory.find(i => i.number === Number(n));
+    if (!item || item.articleKey !== key) throw new Error(`status change for #${n} ${key} matches no planned question`);
+    const to = /blocked\s*$/i.test(change) ? 'blocked' : /ready to draft\s*$/i.test(change) ? 'ready_to_draft' : null;
+    if (!to) throw new Error(`status change for #${n}: cannot read "${change}"`);
+    if (to === item.readiness) throw new Error(`status change for #${n}: already ${to}`);
+    item.originalReadiness ??= item.readiness;
+    item.statusHistory = [...(item.statusHistory ?? []), { date, from: item.readiness, to, decidedBy: by, reason, decision: none(decision) }];
+    item.readiness = to;
+    if (to === 'blocked') item.missingDecision = none(missing) ?? item.missingDecision;
+  }
   const products = rows('docs/ai/flexi-product-confirmation-register.md').map(c => {
     const [n, name, productKey, classification, confirmation, service, controls, audience, restrictions, behaviour, evidence, owner, decision] = c.map(plain);
     return { number: Number(n), productKey, name, proposedClassification: classification, documentedConfirmation: confirmation.toLowerCase(), authoritativeService: service,

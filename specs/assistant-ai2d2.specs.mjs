@@ -1,0 +1,86 @@
+// Flexi AI-2D2 · the corrections the owner asked for after AI-2D1: what "customer eligible" means (§4.1), the
+// conservative fallback replies (§4.3) and the reconciled planning inventory (§3). Pure rules: no database, no HTTP.
+// The database-backed counts are covered in assistant-ai2c-backend and assistant-ai2d1.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { CUSTOMER_CHANNEL, ELIGIBILITY_CLASSES, classifyEligibility } from '../src/assistant/knowledge/knowledge-rules.mjs';
+import { customerReply, KNOWLEDGE_COPY, SW_PENDING } from '../src/assistant/knowledge/knowledge-copy.mjs';
+import { isPaymentQuestion } from '../src/assistant/knowledge/retrieval-rules.mjs';
+import { COPY } from '../src/assistant/copy.mjs';
+
+const INVENTORY = createRequire(import.meta.url)('../src/assistant/planning/faq-inventory.json').items;
+
+test('there is no customer channel, so nothing can be customer-eligible today', () => {
+  assert.deepEqual(CUSTOMER_CHANNEL, { available: false, reason: 'no_customer_channel' });
+  assert.ok(Object.isFrozen(CUSTOMER_CHANNEL));
+  for (const answered of [true, false]) for (const hasSubject of [true, false]) for (const synthetic of [true, false]) for (const assumed of [true, false]) {
+    const r = classifyEligibility({ answered, hasSubject, synthetic, assumed, channelAvailable: CUSTOMER_CHANNEL.available });
+    assert.ok(ELIGIBILITY_CLASSES.includes(r.classification));
+    assert.equal(r.actualCustomerEligible, false, JSON.stringify({ answered, hasSubject, synthetic, assumed }));
+    assert.notEqual(r.classification, 'customer_eligible');
+  }
+});
+
+test('classification: synthetic records and simulation overrides are never "customer eligible", even with a channel', () => {
+  const c = f => classifyEligibility({ hasSubject: true, channelAvailable: true, ...f }).classification;
+  assert.equal(c({ answered: true, synthetic: true, assumed: false }), 'simulation_only');
+  assert.equal(c({ answered: false, synthetic: true, assumed: false }), 'simulation_only');
+  assert.equal(c({ answered: true, synthetic: false, assumed: true }), 'eligible_under_simulated_conditions');
+  assert.equal(c({ answered: false, synthetic: false, assumed: false }), 'approved_but_restricted');
+  assert.equal(c({ answered: false, synthetic: false, assumed: true }), 'approved_but_restricted');
+  // Only an actual record, served under real conditions, with a channel.
+  assert.equal(c({ answered: true, synthetic: false, assumed: false }), 'customer_eligible');
+  assert.equal(classifyEligibility({ answered: true, hasSubject: true, synthetic: false, assumed: false, channelAvailable: false }).classification, 'approved_but_restricted');
+  assert.equal(classifyEligibility({ answered: false, hasSubject: false, synthetic: false, assumed: false, channelAvailable: true }).classification, 'not_an_answer');
+  assert.deepEqual(classifyEligibility({ answered: true, hasSubject: true, synthetic: true, assumed: true, channelAvailable: false }).checks,
+    { servedByKnowledgeRules: true, actualRecord: false, realConditions: false, customerChannel: false });
+});
+
+test('payment questions are recognised by their words, in English and Kiswahili, and other questions are not', () => {
+  for (const q of ['I paid but my pass is not active', 'Where is my refund?', 'My payment is pending', 'Money was deducted twice', 'Nimelipa lakini sijapata pasi', 'malipo yangu'])
+    assert.equal(isPaymentQuestion(q), true, q);
+  for (const q of ['How do I find a gym?', 'What is FitFlex?', 'paper', 'repaid?', '', null]) assert.equal(isPaymentQuestion(q), false, String(q));
+});
+
+test('payment fallback: no status, no timeline, no promise, never "pay again"; support is the one next step', () => {
+  for (const kind of ['no_answer', 'not_available', 'unavailable_now']) {
+    const r = customerReply({ kind, locale: 'en', topic: 'payment' });
+    assert.deepEqual([r.kind, r.actions, r.article, r.options], [kind, ['support'], null, []]);
+    assert.equal(r.text, KNOWLEDGE_COPY.paymentCare.en);
+    assert.match(r.text, /do not pay again/);
+    assert.doesNotMatch(r.text, /\b(successful|failed|pending|refunded|received|confirmed|within|hours?|days?|minutes?|will be|we will|guarantee)\b/i);
+    assert.doesNotMatch(r.text, /try again|pay once more|send (it|the payment) again/i);
+    assert.ok(customerReply({ kind, locale: 'sw', topic: 'payment' }).text.startsWith(SW_PENDING), 'no Kiswahili is invented: a marked placeholder');
+  }
+  // The topic never changes a reply that is about who is asking, and is ignored on an answer.
+  assert.equal(customerReply({ kind: 'sign_in_required', locale: 'en', topic: 'payment' }).text, KNOWLEDGE_COPY.signIn.en);
+  assert.equal(customerReply({ kind: 'not_for_role', locale: 'en', topic: 'payment' }).text, KNOWLEDGE_COPY.notForRole.en);
+});
+
+test('a known service that is not on offer gets a next step; a protected one gets the neutral reply that confirms nothing', () => {
+  const off = customerReply({ kind: 'not_available', locale: 'en' });
+  assert.equal(off.text, `${COPY.unavailable.en} ${COPY.support.en}`);
+  assert.deepEqual(off.actions, ['support']);
+  // Kiswahili here is two sentences that were already written for AI-1, joined; nothing new is authored.
+  assert.equal(customerReply({ kind: 'not_available', locale: 'sw' }).text, `${COPY.unavailable.sw} ${COPY.support.sw}`);
+  assert.ok(!customerReply({ kind: 'not_available', locale: 'sw' }).text.includes(SW_PENDING));
+  // Confidential, unpublished, unknown: exactly the reply for "nothing found". Its existence is not confirmed.
+  const neutral = customerReply({ kind: 'no_answer', locale: 'en' });
+  assert.equal(neutral.text, COPY.noInformation.en);
+  assert.doesNotMatch(neutral.text, /available|restricted|confidential|internal|permission|access/i);
+});
+
+test('the planning inventory reconciles: 100 planned, 31 ready, 69 blocked, with the five returned questions and their history kept', () => {
+  const n = t => INVENTORY.filter(t).length;
+  assert.deepEqual([INVENTORY.length, n(i => i.readiness === 'ready_to_draft'), n(i => i.readiness === 'blocked')], [100, 31, 69]);
+  const returned = INVENTORY.filter(i => i.originalReadiness);
+  assert.deepEqual(returned.map(i => i.articleKey).sort(), ['checkin-visit-not-counted', 'owner-own-passes', 'payment-receipt', 'report-problem-gym', 'vendor-statement']);
+  for (const i of returned) {
+    assert.deepEqual([i.originalReadiness, i.readiness, i.statusHistory.length], ['ready_to_draft', 'blocked', 1], i.articleKey);
+    const h = i.statusHistory[0];
+    assert.deepEqual([h.from, h.to, h.decidedBy, h.date], ['ready_to_draft', 'blocked', 'Product owner', '2026-12-27']);
+    assert.match(h.decision, /^KD-\d\d$/); assert.ok(h.reason.length > 20 && i.missingDecision.length > 20);
+  }
+  assert.equal(n(i => (i.originalReadiness ?? i.readiness) === 'ready_to_draft'), 36, 'the first plan is still readable from the data');
+});

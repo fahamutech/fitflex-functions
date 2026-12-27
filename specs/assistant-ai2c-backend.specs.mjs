@@ -241,7 +241,10 @@ test('the dashboard counts what is stored, keeps synthetic records apart, and in
   assert.equal(after.byCategory.length, 20);
   assert.equal(after.byCategory.reduce((n, c) => n + c.planned, 0), 100);
   assert.deepEqual(after.products, { total: 25, confirmed: 1, awaitingConfirmation: 24, declined: 0 });
-  assert.deepEqual(after.planning, { planned: 100, readyToDraft: 36, blocked: 64, written: 0, inForce: 0 }, 'synthetic records never count as written planned questions');
+  // AI-2D2 §3: five of the first plan's 36 ready questions were returned to blocked by the owner. With no real article
+  // stored, the other 31 are awaiting drafting; each planned question is in exactly one place.
+  assert.deepEqual(after.planning, { planned: 100, drafted: 0, awaitingDrafting: 31, blocked: 69, originallyReady: 36, returnedToBlocked: 5, written: 0, readyToDraft: 31, inForce: 0 }, 'synthetic records never count as written planned questions');
+  assert.equal(after.planning.drafted + after.planning.awaitingDrafting + after.planning.blocked, after.planning.planned);
   assert.equal(typeof after.knowledge.englishApproved, 'number'); assert.equal(typeof after.knowledge.kiswahiliApproved, 'number');
   assert.ok(after.knowledge.englishApproved <= after.knowledge.articles && after.synthetic.englishApproved <= after.synthetic.articles);
   // The full activity list: paged, newest first, refused without a knowledge permission, and it writes nothing.
@@ -265,7 +268,7 @@ test('the dashboard counts what is stored, keeps synthetic records apart, and in
 test('readiness: the planning inventory, generated from the document, separate from knowledge records', async () => {
   const r = ok(await svc.readiness(viewer));
   assert.equal(r.isPlanningData, true);
-  assert.deepEqual([r.totals.planned, r.totals.readyToDraft, r.totals.blocked], [100, 36, 64]);
+  assert.deepEqual([r.totals.planned, r.totals.drafted, r.totals.awaitingDrafting, r.totals.blocked, r.totals.originallyReady, r.totals.returnedToBlocked], [100, 0, 31, 69, 36, 5]);
   assert.equal(r.items.length, 100);
   assert.equal(new Set(r.items.map(i => i.articleKey)).size, 100);
   assert.equal(r.totals.missingDecision, r.items.filter(i => i.missingDecision).length);

@@ -115,8 +115,10 @@ test('the export: 36 questions revalidated, each either drafted or returned to b
   execFileSync('python3', ['scripts/assistant/build-knowledge-drafts.py', '--check'], { cwd: root });
   assert.deepEqual(EXPORT.counts, { revalidated: 36, drafted: DRAFTS.length, returnedToBlocked: EXPORT.notDrafted.length });
   assert.equal(DRAFTS.length + EXPORT.notDrafted.length, 36);
-  const ready = INVENTORY.filter(i => i.readiness === 'ready_to_draft');
-  assert.equal(ready.length, 36, 'the inventory still lists 36 ready questions');
+  // The first plan's 36 (AI-2D2 keeps that history on each item as `originalReadiness`).
+  const ready = INVENTORY.filter(i => (i.originalReadiness ?? i.readiness) === 'ready_to_draft');
+  assert.equal(ready.length, 36, 'the first plan still lists 36 ready questions');
+  assert.deepEqual(INVENTORY.filter(i => i.originalReadiness === 'ready_to_draft' && i.readiness === 'blocked').map(i => i.articleKey).sort(), EXPORT.notDrafted.map(n => n.articleKey).sort(), 'the five returned questions are blocked in the planning data, with their history');
   assert.deepEqual([...KEYS, ...EXPORT.notDrafted.map(n => n.articleKey)].sort(), ready.map(i => i.articleKey).sort(), 'exactly the 36 ready questions, each once');
   for (const a of DRAFTS) {
     const planned = ready.find(i => i.articleKey === a.articleKey);
@@ -229,6 +231,10 @@ test('import again: no duplicates, and a draft someone has edited since is prese
 test('the dashboard counts the proposed drafts as written real articles, none of them published, and synthetic records separately', async () => {
   const o = okay(await get('/overview', 'viewer'));
   assert.equal(o.planning.written, DRAFTS.length);
+  // AI-2D2 §3: the batch reconciles from the stored records and the planning data, with nothing counted twice.
+  assert.deepEqual([o.planning.planned, o.planning.drafted, o.planning.awaitingDrafting, o.planning.blocked], [100, 31, 0, 69]);
+  assert.deepEqual([o.pipeline.written, o.pipeline.approved, o.pipeline.publicationReady, o.pipeline.published, o.pipeline.customerEligible, o.pipeline.awaitingBusinessDecisions], [31, 0, 0, 0, 0, 69]);
+  assert.deepEqual(o.pipeline.translation, { english: 0, kiswahili: 0, of: 31 });
   assert.equal(o.planning.inForce, 0, 'nothing proposed is in force');
   const list = okay(await get('/articles?synthetic=false&limit=200', 'viewer'));
   assert.ok(KEYS.every(k => list.articles.some(a => a.articleKey === k && a.synthetic === false)));
@@ -279,7 +285,7 @@ test('draft preview never makes a draft retrievable: after previewing every draf
   }
 });
 
-test('the three views stay apart: a published synthetic article is "in force" in preview and customer-eligible in simulation; its newer draft is neither', async () => {
+test('the three views stay apart: a published synthetic article is "in force" in preview and served in simulation, and is never customer-eligible; its newer draft is a draft preview only', async () => {
   const word = `qzk${run}pv`;
   const body = { articleKey: `${run}-pub`, categoryKey: 'KB-01', audience: 'public', productKey: 'support', sourceRef: 'synthetic AI-2D1 spec source', sourceVerifiedAt: '2026-12-20T00:00:00Z',
     translations: [{ locale: 'en', title: `Synthetic ${word}`, question: `What is ${word}?`, answer: `Synthetic approved answer about ${word}.`, alternativeQuestions: [], keywords: [] }] };
@@ -289,14 +295,14 @@ test('the three views stay apart: a published synthetic article is "in force" in
   okay(await post(`/versions/${made.versionId}/approve`, 'reviewer'));
   okay(await post(`/versions/${made.versionId}/publish`, 'publisher'));
   const live = okay(await post(`/versions/${made.versionId}/preview`, 'author', { locale: 'en' }));
-  assert.deepEqual([live.mode, live.customerEligible, live.outstanding, live.synthetic], ['in_force', true, [], true]);
+  assert.deepEqual([live.mode, live.customerEligible, live.classification, live.outstanding, live.synthetic], ['in_force', false, 'simulation_only', [], true]);
   const sim = okay(await simulate({ query: `What is ${word}?` }));
-  assert.deepEqual([sim.customerDisplay.eligible, sim.proposedCustomerResponse.kind, sim.proposedCustomerResponse.article.articleKey], [true, 'answer', body.articleKey]);
+  assert.deepEqual([sim.customerDisplay.eligible, sim.customerDisplay.classification, sim.customerDisplay.actualCustomerEligible, sim.proposedCustomerResponse.kind, sim.proposedCustomerResponse.article.articleKey], [true, 'simulation_only', false, 'answer', body.articleKey]);
   // A newer draft of the same article: previewable, not served. The published words keep answering.
   const v2 = okay(await post(`/articles/${made.articleId}/versions`, 'author2'), 'new version');
   okay(await put(`/versions/${v2.versionId}/translations/en`, 'author2', { title: `Synthetic ${word}`, question: `What is ${word}?`, answer: `UNPUBLISHED rewrite about ${word}.`, alternativeQuestions: [], keywords: [] }), 'rewrite');
   const draft = okay(await post(`/versions/${v2.versionId}/preview`, 'author2', { locale: 'en' }));
-  assert.deepEqual([draft.mode, draft.customerEligible, draft.response.text], ['draft_preview', false, `UNPUBLISHED rewrite about ${word}.`]);
+  assert.deepEqual([draft.mode, draft.customerEligible, draft.classification, draft.response.text], ['draft_preview', false, 'draft_preview_only', `UNPUBLISHED rewrite about ${word}.`]);
   const after = okay(await simulate({ query: `What is ${word}?` }));
   assert.equal(after.proposedCustomerResponse.text, `Synthetic approved answer about ${word}.`);
   // The evaluation agrees: the published article passes an "answer" scenario; the draft cannot.

@@ -16,11 +16,16 @@ export const KNOWLEDGE_COPY = Object.freeze({
   clarifyMany: pending('I found more than one article that may help. Which of these do you mean?'),
   sayMore: pending('Could you tell me a little more about what you need help with?'),
   englishOnly: pending('This answer is available in English only for now.'),
+  // new in AI-2D2 (§4.3). The second sentence is the released app's own wording (momo.endedBody): no status is stated,
+  // no time is promised, and nobody is told to pay again.
+  paymentCare: pending('I can\'t check a payment from here. If money has already left your account, do not pay again: contact FitFlex support.'),
   // reused from AI-1
   noAnswer: COPY.noInformation,
   signIn: COPY.signIn,
   notForRole: COPY.notForRole,
-  notAvailable: COPY.unavailable,
+  // AI-2D2 (§4.3): a known service that is not on offer now also gets a next step. Both sentences already exist
+  // (AI-1), in both languages, so no new Kiswahili is written by joining them.
+  notAvailable: Object.freeze({ en: `${COPY.unavailable.en} ${COPY.support.en}`, sw: `${COPY.unavailable.sw} ${COPY.support.sw}` }),
   unavailableNow: COPY.cannotAnswer,
   unsupported: COPY.unsupported,
   handoff: COPY.support,
@@ -60,6 +65,10 @@ export function customerReply(customer) {
     return { kind: 'clarify', locale, text: say(options.length === 1 ? 'clarifyOne' : 'clarifyMany'), notice: null, article: null, options, actions: ['support'] };
   }
   const plan = PLAN[customer.kind] ?? PLAN.no_answer;
+  // A payment question Flexi cannot answer: the conservative payment wording, with the support destination.
+  if (customer.topic === 'payment' && ['no_answer', 'not_available', 'unavailable_now'].includes(customer.kind)) {
+    return { kind: customer.kind, locale, text: say('paymentCare'), notice: null, article: null, options: [], actions: ['support'] };
+  }
   return { kind: Object.hasOwn(PLAN, customer.kind) ? customer.kind : 'no_answer', locale, text: say(plan.message), notice: null, article: null, options: [], actions: [...plan.actions] };
 }
 
