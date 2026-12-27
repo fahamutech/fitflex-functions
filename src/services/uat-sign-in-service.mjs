@@ -14,9 +14,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 export const UAT_PURPOSE = 'uat_sign_in';
 export const LINK_MINUTES = 15;
 export const SESSION_HOURS = 8;
-/** uat_gd_rep, uat_gd_supervisor, uat_gd_gyms, each optionally with a tester tag: uat_gd_rep_t2. */
-export const UAT_ACCOUNT = /^uat_gd_(rep|supervisor|gyms)(_[a-z0-9]{1,12})?$/;
-export const ROLE_PERMISSIONS = Object.freeze({ rep: ['directory'], supervisor: ['directory_manage'], gyms: ['gyms'] });
+/** uat_gd_rep, uat_gd_supervisor, uat_gd_gyms, uat_gd_rewards, each optionally with a tester tag: uat_gd_rep_t2. */
+export const UAT_ACCOUNT = /^uat_gd_(rep|supervisor|gyms|rewards)(_[a-z0-9]{1,12})?$/;
+export const ROLE_PERMISSIONS = Object.freeze({ rep: ['directory'], supervisor: ['directory_manage'], gyms: ['gyms'], rewards: ['loyalty'] });
+/** The roles made when none are named: the gym directory ones. `rewards` (the FitFlex campaign reviewer) is asked for by name. */
+export const DEFAULT_ROLES = Object.freeze(['rep', 'supervisor', 'gyms']);
 
 const sha256 = v => createHash('sha256').update(String(v)).digest('hex');
 

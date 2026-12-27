@@ -43,7 +43,8 @@ The script is safe to run again on the same database. Each run adds its own gyms
 | `juma` … `rehema` (8) | members with a reward ready | one per M6d partner scenario (confirm, unavailable, cancel, expiry, new code, wrong gym, two staff, …) |
 | `owner` | owner of **both** demo gyms | gym picker, gym change during validation (D-R64) |
 | `staff` / `staff2` | receptionists with `loyalty_redeem` at the main gym | confirm; two staff confirming at once |
-| `manager` | staff with `loyalty_manage` only | must be refused (M6D.1) |
+| `manager` | staff with `loyalty_manage` only, at both gyms | must be refused at redemption (M6D.1); makes a new campaign at the second gym |
+| `fresh` (Demo Salma Ali) | direct member of the second gym, no card | joins the campaign made there during the test |
 | `ordinary` | staff with no Rewards permission | must be refused |
 | `secondStaff` | `loyalty_redeem` at the second gym only | refused at the main gym (wrong gym) |
 | `admin` | FitFlex support (`loyalty`) | information requests |
@@ -60,7 +61,7 @@ node scripts/uat/rewards-m5b-demo.mjs /path/outside/the/repo/rewards-demo.json /
 node scripts/uat/rewards-m5b-demo.mjs --cleanup /path/outside/the/repo/rewards-m5b.json
 ```
 
-It adds three demo gyms, each with one 3-stamp campaign: combined (direct + FitFlex Pass, 2 welcome credits), direct-only and Pass-only. It also adds these members:
+It adds four demo gyms, each with one 3-stamp campaign: combined (direct + FitFlex Pass, 2 welcome credits), direct-only, Pass-only, and Pass-only after three visits. It also adds these members:
 
 | Session | Who | Used for |
 |---|---|---|
@@ -72,7 +73,8 @@ It adds three demo gyms, each with one 3-stamp campaign: combined (direct + FitF
 | `rejoin` | joined with 2 welcome credits | leave and rejoin → 0 of 3 |
 | `moved` | joined on a Pass, then took a direct membership | progress kept (2 of 3) |
 | `outside` | visits 35–45 days ago plus one 3 days ago | only the in-window visit is credited (1 of 3) |
-| `owner3` | owner of the three gyms | |
+| `fewVisits` | 1 Pass visit at a gym whose campaign asks for 3 | sees why it cannot be joined yet (`visits_required`) |
+| `owner3` | owner of the four gyms | |
 
 The shared checks and cleanup live in `rewards-demo-common.mjs` and are used by both seeds.
 
@@ -85,6 +87,8 @@ node scripts/uat/rewards-m6c-demo.mjs --cleanup /path/outside/the/repo/rewards-d
 Cleanup removes exactly what that run made: its gyms, people, visits, memberships and every Rewards row attached to them. It also works after a run that stopped half-way, because the file is written as the run goes. It refuses if the file was seeded in a different database. To bypass the append-only guards it uses `session_replication_role = replica` inside one transaction, which is allowed only on the isolated local database checked above. The programme activation row stays, because later runs reuse it.
 
 ## Browser and phone
+
+To sign in as these people in the UAT app on a phone, see [README-rewards-testers.md](README-rewards-testers.md).
 
 This data drives **browser** UAT: Flutter web against a local backend, with a fake camera for QR. Camera scanning on a real phone, push notifications and app background/resume on iOS and Android still need a **real device** and are reported separately.
 
