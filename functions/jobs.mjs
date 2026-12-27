@@ -1,12 +1,11 @@
 // Scheduled jobs.
 import '../src/bootstrap/init.mjs';
-import { subscriptions, notificationService, challengeRewardService, deliveryService, automationService, partnerKycService, b2bProgramService, b2bBillingService, b2bConsumptionService, b2bSponsorRefundService, b2bFinanceService, b2bCollectionsService, b2bAnalyticsService, opsService, settlementService, settlementClawbackService, refundClawbackService, trainerSettlementService, vendorSettlementService, smsService, shopService, shopReconciliationService, friendInvitationService, vendorCustomerService, shopBannerService, flashSaleService, vendorImportService, loyaltyLifecycleService } from '../src/bootstrap/services.mjs';
+import { subscriptions, notificationService, challengeRewardService, deliveryService, automationService, partnerKycService, b2bProgramService, b2bBillingService, b2bConsumptionService, b2bSponsorRefundService, b2bFinanceService, b2bCollectionsService, b2bAnalyticsService, opsService, settlementService, settlementClawbackService, refundClawbackService, trainerSettlementService, vendorSettlementService, smsService, shopService, shopReconciliationService, friendInvitationService, vendorCustomerService, shopBannerService, flashSaleService, vendorImportService } from '../src/bootstrap/services.mjs';
 import { shopBannersOn, shopFlashSalesOn, eventsModuleOn, eventsRegistrationOn, eventsWebhooksOn, eventsRewardsOn, eventsAnalyticsOn, eventsKitOfflineOn, eventsWaitlistOn } from '../src/shared/feature-flags.mjs';
 import { b2bPrograms } from '../src/bootstrap/collections.mjs';
 import { promoteStartedPlans } from '../src/bootstrap/services.mjs';
 import { SCHEDULED, sameProduct, scheduledHasStarted } from '../src/shared/subscription-status.mjs';
 import { refundStatementClawbackOn, trainerStatementDraftsOn, vendorStatementDraftsOn } from '../src/shared/feature-flags.mjs';
-import { buildLoyaltyLifecycleJob } from '../src/jobs/loyalty-lifecycle-job.mjs';
 
 const created = new Date().toISOString();
 
@@ -477,6 +476,3 @@ export const vendorImportRetention = {
     }
   }
 };
-
-// FitFlex Rewards: campaigns start and end by themselves. Does nothing unless LOYALTY_LIFECYCLE_JOB=true (docs/loyalty-rollout.md).
-export const loyaltyLifecycleJob = buildLoyaltyLifecycleJob({ lifecycle: loyaltyLifecycleService });

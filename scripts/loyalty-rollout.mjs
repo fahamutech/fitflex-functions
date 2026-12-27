@@ -105,7 +105,9 @@ export async function run({ db, cmd, print = console.log }) {
       .where({ 'k.partnerType': 'gym_owner', 'k.status': 'approved', 'u.userType': 'gym_operator' })
       .whereRaw('? = ANY(CASE WHEN cardinality(COALESCE(u."gymIds", ARRAY[]::text[])) > 0 THEN u."gymIds" ELSE ARRAY[u."gymId"] END)', [gym.id]).first('k.id')),
   });
-  const flags = () => ({ loyalty: true, platformMembers: cmd.withPass, sponsoredMembers: false });
+  // Which categories may be written. Closing a gym keeps whatever it has on record, so nothing is held back then.
+  const closing = cmd.action === 'close';
+  const flags = () => ({ loyalty: true, platformMembers: closing || Boolean(cmd.withPass), sponsoredMembers: closing });
   const enablement = createLoyaltyEnablementService({ db, gymGate, flags });
   const rollout = createLoyaltyRolloutService({ db, gymGate, enablement });
   const database = (await db.raw('SELECT current_database() AS name')).rows[0].name;

@@ -1011,7 +1011,7 @@ export function directoryReverifyMonths() {
  *                              /admin/loyalty/campaigns…). Needs LOYALTY. Off: those routes answer 404 feature_disabled.
  *   LOYALTY_LIFECYCLE          M2: the campaign lifecycle processor (activation, end → closing, restriction watch,
  *                              finalisation). Needs LOYALTY. Runs when called, and every hour only while
- *                              LOYALTY_LIFECYCLE_JOB is also true (functions/jobs.mjs, docs/loyalty-rollout.md).
+ *                              LOYALTY_LIFECYCLE_JOB is also true (functions/loyalty-jobs.mjs, docs/loyalty-rollout.md).
  *   LOYALTY_ENROLMENT          M3: member discovery, joining, withdrawal and stamp-card routes (/me/loyalty…), and the
  *                              admin availability and enrolment-removal routes. Needs LOYALTY. Off: those routes answer
  *                              404 feature_disabled; existing enrolments, stamps and reservations are untouched.

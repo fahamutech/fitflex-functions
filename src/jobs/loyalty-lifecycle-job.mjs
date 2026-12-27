@@ -1,5 +1,5 @@
 // FitFlex Rewards · the campaign lifecycle on a schedule: approved campaigns start on their start day and end on their
-// end day without anyone calling POST /admin/loyalty/lifecycle/run. Exported from functions/jobs.mjs, so BFast registers
+// end day without anyone calling POST /admin/loyalty/lifecycle/run. Exported from functions/loyalty-jobs.mjs, so BFast registers
 // it, and it does NOTHING unless LOYALTY_LIFECYCLE_JOB=true (off by default) AND the processor itself is on
 // (LOYALTY + LOYALTY_LIFECYCLE). docs/loyalty-rollout.md.
 

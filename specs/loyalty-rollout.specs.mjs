@@ -172,7 +172,7 @@ test('the campaign job is registered, hourly, and does nothing until its own swi
   assert.equal(calls.length, 1);
   assert.match(lines[0], /activated=1 closed=0/);
   assert.deepEqual(await buildLoyaltyLifecycleJob({ lifecycle: { run: async () => ({ error: 'lifecycle_disabled', status: 409 }) }, env }).onJob(), { skipped: 'lifecycle_disabled' });
-  const { loyaltyLifecycleJob } = await import('../functions/jobs.mjs');
+  const { loyaltyLifecycleJob } = await import('../functions/loyalty-jobs.mjs');
   assert.equal(loyaltyLifecycleJob.rule, LIFECYCLE_RULE);
   delete process.env.LOYALTY_LIFECYCLE_JOB;
   assert.deepEqual(await loyaltyLifecycleJob.onJob(), { skipped: 'switched_off' });

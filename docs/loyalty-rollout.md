@@ -31,7 +31,7 @@ repository: it uses `psql`, or the packages of a FitFlex backend folder in `~/Fi
 
 ## 3. Campaigns that start and end by themselves
 
-`loyaltyLifecycleJob` (`functions/jobs.mjs`) runs the lifecycle processor every hour at :05. A campaign day begins at
+`loyaltyLifecycleJob` (`functions/loyalty-jobs.mjs`) runs the lifecycle processor every hour at :05. A campaign day begins at
 00:00 EAT, so an approved campaign starts at 00:05, and one approved during its start day starts within the hour. It
 needs `LOYALTY`, `LOYALTY_LIFECYCLE` and `LOYALTY_LIFECYCLE_JOB=true`. Without the last one, the processor runs only from
 `POST /admin/loyalty/lifecycle/run`, as before.
