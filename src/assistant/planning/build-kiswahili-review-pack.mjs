@@ -30,8 +30,14 @@ const all = parse(fs.readFileSync(path.join(root, INVENTORY), 'utf8'));
 // ── validation: the inventory is preserved exactly ──
 const count = p => all.filter(r => r.Priority === p).length;
 const problems = [];
-if (all.length !== 850) problems.push(`expected 850 entries, found ${all.length}`);
-if (count('P1') !== 63 || count('P2') !== 93 || count('P3') !== 694) problems.push(`expected P1 63 / P2 93 / P3 694, found ${count('P1')} / ${count('P2')} / ${count('P3')}`);
+// AI-2D3: the first inventory's 850 keys are all still present (12 retired portal labels stay listed); 100 are new:
+// 7 payment sentences (P1), the 36 fields of the 12 Wave 1 drafts (P2) and 62 portal labels (P3).
+const baselineKeys = parse(fs.readFileSync(path.join(root, 'docs/ai/flexi-kiswahili-review-inventory-baseline-850.csv'), 'utf8')).map(r => r['Unique key']);
+const have = new Set(all.map(r => r['Unique key']));
+const lost = baselineKeys.filter(k => !have.has(k));
+if (baselineKeys.length !== 850 || lost.length) problems.push(`the 850 first-inventory keys must all be present; missing ${lost.length}`);
+if (all.length !== 955) problems.push(`expected 955 entries, found ${all.length}`);
+if (count('P1') !== 70 || count('P2') !== 129 || count('P3') !== 756) problems.push(`expected P1 70 / P2 129 / P3 756, found ${count('P1')} / ${count('P2')} / ${count('P3')}`);
 if (new Set(all.map(r => r['Unique key'])).size !== all.length) problems.push('unique keys are not unique');
 if (all.some(r => /approved$/.test(r['Approval status']) && !/pending|awaiting/.test(r['Approval status']))) problems.push('an entry is marked approved');
 if (problems.length) { console.error(problems.join('\n')); process.exit(1); }
@@ -101,7 +107,7 @@ Prepared 2026-12-27 from \`${INVENTORY}\` by \`src/assistant/planning/build-kisw
 |---|---:|
 | Total | ${all.length} |
 | P1 · sentences the assistant itself says | ${count('P1')} |
-| P2 · the 31 proposed articles (title, question, answer) | ${count('P2')} |
+| P2 · the 43 proposed articles: 31 from batch 1 and 12 from Wave 1 (title, question, answer) | ${count('P2')} |
 | P3 · staff portal labels (internal) | ${count('P3')} |
 | Unique keys | ${new Set(all.map(r => r['Unique key'])).size} |
 | Marked approved | 0 |

@@ -1,164 +1,186 @@
 Reuse group,Keys in group,Unique key,Priority,English source,Existing Kiswahili draft,Context,Finding
-R001,5,portal.ak.state.published,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R001,5,portal.ak.ov.col.inForce,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R001,5,portal.ak.art.published,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R001,5,portal.ak.ev.publish,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R001,5,portal.ak.rd.inForce,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R001,7,portal.ak.state.published,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R001,7,portal.ak.ov.col.inForce,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R001,7,portal.ak.art.published,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R001,7,portal.ak.ev.publish,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R001,7,portal.ak.rd.inForce,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R001,7,portal.ak.ov.pl.published,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R001,7,portal.ak.rd.stage.published,P3,Published,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R002,5,portal.ak.ov.col.category,P3,Category,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R002,5,portal.ak.lib.f.category,P3,Category,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R002,5,portal.ak.lib.col.category,P3,Category,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R002,5,portal.ak.f.category,P3,Category,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R002,5,portal.ak.rd.f.category,P3,Category,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R003,4,portal.ak.lib.f.audience,P3,Audience,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R003,4,portal.ak.lib.col.audience,P3,Audience,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R003,4,portal.ak.f.audience,P3,Audience,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R003,4,portal.ak.pr.audience,P3,Audience,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R004,4,portal.ak.lib.f.sensitive,P3,Sensitivity,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R004,4,portal.ak.lib.col.sensitivity,P3,Sensitivity,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R004,4,portal.ak.f.sensitivity,P3,Sensitivity,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R004,4,portal.ak.rd.col.sensitivity,P3,Sensitivity,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R005,3,portal.ak.tab.readiness,P3,Readiness,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R005,3,portal.ak.rd.f.readiness,P3,Readiness,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R005,3,portal.ak.rd.col.readiness,P3,Readiness,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R006,3,portal.ak.state.changes_requested,P3,Changes requested,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R006,3,portal.ak.rev.q.changes,P3,Changes requested,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R006,3,portal.ak.ev.request_changes,P3,Changes requested,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R007,3,portal.ak.state.approved,P3,Approved,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R007,3,portal.ak.lv.approved,P3,Approved,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R007,3,portal.ak.ev.approve,P3,Approved,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R008,3,portal.ak.lang.sw,P3,Kiswahili,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R008,3,portal.ak.tr.target,P3,Kiswahili,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R008,3,portal.ak.tr.glossary.sw,P3,Kiswahili,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R009,3,portal.ak.ov.col.planned,P3,Planned questions,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R009,3,portal.ak.rd.planned,P3,Planned questions,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R009,3,portal.ak.rd.count,P3,planned questions,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R010,3,portal.ak.lib.f.product,P3,Product,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R010,3,portal.ak.lib.col.product,P3,Product,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R010,3,portal.ak.f.product,P3,Product,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R011,3,portal.ak.lib.f.state,P3,Status,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R011,3,portal.ak.lib.col.state,P3,Status,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R011,3,portal.ak.tr.glossary.status,P3,Status,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R012,3,portal.ak.lib.col.article,P3,Article,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R012,3,portal.ak.pg.cmp.article,P3,Article,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R012,3,portal.ak.rd.col.article,P3,Article,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R013,3,portal.ak.lib.col.version,P3,Version,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R013,3,portal.ak.art.version,P3,Version,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R013,3,portal.ak.hist.version,P3,Version,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R014,3,portal.ak.lib.col.effective,P3,Starts,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R014,3,portal.ak.f.effective,P3,Starts,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R014,3,portal.ak.ver.label.starts,P3,starts,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R015,3,portal.ak.lib.col.expires,P3,Ends,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R015,3,portal.ak.f.expires,P3,Ends,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R015,3,portal.ak.ver.label.ends,P3,ends,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R016,3,portal.ak.f.answer,P3,Answer,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R016,3,portal.ak.pg.answer,P3,Answer,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R016,3,portal.ak.kind.answer,P3,Answer,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R017,3,portal.ak.act.reason,P3,Reason,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R017,3,portal.ak.hist.reason,P3,Reason,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R017,3,portal.ak.pg.reason,P3,Reason,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R018,3,portal.ak.err.knowledge_permission_required,P3,You do not have the permission for this.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R018,3,portal.ak.err.acl_forbidden,P3,You do not have the permission for this.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R018,3,portal.ak.err.forbidden,P3,You do not have the permission for this.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R019,3,portal.ak.pr.conf.unconfirmed,P3,Awaiting confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R019,3,portal.ak.pr.summary.awaiting,P3,Awaiting confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R019,3,portal.ak.pr.f.awaiting,P3,Awaiting confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R020,2,assistant.copy.signIn,P1,Please sign in so I can show your own information.,Tafadhali ingia kwenye akaunti yako ili nikuonyeshe taarifa zako.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
-R020,2,knowledge.reply.signIn,P1,Please sign in so I can show your own information.,Tafadhali ingia kwenye akaunti yako ili nikuonyeshe taarifa zako.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
-R021,2,assistant.copy.unavailable,P1,That isn't available right now.,Huduma hiyo haipatikani kwa sasa.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
-R021,2,knowledge.reply.notAvailable,P1,That isn't available right now.,Huduma hiyo haipatikani kwa sasa.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
-R022,2,assistant.copy.notForRole,P1,That information isn't available for this type of account.,Taarifa hiyo haipatikani kwa aina hii ya akaunti.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
-R022,2,knowledge.reply.notForRole,P1,That information isn't available for this type of account.,Taarifa hiyo haipatikani kwa aina hii ya akaunti.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
-R023,2,assistant.copy.support,P1,You can reach the FitFlex team through the support page. I have not opened a case for you; please contact them directly.,Unaweza kuwasiliana na timu ya FitFlex kupitia ukurasa wa msaada. Sijafungua ombi lolote kwa niaba yako; tafadhali wasiliana nao moja kwa moja.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
-R023,2,knowledge.reply.handoff,P1,You can reach the FitFlex team through the support page. I have not opened a case for you; please contact them directly.,Unaweza kuwasiliana na timu ya FitFlex kupitia ukurasa wa msaada. Sijafungua ombi lolote kwa niaba yako; tafadhali wasiliana nao moja kwa moja.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
-R024,2,assistant.copy.unsupported,P1,"I can't do that. I can only share information: I can't make payments, refunds, approvals or account changes, or give medical advice. Our team can help.","Siwezi kufanya hilo. Ninaweza kutoa taarifa tu: siwezi kufanya malipo wala marejesho, kuidhinisha, kubadilisha akaunti wala kutoa ushauri wa kitabibu. Timu yetu inaweza kukusaidia.",Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
-R024,2,knowledge.reply.unsupported,P1,"I can't do that. I can only share information: I can't make payments, refunds, approvals or account changes, or give medical advice. Our team can help.","Siwezi kufanya hilo. Ninaweza kutoa taarifa tu: siwezi kufanya malipo wala marejesho, kuidhinisha, kubadilisha akaunti wala kutoa ushauri wa kitabibu. Timu yetu inaweza kukusaidia.",Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
-R025,2,assistant.copy.noInformation,P1,I don't have that information.,Sina taarifa hiyo.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
-R025,2,knowledge.reply.noAnswer,P1,I don't have that information.,Sina taarifa hiyo.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
-R026,2,assistant.copy.cannotAnswer,P1,I can't answer that right now. You can still reach our team through the support page.,Siwezi kujibu hilo kwa sasa. Bado unaweza kuwasiliana na timu yetu kupitia ukurasa wa msaada.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
-R026,2,knowledge.reply.unavailableNow,P1,I can't answer that right now. You can still reach our team through the support page.,Siwezi kujibu hilo kwa sasa. Bado unaweza kuwasiliana na timu yetu kupitia ukurasa wa msaada.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
-R027,2,assistant.labels.signIn,P1,Sign in,Ingia,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
-R027,2,portal.ak.action.sign_in,P3,Sign in,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Same English in different places: check that one translation suits both
-R028,2,assistant.labels.support,P1,Contact support,Wasiliana na msaada,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
-R028,2,portal.ak.action.support,P3,Contact support,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Same English in different places: check that one translation suits both
-R029,2,article.create-account.question,P2,How do I create an account?,,"Article 6 for everyone; English is itself a draft, so translate only after it is approved",Same English in different places: check that one translation suits both
-R029,2,portal.ak.pg.q.2,P3,How do I create an account?,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Same English in different places: check that one translation suits both
-R030,2,article.find-trainer.question,P2,How do I find a trainer?,,"Article 52 for everyone; English is itself a draft, so translate only after it is approved",Same English in different places: check that one translation suits both
-R030,2,portal.ak.pg.q.6,P3,How do I find a trainer?,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Same English in different places: check that one translation suits both
-R031,2,portal.ak.state.draft,P3,Draft,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R031,2,portal.ak.lv.draft,P3,Draft,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R032,2,portal.ak.state.pending_review,P3,Pending review,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R032,2,portal.ak.rev.q.pending,P3,Pending review,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R033,2,portal.ak.state.scheduled,P3,Scheduled,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R033,2,portal.ak.rev.q.scheduled,P3,Scheduled,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R034,2,portal.ak.state.suspended,P3,Suspended,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R034,2,portal.ak.ev.suspend,P3,Suspended,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R035,2,portal.ak.state.withdrawn,P3,Withdrawn,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R035,2,portal.ak.ev.withdraw,P3,Withdrawn,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R036,2,portal.ak.state.archived,P3,Archived,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R036,2,portal.ak.ev.archive,P3,Archived,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R037,2,portal.ak.lang.en,P3,English,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R037,2,portal.ak.tr.glossary.term,P3,English,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R038,2,portal.ak.lv.missing,P3,Missing,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R038,2,portal.ak.tr.field.missing,P3,Missing,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R039,2,portal.ak.lv.pending_native_review,P3,Awaiting native review,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R039,2,portal.ak.ov.awaitingNative,P3,Awaiting native review,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R040,2,portal.ak.role.member,P3,Member,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R040,2,portal.ak.pg.role.member,P3,Member,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R041,2,portal.ak.role.gym_operator,P3,Gym owner,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R041,2,portal.ak.pg.role.gym_owner,P3,Gym owner,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R042,2,portal.ak.role.trainer,P3,Trainer,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R042,2,portal.ak.pg.role.trainer,P3,Trainer,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R043,2,portal.ak.role.vendor,P3,Vendor,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R043,2,portal.ak.pg.role.vendor,P3,Vendor,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R044,2,portal.ak.ov.knowledge,P3,Knowledge articles,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R044,2,portal.ak.lib.table,P3,Knowledge articles,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R045,2,portal.ak.ov.productsAwaiting,P3,Products awaiting confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R045,2,portal.ak.ov.card.products,P3,Products awaiting confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R046,2,portal.ak.ov.productsOf,P3,of,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R046,2,portal.ak.ov.of,P3,of,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R047,2,portal.ak.ov.planned,P3,Planned FAQ inventory,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R047,2,portal.ak.rd.table,P3,Planned FAQ inventory,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R048,2,portal.ak.ov.plannedTotal,P3,Planned,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R048,2,portal.ak.pr.f.planned,P3,Planned,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R049,2,portal.ak.ov.ready,P3,Ready to draft,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R049,2,portal.ak.rd.s.ready_to_draft,P3,Ready to draft,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R003,4,portal.ak.state.changes_requested,P3,Changes requested,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R003,4,portal.ak.rev.q.changes,P3,Changes requested,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R003,4,portal.ak.ev.request_changes,P3,Changes requested,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R003,4,portal.ak.ov.pl.changesRequested,P3,Changes requested,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R004,4,portal.ak.ov.ready,P3,Ready to draft,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R004,4,portal.ak.rd.s.ready_to_draft,P3,Ready to draft,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R004,4,portal.ak.rd.stage.ready_to_draft,P3,Ready to draft,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R004,4,portal.ak.rd.ps.awaiting_drafting,P3,Ready to draft,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R005,4,portal.ak.lib.f.audience,P3,Audience,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R005,4,portal.ak.lib.col.audience,P3,Audience,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R005,4,portal.ak.f.audience,P3,Audience,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R005,4,portal.ak.pr.audience,P3,Audience,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R006,4,portal.ak.lib.f.sensitive,P3,Sensitivity,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R006,4,portal.ak.lib.col.sensitivity,P3,Sensitivity,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R006,4,portal.ak.f.sensitivity,P3,Sensitivity,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R006,4,portal.ak.rd.col.sensitivity,P3,Sensitivity,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R007,3,portal.ak.tab.readiness,P3,Readiness,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R007,3,portal.ak.rd.f.readiness,P3,Readiness,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R007,3,portal.ak.rd.col.readiness,P3,Readiness,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R008,3,portal.ak.state.approved,P3,Approved,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R008,3,portal.ak.lv.approved,P3,Approved,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R008,3,portal.ak.ev.approve,P3,Approved,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R009,3,portal.ak.lang.sw,P3,Kiswahili,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R009,3,portal.ak.tr.target,P3,Kiswahili,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R009,3,portal.ak.tr.glossary.sw,P3,Kiswahili,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R010,3,portal.ak.ov.col.planned,P3,Planned questions,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R010,3,portal.ak.rd.planned,P3,Planned questions,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R010,3,portal.ak.rd.count,P3,planned questions,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R011,3,portal.ak.lib.f.product,P3,Product,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R011,3,portal.ak.lib.col.product,P3,Product,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R011,3,portal.ak.f.product,P3,Product,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R012,3,portal.ak.lib.f.state,P3,Status,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R012,3,portal.ak.lib.col.state,P3,Status,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R012,3,portal.ak.tr.glossary.status,P3,Status,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R013,3,portal.ak.lib.col.article,P3,Article,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R013,3,portal.ak.pg.cmp.article,P3,Article,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R013,3,portal.ak.rd.col.article,P3,Article,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R014,3,portal.ak.lib.col.version,P3,Version,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R014,3,portal.ak.art.version,P3,Version,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R014,3,portal.ak.hist.version,P3,Version,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R015,3,portal.ak.lib.col.effective,P3,Starts,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R015,3,portal.ak.f.effective,P3,Starts,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R015,3,portal.ak.ver.label.starts,P3,starts,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R016,3,portal.ak.lib.col.expires,P3,Ends,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R016,3,portal.ak.f.expires,P3,Ends,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R016,3,portal.ak.ver.label.ends,P3,ends,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R017,3,portal.ak.f.answer,P3,Answer,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R017,3,portal.ak.pg.answer,P3,Answer,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R017,3,portal.ak.kind.answer,P3,Answer,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R018,3,portal.ak.act.reason,P3,Reason,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R018,3,portal.ak.hist.reason,P3,Reason,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R018,3,portal.ak.pg.reason,P3,Reason,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R019,3,portal.ak.err.knowledge_permission_required,P3,You do not have the permission for this.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R019,3,portal.ak.err.acl_forbidden,P3,You do not have the permission for this.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R019,3,portal.ak.err.forbidden,P3,You do not have the permission for this.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R020,3,portal.ak.pr.conf.unconfirmed,P3,Awaiting confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R020,3,portal.ak.pr.summary.awaiting,P3,Awaiting confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R020,3,portal.ak.pr.f.awaiting,P3,Awaiting confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R021,3,portal.ak.rd.dec.drafted,P3,Drafted,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R021,3,portal.ak.rd.drafted,P3,Drafted,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R021,3,portal.ak.rd.ps.drafted,P3,Drafted,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R022,2,assistant.copy.signIn,P1,Please sign in so I can show your own information.,Tafadhali ingia kwenye akaunti yako ili nikuonyeshe taarifa zako.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
+R022,2,knowledge.reply.signIn,P1,Please sign in so I can show your own information.,Tafadhali ingia kwenye akaunti yako ili nikuonyeshe taarifa zako.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
+R023,2,assistant.copy.notForRole,P1,That information isn't available for this type of account.,Taarifa hiyo haipatikani kwa aina hii ya akaunti.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
+R023,2,knowledge.reply.notForRole,P1,That information isn't available for this type of account.,Taarifa hiyo haipatikani kwa aina hii ya akaunti.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
+R024,2,assistant.copy.support,P1,You can reach the FitFlex team through the support page. I have not opened a case for you; please contact them directly.,Unaweza kuwasiliana na timu ya FitFlex kupitia ukurasa wa msaada. Sijafungua ombi lolote kwa niaba yako; tafadhali wasiliana nao moja kwa moja.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
+R024,2,knowledge.reply.handoff,P1,You can reach the FitFlex team through the support page. I have not opened a case for you; please contact them directly.,Unaweza kuwasiliana na timu ya FitFlex kupitia ukurasa wa msaada. Sijafungua ombi lolote kwa niaba yako; tafadhali wasiliana nao moja kwa moja.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
+R025,2,assistant.copy.unsupported,P1,"I can't do that. I can only share information: I can't make payments, refunds, approvals or account changes, or give medical advice. Our team can help.","Siwezi kufanya hilo. Ninaweza kutoa taarifa tu: siwezi kufanya malipo wala marejesho, kuidhinisha, kubadilisha akaunti wala kutoa ushauri wa kitabibu. Timu yetu inaweza kukusaidia.",Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
+R025,2,knowledge.reply.unsupported,P1,"I can't do that. I can only share information: I can't make payments, refunds, approvals or account changes, or give medical advice. Our team can help.","Siwezi kufanya hilo. Ninaweza kutoa taarifa tu: siwezi kufanya malipo wala marejesho, kuidhinisha, kubadilisha akaunti wala kutoa ushauri wa kitabibu. Timu yetu inaweza kukusaidia.",Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
+R026,2,assistant.copy.noInformation,P1,I don't have that information.,Sina taarifa hiyo.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
+R026,2,knowledge.reply.noAnswer,P1,I don't have that information.,Sina taarifa hiyo.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
+R027,2,assistant.copy.cannotAnswer,P1,I can't answer that right now. You can still reach our team through the support page.,Siwezi kujibu hilo kwa sasa. Bado unaweza kuwasiliana na timu yetu kupitia ukurasa wa msaada.,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
+R027,2,knowledge.reply.unavailableNow,P1,I can't answer that right now. You can still reach our team through the support page.,Siwezi kujibu hilo kwa sasa. Bado unaweza kuwasiliana na timu yetu kupitia ukurasa wa msaada.,Said to a customer around a knowledge answer (switched off today),Same English in different places: check that one translation suits both
+R028,2,assistant.labels.signIn,P1,Sign in,Ingia,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
+R028,2,portal.ak.action.sign_in,P3,Sign in,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Same English in different places: check that one translation suits both
+R029,2,assistant.labels.support,P1,Contact support,Wasiliana na msaada,Said to a customer by the assistant (switched off today),Same English in different places: check that one translation suits both
+R029,2,portal.ak.action.support,P3,Contact support,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Same English in different places: check that one translation suits both
+R030,2,article.create-account.question,P2,How do I create an account?,,"Article 6 for everyone; English is itself a draft, so translate only after it is approved",Same English in different places: check that one translation suits both
+R030,2,portal.ak.pg.q.2,P3,How do I create an account?,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Same English in different places: check that one translation suits both
+R031,2,article.find-trainer.question,P2,How do I find a trainer?,,"Article 52 for everyone; English is itself a draft, so translate only after it is approved",Same English in different places: check that one translation suits both
+R031,2,portal.ak.pg.q.6,P3,How do I find a trainer?,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Same English in different places: check that one translation suits both
+R032,2,portal.ak.state.draft,P3,Draft,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R032,2,portal.ak.lv.draft,P3,Draft,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R033,2,portal.ak.state.pending_review,P3,Pending review,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R033,2,portal.ak.rev.q.pending,P3,Pending review,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R034,2,portal.ak.state.scheduled,P3,Scheduled,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R034,2,portal.ak.rev.q.scheduled,P3,Scheduled,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R035,2,portal.ak.state.suspended,P3,Suspended,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R035,2,portal.ak.ev.suspend,P3,Suspended,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R036,2,portal.ak.state.withdrawn,P3,Withdrawn,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R036,2,portal.ak.ev.withdraw,P3,Withdrawn,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R037,2,portal.ak.state.archived,P3,Archived,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R037,2,portal.ak.ev.archive,P3,Archived,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R038,2,portal.ak.lang.en,P3,English,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R038,2,portal.ak.tr.glossary.term,P3,English,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R039,2,portal.ak.lv.missing,P3,Missing,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R039,2,portal.ak.tr.field.missing,P3,Missing,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R040,2,portal.ak.lv.pending_native_review,P3,Awaiting native review,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R040,2,portal.ak.ov.awaitingNative,P3,Awaiting native review,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R041,2,portal.ak.role.member,P3,Member,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R041,2,portal.ak.pg.role.member,P3,Member,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R042,2,portal.ak.role.gym_operator,P3,Gym owner,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R042,2,portal.ak.pg.role.gym_owner,P3,Gym owner,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R043,2,portal.ak.role.trainer,P3,Trainer,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R043,2,portal.ak.pg.role.trainer,P3,Trainer,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R044,2,portal.ak.role.vendor,P3,Vendor,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R044,2,portal.ak.pg.role.vendor,P3,Vendor,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R045,2,portal.ak.ov.knowledge,P3,Knowledge articles,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R045,2,portal.ak.lib.table,P3,Knowledge articles,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R046,2,portal.ak.ov.productsAwaiting,P3,Products awaiting confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R046,2,portal.ak.ov.card.products,P3,Products awaiting confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R047,2,portal.ak.ov.productsOf,P3,of,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R047,2,portal.ak.ov.of,P3,of,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R048,2,portal.ak.ov.planned,P3,Planned FAQ inventory,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R048,2,portal.ak.rd.table,P3,Planned FAQ inventory,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R049,2,portal.ak.ov.plannedTotal,P3,Planned,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R049,2,portal.ak.pr.f.planned,P3,Planned,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R050,2,portal.ak.lib.new,P3,New article,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R050,2,portal.ak.art.newTitle,P3,New article,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R051,2,portal.ak.lib.f.dates,P3,Dates,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R051,2,portal.ak.art.sec.dates,P3,Dates,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R052,2,portal.ak.lib.f.all,P3,All,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
 R052,2,portal.ak.pr.f.all,P3,All,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R053,2,portal.ak.art.sec.words,P3,English text,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R053,2,portal.ak.art.englishStatus,P3,English text,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R054,2,portal.ak.art.sec.source,P3,Source,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R054,2,portal.ak.rd.col.source,P3,Source,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R055,2,portal.ak.f.alt.hint,P3,One per line.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R055,2,portal.ak.f.keywords.hint,P3,One per line.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R056,2,portal.ak.f.sourceRef,P3,Source reference,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R056,2,portal.ak.pg.source,P3,Source reference,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R057,2,portal.ak.art.preview,P3,Customer response preview,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R057,2,portal.ak.pg.a,P3,Customer response preview,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R058,2,portal.ak.act.reason.required,P3,Give a reason.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R058,2,portal.ak.err.reason_required,P3,Give a reason.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R059,2,portal.ak.cmp.changed,P3,Changed,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R059,2,portal.ak.tr.compare.changed,P3,Changed,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R060,2,portal.ak.pr.env,P3,Environment,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R060,2,portal.ak.pg.env,P3,Environment,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R061,2,portal.ak.pr.col.code,P3,Built,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R061,2,portal.ak.pr.built.yes,P3,Built,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R062,2,portal.ak.pr.col.approved,P3,Commercial confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R062,2,portal.ak.pr.confirmation,P3,Commercial confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R063,2,portal.ak.pr.lvl.restricted,P3,Restricted,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R063,2,portal.ak.pr.f.restricted,P3,Restricted,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R064,2,portal.ak.pr.summary.confirmed,P3,Commercially confirmed,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R064,2,portal.ak.pr.live,P3,Commercially confirmed,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R065,2,portal.ak.pg.actions,P3,Quick actions,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R065,2,portal.ak.ov.quick,P3,Quick actions,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R066,2,portal.ak.rd.ready,P3,Ready for drafting,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R066,2,portal.ak.ov.card.ready,P3,Ready for drafting,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R067,2,portal.ak.rd.f.owner,P3,Owner,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R067,2,portal.ak.rd.col.owner,P3,Owner,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R068,2,portal.ak.pr.f.sensitive,P3,Commercially sensitive,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R068,2,portal.ak.pr.sensitive,P3,Commercially sensitive,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R069,2,portal.ak.art.tab.preview,P3,Draft preview,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
-R069,2,portal.ak.dp.title,P3,Draft preview,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R053,2,portal.ak.lib.f.swApproved,P3,Kiswahili approved,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R053,2,portal.ak.ov.pl.kiswahili,P3,Kiswahili approved,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R054,2,portal.ak.art.sec.words,P3,English text,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R054,2,portal.ak.art.englishStatus,P3,English text,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R055,2,portal.ak.art.sec.source,P3,Source,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R055,2,portal.ak.rd.col.source,P3,Source,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R056,2,portal.ak.f.alt.hint,P3,One per line.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R056,2,portal.ak.f.keywords.hint,P3,One per line.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R057,2,portal.ak.f.sourceRef,P3,Source reference,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R057,2,portal.ak.pg.source,P3,Source reference,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R058,2,portal.ak.art.preview,P3,Customer response preview,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R058,2,portal.ak.pg.a,P3,Customer response preview,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R059,2,portal.ak.act.reason.required,P3,Give a reason.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R059,2,portal.ak.err.reason_required,P3,Give a reason.,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R060,2,portal.ak.cmp.changed,P3,Changed,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R060,2,portal.ak.tr.compare.changed,P3,Changed,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R061,2,portal.ak.pr.env,P3,Environment,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R061,2,portal.ak.pg.env,P3,Environment,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R062,2,portal.ak.pr.col.code,P3,Built,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R062,2,portal.ak.pr.built.yes,P3,Built,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R063,2,portal.ak.pr.col.approved,P3,Commercial confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R063,2,portal.ak.pr.confirmation,P3,Commercial confirmation,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R064,2,portal.ak.pr.lvl.restricted,P3,Restricted,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R064,2,portal.ak.pr.f.restricted,P3,Restricted,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R065,2,portal.ak.pr.summary.confirmed,P3,Commercially confirmed,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R065,2,portal.ak.pr.live,P3,Commercially confirmed,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R066,2,portal.ak.pg.actions,P3,Quick actions,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R066,2,portal.ak.ov.quick,P3,Quick actions,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R067,2,portal.ak.rd.ready,P3,Ready for drafting,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R067,2,portal.ak.ov.card.ready,P3,Ready for drafting,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R068,2,portal.ak.rd.f.owner,P3,Owner,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R068,2,portal.ak.rd.col.owner,P3,Owner,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R069,2,portal.ak.rd.s.blocked,P3,Blocked,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R069,2,portal.ak.rd.ps.blocked,P3,Blocked,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R070,2,portal.ak.ov.card.written,P3,Written articles,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R070,2,portal.ak.ov.pl.written,P3,Written articles,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R071,2,portal.ak.pr.f.sensitive,P3,Commercially sensitive,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R071,2,portal.ak.pr.sensitive,P3,Commercially sensitive,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R072,2,portal.ak.art.tab.preview,P3,Draft preview,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R072,2,portal.ak.dp.title,P3,Draft preview,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R073,2,portal.ak.class.customer_eligible,P3,Customer eligible,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R073,2,portal.ak.ov.pl.customerEligible,P3,Customer eligible,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R074,2,portal.ak.ov.pl.awaitingReview,P3,Awaiting review,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R074,2,portal.ak.rd.stage.awaiting_review,P3,Awaiting review,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R075,2,portal.ak.ov.pl.approved,P3,"Approved, not published",,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R075,2,portal.ak.rd.stage.approved,P3,"Approved, not published",,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R076,2,portal.ak.ov.card.awaitingDrafting,P3,Ready and not yet drafted,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R076,2,portal.ak.rd.awaitingDrafting,P3,Ready and not yet drafted,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R077,2,portal.ak.rd.dec.id,P3,Decision,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group
+R077,2,portal.ak.rd.f.decision,P3,Decision,,"Seen by FitFlex staff only, in the AI Assistant area of the portal",Reusable: one reviewed translation can serve every key in the group

@@ -8,21 +8,21 @@ Prepared 2026-12-27 from `docs/ai/flexi-kiswahili-review-inventory-2026-12-27.cs
 
 | | Entries |
 |---|---:|
-| Total | 850 |
-| P1 · sentences the assistant itself says | 63 |
-| P2 · the 31 proposed articles (title, question, answer) | 93 |
-| P3 · staff portal labels (internal) | 694 |
-| Unique keys | 850 |
+| Total | 955 |
+| P1 · sentences the assistant itself says | 70 |
+| P2 · the 43 proposed articles: 31 from batch 1 and 12 from Wave 1 (title, question, answer) | 129 |
+| P3 · staff portal labels (internal) | 756 |
+| Unique keys | 955 |
 | Marked approved | 0 |
 
-## 2. Review pack for P1 and P2 (156 entries)
+## 2. Review pack for P1 and P2 (199 entries)
 
 `docs/ai/flexi-kiswahili-p1-p2-review-pack-2026-12-27.csv` opens in Excel or Google Sheets. One row per entry: unique key, English wording, existing Kiswahili draft, context, variables, singular/plural, terminology, then three columns for the reviewer (decision, corrected text, approval status).
 
 | | Entries |
 |---|---:|
 | With an existing Kiswahili draft to check (P1) | 59 |
-| With no draft: to be supplied by a human translator (P2) | 97 |
+| With no draft: to be supplied by a human translator (P2) | 140 |
 | P2 answers whose English is under revision (translate only after the English is approved) | 14 |
 | With variables | 15 |
 | With a singular and a plural form in English | 2 |
@@ -62,13 +62,13 @@ For each of these the pack shows the English for one and for many, and says whet
 
 ## 5. Repeated text (keys are kept, nothing is merged)
 
-69 English wordings are used under more than one key (163 keys in all). They are listed in `docs/ai/flexi-kiswahili-reusable-text-2026-12-27.csv` so one reviewed translation can be reused. Every key stays in the inventory.
+77 English wordings are used under more than one key (185 keys in all). They are listed in `docs/ai/flexi-kiswahili-reusable-text-2026-12-27.csv` so one reviewed translation can be reused. Every key stays in the inventory.
 
 | Finding | Groups |
 |---|---:|
 | Same English with different Kiswahili drafts (a conflict to settle) | 0 |
-| Same English in different places (customer reply and staff screen, for example) | 11 |
-| Straightforward reuse | 58 |
+| Same English in different places (customer reply and staff screen, for example) | 10 |
+| Straightforward reuse | 67 |
 
 
 
@@ -76,9 +76,9 @@ For each of these the pack shows the English for one and for many, and says whet
 
 Terms already decided in the glossary are noted on the entries that use them:
 
-- Pass: pasi (glossary); "Pasi ya gym" proposed for a gym pass: 23 entries
-- Plan: mpango (glossary): 7 entries
-- Membership: Uanachama (owner proposal; same as the glossary): 1 entries
+- Pass: pasi (glossary); "Pasi ya gym" proposed for a gym pass: 26 entries
+- Plan: mpango (glossary): 9 entries
+- Membership: Uanachama (owner proposal; same as the glossary): 4 entries
 
 Open terminology points for the reviewer (no wording is proposed here):
 
@@ -88,7 +88,7 @@ Open terminology points for the reviewer (no wording is proposed here):
 
 ## 7. Context differences
 
-355 entries are one or two words long (labels and buttons). A short label can need a different Kiswahili word from the same English inside a sentence, so the Context column says where each one is shown. P3 (staff portal) is internal and can follow after P1 and P2.
+378 entries are one or two words long (labels and buttons). A short label can need a different Kiswahili word from the same English inside a sentence, so the Context column says where each one is shown. P3 (staff portal) is internal and can follow after P1 and P2.
 
 ## 8. What a reviewer returns
 

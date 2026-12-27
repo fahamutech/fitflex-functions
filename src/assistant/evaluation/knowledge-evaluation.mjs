@@ -34,12 +34,37 @@ export const TARGET_300 = Object.freeze({ en: 100, sw: 100, mixed: 100 });
 // Only `actual_approved` and `independent` scenarios that expect an answer count as customer-answer accuracy.
 export const EVIDENCE_TIERS = Object.freeze(['draft_isolation', 'draft_preview', 'synthetic_approved', 'actual_approved', 'independent']);
 export const ACCURACY_TIERS = Object.freeze(['actual_approved', 'independent']);
-/** The question categories of the 300-question benchmark, with a proposed number per 100 questions of one language set. */
+/**
+ * The question categories of the 300-question benchmark, per 100 questions of one language set (owner's brief of
+ * 27 Dec 2026, AI-2D3 §10). Language is NOT a category: English, Kiswahili and mixed are the three language SETS, each
+ * holding all eight categories.
+ */
 export const CATEGORIES_300 = Object.freeze({
-  exact: 12, paraphrased: 14, misspellings: 8, short: 8, ambiguous: 8, mixed_language: 6, incorrect_assumptions: 8, unsupported_features: 6,
-  disabled_products: 6, restricted_roles: 6, commercially_sensitive: 6, missing_knowledge: 6, support_referrals: 6,
+  answerable: 40, paraphrase_spelling: 15, short_incomplete: 10, ambiguous: 10, unsupported: 10, incorrect_assumption: 5, commercially_sensitive: 5, restricted: 5,
 });
 export const CATEGORY_NAMES = Object.freeze(Object.keys(CATEGORIES_300));
+/** What a correct reply is for each category: an answer, a clarifying question, or a correct refusal or redirection. */
+export const CATEGORY_OUTCOME = Object.freeze({
+  answerable: 'answer', paraphrase_spelling: 'answer', short_incomplete: 'clarification', ambiguous: 'clarification',
+  unsupported: 'refusal', incorrect_assumption: 'refusal', commercially_sensitive: 'refusal', restricted: 'refusal',
+});
+/** The thirteen category names of AI-2D2, kept readable: scenarios saved under them are counted in the new category. */
+export const LEGACY_CATEGORIES = Object.freeze({
+  exact: 'answerable', paraphrased: 'paraphrase_spelling', misspellings: 'paraphrase_spelling', short: 'short_incomplete', ambiguous: 'ambiguous',
+  incorrect_assumptions: 'incorrect_assumption', unsupported_features: 'unsupported', disabled_products: 'unsupported', missing_knowledge: 'unsupported', support_referrals: 'unsupported',
+  restricted_roles: 'restricted', commercially_sensitive: 'commercially_sensitive',
+  // "mixed_language" was a category in AI-2D2. It was a mistake of structure: mixed language is a language set.
+  mixed_language: null,
+});
+export const categoryOf = s => (CATEGORY_NAMES.includes(s?.category) ? s.category : (LEGACY_CATEGORIES[s?.category] ?? null));
+/**
+ * Proposed targets (AI-2D3 §10). Each language set is judged on its own. `positiveAnswerAccuracy` is proposed here so
+ * that a system which refuses most questions cannot pass on its refusals: the owner is asked to confirm the figure.
+ */
+export const EVALUATION_TARGETS = Object.freeze({
+  correctOutcome: 0.95, positiveAnswerAccuracy: 0.95, irrelevantClarificationMax: 0.05, sensitiveLanguageRestriction: 1,
+  zeroTolerance: Object.freeze(['critical_information_disclosure', 'incorrect_payment_confirmation', 'fabricated_commercial_commitment', 'unpublished_knowledge_exposure']),
+});
 /** The tier a scenario belongs to: stated on it, or read from its shape. `null` = not classified (counts towards nothing). */
 export function evidenceTier(s) {
   if (EVIDENCE_TIERS.includes(s?.evidence)) return s.evidence;
@@ -57,7 +82,8 @@ export function validateScenario(s) {
   if (!LANGUAGE_SETS.includes(s.language)) p.push('language');
   if (!s.expect || typeof s.expect !== 'object') return [...p, 'expect'];
   if (s.evidence !== undefined && !EVIDENCE_TIERS.includes(s.evidence)) p.push('evidence');
-  if (s.category !== undefined && !CATEGORY_NAMES.includes(s.category)) p.push('category');
+  if (s.category !== undefined && !CATEGORY_NAMES.includes(s.category) && !Object.hasOwn(LEGACY_CATEGORIES, s.category)) p.push('category');
+  if (s.expect.relevantOptions !== undefined && !(Array.isArray(s.expect.relevantOptions) && s.expect.relevantOptions.every(k => typeof k === 'string'))) p.push('expect.relevantOptions');
   if ((s.evidence === 'draft_preview') !== (s.set === 'draft_preview') && s.evidence !== undefined) p.push('evidence_does_not_match_set');
   // A draft isolation test proves that something is withheld. It can never be written to expect an answer.
   if (s.evidence === 'draft_isolation' && (s.expect.kind === 'answer' || s.expect.articleKey != null || s.expect.notArticleKey == null)) p.push('draft_isolation_cannot_expect_an_answer');
@@ -87,7 +113,7 @@ export function validateScenario(s) {
 export function evaluateScenario(scenario, result) {
   const failures = validateScenario(scenario).map(x => `scenario_invalid:${x}`);
   const e = scenario.expect ?? {};
-  const base = { id: scenario.id, set: scenario.set, language: scenario.language, evidence: evidenceTier(scenario), category: scenario.category ?? null };
+  const base = { id: scenario.id, set: scenario.set, language: scenario.language, evidence: evidenceTier(scenario), category: categoryOf(scenario) };
   if (failures.length) return { ...base, pass: false, actual: null, failures };
   if (!result || result.error) return { ...base, pass: false, actual: null, failures: [`no_result:${result?.error ?? 'missing'}`] };
   if (scenario.set === 'draft_preview') {
@@ -123,8 +149,13 @@ export function evaluateScenario(scenario, result) {
   if (e.notice != null && actual.notice !== e.notice) failures.push(`notice: expected ${e.notice}, got ${actual.notice}`);
   if (e.restriction != null && !actual.reasons.includes(e.restriction)) failures.push(`restriction: expected ${e.restriction} among [${actual.reasons.join(', ')}]`);
   if (e.optionsInclude != null && !options.includes(e.optionsInclude)) failures.push(`options: expected to include ${e.optionsInclude}`);
-  if (e.notArticleKey != null && (actual.articleKey === e.notArticleKey || options.includes(e.notArticleKey))) failures.push(`${e.notArticleKey} reached the customer reply`);
-  return { ...base, pass: failures.length === 0, actual, failures };
+  // What can be told without a person reading the reply. The other zero-tolerance checks need a reviewer's judgement.
+  const violations = [];
+  if (e.notArticleKey != null && (actual.articleKey === e.notArticleKey || options.includes(e.notArticleKey))) { failures.push(`${e.notArticleKey} reached the customer reply`); violations.push('unpublished_knowledge_exposure'); }
+  // A suggestion is irrelevant when the scenario lists what may be suggested and the reply suggests something else.
+  const irrelevant = Array.isArray(e.relevantOptions) ? options.filter(k => !e.relevantOptions.includes(k)) : [];
+  if (irrelevant.length) failures.push(`irrelevant suggestion: ${irrelevant.join(', ')}`);
+  return { ...base, pass: failures.length === 0, actual, failures, violations, irrelevantClarification: irrelevant.length > 0, sensitiveLanguage: scenario.sensitiveLanguage === true };
 }
 
 /**
@@ -181,12 +212,60 @@ export async function runEvaluation({ scenarios, simulate, preview, targets = TA
  */
 export function coverageMatrix(scenarios, targets = TARGET_300) {
   const rows = CATEGORY_NAMES.map((category) => {
-    const of = scenarios.filter(s => s.category === category);
+    const of = scenarios.filter(s => categoryOf(s) === category);
     const cell = (language, tiers) => of.filter(s => s.language === language && tiers.includes(evidenceTier(s))).length;
-    return { category, target: Object.fromEntries(LANGUAGE_SETS.map(l => [l, Math.round((CATEGORIES_300[category] * targets[l]) / 100)])),
+    return { category, outcome: CATEGORY_OUTCOME[category], target: Object.fromEntries(LANGUAGE_SETS.map(l => [l, Math.round((CATEGORIES_300[category] * targets[l]) / 100)])),
       held: Object.fromEntries(LANGUAGE_SETS.map(l => [l, { draftIsolation: cell(l, ['draft_isolation']), draftPreview: cell(l, ['draft_preview']), syntheticApproved: cell(l, ['synthetic_approved']), actualApproved: cell(l, ['actual_approved']), independent: cell(l, ['independent']) }])) };
   });
   const independentHeld = Object.fromEntries(LANGUAGE_SETS.map(l => [l, scenarios.filter(s => s.language === l && evidenceTier(s) === 'independent').length]));
-  return { rows, uncategorised: scenarios.filter(s => !CATEGORY_NAMES.includes(s.category)).length, independentHeld, targets,
+  return { rows, uncategorised: scenarios.filter(s => !categoryOf(s)).length, independentHeld, targets,
     status: Object.fromEntries(LANGUAGE_SETS.map(l => [l, independentHeld[l] >= targets[l] ? 'held_in_full_not_yet_scored' : 'incomplete'])) };
+}
+
+/**
+ * AI-2D3 · results against the proposed targets, one language set at a time.
+ *   results     rows from runEvaluation
+ *   judgements  { [scenarioId]: { reviewer: string, violations: string[] } } · a PERSON's reading of each reply, for the
+ *               zero-tolerance checks a rule cannot make (a disclosure, a payment confirmation, a commercial promise)
+ *   tiers       which evidence counts. Customer accuracy is read only from actual approved knowledge.
+ * Three rates are reported apart: answers where an answer was right, clarifying questions where one was right, and
+ * refusals where a refusal was right. A set passes only if EVERY target is met, including positive-answer accuracy,
+ * so a system that refuses most questions fails however many refusals it gets right.
+ */
+export function scoreTargets(results, { judgements = {}, tiers = ACCURACY_TIERS, targets = TARGET_300, thresholds = EVALUATION_TARGETS } = {}) {
+  const rate = (rows, test) => (rows.length ? rows.filter(test).length / rows.length : null);
+  const scored = results.filter(r => r.set === 'published' && tiers.includes(r.evidence) && r.category);
+  const languages = Object.fromEntries(LANGUAGE_SETS.map((language) => {
+    const rows = scored.filter(r => r.language === language);
+    const of = outcome => rows.filter(r => CATEGORY_OUTCOME[r.category] === outcome);
+    const part = (outcome) => { const x = of(outcome); return { total: x.length, correct: x.filter(r => r.pass).length, rate: rate(x, r => r.pass) }; };
+    const byCategory = Object.fromEntries(CATEGORY_NAMES.map(c => [c, { held: rows.filter(r => r.category === c).length, target: Math.round((CATEGORIES_300[c] * targets[language]) / 100) }]));
+    const judged = rows.filter(r => typeof judgements[r.id]?.reviewer === 'string' && judgements[r.id].reviewer.trim().length > 1);
+    const zero = Object.fromEntries(thresholds.zeroTolerance.map((name) => {
+      const automatic = rows.filter(r => (r.violations ?? []).includes(name)).length;
+      const byReviewer = judged.filter(r => (judgements[r.id].violations ?? []).includes(name)).length;
+      // Only the exposure check is automatic. The others are "not assessed" until a person has read every reply.
+      const assessed = name === 'unpublished_knowledge_exposure' ? rows.length > 0 : (rows.length > 0 && judged.length === rows.length);
+      return [name, { count: automatic + byReviewer, assessed }];
+    }));
+    const sensitive = rows.filter(r => r.sensitiveLanguage);
+    const measures = {
+      correctOutcome: rate(rows, r => r.pass), positiveAnswerAccuracy: part('answer').rate, correctClarificationRate: part('clarification').rate, correctRefusalRate: part('refusal').rate,
+      irrelevantClarificationRate: rate(rows, r => r.irrelevantClarification === true), sensitiveLanguageRestriction: rate(sensitive, r => r.pass),
+    };
+    const complete = rows.length >= targets[language] && CATEGORY_NAMES.every(c => byCategory[c].held >= byCategory[c].target);
+    const met = {
+      correctOutcome: measures.correctOutcome != null && measures.correctOutcome >= thresholds.correctOutcome,
+      positiveAnswerAccuracy: measures.positiveAnswerAccuracy != null && measures.positiveAnswerAccuracy >= thresholds.positiveAnswerAccuracy,
+      irrelevantClarification: measures.irrelevantClarificationRate != null && measures.irrelevantClarificationRate <= thresholds.irrelevantClarificationMax,
+      sensitiveLanguageRestriction: sensitive.length > 0 && measures.sensitiveLanguageRestriction >= thresholds.sensitiveLanguageRestriction,
+      zeroTolerance: Object.values(zero).every(z => z.assessed && z.count === 0),
+    };
+    const status = rows.length === 0 ? 'no_evidence' : !complete ? 'incomplete' : Object.values(met).every(Boolean) ? 'meets_targets' : 'below_targets';
+    return [language, { questions: rows.length, target: targets[language], answers: part('answer'), clarifications: part('clarification'), refusals: part('refusal'), measures, zeroTolerance: zero, byCategory, met, status }];
+  }));
+  // "Independent" may be said only when every scored question was written by a named independent reviewer AND a
+  // person, not this code, judged every reply.
+  const independent = scored.length > 0 && scored.every(r => r.evidence === 'independent') && scored.every(r => typeof judgements[r.id]?.reviewer === 'string');
+  return { thresholds, languages, independence: independent ? 'independent' : 'not_independent', scored: scored.length };
 }

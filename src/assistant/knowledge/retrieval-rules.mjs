@@ -43,7 +43,7 @@ export const TIER = Object.freeze({ key: 100, question: 96, alternative: 92, phr
 const STOP = new Set(('a an the is are was were be been am do does did can could will would should shall may might i you we they he she it '
   + 'my your our their me us this that these those what where when why how which who whom to of in on at and or for with about from by as '
   + 'please hi hello hey thanks thank there here any some have has had get got if so but not no yes its im '
-  + 'need want like know tell one '
+  + 'need want like know tell one between '
   + 'nataka naomba nahitaji naweza kuona kupata kujua nisaidie kuhusu '
   + 'na ni ya wa za la kwa cha vya katika hii hiyo hizi huyu je tafadhali habari mimi wewe sisi yangu yako zangu changu langu wangu '
   + 'nini gani vipi wapi lini nani kama au pia tu sana kwamba ili hapana ndiyo sawa asante').split(' '));
@@ -152,14 +152,19 @@ const ACTION_WORDS = Object.freeze({
   membership_pricing: 'price cost much fee cheap cheaper expensive difference compare',
   membership_eligibility: 'eligible eligibility qualify anyone allowed who',
   membership_pending: 'pending waiting activate activation active inactive approval approve',
-  gym_discovery: 'find near nearby nearest closest search list locate around where',
-  gym_access: 'use include accept enter access every any all',
+  // "list" is not here: "a listed gym" is a kind of gym, not a request to list gyms.
+  gym_discovery: 'find near nearby nearest closest search locate around where',
+  // "enter" is here only beside a pass (below): "how do I enter a gym" is about checking in.
+  gym_access: 'use include accept access every any all',
+  // Getting the application itself. "get" counts only beside the word "app"; download and install speak for themselves.
+  app_download: 'download install get android iphone ios',
 });
 export const INTENT_NAMES = Object.freeze(Object.keys(ACTION_WORDS));
 const ACTIONS = Object.fromEntries(Object.entries(ACTION_WORDS).map(([k, v]) => [k, v.split(' ')]));
 // Said of a pass alone, these already mean "where may I use it"; and these two verbs mean a pass even with no noun.
 const ACCESS_WITH_PASS_ONLY = ['use', 'include', 'accept', 'enter'];
 const MEANS_A_PASS = ['upgrade', 'renew', 'renewal'];
+const MEANS_THE_APP = ['download', 'install'];
 /** The forms a word may be read as: itself, and without -ing / -ed ("upgrading" → "upgrade", "activated" → "activate"). */
 function wordForms(w) {
   const out = [w];
@@ -180,11 +185,13 @@ export function intentsOf(text) {
   for (const name of INTENT_NAMES) {
     if (name.startsWith('membership_') && pass && says(words, ACTIONS[name])) out.push(name);
   }
+  if (says(words, MEANS_THE_APP) || (words.includes('app') && says(words, ACTIONS.app_download))) out.push('app_download');
   if (gym && !pass && says(words, ACTIONS.gym_discovery)) out.push('gym_discovery');
   // "Does my pass work at every gym?": "work" counts only when both a pass and a gym are named.
   if ((gym && says(words, ACTIONS.gym_access)) || (pass && says(words, ACCESS_WITH_PASS_ONLY)) || (gym && pass && says(words, ['work']))) out.push('gym_access');
   return out;
 }
+const PAYMENT_PRODUCTS = Object.freeze(['payments', 'refunds']);
 /** Points an agreeing intent is worth. Enough to OFFER an article ("did you mean"), never enough alone to answer with it. */
 export const INTENT_POINTS = Object.freeze({ offer: 58, agree: 8 });
 const EXACT_REASONS = new Set(['stable_key', 'exact_question', 'alternative_question']);
@@ -198,7 +205,9 @@ const EXACT_REASONS = new Set(['stable_key', 'exact_question', 'alternative_ques
 export function judgeRelevance(scored, words, asked) {
   if (EXACT_REASONS.has(scored.reason)) return { ...scored, dropped: null };
   const all = [words.question, ...(Array.isArray(words.alternativeQuestions) ? words.alternativeQuestions : []), ...(Array.isArray(words.keywords) ? words.keywords : []), words.title].filter(Boolean).join(' . ');
-  const articleIntents = intentsOf(all);
+  // Read phrase by phrase: "gym" in one of an article's questions and "use" in another do not make it about gym access.
+  const phrases = [words.question, ...(Array.isArray(words.alternativeQuestions) ? words.alternativeQuestions : []), words.title, (Array.isArray(words.keywords) ? words.keywords : []).join(' ')].filter(Boolean);
+  const articleIntents = [...new Set(phrases.flatMap(intentsOf))];
   const sharedIntents = asked.intents.filter(i => articleIntents.includes(i));
   const written = contentTokens(all);
   const distinctCovered = asked.distinct.length ? asked.distinct.filter(a => written.some(w => wordMatch(a, w) > 0)).length / asked.distinct.length : null;
@@ -464,7 +473,16 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
     // say the safe sentence for it, and do not offer the loose match as if it were what was asked.
     const hiddenTop = blockedMatches()[0];
     if (!hiddenTop || hiddenTop.score - top.score < T.lead) {
-      const options = ranked.filter(c => top.score - c.score <= T.spread).slice(0, T.options);
+      // A concern about a person's own payment is never met with suggestions from another subject: only payment
+      // articles may be offered, and with none the conservative payment wording is given.
+      const concern = paymentConcern(query);
+      const pool = concern ? ranked.filter(c => PAYMENT_PRODUCTS.includes(c.productKey)) : ranked;
+      if (concern && !pool.length) {
+        for (const c of ranked) diagnostics.notOffered.push({ articleKey: c.articleKey, reason: 'not_about_the_payment_concern' });
+        return done(OUTCOMES.NO_MATCH, { kind: 'no_answer', ...paymentFallback(query) }, { reasonCodes: ['payment_concern_without_payment_article'] });
+      }
+      const lead = pool[0];
+      const options = pool.filter(c => lead.score - c.score <= T.spread).slice(0, T.options);
       // Two approved articles answering the very same question is a content fault to fix, not a choice to guess.
       const conflict = Boolean(tied) && top.score >= TIER.alternative;
       return done(OUTCOMES.MULTIPLE_PLAUSIBLE, { kind: 'clarify', options: options.map(c => ({ articleKey: c.articleKey, version: c.version, locale: c.servedLocale, title: c.words.title })) }, {

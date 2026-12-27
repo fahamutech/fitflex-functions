@@ -118,7 +118,7 @@ test('the export: 36 questions revalidated, each either drafted or returned to b
   // The first plan's 36 (AI-2D2 keeps that history on each item as `originalReadiness`).
   const ready = INVENTORY.filter(i => (i.originalReadiness ?? i.readiness) === 'ready_to_draft');
   assert.equal(ready.length, 36, 'the first plan still lists 36 ready questions');
-  assert.deepEqual(INVENTORY.filter(i => i.originalReadiness === 'ready_to_draft' && i.readiness === 'blocked').map(i => i.articleKey).sort(), EXPORT.notDrafted.map(n => n.articleKey).sort(), 'the five returned questions are blocked in the planning data, with their history');
+  assert.deepEqual(INVENTORY.filter(i => i.statusHistory?.[0]?.to === 'blocked').map(i => i.articleKey).sort(), EXPORT.notDrafted.map(n => n.articleKey).sort(), 'the five returned questions are blocked in the planning data, with their history');
   assert.deepEqual([...KEYS, ...EXPORT.notDrafted.map(n => n.articleKey)].sort(), ready.map(i => i.articleKey).sort(), 'exactly the 36 ready questions, each once');
   for (const a of DRAFTS) {
     const planned = ready.find(i => i.articleKey === a.articleKey);
@@ -232,8 +232,8 @@ test('the dashboard counts the proposed drafts as written real articles, none of
   const o = okay(await get('/overview', 'viewer'));
   assert.equal(o.planning.written, DRAFTS.length);
   // AI-2D2 §3: the batch reconciles from the stored records and the planning data, with nothing counted twice.
-  assert.deepEqual([o.planning.planned, o.planning.drafted, o.planning.awaitingDrafting, o.planning.blocked], [100, 31, 0, 69]);
-  assert.deepEqual([o.pipeline.written, o.pipeline.approved, o.pipeline.publicationReady, o.pipeline.published, o.pipeline.customerEligible, o.pipeline.awaitingBusinessDecisions], [31, 0, 0, 0, 0, 69]);
+  assert.deepEqual([o.planning.planned, o.planning.drafted, o.planning.awaitingDrafting, o.planning.blocked], [100, 31, 12, 57]); // the 12 Wave 1 questions released in AI-2D3 are not in this batch-1 file
+  assert.deepEqual([o.pipeline.written, o.pipeline.approved, o.pipeline.publicationReady, o.pipeline.published, o.pipeline.customerEligible, o.pipeline.awaitingBusinessDecisions], [31, 0, 0, 0, 0, 57]);
   assert.deepEqual(o.pipeline.translation, { english: 0, kiswahili: 0, of: 31 });
   assert.equal(o.planning.inForce, 0, 'nothing proposed is in force');
   const list = okay(await get('/articles?synthetic=false&limit=200', 'viewer'));
@@ -360,4 +360,57 @@ test('evaluation rules: a draft can never pass a test that needs publication, an
 
 test('the original 120-question benchmark is still there, unchanged in size', () => {
   assert.equal(BENCHMARK_QUESTIONS.length, 120);
+});
+
+// ── AI-2D3 §8: the proposed educational pilot is a set of conditions a simulation may assume, and nothing more ──
+test('the proposed educational pilot: offered to the Playground, assumed for one request, and it confirms nothing', async () => {
+  const before = JSON.stringify(PRODUCT_REGISTER);
+  const options = okay(await get('/categories', 'viewer'));
+  const p = options.pilotProposal;
+  assert.deepEqual([p.status, p.level, p.simulationOnly, p.areas.length], ['proposed', 'educational', true, 13]);
+  assert.deepEqual(p.areas.map(a => a.area), ['Company information', 'Customer support', 'Registration', 'Membership education', 'Gym discovery education', 'Gym eligibility education', 'Check-in guidance',
+    'Trainer discovery education', 'Trainer onboarding', 'Gym owner onboarding', 'Vendor onboarding', 'Activity education', 'Corporate wellness enquiries']);
+  const assumed = Object.keys(p.assume.products);
+  assert.deepEqual(assumed.sort(), ['activities', 'check_in', 'company_info', 'corporate_wellness', 'gym_access', 'gym_discovery', 'gym_owner_tools', 'platform_pass', 'registration', 'trainers', 'vendor_tools']);
+  assert.ok(Object.values(p.assume.products).every(c => c.confirmationLevel === 'educational' && Object.keys(c).length === 1), 'education only: nothing personalised or transactional');
+  // Every product is either in the pilot (or already confirmed) or named as kept restricted, once.
+  const kept = p.keptRestricted.map(r => r.productKey);
+  assert.deepEqual([...assumed, 'support', ...kept].sort(), Object.keys(PRODUCT_REGISTER).sort());
+  for (const key of ['payments', 'refunds', 'rewards', 'gym_custom_passes', 'partner_plans', 'marketplace', 'events']) assert.ok(kept.includes(key), `${key} stays restricted`);
+
+  // Synthetic approved articles. A general explanation of a live product needs no confirmation under the existing
+  // model; a COMMERCIALLY SENSITIVE one does. So the pilot is shown on commercially sensitive articles: one in a pilot
+  // area (the pass), one in an area kept restricted (events), beside a plain public one (registration).
+  const publish = async (suffix, categoryKey, productKey, word, sensitivity = 'public') => {
+    const body = { articleKey: `${run}-${suffix}`, categoryKey, audience: 'public', productKey, sensitivity, sourceRef: 'synthetic AI-2D3 pilot spec source', sourceVerifiedAt: '2026-12-20T00:00:00Z',
+      translations: [{ locale: 'en', title: `Synthetic ${word}`, question: `What is ${word}?`, answer: `Synthetic approved answer about ${word}.`, alternativeQuestions: [], keywords: [] }] };
+    const made = okay(await post('/articles', 'author', body), 'create');
+    okay(await post(`/versions/${made.versionId}/translations/en/approve`, 'reviewer'));
+    okay(await post(`/versions/${made.versionId}/submit`, 'author'));
+    okay(await post(`/versions/${made.versionId}/approve`, 'reviewer'));
+    okay(await post(`/versions/${made.versionId}/publish`, 'publisher'));
+    return body.articleKey;
+  };
+  const inPilot = `qzk${run}pas`; const outside = `qzk${run}evt`; const plain = `qzk${run}reg`;
+  await publish('pilot-in', 'KB-03', 'platform_pass', inPilot, 'commercial');
+  await publish('pilot-out', 'KB-13', 'events', outside, 'commercial');
+  await publish('pilot-plain', 'KB-02', 'registration', plain);
+  // Under production rules, as things really are: neither commercially sensitive article is answered.
+  const prod = { environment: 'production' }; const pilot = { ...prod, ...p.assume };
+  assert.equal(okay(await simulate({ query: `What is ${plain}?`, assume: prod })).proposedCustomerResponse.kind, 'answer', 'a public explanation of a live product is not held by the register');
+  for (const word of [inPilot, outside]) assert.equal(okay(await simulate({ query: `What is ${word}?`, assume: prod })).proposedCustomerResponse.kind, 'not_available', word);
+  // Assuming the proposal: the pilot area answers, marked as simulation; the restricted area still does not.
+  const yes = okay(await simulate({ query: `What is ${inPilot}?`, assume: pilot }));
+  assert.deepEqual([yes.proposedCustomerResponse.kind, yes.customerDisplay.actualCustomerEligible, yes.customerDisplay.classification], ['answer', false, 'simulation_only']);
+  assert.deepEqual(yes.assumptions.productsAssumed.sort(), assumed.sort());
+  const no = okay(await simulate({ query: `What is ${outside}?`, assume: pilot }));
+  assert.deepEqual([no.proposedCustomerResponse.kind, no.customerDisplay.actualCustomerEligible], ['not_available', false]);
+  // A payment concern keeps its conservative wording inside the pilot.
+  const pay = okay(await simulate({ query: 'I paid twice, where is my refund?', assume: pilot }));
+  assert.notEqual(pay.proposedCustomerResponse.kind, 'answer');
+  assert.match(pay.proposedCustomerResponse.text, /do not pay again|don't pay again/i);
+  // Reversible and isolated: the next request is as before, and the register never changed.
+  assert.equal(okay(await simulate({ query: `What is ${inPilot}?`, assume: prod })).proposedCustomerResponse.kind, 'not_available');
+  assert.equal(JSON.stringify(PRODUCT_REGISTER), before);
+  assert.equal(Object.values(PRODUCT_REGISTER).filter(x => x.confirmation?.status === 'confirmed').length, 1, 'support is still the only confirmed product');
 });

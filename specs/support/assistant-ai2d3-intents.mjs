@@ -97,6 +97,32 @@ export const HELD_OUT = [
   q('held.30', 'membership_upgrade', 'Can I get more gyms by changing my pass?', [U, A]),
 ];
 export const INTENTS = ['membership_upgrade', 'membership_renewal', 'membership_expiry', 'membership_pricing', 'membership_eligibility', 'membership_pending', 'gym_discovery', 'gym_access'];
+/** Added after the sets were measured (found in the demonstration); it has no questions in DEV or HELD_OUT. */
+export const LATER_INTENTS = ['app_download'];
+
+/**
+ * Found in the owner demonstration, on the real draft wording (27 Dec 2026), after the intent sets above were
+ * settled: four more irrelevant suggestions. Kept as their own small set so the sets above stay as they were measured.
+ * `row`/`text` are exported for it. Synthetic, like everything in this file.
+ */
+export const DEMO_FOUND_ARTICLES = [
+  ...INTENT_ARTICLES,
+  row('syn-what-is', 'syn_live', text('What is FitFlex Africa?', ['What does FitFlex do?', 'Tell me about FitFlex'], ['fitflex', 'app', 'about'], 'What FitFlex Africa is'), { categoryKey: 'KB-01' }),
+  row('syn-app-download', 'syn_live', text('Where can I download the FitFlex app?', ['Is FitFlex on Android?', 'Is there an iPhone app?'], ['download', 'install', 'app'], 'Getting the FitFlex app'), { categoryKey: 'KB-01' }),
+  row('syn-partner-vs-listed', 'syn_live', text('What is the difference between a partner gym and a listed gym?', ['Can I use my pass at a listed gym?'], ['partner gym', 'listed gym'], 'Partner gyms and listed gyms'), { categoryKey: 'KB-04' }),
+  row('syn-owner-staff', 'syn_live', text('How do I add staff to my gym?', ['Can my receptionist use the account?'], ['staff', 'team'], 'Adding gym staff'), { categoryKey: 'KB-10' }),
+];
+export const DEMO_FOUND = [
+  // [question, the articles that genuinely answer it, the articles to take away for the "not approved" run]
+  ['Where can I get the FitFlex app?', ['syn-app-download']],
+  ['How do I install FitFlex?', ['syn-app-download']],
+  ['Where do I find my receipt?', []],
+  ['I need a receipt for my payment', []],
+  ['What is the difference between a partner gym and a listed gym?', ['syn-partner-vs-listed']],
+  ['What gyms are included?', ['syn-gym-access', 'syn-partner-vs-listed']],
+  ['How do I enter a gym?', []], // about checking in; no article here says "enter", so nothing is offered
+];
+
 
 /**
  * Run a question set twice: with every article approved, and with the right article(s) unpublished (still stored as
