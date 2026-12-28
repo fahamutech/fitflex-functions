@@ -979,6 +979,17 @@ export function gymCommerceGateMode() {
 export const gymDirectoryOn = () => on('GYM_DIRECTORY');
 
 /**
+ * Gym directory Phase 3 · the public read of listed gyms (GYM_DIRECTORY_PUBLIC; functions/public-gym-directory.mjs). Off by
+ * default, and off whenever GYM_DIRECTORY is off. Once on, anyone can read every published listing, test ones included,
+ * so archive those first (docs/public-gym-directory.md).
+ */
+export const gymDirectoryPublicOn = () => gymDirectoryOn() && on('GYM_DIRECTORY_PUBLIC');
+export function requireGymDirectoryPublic(_req, res, next) {
+  if (!gymDirectoryPublicOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/**
  * Gym directory Phase 2 · on what basis a gym that is not a partner may be published (GYM_DIRECTORY_PUBLICATION_BASES, a
  * comma-separated list). Owner decision 2026-12-14: only the owner's recorded permission, until a separate policy decision
  * is made. Unset, empty or with any word it does not know: owner permission only. Whatever this says, an owner who
