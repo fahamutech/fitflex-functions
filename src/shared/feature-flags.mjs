@@ -994,6 +994,11 @@ export function directoryReverifyMonths() {
   const n = Number(process.env.GYM_DIRECTORY_REVERIFY_MONTHS);
   return Number.isInteger(n) && n >= 1 && n <= 36 ? n : 6;
 }
+/**
+ * Gym directory Phase 4 · owners claim their gym's listing, and supervisors decide (GYM_CLAIMS; docs/gym-claims.md). Needs
+ * GYM_DIRECTORY too. Off: every claim route answers 404 feature_disabled. An approved claim never lets a gym sell anything.
+ */
+export const gymClaimsOn = () => gymDirectoryOn() && on('GYM_CLAIMS');
 
 /**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo

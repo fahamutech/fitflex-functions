@@ -230,6 +230,20 @@ export const NOTIFICATION_TEXTS = Object.freeze({
     },
   },
 
+  // ── Gym directory: an owner's claim (GYM_CLAIMS). `note` is the reviewer's own words. SW: needs native review ──
+  gym_claim_approved: {
+    en: ({ gym }) => ({ title: 'Your gym is confirmed', body: `${gym ?? WORDS.en.aGym} is now linked to your account. FitFlex will contact you about the next steps to become a partner.` }),
+    sw: ({ gym }) => ({ title: 'Gym yako imethibitishwa', body: `${gym ?? WORDS.sw.aGym} sasa imeunganishwa na akaunti yako. FitFlex itawasiliana nawe kuhusu hatua za kuwa mshirika.` }),
+  },
+  gym_claim_rejected: {
+    en: ({ gym, note }) => ({ title: 'Your gym claim was not approved', body: note || `FitFlex could not confirm that you run ${gym ?? 'this gym'}. Open the claim to see why.` }),
+    sw: ({ gym, note }) => ({ title: 'Ombi lako la gym halijaidhinishwa', body: note || `FitFlex haikuweza kuthibitisha kuwa unaendesha ${gym ?? 'gym hii'}. Fungua ombi uone sababu.` }),
+  },
+  gym_claim_info_requested: {
+    en: ({ gym, note }) => ({ title: 'More information needed for your gym', body: note || `FitFlex needs more information about ${gym ?? 'your gym'}. Open the claim to see what to send.` }),
+    sw: ({ gym, note }) => ({ title: 'Taarifa zaidi zinahitajika kuhusu gym yako', body: note || `FitFlex inahitaji taarifa zaidi kuhusu ${gym ?? 'gym yako'}. Fungua ombi uone cha kutuma.` }),
+  },
+
   // ── Social ───────────────────────────────────────────────────────────────
   social_friends: {
     en: ({ name }) => ({ title: 'You\'re friends', body: `${name ?? en.someone} followed you back.` }),
