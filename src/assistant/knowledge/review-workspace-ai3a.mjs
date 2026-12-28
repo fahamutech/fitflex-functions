@@ -135,7 +135,13 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
     if (!row) return fail('nothing_to_submit', 409, { message: 'A person must write or correct the text before it is sent for native review.' });
     if (!['human_edited', 'changes_requested'].includes(row.state)) return fail('wrong_state', 409, { state: STORED_STATE[row.state] });
     if (row.state === 'changes_requested') return fail('edit_first', 409, { message: 'Changes were requested: correct the text, then send it again.' });
-    await db.transaction(async (trx) => { await trx(T).where({ key }).update({ state: 'awaiting_native_review' }); await record(trx, key, 'submit', 'awaiting_native_review', row.text, actor, row.editedBy); });
+    // Only the text that was read is sent: if someone corrected or reviewed it meanwhile, nothing is changed or recorded.
+    const sent = await db.transaction(async (trx) => {
+      const n = await trx(T).where({ key, state: 'human_edited', text: row.text, editedByActorId: row.editedByActorId }).update({ state: 'awaiting_native_review' });
+      if (n === 1) await record(trx, key, 'submit', 'awaiting_native_review', row.text, actor, row.editedBy);
+      return n === 1;
+    });
+    if (!sent) return fail('changed_meanwhile', 409, { message: 'This text was changed by someone else just now. Open it again.' });
     return { submitted: true, key, state: 'awaiting_native_review', approved: false };
   });
   /** A native reviewer, who is not the writer, approves it or sends it back. body: { decision: approve | request_changes, reviewedBy, note? } */
@@ -152,10 +158,13 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
     const entry = workbookEntries().find(e => e.key === key);
     if (b.decision === 'approve' && entry && entry.sourceHash !== row.sourceHash) return fail('english_changed', 409, { message: 'The English changed after this text was written. Correct the Kiswahili against the current English first.' });
     const state = b.decision === 'approve' ? 'native_approved' : 'changes_requested';
-    await db.transaction(async (trx) => {
-      await trx(T).where({ key, state: 'awaiting_native_review' }).update({ state, reviewedBy, reviewedByActorId: actor.id, reviewedAt: now(), reviewNote: note });
-      await record(trx, key, b.decision, state, row.text, actor, reviewedBy, note);
+    // The decision applies to the exact text that was read. If it was corrected meanwhile, nothing is approved or recorded.
+    const decided = await db.transaction(async (trx) => {
+      const n = await trx(T).where({ key, state: 'awaiting_native_review', text: row.text, sourceHash: row.sourceHash }).update({ state, reviewedBy, reviewedByActorId: actor.id, reviewedAt: now(), reviewNote: note });
+      if (n === 1) await record(trx, key, b.decision, state, row.text, actor, reviewedBy, note);
+      return n === 1;
     });
+    if (!decided) return fail('changed_meanwhile', 409, { message: 'This text was changed by someone else just now. Open it again.' });
     return { reviewed: true, key, state, published: false, note: 'Native approval publishes nothing. The text reaches customers only through the existing knowledge approval and release steps.' };
   });
 

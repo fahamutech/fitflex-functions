@@ -1,5 +1,7 @@
 # Flexi AI-3A · completion report
 
+> **Correction, 28 Dec 2026 (owner review, AI-3B §1 and §2).** This report is kept as written. Two things in it are superseded by [evaluation version 2](flexi-ai3a-evaluation-v2-2026-12-28.md): (1) the two regressions it records (`ai3a.en.natural.08`, `ai3a.sw.natural.05`) were corrected as general rules, taking the frozen set from 114 to 117 of 186 with nothing made worse; (2) it gives 4 incorrect direct answers, and the correct count on the same recorded outcomes is **5**, because a hotel partnership enquiry answered directly with an unrelated article was listed under "article shown where none applies". The first evaluation, its results and its configuration hashes are unchanged and held by a spec.
+
 2026-12-28. Everything below is engineering evidence on made-up data. No person has run the internal or gym UAT, no independent human-written questions exist yet, and no native speaker has reviewed any Kiswahili. Nothing is merged to main, nothing is deployed, no customer route exists and no AI model is connected.
 
 **Headline: the quality targets are not met.** On the 186 frozen AI-3A questions the rules in use score 114 (61.2%) against a 95% target, and Kiswahili answers 0 of 27 answerable questions because no Kiswahili language has been reviewed by a person.

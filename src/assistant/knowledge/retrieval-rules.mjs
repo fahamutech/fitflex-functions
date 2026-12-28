@@ -537,11 +537,24 @@ function rank(articles, asked, textsOf, dropped = null) {
  *   missingTranslation  'english_with_notice' (default) | 'refuse'
  * @returns {{ outcome, customer, diagnostics }}  `customer` is the only part a customer-facing caller may use.
  */
-export function decide({ rows = [], query = '', key = null, filters = {}, locale = 'en', session = null, context = {}, now = new Date(), missingTranslation = 'english_with_notice', lexicon = LANGUAGE } = {}) {
+/** Words that make a Kiswahili sentence a question. They carry no subject and map to nothing: they only say "this asks". */
+const KISWAHILI_QUESTION_WORDS = new Set('nini gani vipi je lini wapi nani kwanini mbona ngapi namna jinsi'.split(' '));
+export function decide(args = {}) {
+  const first = decideOnce(args);
+  // AI-3A v2 · the request alone found nothing, and the sentence also reported a circumstance ("my pass expired
+  // yesterday, how do I buy a new one?"). Read it again with the circumstance weighed. That fuller reading may only
+  // ASK which is meant; it never answers, because answering the circumstance where something else was asked is a guess.
+  if (first.customer.kind !== 'no_answer' || !first.diagnostics.reasonCodes.includes('no_approved_match')) return first;
+  const lexicon = args.lexicon ?? LANGUAGE;
+  if (!understand(args.query ?? '', lexicon).circumstances.length) return first;
+  const second = decideOnce({ ...args, reading: understand(args.query ?? '', lexicon, { weighCircumstances: true }) });
+  return second.customer.kind === 'clarify' ? { ...second, diagnostics: { ...second.diagnostics, reasonCodes: [...second.diagnostics.reasonCodes, 'circumstance_considered'] } } : first;
+}
+function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 'en', session = null, context = {}, now = new Date(), missingTranslation = 'english_with_notice', lexicon = LANGUAGE, reading = null } = {}) {
   const T = THRESHOLDS;
   const flat = core(query);
   const subjectWords = contentTokens(query, lexicon);
-  const frame = understand(query, lexicon);
+  const frame = reading ?? understand(query, lexicon);
   const asked = { flat, asked: subjectWords, key: typeof key === 'string' && key ? key : (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(String(query).trim()) ? String(query).trim() : null),
     intents: intentsOf(query), distinct: subjectWords.filter(w => !PRODUCT_NOUNS.includes(w)), frame, lexicon };
   // Words of the question the language resource does not read at all (a name, a place, or something Flexi knows nothing of).
@@ -644,7 +657,9 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
   };
   // AI-3A · a thing named with nothing asked about it ("trainer", "my payment", "pass question"): offer the articles
   // that are ABOUT that thing, by what each article itself asks, never the ones that merely mention the word.
-  const asksSomething = /^(is|are|was|does|do|did|can|could|will|would|should|how|why|what|where|when|which|who)\b/.test(frame.text);
+  // AI-3A v2: a Kiswahili question word anywhere in the message ("… ni nini?", "… vipi?") is a question too. Without
+  // this, a Kiswahili question whose other words are not yet reviewed language looked like a bare mention of a thing.
+  const asksSomething = /^(is|are|was|does|do|did|can|could|will|would|should|how|why|what|where|when|which|who)\b/.test(frame.text) || flat.split(' ').some(w => KISWAHILI_QUESTION_WORDS.has(w));
   // AI-3A · "I want to register", "How do I join?": nothing says as what. The ways of joining are offered, the
   // member account first, then a gym, a trainer and a shop. Exact approved wording is still answered as written.
   if (!exact && frame.actions.length && frame.actions.every(a => lexicon.open.has(a)) && !frame.objects.length && !frame.speaker && !concern && !topic) {

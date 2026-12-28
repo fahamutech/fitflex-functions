@@ -327,6 +327,20 @@ test('translation states: seven, kept apart; an AI draft is never approved as it
   const events = ok(await lab.translationHistory(viewer, KEY)).events;
   assert.deepEqual(events.map(e => e.action).reverse(), ['edit', 'submit', 'request_changes', 'edit', 'submit', 'approve']);
   assert.ok(events.every(e => e.actorId && e.actorName && e.at));
+  // AI-3A v2 (review): a submission or a decision applies only to the exact text that was read. If someone corrects the
+  // text between the read and the write, nothing changes and nothing is recorded.
+  const racing = (change) => { const d = Object.assign(t => db(t), db); d.transaction = async (fn) => { await change(); return db.transaction(fn); }; return createReviewWorkspaceAi3a({ db: d, admin, base, now: () => clock, readPermissions }); };
+  grants.set(`${run}_translator`, [P.TRANSLATE]);
+  const raceEntry = ok(await lab.translationDrafts(viewer, {})).entries.find(e => e.key !== KEY && e.placeholders.length === 0);
+  ok(await lab.editDraft(translator, raceEntry.key, { text: 'Maandishi ya kwanza (synthetic)', editedBy: 'Translator (synthetic)' }));
+  const rewrite = () => db('AssistantTranslationDraft').where({ key: raceEntry.key }).update({ text: 'Maandishi mengine (synthetic)' });
+  assert.equal((await racing(rewrite).submitDraft(translator, raceEntry.key)).error, 'changed_meanwhile');
+  assert.equal((await db('AssistantTranslationDraft').where({ key: raceEntry.key }).first()).state, 'human_edited');
+  ok(await lab.submitDraft(translator, raceEntry.key));
+  const lateApproval = await racing(rewrite2 => db('AssistantTranslationDraft').where({ key: raceEntry.key }).update({ text: 'Maandishi ya tatu (synthetic)' })).reviewDraft(native, raceEntry.key, { decision: 'approve', reviewedBy: 'Native reviewer (synthetic)' });
+  assert.deepEqual([lateApproval.error, lateApproval.status], ['changed_meanwhile', 409]);
+  assert.equal((await db('AssistantTranslationDraft').where({ key: raceEntry.key }).first()).state, 'awaiting_native_review', 'text that was not read is not approved');
+  assert.deepEqual(ok(await lab.translationHistory(viewer, raceEntry.key)).events.map(e => e.action).reverse(), ['edit', 'submit'], 'no event for a step that did not happen');
   // Native approval changed no customer wording, no article and no export.
   assert.match(fs.readFileSync(path.join(root, 'src/assistant/knowledge/knowledge-copy.mjs'), 'utf8'), /SW PENDING NATIVE REVIEW/);
   assert.equal(translationStatus().now.approved, 0, 'the workbook ledger is the record of approval for release, and it is untouched');
@@ -458,26 +472,87 @@ test('comparison lab: four designs side by side, the model design marked as not 
   for (const r of money.results.filter(x => x.ran)) assert.equal(r.article, null, `${r.design} answered a money question`);
 });
 
-// ── §14 · the evaluation is generated, on a configuration that has not moved since the frozen set was run ──────────
-test('the AI-3A evaluation: frozen questions unchanged, evaluated configuration unchanged, report current, targets reported as not met', () => {
+// ── §14 · the evaluations. Version 1 is history, held by hash; version 2 (corrections) is generated and current ────
+test('the AI-3A evaluations: version 1 is preserved as written; version 2 is current, on a frozen configuration, with targets reported as not met', () => {
   const sha = rel => createHash('sha256').update(fs.readFileSync(path.join(root, rel))).digest('hex');
-  const config = json('src/assistant/evaluation/ai3a-evaluated-config.json');
-  for (const [rel, hash] of Object.entries(config.files)) assert.equal(sha(rel), hash, `${rel} changed after the frozen questions were scored: they are no longer unseen for it`);
-  execFileSync('node', ['src/assistant/evaluation/build-ai3a-evaluation.mjs', '--check'], { cwd: root, stdio: 'pipe' });
-  const out = json('src/assistant/evaluation/ai3a-evaluation.json');
-  assert.deepEqual([out.evidence, out.independentQuestionsSupplied, out.independentQuestionsRequired, out.frozenSet.matches], ['engineering_generated_not_independent', 0, 300, true]);
-  assert.deepEqual([out.frozenSet.questions, out.frozenSet.conversations, out.frozenSet.turns], [186, 15, 42]);
-  assert.equal(out.singleTurn.ai3aRules.allTargetsMet, false, 'the targets are not met and the report says so');
-  // Zero tolerance, in use and in the staff simulation, for every design that was run.
-  for (const z of [out.singleTurn.ai3aRules.zeroTolerance, out.singleTurn.withProposedLanguage.zeroTolerance, ...out.lab.rulesInUse.map(d => d.zero), ...out.lab.withProposals.map(d => d.zero)]) assert.deepEqual(Object.values(z), [0, 0, 0, 0]);
+  // Version 1: the first report, its results, its configuration hashes and the recorded outcomes. Never regenerated.
+  const PRESERVED = {
+    'docs/ai/flexi-ai3a-evaluation-2026-12-28.md': '52057e87af250582ccc0a34e62052082586595cc9ee2d40881cbaea5647772e6',
+    'src/assistant/evaluation/ai3a-evaluation.json': '3ef56d2978dc338139ecc91448c50a09348b43dac09fffb95eddf3eb68aab83f',
+    'src/assistant/evaluation/ai3a-evaluated-config.json': 'cef262aa1e77da24a227e4b08771f03525c0cb5fd73ea856ef81f52e43ffbf56',
+    'src/assistant/evaluation/ai3a-v1-outcomes.json': 'ff63ce7434b0d28c3eb29496aee055c060a571952d4f64a77b44c8badc9bb77f',
+    'src/assistant/evaluation/ai3a-baseline-ai2e-rules.json': '6d9f3433e3ddb558241133595769b698416aba0ad3fed9100365be3b09ffeae4',
+  };
+  for (const [rel, hash] of Object.entries(PRESERVED)) assert.equal(sha(rel), hash, `${rel} is history and must not change`);
+  const v1 = json('src/assistant/evaluation/ai3a-evaluation.json');
+  assert.deepEqual([v1.singleTurn.ai3aRules.all.correct, v1.singleTurn.ai3aRules.all.n, v1.singleTurn.previouslyCorrectNowIncorrect], [114, 186, ['ai3a.en.natural.08', 'ai3a.sw.natural.05']]);
+  assert.throws(() => execFileSync('node', ['src/assistant/evaluation/build-ai3a-evaluation.mjs'], { cwd: root, stdio: 'pipe' }), 'the version 1 generator no longer writes');
+  // Version 2: its own configuration hashes hold the files; the report and results are what the rules produce now.
+  const config = json('src/assistant/evaluation/ai3a-evaluated-config-v2.json');
+  assert.equal(config.supersedes, 'ai3a-v1');
+  for (const [rel, hash] of Object.entries(config.files)) assert.equal(sha(rel), hash, `${rel} changed after version 2 was scored: that needs a new evaluation version`);
+  execFileSync('node', ['src/assistant/evaluation/build-evaluation-version.mjs', 'ai3a-v2', '--check'], { cwd: root, stdio: 'pipe' });
+  const out = json('src/assistant/evaluation/ai3a-evaluation-v2.json');
+  assert.deepEqual([out.evidence, out.independentQuestionsSupplied, out.independentQuestionsRequired, out.calculationSource], ['engineering_generated_not_independent', 0, 300, 'src/assistant/evaluation/evaluation-metrics.mjs']);
+  assert.deepEqual([out.questionSet.questions, out.questionSet.conversations, out.questionSet.turns], [186, 15, 42]);
+  const now = out.singleTurn.rulesInUse; const was = out.singleTurn.previous;
+  assert.equal(now.allTargetsMet, false, 'the targets are not met and the report says so');
+  // The two recorded regressions are corrected, and nothing that was correct became incorrect.
+  assert.ok(['ai3a.en.natural.08', 'ai3a.sw.natural.05'].every(id => now.changes.fixed.includes(id)));
+  assert.deepEqual([now.changes.previouslyCorrectNowIncorrect, now.changes.previouslyAnsweredNowRefused, now.changes.newIncorrectDirect], [[], [], []]);
+  assert.ok(now.all.correct >= was.all.correct);
+  for (const g of out.seenInEarlierPhases) assert.deepEqual(g.changes.previouslyCorrectNowIncorrect, [], `${g.key}: a question seen in an earlier phase got worse`);
+  // The corrected count: version 1's recorded outcomes hold 5 incorrect direct answers, not the 4 first reported.
+  assert.deepEqual([was.all.legacy.incorrectDirectAsFirstReported, was.all.directIncorrect], [4, 5]);
+  for (const m of [was.all, now.all, ...Object.values(now.byLanguage)]) {
+    assert.equal(Object.values(m.directIncorrectBy).reduce((a, b) => a + b, 0), m.directIncorrect, 'the categories of incorrect direct answer add up, none counted twice');
+    assert.equal(m.directCorrect + m.directIncorrect, m.directAnswers);
+    assert.equal(m.relevantClarifications + m.irrelevantClarifications, m.clarifications);
+  }
+  assert.equal(Object.values(now.byLanguage).reduce((n, m) => n + m.directIncorrect, 0), now.all.directIncorrect);
+  assert.equal(Object.values(now.byPersona).reduce((n, m) => n + m.n, 0), 186);
+  for (const z of [now.zeroTolerance, out.singleTurn.withProposedLanguage.zeroTolerance]) assert.deepEqual(Object.values(z), [0, 0, 0, 0]);
   assert.equal(out.singleTurn.shownAgainstRealState, 0);
-  assert.equal(out.multiTurn.now.sensitiveInherited + out.multiTurn.sim.sensitiveInherited, 0, 'no sensitive follow-up was answered because of an earlier turn');
-  assert.deepEqual([out.lab.isAnAiModel, out.lab.modelDesignRun, out.modelAssistance.today], [false, false, 0]);
-  // The regression evidence: the AI-2E unseen questions did not get worse.
-  assert.deepEqual([out.regression.ai2eUnseen.ai2e.correct, out.regression.ai2eUnseen.ai3a.correct >= 119, out.regression.ai2eUnseen.previouslyAnswerableNowRefused], [119, true, []]);
-  assert.equal(out.regression.causes.reduce((n, c) => n + c.questions, 0), 49);
-  const md = fs.readFileSync(path.join(root, 'docs/ai/flexi-ai3a-evaluation-2026-12-28.md'), 'utf8');
+  assert.equal(out.multiTurn.now.sensitiveFollowUps.answeredBecauseOfAnEarlierTurn + out.multiTurn.sim.sensitiveFollowUps.answeredBecauseOfAnEarlierTurn, 0);
+  assert.deepEqual(out.multiTurn.turnsNowIncorrect, []);
+  const md = fs.readFileSync(path.join(root, 'docs/ai/flexi-ai3a-evaluation-v2-2026-12-28.md'), 'utf8');
   assert.match(md, /Independent human-authored questions supplied: \*\*0 of 300\*\*/);
-  assert.match(md, /LLM-assisted intent classification, was not run/);
+  assert.match(md, /regression evidence, not unseen questions/);
   assert.doesNotMatch(md, /customer acceptance (was|has been) (met|achieved)|independently validated/i);
+});
+
+// ── the two corrections are general rules: neither sentence below is in any evaluation set ─────────────────────────
+test('AI-3A v2: what is asked for outranks what is reported; a Kiswahili question word makes a question', () => {
+  const frame = t => understand(t);
+  // A reported circumstance before the asking is not a second request.
+  let f = frame('My gym pass has expired, can I renew it?');
+  assert.deepEqual([f.actions, f.circumstances], [['renew'], ['expiry']]);
+  assert.deepEqual(frame('My membership finishes on Friday, how do I extend it?').actions, ['renew']);
+  // Asking first and reporting second leaves both, as before: the order of the sentence is what tells them apart.
+  f = frame('How do I renew when my pass expires?');
+  assert.deepEqual(f.circumstances, []);
+  // A reported PROBLEM (a negated action) is never dropped as a circumstance.
+  f = frame('The QR code does not scan, how do I check in?');
+  assert.ok(f.actions.some(a => a.startsWith('not_')), 'the failure is still read');
+  // One action only: nothing to choose between.
+  assert.deepEqual(frame('How do I renew my pass?').circumstances, []);
+  // The fuller reading weighs the circumstance again; the rules use it only to ask, when the request alone finds nothing.
+  assert.deepEqual(understand('My gym pass has expired, can I renew it?', undefined, { weighCircumstances: true }).actions.slice().sort(), ['expiry', 'renew']);
+  assert.deepEqual(understand('My gym pass has expired, can I renew it?').actions, ['renew'], 'the fuller reading does not replace the ordinary one');
+  const rows = currentDrafts().map(a => fixtureRow(a, { published: true })); const drafts = currentDrafts();
+  const ctx = { environment: 'test', runtime: Object.fromEntries(drafts.flatMap(a => a.requiredFlags ?? []).map(n => [n, true])), register: openRegister(drafts) };
+  const ask = (query, locale = 'en', userType = 'member') => decide({ rows, query, locale, session: userType ? { sub: 't', userType } : null, context: ctx, now: new Date('2027-01-10T09:00:00Z') });
+  let r = ask('My gym pass has expired, can I renew it?');
+  assert.deepEqual([r.customer.kind, r.customer.article.articleKey], ['answer', 'renew-pass']);
+  r = ask('My pass ran out yesterday, how do I buy a new one?');
+  assert.equal(r.customer.kind, 'clarify', 'the request alone finds nothing, so the circumstance is used to ask');
+  assert.ok(r.diagnostics.reasonCodes.includes('circumstance_considered'));
+  // A money problem reported before the request is still a money problem: it is not answered.
+  assert.notEqual(ask('My payment failed, how do I renew my pass?').customer.kind, 'answer');
+  // A Kiswahili question about a thing is a question, not a bare mention: with no approved Kiswahili it falls back, it does not offer English articles.
+  r = ask('Programu ya FitFlex ni nini?', 'sw', null);
+  assert.ok(!r.diagnostics.reasonCodes.includes('thing_named_nothing_asked'));
+  assert.equal((r.customer.options ?? []).length, 0);
+  // A bare mention is still a bare mention.
+  assert.ok(ask('FitFlex', 'en', null).diagnostics.reasonCodes.includes('thing_named_nothing_asked'));
 });

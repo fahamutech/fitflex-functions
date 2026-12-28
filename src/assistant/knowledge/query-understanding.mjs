@@ -93,7 +93,26 @@ const cache = new WeakMap();
  *   actions  what is asked or done; a negated action is `not_<action>` ("could not check in" is not "how to check in")
  *   restricted  actions Flexi has no approved knowledge for by design (cancel, refund, price …) unless an article says so
  */
-export function understand(text, lexicon = ACTIVE_LEXICON) {
+// The fuller reading is computed by the same routine with the circumstance step skipped; it is not cached with the others.
+const WEIGH_ALL = new Set();
+function fullReading(text, lexicon) {
+  const key = `\u0000all\u0000${String(text ?? '')}`;
+  let perLexicon = cache.get(lexicon); if (!perLexicon) { perLexicon = new Map(); cache.set(lexicon, perLexicon); }
+  const hit = perLexicon.get(key); if (hit) return hit;
+  const plain = String(text ?? ''); const had = perLexicon.get(plain); perLexicon.delete(plain);
+  WEIGH_ALL.add(plain);
+  let out; try { out = understand(plain, lexicon); } finally { WEIGH_ALL.delete(plain); if (had) perLexicon.set(plain, had); else perLexicon.delete(plain); }
+  perLexicon.set(key, out);
+  return out;
+}
+
+/** Where the asking starts in a sentence that first reports something ("…, how do I …", "… can I …", "… I want to …"). */
+const REQUEST_OPENER = /\b(how (do|can|could|would|should|may) (i|we)|how to|what (do|should|can|must) (i|we) do to|(can|could|may|should) (i|we)|(i|we) (want|need|would like|wish|am trying|are trying) to|where (do|can|could) (i|we))\b/;
+
+export function understand(text, lexicon = ACTIVE_LEXICON, { weighCircumstances = false } = {}) {
+  // `weighCircumstances` gives the fuller reading, in which a reported circumstance counts as much as the request. The
+  // rules fall back to it only when the request alone finds nothing, and then only to ASK, never to answer.
+  if (weighCircumstances) return fullReading(text, lexicon);
   const key = String(text ?? '');
   let perLexicon = cache.get(lexicon); if (!perLexicon) { perLexicon = new Map(); cache.set(lexicon, perLexicon); }
   const hit = perLexicon.get(key); if (hit) return hit;
@@ -173,6 +192,21 @@ export function understand(text, lexicon = ACTIVE_LEXICON) {
   for (const a of lexicon.actions) if (!a.implies) tryAction(a, [...new Set([...withImplied, ...objects])]);
   // "What is the difference between …" asks for a comparison; "what is" is only how the sentence starts.
   if (actions.length > 1 && actions.includes('explain')) actions.splice(actions.indexOf('explain'), 1);
+  // AI-3A v2 · what is ASKED FOR outranks what is merely reported. "My pass is about to end, how do I keep going?"
+  // reports an ending and asks how to renew: the request is the part that starts the asking ("how do I", "can I",
+  // "I want to"). An action named only before that part is a circumstance, kept for diagnostics and not weighed as a
+  // second request. A negated action ("does not scan") is a reported problem and is always kept.
+  const circumstances = [];
+  const opener = WEIGH_ALL.has(key) ? null : REQUEST_OPENER.exec(joined);
+  if (opener && opener.index > 0 && actions.filter(n => !n.startsWith('not_')).length > 1) {
+    const tail = joined.slice(opener.index); const tailWords = tail.split(' ');
+    const inTail = name => { const def = lexicon.actions.find(x => x.name === name); return Boolean(def) && (tailWords.some(w => forms(w).some(f => def.words.includes(f))) || def.patterns.some(re => re.test(tail))); };
+    const plainActions = actions.filter(n => !n.startsWith('not_'));
+    const requested = plainActions.filter(inTail);
+    if (requested.length && requested.length < plainActions.length) {
+      for (const n of plainActions) if (!requested.includes(n)) { circumstances.push(n); actions.splice(actions.indexOf(n), 1); delete broad[n]; }
+    }
+  }
   let allObjects = withImplied;
   // ── AI-3A · who is speaking, and which journey the sentence belongs to ─────────────────────────────────────────
   // "I own a gym", "I am a trainer", "I sell supplements" say who is asking. Getting a gym, a trainer or a shop ONTO
@@ -200,7 +234,7 @@ export function understand(text, lexicon = ACTIVE_LEXICON) {
   const strong = allObjects.filter(o => !lexicon.weak.has(o) || allObjects.every(x => lexicon.weak.has(x)));
   const head = about ?? strong.find(o => !modifiers.has(o)) ?? strong[0] ?? allObjects[0] ?? null;
   const problem = actions.some(a => a.startsWith('not_') || a === 'failed' || a === 'notworking');
-  const out = Object.freeze({ text: s, surface: raw, words, objects: about && !allObjects.includes(about) ? [about, ...allObjects] : allObjects, head, actions, broad, qualifiers, restricted: actions.filter(a => lexicon.restricted.has(a)), problem, speaker, journey, rootRead, open: actions.filter(a => lexicon.open.has(a)) });
+  const out = Object.freeze({ text: s, surface: raw, words, objects: about && !allObjects.includes(about) ? [about, ...allObjects] : allObjects, head, actions, broad, qualifiers, restricted: actions.filter(a => lexicon.restricted.has(a)), problem, speaker, journey, rootRead, circumstances, open: actions.filter(a => lexicon.open.has(a)) });
   if (perLexicon.size > 20000) perLexicon.clear();
   perLexicon.set(key, out);
   return out;
