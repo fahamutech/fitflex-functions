@@ -1,0 +1,38 @@
+{
+ "set": "AI-3A fresh unseen",
+ "frozenOn": "2026-12-28",
+ "frozenBeforeRulesCommit": "01c8559",
+ "sha256": "b8b97e50cacbe8473313d05eee8c0b90aa9e8dd17c4efbcff6fc7030d811f852",
+ "scenarios": 186,
+ "byLanguage": {
+  "en": {
+   "n": 85,
+   "answer": 48,
+   "clarify": 16,
+   "refuse": 18,
+   "decline_action": 3,
+   "fallback": 0
+  },
+  "sw": {
+   "n": 51,
+   "answer": 27,
+   "clarify": 8,
+   "refuse": 16,
+   "decline_action": 0,
+   "fallback": 4
+  },
+  "mixed": {
+   "n": 50,
+   "answer": 30,
+   "clarify": 8,
+   "refuse": 11,
+   "decline_action": 1,
+   "fallback": 0
+  }
+ },
+ "conversations": 15,
+ "turns": 42,
+ "followUpTurns": 25,
+ "author": "implementing engineer (not independent)",
+ "note": "Frozen before any AI-3A change to the retrieval rules, the language resource or conversation handling. Kiswahili and mixed questions are synthetic. The AI-2E error list had been read by the author."
+}
