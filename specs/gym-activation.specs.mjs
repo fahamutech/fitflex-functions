@@ -1,6 +1,6 @@
 // Gym directory Phase 5 · a claimed listing becomes a partner gym (GYM_ACTIVATION; docs/gym-activation.md). Through the real
 // routes, guards, commerce gate and KYC checklist, on the CI database. Synthetic data, removed afterwards.
-import { test, after, beforeEach } from 'node:test';
+import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { db } from '../src/infra/knex-store.mjs';
@@ -21,6 +21,8 @@ const staff = (name, ...aclPermissions) => ({ sub: uid(name), userType: 'admin',
 const PARTNERS = staff('prt', 'gyms'); const SUPERVISOR = staff('sup', 'directory_manage'); const REP = staff('rep', 'directory');
 const TERMS = { tier: 'midtier', commissionRate: 12, ratePerDay: 10000, ratePerWeek: 50000, ratePerMonth: 150000, perVisitRate: 8000 };
 
+// The KYC history names who recorded a visit, so that admin has an account.
+before(async () => { await db('User').insert({ id: PARTNERS.sub, userType: 'admin', displayName: 'Partner team', accountStatus: 'active', updatedAt: new Date() }); made.users.push(PARTNERS.sub); });
 beforeEach(() => { process.env.GYM_DIRECTORY = 'true'; process.env.GYM_ACTIVATION = 'true'; directory.resetGymDirectoryLimits(); });
 after(async () => {
   delete process.env.GYM_DIRECTORY; delete process.env.GYM_ACTIVATION;
