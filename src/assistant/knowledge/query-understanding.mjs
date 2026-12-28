@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 
 const RESOURCE = createRequire(import.meta.url)('./language-resource.json');
 export const LANGUAGE_RESOURCE_VERSION = RESOURCE.version;
-export const ENTRY_KINDS = Object.freeze(['synonym', 'phrase', 'action', 'object', 'negator', 'spelling', 'support']);
+export const ENTRY_KINDS = Object.freeze(['synonym', 'phrase', 'action', 'object', 'negator', 'spelling', 'support', 'root']);
 export const ENTRY_STATUSES = Object.freeze(Object.keys(RESOURCE.statuses));
 
 const flat = text => String(text ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’`]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -28,12 +28,13 @@ export const entryInUse = e => e?.status === 'approved' && named(e.suppliedBy) &
  */
 export function compileLexicon(resource = RESOURCE, { includeProposed = false } = {}) {
   const b = resource.baseline;
-  const phrases = { ...b.phrases }; const synonyms = { ...b.synonyms }; const negators = new Set(b.negators);
+  const phrases = { ...b.phrases }; const synonyms = { ...b.synonyms }; const negators = new Set(b.negators); const roots = [];
   for (const e of resource.entries ?? []) {
     const use = entryInUse(e) || (includeProposed && e.status === 'synthetic_proposed' && ENTRY_KINDS.includes(e.kind));
     if (!use) continue;
     const text = flat(e.text);
     if (e.kind === 'negator') negators.add(text);
+    else if (e.kind === 'root') roots.push({ root: text, means: e.means, re: new RegExp(`^(si|ha|hu|hai|hawa|hatu|ham)?(ni|u|a|tu|m|wa|i|zi|li|ya|ki|vi|ku|pa|mu|n)?(na|li|ta|me|ja|ki|ka|nge|sha|mesha|ku|to)?(ni|ku|m|mw|wa|i|zi|li|ya|ki|vi|ji|tu|u)?${text}(a|e|i|aje|eje|je|ia|ea|wa|iwa|ewa|ika|eka|ana|isha|esha|iwe|we|ni|eni|ika|ikaje)?$`) });
     else if (e.kind === 'phrase' || text.includes(' ')) phrases[text] = e.means;
     else synonyms[text] = e.means;
   }
@@ -47,7 +48,8 @@ export function compileLexicon(resource = RESOURCE, { includeProposed = false } 
   const spellable = [...new Set([...Object.keys(phrases).flatMap(p => p.split(' ')), ...(b.spellings ?? [])])].filter(w => w.length >= 5);
   const vocabulary = [...new Set([...Object.keys(synonyms), ...objectOf.keys(), ...actions.flatMap(a => a.words)])].filter(w => w.length >= 5);
   const speakers = Object.entries(b.speakers ?? {}).map(([role, ps]) => ({ role, patterns: ps.map(p => new RegExp(p)) }));
-  return Object.freeze({ speakers, contractions: b.contractions ?? {}, determiners: new Set(b.determiners ?? ['a', 'an', 'the', 'my', 'your', 'this']), weak: new Set(b.weakObjects ?? ['fitflex']), phraseList, synonyms, objectOf, actions, negators, prepositions: new Set(b.prepositions), functionWords: new Set([...b.functionWords, ...(b.fillers ?? [])]), vocabulary,
+  roots.sort((x, y) => y.root.length - x.root.length);
+  return Object.freeze({ roots, speakers, contractions: b.contractions ?? {}, determiners: new Set(b.determiners ?? ['a', 'an', 'the', 'my', 'your', 'this']), weak: new Set(b.weakObjects ?? ['fitflex']), phraseList, synonyms, objectOf, actions, negators, prepositions: new Set(b.prepositions), functionWords: new Set([...b.functionWords, ...(b.fillers ?? [])]), vocabulary,
     restricted: new Set(actions.filter(a => a.restricted).map(a => a.name)), open: new Set(actions.filter(a => a.open).map(a => a.name)), includeProposed, spellable, known: new Set([...Object.keys(synonyms), ...objectOf.keys(), ...actions.flatMap(a => a.words), ...Object.keys(phrases).flatMap(p => p.split(' '))]), related: b.related ?? {} });
 }
 export const ACTIVE_LEXICON = compileLexicon();
@@ -96,6 +98,27 @@ export function understand(text, lexicon = ACTIVE_LEXICON) {
   // AI-3A: "what's" is "what is", "I'm" is "I am"; then a misspelt word is read as the word it is a slip of.
   let s = flat(key).split(' ').map(w => lexicon.contractions[w] ?? w).join(' ').split(' ').map(w => (w.length < 4 || lexicon.known.has(w) ? w : lexicon.spellable.find(x => slipOf(w, x)) ?? w)).join(' ');
   for (const [re, to] of lexicon.phraseList) s = s.replace(re, to);
+  // AI-3A · Kiswahili verbs carry who, when and "not" inside one word ("sijapata" is "I have not got"). A reviewable
+  // list of verb ROOTS is read with any subject, tense and object marker; a negative form is read as "not <meaning>".
+  // Only words the lexicon does not already know are read this way, and only by a lexicon that has roots (the
+  // staff-only simulation of proposals, or roots a person has approved).
+  const rootRead = [];
+  if (lexicon.roots.length) {
+    s = s.split(' ').map((w) => {
+      if (w.length < 4 || lexicon.known.has(w) || lexicon.objectOf.has(w)) return w;
+      for (const r of lexicon.roots) {
+        const m = r.re.exec(w); if (!m) continue;
+        const marked = Boolean(m[1] || m[2] || m[3]);
+        // A bare root counts only in its plain form ("lipa", "pata", "nipataje"): "take" is not the root "tak".
+        if (!marked && !['a', 'aje', 'je', undefined].includes(m[5])) continue;
+        if (r.root.length < 3 && !marked) continue;
+        rootRead.push(w);
+        return (m[1] || m[3] === 'ja' || m[3] === 'to') ? `not ${r.means}` : r.means;
+      }
+      return w;
+    }).join(' ');
+    for (const [re, to] of lexicon.phraseList) s = s.replace(re, to);
+  }
   const raw = s.split(' ').filter(Boolean);
   const read = (w) => {
     for (const f of forms(w)) if (Object.hasOwn(lexicon.synonyms, f)) return lexicon.synonyms[f];
@@ -104,6 +127,8 @@ export function understand(text, lexicon = ACTIVE_LEXICON) {
     return w;
   };
   const words = raw.map(read);
+  // "gym yangu" is "my gym": a possessive read from another language follows its noun.
+  for (let i = 1; i < words.length; i += 1) if (['my', 'our'].includes(words[i]) && raw[i] !== words[i]) { [words[i - 1], words[i]] = [words[i], words[i - 1]]; [raw[i - 1], raw[i]] = [raw[i], raw[i - 1]]; }
   const has = w => words.some(x => forms(x).includes(w));
   // The things named. "plan" is a pass, or a training plan, by what stands beside it; alone it may be either.
   const objects = []; const modifiers = new Set(); const qualifiers = [];
@@ -173,7 +198,7 @@ export function understand(text, lexicon = ACTIVE_LEXICON) {
   const strong = allObjects.filter(o => !lexicon.weak.has(o) || allObjects.every(x => lexicon.weak.has(x)));
   const head = about ?? strong.find(o => !modifiers.has(o)) ?? strong[0] ?? allObjects[0] ?? null;
   const problem = actions.some(a => a.startsWith('not_') || a === 'failed' || a === 'notworking');
-  const out = Object.freeze({ text: s, surface: raw, words, objects: about && !allObjects.includes(about) ? [about, ...allObjects] : allObjects, head, actions, broad, qualifiers, restricted: actions.filter(a => lexicon.restricted.has(a)), problem, speaker, journey, open: actions.filter(a => lexicon.open.has(a)) });
+  const out = Object.freeze({ text: s, surface: raw, words, objects: about && !allObjects.includes(about) ? [about, ...allObjects] : allObjects, head, actions, broad, qualifiers, restricted: actions.filter(a => lexicon.restricted.has(a)), problem, speaker, journey, rootRead, open: actions.filter(a => lexicon.open.has(a)) });
   if (perLexicon.size > 20000) perLexicon.clear();
   perLexicon.set(key, out);
   return out;

@@ -545,7 +545,7 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
   const asked = { flat, asked: subjectWords, key: typeof key === 'string' && key ? key : (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(String(query).trim()) ? String(query).trim() : null),
     intents: intentsOf(query), distinct: subjectWords.filter(w => !PRODUCT_NOUNS.includes(w)), frame, lexicon };
   // Words of the question the language resource does not read at all (a name, a place, or something Flexi knows nothing of).
-  asked.unexplained = asked.distinct.filter(w => !isKnownWord(w, lexicon));
+  asked.unexplained = asked.distinct.filter(w => !isKnownWord(w, lexicon) && !frame.rootRead.includes(w));
   // `notOffered` (staff diagnostics only): articles that scored on a shared product noun and were not put to the person.
   const diagnostics = { query: { normalised: flat, words: asked.asked, key: asked.key, intents: asked.intents, actions: frame.actions, subject: frame.head, subjects: frame.objects, unsupportedIntents: frame.restricted, instruction: false },
     locale, thresholds: T, considered: 0, showable: 0, candidates: [], blocked: [], notOffered: [], reasonCodes: [], direct: null };
