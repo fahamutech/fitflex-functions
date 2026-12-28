@@ -158,7 +158,7 @@ test('AC-05 a paused gym starts again only with a reason and the whole checklist
   must(await call(adminChangeGymState, PARTNERS, { id, body: { commercialStatus: 'suspended', reason: 'complaint' } }));
   assert.equal(await may(id), 'suspended');
   const out = await activate(id); assert.deepEqual([out.statusCode, out.body.field], [400, 'note']);
-  await db('PartnerKycCase').where({ userId: owner }).update({ status: 'suspended' });
+  await db('PartnerKycCase').where({ userId: owner }).update({ status: 'suspended', reasonCode: 'other' });
   refused(await activate(id, { note: 'Settled' }), 409, 'not_ready');
   await db('PartnerKycCase').where({ userId: owner }).update({ status: 'approved' });
   assert.equal(must(await activate(id, { note: 'Settled' })).gym.stage, 'live');
