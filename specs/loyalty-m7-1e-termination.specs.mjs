@@ -543,7 +543,7 @@ test('F-1: the reviewer who rejected and then approved the corrected terms may p
     name: bi('Visit 3 times'), description: bi('A stamp per visit'), rewardName: bi('Gym towel'), rewardDescription: bi('One towel'), terms: bi('One reward per member.'),
     stampsRequired: 3, rewardValidityDays: 30, inventoryTotal: 10, estimatedCostTzs: 15000, startsAt: startDay, endsAt: R.eatDay(new Date(+T0 + 19 * DAY + 12 * HOUR)), welcomeCredits: 0, passWindowDays: 30 } })).campaign;
   c = (await svc.submit({ actor: owner, gymId: g, campaignId: c.id, body: { version: c.version } })).campaign;
-  const rj = await svc.reject({ actor: x.actor, campaignId: c.id, body: { version: c.version, reason: 'The reward terms need one change',
+  const rj = await svc.reject({ actor: x.actor, campaignId: c.id, body: { version: c.version, reasonCategory: 'reward_details', reason: 'The reward terms need one change',
     requiredChanges: [{ field: 'terms', message: 'State one reward per member' }] } });
   assert.ok(rj.campaign, JSON.stringify(rj));
   const ed = await svc.editDraft({ actor: owner, gymId: g, campaignId: c.id, body: { version: rj.campaign.version, terms: bi('One reward per member. Not transferable.') } });
@@ -568,4 +568,46 @@ test('F-1: the reviewer who rejected and then approved the corrected terms may p
   assert.ok((await w.row()).terminatedAt);
   const fin = await db('LoyaltyCampaignTerms').where({ id: approved.id }).first();
   assert.deepEqual([fin.createdBy, fin.submittedBy, fin.decidedBy], [ownerId, ownerId, x.id], 'author, submitter and approving reviewer kept through the termination');
+});
+
+test('D-R132 / D-R131: while FitFlex reviews a possible termination the gym sees a neutral note and one primary status, never the allegation', async () => {
+  const w = await world();
+  await w.joined(await w.member(), w.at(0, 8));
+  w.set(w.at(1, 8));
+  const a1 = await admin();
+  const GYM = `/owner/loyalty/gyms/${w.g}`;
+  const before = (await hit('GET', `${GYM}/campaigns/${w.c.id}`, w.claims.owner)).body.campaign;
+  assert.deepEqual([before.terminationReview, before.restrictions, before.primaryStatus, before.operations],
+    [null, [], 'active', { enrolment: true, earning: true, redemption: true }]);
+  const t = (await propose(w, a1)).termination;
+  assert.ok(t?.id, 'proposed');
+  for (const who of ['owner', 'manager']) {
+    const one = await hit('GET', `${GYM}/campaigns/${w.c.id}`, w.claims[who]);
+    assert.equal(one.status, 200, JSON.stringify(one.body));
+    const c = one.body.campaign;
+    assert.deepEqual(Object.keys(c.terminationReview).sort(), ['since', 'underReview']);
+    assert.deepEqual([c.terminationReview.underReview, c.restrictions, c.primaryStatus, c.status], [true, ['termination_review'], 'termination_review', 'active'],
+      'a proposal alone does not suspend the campaign');
+    assert.deepEqual(c.operations, { enrolment: true, earning: true, redemption: true });
+    const list = await hit('GET', `${GYM}/campaigns`, w.claims[who]);
+    assert.equal(list.body.campaigns.find(x => x.id === w.c.id).terminationReview?.underReview, true);
+    const ov = await hit('GET', `${GYM}/campaign-overview`, w.claims[who]);
+    const row = ov.body.overview.campaigns.find(x => x.id === w.c.id);
+    assert.deepEqual([row.terminationReview?.underReview, row.primaryStatus, row.terminated, row.outstandingCommitments], [true, 'termination_review', false, 1]);
+    const notices = await hit('GET', `${GYM}/campaign-notices`, w.claims[who]);
+    assert.ok(notices.body.notices.items.some(n => n.kind === 'termination_under_review'), 'the notice is there');
+    const history = await hit('GET', `${GYM}/campaigns/${w.c.id}/history`, w.claims[who]);
+    for (const [label, body] of [['campaign', one.body], ['list', list.body], ['overview', ov.body], ['notices', notices.body], ['history', history.body]]) {
+      const text = JSON.stringify(body);
+      for (const secret of ['suspected_fraud', 'absent members', 'staff-entered', a1.id, '"initiatedBy"', '"explanation"', '"impactFingerprint"']) {
+        assert.equal(text.includes(secret), false, `${who} ${label} carries ${secret}`);
+      }
+    }
+  }
+  // The redeem-only desk account has no campaign management view at all.
+  assert.equal((await hit('GET', `${GYM}/campaigns/${w.c.id}`, w.claims.redeemer)).status, 403);
+  // Withdrawn by its initiator: the note goes and the campaign is simply active again.
+  assert.equal((await w.svc.withdrawTermination({ actor: a1.actor, campaignId: w.c.id, body: { terminationId: t.id, reason: 'Checked, no action needed' } })).termination.status, 'withdrawn');
+  const after = (await hit('GET', `${GYM}/campaigns/${w.c.id}`, w.claims.owner)).body.campaign;
+  assert.deepEqual([after.terminationReview, after.primaryStatus], [null, 'active']);
 });

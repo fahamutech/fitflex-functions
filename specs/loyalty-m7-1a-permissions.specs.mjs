@@ -236,7 +236,7 @@ test('discard: managers may not discard owner drafts, another manager\'s draft, 
   // Rejected: the manager wrote it, the owner submitted, FitFlex rejected it → status draft again, but with history.
   const rj = (await create(w.manager, w.g)).body.campaign;
   const s = (await hit('POST', U(rj, '/submit'), w.owner, { version: rj.version })).body.campaign;
-  const back = (await hit('POST', `${A}/${rj.id}/reject`, W.admin, { version: s.version, reason: 'Reward text unclear' })).body.campaign;
+  const back = (await hit('POST', `${A}/${rj.id}/reject`, W.admin, { version: s.version, reason: 'Reward text unclear', reasonCategory: 'reward_details', requiredChanges: [{ message: 'Describe the reward clearly' }] })).body.campaign;
   assert.equal(back.status, 'draft');
   await refuse(back, 'submission_history');
   // Withdrawn by the owner → draft again, with history.

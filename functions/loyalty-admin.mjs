@@ -76,7 +76,7 @@ export const adminLoyaltyCampaignApprove = adminRoute('post', `${ONE}/approve`,
   ({ actor, campaignId, body }) => campaigns.approve({ actor, campaignId, body }), { version: 2, reason: 'Checked against the pilot rules' });
 
 export const adminLoyaltyCampaignReject = adminRoute('post', `${ONE}/reject`,
-  'reject the terms awaiting approval. Body { version, reason 3–500 (required, shown to the gym), requiredChanges? [{ field?, message 3–300 }] ≤10 (shown to the gym), internalNote? ≤2000 (FitFlex only) }. 403 self_approval if you are connected to the gym or wrote the terms. A new campaign returns to draft (shown as rejected) with an editable copy; a revision leaves the running campaign as it was.',
+  'reject the terms awaiting approval (D-R129). Body { version, reasonCategory (required), reason 10–500 (required, shown to the gym), requiredChanges [{ field?, message 3–300 }] 1–10 (required, shown to the gym; no field = a general campaign-level change), internalNote? ≤2000 (FitFlex only) }. 403 self_approval if you are connected to the gym or wrote the terms. A new campaign returns to draft (shown as rejected) with an editable copy; a revision leaves the running campaign as it was.',
   ({ actor, campaignId, body }) => campaigns.reject({ actor, campaignId, body }));
 
 export const adminLoyaltyCampaignSuspend = adminRoute('post', `${ONE}/suspend`,
