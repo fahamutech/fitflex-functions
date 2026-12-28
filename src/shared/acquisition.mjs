@@ -11,13 +11,28 @@ import { originAllowed } from './website-intake.mjs';
 export const DEFAULT_ANDROID_APP_ID = 'com.fitflexafrica.mobile';
 export const androidAppId = (env = process.env) => String(env.ANDROID_APP_ID ?? '').trim() || DEFAULT_ANDROID_APP_ID;
 
+/**
+ * FitFlex's App Store Connect app id (fitflex-mobile/docs/ios-testflight-ci.md). An App Store address is accepted only
+ * for this app: without it any app's page on apps.apple.com would pass and the install link could be pointed at it.
+ */
+export const DEFAULT_IOS_APP_STORE_ID = '6828055385';
+export const iosAppStoreId = (env = process.env) => {
+  const v = String(env.IOS_APP_STORE_ID ?? '').trim();
+  return /^\d{6,12}$/.test(v) ? v : DEFAULT_IOS_APP_STORE_ID;   // a setting that is not an app id is ignored, never widened
+};
+
 export const URL_FIELDS = Object.freeze(['androidUrl', 'iosTestflightUrl', 'iosAppStoreUrl']);
 export const IOS_CHANNELS = Object.freeze(['testflight', 'app_store', 'none']);
 export const URL_MAX_LENGTH = 300;
 /** Play query keys allowed next to `id` (language, country and the Play install referrer). */
 const PLAY_QUERY_KEYS = Object.freeze(['id', 'hl', 'gl', 'referrer']);
 const TESTFLIGHT_PATH = /^\/join\/[A-Za-z0-9]{6,16}$/;
-const APP_STORE_PATH = /^(\/[a-z]{2})?\/app\/([^/]+\/)?id\d{6,12}$/;
+// [/cc]/app/[name/]id<digits>. The name is display only (Apple ignores it), so it is kept to plain URL characters:
+// letters, digits, . _ ~ - and percent-escapes (a name in another script), except escapes of control characters
+// (%00-%1F, %7F), of / ? # % @ \ (%2F %3F %23 %25 %40 %5C) and of space " < > ` (%20 %22 %3C %3E %60), which is also
+// how a pasted space or angle bracket arrives here. A literal @ is not in the set at all.
+const APP_STORE_NAME = String.raw`(?:[A-Za-z0-9._~-]|%(?![01][0-9A-Fa-f]|7[Ff]|2[0235Ff]|3[CcEeFf]|40|5[Cc]|60)[0-9A-Fa-f]{2})+`;
+const APP_STORE_PATH = new RegExp(String.raw`^(?:/[a-z]{2})?/app/(?:${APP_STORE_NAME}/)?id(\d{6,12})$`);
 
 /** https, the exact host, no sign-in part, no port, nothing a browser would quietly rewrite. → URL or null. */
 function strictHttps(raw, host) {
@@ -45,9 +60,14 @@ const CHECKS = {
     const u = strictHttps(raw, 'testflight.apple.com');
     return u && !u.search && !u.hash && !raw.includes('?') && !raw.includes('#') && TESTFLIGHT_PATH.test(u.pathname) ? u : null;
   },
-  iosAppStoreUrl(raw) {
+  // TestFlight public links carry a join code Apple makes up, and FitFlex's does not exist yet, so the code cannot be
+  // pinned to the app the way the two store pages are: the host and the shape of the path are all that can be checked.
+  iosAppStoreUrl(raw, env) {
     const u = strictHttps(raw, 'apps.apple.com');
-    return u && !u.hash && !raw.includes('#') && APP_STORE_PATH.test(u.pathname) ? u : null;
+    // Nothing after the path: no query string at all (none is needed), no fragment.
+    if (!u || u.search || u.hash || raw.includes('?') || raw.includes('#')) return null;
+    const m = APP_STORE_PATH.exec(u.pathname);
+    return m && m[1] === iosAppStoreId(env) ? u : null;
   },
 };
 
@@ -61,7 +81,8 @@ export function validateStoreUrl(field, raw, env = process.env) {
   if (!URL_FIELDS.includes(field)) throw new Error(`unknown store address field: ${field}`);
   if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) return { value: null };
   const u = CHECKS[field](typeof raw === 'string' ? raw.trim() : raw, env);
-  return u ? { value: u.href } : { error: 'invalid_url', status: 400, field };
+  // The address as it will be SAVED (URL normalisation can lengthen it) must fit too: the column has the same limit.
+  return u && u.href.length <= URL_MAX_LENGTH ? { value: u.href } : { error: 'invalid_url', status: 400, field };
 }
 
 /** The address if it (still) passes, else null. Used on every public read. */
@@ -223,24 +244,61 @@ export const HEARD_VIA = Object.freeze([
   'instagram', 'facebook', 'whatsapp', 'tiktok', 'friend', 'gym', 'trainer', 'vendor', 'employer', 'hotel', 'event', 'website', 'other',
 ]);
 export const SOURCE_METHODS = Object.freeze(['self_reported', 'link']);
+/** How far the attribution in the report can be trusted: it is what clients said (see validateUserSource). */
+export const ATTRIBUTION_TRUST = 'client_asserted';
+/**
+ * A campaign or partner row with fewer registered members than this does not say how many of them checked in or
+ * paid: with one member behind a unique ref, that count would be that person's own payment status.
+ */
+export const SMALL_GROUP_MIN = 5;
 export const EVENT_MAX_BYTES = 2000;
 export const PAGE_MAX = 120;
 export const EVENT_RATE_PER_MINUTE = 60;
+/**
+ * Accepted events a minute on ONE server, whatever address they come from, on top of the per-address limit: a flood
+ * from many addresses still cannot fill the table faster than this. Past it events are dropped (the answer is 204).
+ */
+export const EVENT_GLOBAL_PER_MINUTE = 3000;
+/**
+ * How long an event row is kept. The daily job acquisition-event-purge deletes older rows while the gateway is on.
+ * 400 days = a year-on-year comparison plus a month. A default: the owner may change it.
+ */
+export const EVENT_RETENTION_DAYS = 400;
 const VISIT_ID = /^[A-Za-z0-9_-]{16,40}$/;
 const ATTRIBUTION_VALUE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+// A link can be made by anyone, so a "campaign" may be someone's phone number or mailbox written to fit the charset.
+// Digits only (separators aside), 9 to 15 of them, is the length of a phone number, national or international.
+const PHONE_LIKE = /^\d{9,15}$/;
+// name.gmail.com, name-yahoo.co.tz: a mailbox with the @ written as a separator.
+const MAILBOX_LIKE = /(^|[._-])(gmail|googlemail|yahoo|ymail|hotmail|outlook|icloud|protonmail)\.(com|me|net|co\.[a-z]{2}|[a-z]{2})$/;
+/** Does a value that fits the charset look like a phone number or a mailbox? Such a value is never stored. */
+export const looksPersonal = s => PHONE_LIKE.test(String(s).replace(/[._-]/g, '')) || MAILBOX_LIKE.test(String(s).toLowerCase());
 
-/** A campaign-style value: trimmed, lower-cased, [a-z0-9][a-z0-9._-]{0,63}; anything else is null (never an error). */
+/**
+ * A campaign-style value: trimmed, lower-cased, [a-z0-9][a-z0-9._-]{0,63}, and not something that looks like a phone
+ * number or a mailbox (looksPersonal); anything else is null (never an error).
+ */
 export function cleanAttribution(v) {
   if (typeof v !== 'string' && typeof v !== 'number') return null;
   const s = String(v).trim().toLowerCase();
-  return ATTRIBUTION_VALUE.test(s) ? s : null;
+  return ATTRIBUTION_VALUE.test(s) && !looksPersonal(s) ? s : null;
 }
 
-/** A page path without its query string or fragment, at most PAGE_MAX characters; '' when it is not a path. */
+/**
+ * The /join page's own paths, as the website builds them (fitflex-website dist/join and dist/sw/join), with and
+ * without the trailing slash. Nothing reads `page` in any report; it is kept so the two language pages can be told
+ * apart in the raw rows, and it can hold nothing else.
+ */
+export const JOIN_PAGES = Object.freeze(['/join', '/join/', '/sw/join', '/sw/join/']);
+
+/**
+ * The page an event came from: one of JOIN_PAGES (query string and fragment removed), else '' — the stored value for
+ * "not recorded" (the column is NOT NULL DEFAULT ''). Free text never gets in.
+ */
 export function cleanPage(v) {
-  if (typeof v !== 'string') return '';
-  const path = v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().split(/[?#]/)[0].slice(0, PAGE_MAX);
-  return path.startsWith('/') && !path.startsWith('//') ? path : '';
+  if (typeof v !== 'string' || v.length > PAGE_MAX * 4) return '';
+  const path = v.trim().split(/[?#]/)[0];
+  return JOIN_PAGES.includes(path) ? path : '';
 }
 
 /**
@@ -252,6 +310,8 @@ export function validateAcquisitionEvent(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
   if (typeof body.event !== 'string' || !ACQUISITION_EVENTS.includes(body.event)) return null;
   if (typeof body.visitId !== 'string' || !VISIT_ID.test(body.visitId)) return null;
+  // A visit id is random (the page sends 32 hex characters). One made only of digits is a number someone chose.
+  if (/^\d+$/.test(body.visitId.replace(/[_-]/g, ''))) return null;
   const a = body.attribution && typeof body.attribution === 'object' && !Array.isArray(body.attribution) ? body.attribution : {};
   const row = {
     event: body.event, visitId: body.visitId,
@@ -267,6 +327,11 @@ export function validateAcquisitionEvent(body) {
  * Checks what a signed-in person says about how they got here:
  * { method: self_reported | link, heardVia?, source?, medium?, campaign?, partner?, ref? }
  * → { value } or { error: 'invalid_method' | 'nothing_to_save', status: 400 }.
+ *
+ * CLIENT-ASSERTED, every field of it. `method: 'link'` and the campaign / partner / ref values are whatever the app
+ * (or anyone holding a session) chose to send: nothing here proves the person followed that link or was referred by
+ * that partner. They are for marketing counts only (ATTRIBUTION_TRUST). They must NEVER decide partner credit, a
+ * referral reward, a commission or a payout; anything that pays needs its own server-verified record.
  */
 export function validateUserSource(body) {
   if (!body || typeof body !== 'object' || !SOURCE_METHODS.includes(body.method)) return { error: 'invalid_method', status: 400 };

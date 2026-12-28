@@ -19,7 +19,7 @@ import * as jobs from '../functions/jobs.mjs';
 
 const PLAY = 'https://play.google.com/store/apps/details?id=com.fitflexafrica.mobile';
 const TF = 'https://testflight.apple.com/join/AbCd1234';
-const STORE = 'https://apps.apple.com/tz/app/fitflex-africa/id1234567890';
+const STORE = 'https://apps.apple.com/tz/app/fitflex-africa/id6828055385';
 const RUN = randomUUID().replace(/-/g, '').slice(0, 10);
 const PREFIX = 'usr_acq_spec_';
 const uid = tag => `${PREFIX}${tag}_${RUN}`;
@@ -489,21 +489,100 @@ test('the overview adds up on a small fixture', async () => {
   ]);
   assert.deepEqual(out.campaigns, [
     // No campaign key: the partner and direct visits, and the two people whose answer names no campaign.
-    { source: null, medium: null, campaign: null, visits: 2, storeClicks: 2, registered: 2, checkedIn: 1, paid: 0 },
-    { source: 'instagram', medium: 'social', campaign: 'jan-launch', visits: 2, storeClicks: 1, registered: 2, checkedIn: 1, paid: 1 },
+    // Fewer than five registered behind a key: how many of them checked in or paid is not said (B6).
+    { source: null, medium: null, campaign: null, visits: 2, storeClicks: 2, registered: 2, checkedIn: null, paid: null },
+    { source: 'instagram', medium: 'social', campaign: 'jan-launch', visits: 2, storeClicks: 1, registered: 2, checkedIn: null, paid: null },
   ]);
-  assert.deepEqual(out.partners, [{ partner: 'gym-msasani', ref: 'tr-42', visits: 1, storeClicks: 1, registered: 1, checkedIn: 1, paid: 0 }]);
+  assert.deepEqual(out.partners, [{ partner: 'gym-msasani', ref: 'tr-42', visits: 1, storeClicks: 1, registered: 1, checkedIn: null, paid: null }]);
+  assert.deepEqual([out.attributionTrust, out.smallGroupMin], ['client_asserted', 5]);
   assert.deepEqual(out.heardVia, [{ heardVia: 'gym', count: 1 }, { heardVia: 'instagram', count: 1 }]);
 
   // One day only; and a campaign that has accounts but no visits in the range still shows.
   const day = await service().overview({ query: { from: '2019-03-11', to: '2019-03-11' } });
   assert.deepEqual([day.web.visits, day.registrations.total, day.trend.length], [1, 1, 1]);
-  assert.deepEqual(day.partners, [{ partner: 'gym-msasani', ref: 'tr-42', visits: 0, storeClicks: 0, registered: 1, checkedIn: 1, paid: 0 }]);
+  assert.deepEqual(day.partners, [{ partner: 'gym-msasani', ref: 'tr-42', visits: 0, storeClicks: 0, registered: 1, checkedIn: null, paid: null }]);
   // Default range ends today; bad ranges are refused.
   const dflt = await service().overview({});
   assert.deepEqual([dflt.range, dflt.trend.length], [{ from: '2019-02-09', to: '2019-03-10' }, 30]);
   for (const query of [{ from: '2019-01-01', to: '2019-06-01' }, { from: '2019-03-12', to: '2019-03-09' }, { from: 'x' }]) {
     assert.deepEqual(await service().overview({ query }), { error: 'invalid_range', status: 400, maxDays: 92 });
+  }
+});
+
+test('B6: a campaign or partner row says how many checked in and paid only from five registered members up', async () => {
+  flag(true);
+  const JUNE = new Date('2019-06-10T09:00:00.000Z');
+  const big = { source: 'tiktok', medium: 'social', campaign: 'june-five' };
+  const rows = [];
+  for (let i = 1; i <= 5; i += 1) rows.push({ tag: `b${i}`, source: { method: 'link', ...big, partner: 'gym-big', ref: null } });
+  for (let i = 1; i <= 4; i += 1) rows.push({ tag: `s${i}`, source: { method: 'link', source: 'tiktok', medium: 'social', campaign: 'june-four', partner: 'gym-small', ref: null } });
+  rows.push({ tag: 'u1', source: { method: 'link', partner: null, ref: 'tr-unique' } });
+  for (const r of rows) {
+    await member(r.tag, { createdAt: JUNE });
+    await db('UserAcquisition').insert({ userId: uid(r.tag), ...r.source });
+  }
+  const payment = tag => db('PaymentRequest').insert({ id: uid(`pay_${tag}`), memberId: uid(tag), amountTzs: 1000, status: 'approved', provider: 'admin_approved', requestedAt: JUNE });
+  await payment('b1'); await payment('b2'); await payment('s1'); await payment('u1');
+
+  const out = await service().overview({ query: { from: '2019-06-09', to: '2019-06-11' } });
+  const campaign = name => out.campaigns.find(c => c.campaign === name);
+  const partner = (name, ref = null) => out.partners.find(p => p.partner === name && p.ref === ref);
+  assert.deepEqual([campaign('june-five').registered, campaign('june-five').checkedIn, campaign('june-five').paid], [5, 0, 2]);
+  assert.deepEqual([campaign('june-four').registered, campaign('june-four').checkedIn, campaign('june-four').paid], [4, null, null]);
+  assert.deepEqual([partner('gym-big').registered, partner('gym-big').checkedIn, partner('gym-big').paid], [5, 0, 2]);
+  assert.deepEqual([partner('gym-small').registered, partner('gym-small').paid], [4, null]);
+  // The case this is for: one person behind a unique ref. Their payment cannot be read from the row.
+  assert.deepEqual(partner(null, 'tr-unique'), { partner: null, ref: 'tr-unique', visits: 0, storeClicks: 0, registered: 1, checkedIn: null, paid: null });
+  // The totals are not rows about a few people: unchanged.
+  assert.deepEqual(out.attributedFunnel, { registered: 10, checkedIn: 0, paid: 4 });
+});
+
+test('B3: no more than the per-server ceiling of events is stored in one minute, whoever sends them; the next minute starts again', async () => {
+  flag(true);
+  let at = new Date('2019-07-01T09:00:00.000Z');
+  const svc = service({ now: () => at, eventsPerMinute: 3 });
+  const send = tag => svc.recordEvent({ body: { event: 'page_view', visitId: visit(tag), platform: 'android', lang: 'en', page: '/join' } });
+  assert.deepEqual([await send('c1'), await send('c2'), await send('c3')].map(r => r.stored), [true, true, true]);
+  assert.deepEqual(await send('c4'), { stored: false, reason: 'server_busy' });
+  // What would not be stored anyway does not use the allowance up, and the page is never told.
+  assert.deepEqual(await svc.recordEvent({ body: { event: 'nope' } }), { stored: false });
+  at = new Date('2019-07-01T09:00:59.999Z');
+  assert.equal((await send('c5')).stored, false);
+  at = new Date('2019-07-01T09:01:00.000Z');
+  assert.equal((await send('c6')).stored, true, 'a new minute');
+  assert.equal(Number((await db('AcquisitionEvent').where({ day: '2019-07-01' }).count('id as c').first()).c), 4);
+  // The default is the documented 3000; the route still answers 204 past it.
+  const tight = service({ now: () => at, eventsPerMinute: 0 });
+  assert.deepEqual(await tight.recordEvent({ body: { event: 'page_view', visitId: visit('c7') } }), { stored: false, reason: 'server_busy' });
+});
+
+test('B3: the daily purge deletes event rows older than 400 days, only while the flag is on', async () => {
+  const NOW = new Date('2019-12-20T09:00:00.000Z');                 // 400 days before: 2018-11-15 (EAT)
+  const row = (tag, day) => db('AcquisitionEvent').insert({ event: 'page_view', visitId: visit(tag), platform: 'other', lang: 'en', page: '/join', at: new Date(`${day}T09:00:00.000Z`), day });
+  const cleanup = () => db('AcquisitionEvent').whereIn('visitId', ['p1', 'p2', 'p3', 'p4'].map(visit)).del();
+  await cleanup();
+  await row('p1', '2018-01-05'); await row('p2', '2018-11-14'); await row('p3', '2018-11-15'); await row('p4', '2019-12-19');
+  const left = async () => (await db('AcquisitionEvent').whereIn('visitId', ['p1', 'p2', 'p3', 'p4'].map(visit)).orderBy('day').pluck('visitId'));
+  try {
+    assert.deepEqual(await service({ now: () => NOW, enabled: () => false }).purgeOldEvents(), { processed: 0, succeeded: 0, failed: 0, skipped: 'flag_off' });
+    assert.equal((await left()).length, 4, 'flag off: nothing is deleted');
+    const out = await service({ now: () => NOW }).purgeOldEvents();
+    assert.deepEqual([out.before, out.retentionDays, out.failed], ['2018-11-15', 400, 0]);
+    assert.ok(out.deleted >= 2);
+    assert.deepEqual(await left(), [visit('p3'), visit('p4')], 'the row exactly 400 days old stays');
+    assert.equal((await service({ now: () => NOW }).purgeOldEvents()).deleted, 0, 'a second run finds nothing');
+
+    // The job: registered with operations, hidden and idle while the flag is off.
+    const listed = status => JSON.stringify(status).includes('acquisition-event-purge');
+    assert.equal(jobs.acquisitionEventPurge.rule, '40 2 * * *');
+    flag(false);
+    await jobs.acquisitionEventPurge.onJob();
+    assert.equal(listed(await opsService.jobStatus()), false);
+    flag(true);
+    assert.equal(listed(await opsService.jobStatus()), true);
+    assert.notEqual((await opsService.runJob('acquisition-event-purge')).error, 'unknown_job');
+  } finally {
+    await cleanup();
   }
 });
 

@@ -10,7 +10,7 @@ import { cleanReason } from '../shared/admin-reason.mjs';
 import { whereMemberPayment } from '../shared/payment-product.mjs';
 import {
   CONFIG_ID, CONFIG_AUDIT_TARGET, CONFIG_AUDIT_ACTION, CONFIG_EDITABLE, DISABLED_DISTRIBUTION, STORE_CLICK_EVENTS,
-  EXPIRY_EXCEPTION_TYPE, PLATFORMS,
+  EXPIRY_EXCEPTION_TYPE, PLATFORMS, EVENT_GLOBAL_PER_MINUTE, EVENT_RETENTION_DAYS, ATTRIBUTION_TRUST, SMALL_GROUP_MIN,
   validateConfigPatch, availabilityProblem, publicDistribution, expiryState, expiryAlert,
   validateAcquisitionEvent, validateUserSource, reportRange, eatDay,
 } from '../shared/acquisition.mjs';
@@ -48,8 +48,9 @@ export const distributionEtag = body => `"ad_${createHash('sha256').update(JSON.
  * @param {{ db: import('knex').Knex, now?: () => Date, env?: object, enabled?: () => boolean, cacheMs?: number }} deps
  *   `enabled` is the ACQUISITION_GATEWAY switch; `cacheMs` is how long this server keeps the public answer (default 30 s).
  */
-export function createAcquisitionService({ db, now = () => new Date(), env = process.env, enabled = () => true, cacheMs = 30_000 }) {
+export function createAcquisitionService({ db, now = () => new Date(), env = process.env, enabled = () => true, cacheMs = 30_000, eventsPerMinute = EVENT_GLOBAL_PER_MINUTE }) {
   let cached = null;   // { until, body, etag }
+  let minute = { startedAt: 0, count: 0 };   // events this server has taken in the current minute (in memory)
 
   /** The single row; created empty (everything unavailable, no addresses) if the migration's row is missing. */
   async function configRow(q = db, { forUpdate = false } = {}) {
@@ -131,16 +132,36 @@ export function createAcquisitionService({ db, now = () => new Date(), env = pro
 
   // ── Events ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** One event from the /join page. Anything that does not pass, and a repeat of (visitId, event), is ignored quietly. */
+  /**
+   * One event from the /join page. Anything that does not pass, and a repeat of (visitId, event), is ignored quietly.
+   * So is everything past `eventsPerMinute` valid events in one minute on this server, whoever sends them.
+   */
   async function recordEvent({ body }) {
     const row = validateAcquisitionEvent(body);
     if (!row) return { stored: false };
     const at = now();
+    if (at.getTime() - minute.startedAt >= 60_000 || at.getTime() < minute.startedAt) minute = { startedAt: at.getTime(), count: 0 };
+    if (minute.count >= eventsPerMinute) return { stored: false, reason: 'server_busy' };
+    minute.count += 1;
     const inserted = await db(EVENT).insert({ ...row, at, day: eatDay(at) }).onConflict(['visitId', 'event']).ignore().returning('id');
     return { stored: inserted.length > 0 };
   }
 
+  /**
+   * Job acquisition-event-purge: event rows older than EVENT_RETENTION_DAYS (by their EAT day) are deleted.
+   * Nothing else is touched; UserAcquisition rows live and die with their account.
+   */
+  async function purgeOldEvents() {
+    if (!enabled()) return { processed: 0, succeeded: 0, failed: 0, skipped: 'flag_off' };
+    const before = eatDay(new Date(now().getTime() - EVENT_RETENTION_DAYS * 86_400_000));
+    const deleted = await db(EVENT).where('day', '<', before).del();
+    return { processed: deleted, succeeded: deleted, failed: 0, deleted, before, retentionDays: EVENT_RETENTION_DAYS };
+  }
+
   // ── A person's own answer ───────────────────────────────────────────────────────────────────────────────────────
+  //
+  // CLIENT-ASSERTED (src/shared/acquisition.mjs validateUserSource): method, campaign, partner and ref are what the
+  // client sent. Marketing counts only. Never a basis for partner credit, a referral reward or a payout.
 
   /** First write wins. → { saved: true } | { saved: false, reason: 'already_set' } | { error, status }. */
   async function saveUserSource({ userId, body }) {
@@ -255,9 +276,12 @@ export function createAcquisitionService({ db, now = () => new Date(), env = pro
         from web w full outer join reg r on ${on}
         order by "visits" desc, "registered" desc, ${keys.map((_, i) => i + 1).join(', ')}
         limit ${Number(limit)}`, [from, to, start, end]);
+      // A small group does not say how many of its members checked in or paid (SMALL_GROUP_MIN): null, not a number.
+      const big = r => n(r.registered) >= SMALL_GROUP_MIN;
       return rows.map(r => ({
         ...Object.fromEntries(keys.map(c => [c, blank(r[c])])),
-        visits: n(r.visits), storeClicks: n(r.storeClicks), registered: n(r.registered), checkedIn: n(r.checkedIn), paid: n(r.paid),
+        visits: n(r.visits), storeClicks: n(r.storeClicks), registered: n(r.registered),
+        checkedIn: big(r) ? n(r.checkedIn) : null, paid: big(r) ? n(r.paid) : null,
       }));
     };
     const campaigns = await keyed(['source', 'medium', 'campaign'], { limit: CAMPAIGN_LIMIT });
@@ -272,6 +296,8 @@ export function createAcquisitionService({ db, now = () => new Date(), env = pro
     const total = n(reg.total); const attributed = n(reg.attributed); const selfReported = n(reg.selfReported);
     return {
       range: { from, to },
+      // registrations.attributed, attributedFunnel, campaigns and partners rest on what clients said about themselves.
+      attributionTrust: ATTRIBUTION_TRUST, smallGroupMin: SMALL_GROUP_MIN,
       web: {
         visits: n(web.visits),
         byPlatform: Object.fromEntries(PLATFORMS.map(p => [p, n(web[p])])),
@@ -315,7 +341,7 @@ export function createAcquisitionService({ db, now = () => new Date(), env = pro
   }
 
   return {
-    publicConfig, adminGet, adminUpdate, recordEvent, saveUserSource, userSourceSet, overview, checkTestflightExpiry,
-    internals: { resetCache: () => { cached = null; } },
+    publicConfig, adminGet, adminUpdate, recordEvent, purgeOldEvents, saveUserSource, userSourceSet, overview, checkTestflightExpiry,
+    internals: { resetCache: () => { cached = null; }, resetEventCeiling: () => { minute = { startedAt: 0, count: 0 }; } },
   };
 }

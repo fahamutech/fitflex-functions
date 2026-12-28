@@ -5,12 +5,14 @@ import assert from 'node:assert/strict';
 import {
   validateStoreUrl, safeStoreUrl, validateConfigPatch, availabilityProblem, publicDistribution,
   cleanAttribution, cleanPage, validateAcquisitionEvent, validateUserSource, ACQUISITION_EVENTS, HEARD_VIA,
+  looksPersonal, JOIN_PAGES, iosAppStoreId, DEFAULT_IOS_APP_STORE_ID, URL_MAX_LENGTH, EVENT_RETENTION_DAYS, EVENT_GLOBAL_PER_MINUTE,
+  ATTRIBUTION_TRUST, SMALL_GROUP_MIN,
   expiryState, expiryAlert, eventOriginAllowed, acquisitionOrigins, reportRange, eatDay,
 } from '../src/shared/acquisition.mjs';
 
 const PLAY = 'https://play.google.com/store/apps/details?id=com.fitflexafrica.mobile';
 const TF = 'https://testflight.apple.com/join/AbCd1234';
-const STORE = 'https://apps.apple.com/tz/app/fitflex-africa/id1234567890';
+const STORE = 'https://apps.apple.com/tz/app/fitflex-africa/id6828055385';
 const ok = (field, raw, env) => assert.equal(validateStoreUrl(field, raw, env).error, undefined, `${field} should accept ${raw}`);
 const refused = (field, raw, env) => assert.deepEqual(validateStoreUrl(field, raw, env), { error: 'invalid_url', status: 400, field }, `${field} should refuse ${JSON.stringify(raw)}`);
 
@@ -19,9 +21,9 @@ test('good store addresses pass and come back normalised; empty clears', () => {
   assert.deepEqual(validateStoreUrl('androidUrl', `  ${PLAY}&hl=sw  `), { value: `${PLAY}&hl=sw` });
   assert.deepEqual(validateStoreUrl('iosTestflightUrl', TF), { value: TF });
   assert.deepEqual(validateStoreUrl('iosAppStoreUrl', STORE), { value: STORE });
-  ok('iosAppStoreUrl', 'https://apps.apple.com/app/id123456');
-  ok('iosAppStoreUrl', 'https://apps.apple.com/us/app/id1234567890');
-  ok('iosAppStoreUrl', 'https://apps.apple.com/app/fitflex/id1234567890?pt=1&ct=join');
+  ok('iosAppStoreUrl', 'https://apps.apple.com/app/id6828055385');
+  ok('iosAppStoreUrl', 'https://apps.apple.com/us/app/id6828055385');
+  ok('iosAppStoreUrl', 'https://apps.apple.com/app/fitflex/id6828055385');
   for (const field of ['androidUrl', 'iosTestflightUrl', 'iosAppStoreUrl']) {
     for (const empty of ['', '   ', null, undefined]) assert.deepEqual(validateStoreUrl(field, empty), { value: null });
   }
@@ -98,23 +100,70 @@ test('the Android package can be overridden by ANDROID_APP_ID, and the default n
 
 test('hostile and near-miss App Store addresses are refused', () => {
   for (const raw of [
-    'http://apps.apple.com/app/id1234567890',
-    'https://apps.apple.com.evil.com/app/id1234567890',
-    'https://apps.apple.com@evil.com/app/id1234567890',
-    'https://apps.apple.com:8080/app/id1234567890',
-    'https://evil.com/app/id1234567890',
-    'https://itunes.apple.com/app/id1234567890',
+    'http://apps.apple.com/app/id6828055385',
+    'https://apps.apple.com.evil.com/app/id6828055385',
+    'https://apps.apple.com@evil.com/app/id6828055385',
+    'https://apps.apple.com:8080/app/id6828055385',
+    'https://evil.com/app/id6828055385',
+    'https://itunes.apple.com/app/id6828055385',
     'https://apps.apple.com/app/id12345',                 // too few digits
-    'https://apps.apple.com/app/id1234567890123',         // too many
+    'https://apps.apple.com/app/id6828055385123',         // too many
     'https://apps.apple.com/app/idabcdefg',
-    'https://apps.apple.com/TZ/app/id1234567890',
-    'https://apps.apple.com/tza/app/id1234567890',
-    'https://apps.apple.com/tz/app/a/b/id1234567890',
-    'https://apps.apple.com/tz/app/id1234567890/',
-    'https://apps.apple.com/tz/developer/id1234567890',
-    'https://apps.apple.com/app/id1234567890#x',
+    'https://apps.apple.com/TZ/app/id6828055385',
+    'https://apps.apple.com/tza/app/id6828055385',
+    'https://apps.apple.com/tz/app/a/b/id6828055385',
+    'https://apps.apple.com/tz/app/id6828055385/',
+    'https://apps.apple.com/tz/developer/id6828055385',
+    'https://apps.apple.com/app/id6828055385#x',
     TF, PLAY,
   ]) refused('iosAppStoreUrl', raw);
+});
+
+test('B4: an App Store address is accepted only for the FitFlex app (IOS_APP_STORE_ID), with nothing after the path', () => {
+  assert.equal(DEFAULT_IOS_APP_STORE_ID, '6828055385');
+  assert.equal(iosAppStoreId({}), '6828055385');
+  assert.equal(iosAppStoreId({ IOS_APP_STORE_ID: ' 1234567890 ' }), '1234567890');
+  for (const junk of ['', '  ', 'abc', '12', 'id6828055385', '6828055385|1']) assert.equal(iosAppStoreId({ IOS_APP_STORE_ID: junk }), '6828055385', `a setting that is not an app id is ignored: ${JSON.stringify(junk)}`);
+  // Any other app on the App Store, however well-formed the address.
+  for (const raw of [
+    'https://apps.apple.com/app/id1234567890', 'https://apps.apple.com/tz/app/fitflex-africa/id1234567890', 'https://apps.apple.com/app/id682805538',
+    'https://apps.apple.com/app/id68280553850', 'https://apps.apple.com/app/id6828055385/id1234567890',
+  ]) refused('iosAppStoreUrl', raw);
+  // The id that counts is the last part of the path; a name that merely looks like another id is still only a name.
+  ok('iosAppStoreUrl', 'https://apps.apple.com/app/id1234567890/id6828055385');
+  // The override names another app: that one passes and the default no longer does.
+  const env = { IOS_APP_STORE_ID: '1234567890' };
+  ok('iosAppStoreUrl', 'https://apps.apple.com/app/id1234567890', env);
+  refused('iosAppStoreUrl', STORE, env);
+  assert.equal(safeStoreUrl('iosAppStoreUrl', STORE, env), null, 'a stored address for another app is not served');
+  // No query string of any kind, no fragment.
+  for (const tail of ['?pt=1&ct=join', '?mt=8', '?', '?id=1234567890', '?url=https://evil.com', '#x', '#', '?a#b']) refused('iosAppStoreUrl', `${STORE}${tail}`);
+  // The name part: plain characters and harmless escapes only.
+  ok('iosAppStoreUrl', 'https://apps.apple.com/tz/app/fitflex_africa.gym~1/id6828055385');
+  ok('iosAppStoreUrl', 'https://apps.apple.com/tz/app/caf%C3%A9-fit/id6828055385');
+  assert.deepEqual(validateStoreUrl('iosAppStoreUrl', 'https://apps.apple.com/tz/app/café/id6828055385'), { value: 'https://apps.apple.com/tz/app/caf%C3%A9/id6828055385' });
+  for (const name of [
+    'a@evil.com', 'a%40evil.com', 'a%00b', 'a%0Ab', 'a%0ab', 'a%0Db', 'a%09b', 'a%1Fb', 'a%7Fb', 'a%7fb', 'a%2Fb', 'a%2fb', 'a%5Cb', 'a%3Fb', 'a%23b', 'a%25b',
+    'a%', 'a%4', 'a%zz', 'a b', 'a;b', 'a:b', 'a,b', 'a=b', 'a&b', 'a+b', 'a!b', "a'b", 'a(b)', 'a*b', 'a$b', '<script>', 'a%3Cb', 'a%3eb', 'a%20b', 'a%22b', 'a%60b', 'a"b', 'a`b', '..', '.%2E',
+  ]) {
+    if (name === '..') continue;   // a browser folds /app/../ away before the check sees it; covered by the path shape
+    refused('iosAppStoreUrl', `https://apps.apple.com/tz/app/${name}/id6828055385`);
+  }
+  refused('iosAppStoreUrl', 'https://apps.apple.com/tz/app/../id6828055385');
+});
+
+test('B4: the address as it would be saved must fit the column, not only the address as typed', () => {
+  const tail = '/id6828055385';
+  const head = 'https://apps.apple.com/tz/app/';
+  // Typed under the limit, but each "é" is saved as six characters.
+  const typed = `${head}${'é'.repeat(60)}${tail}`;
+  assert.ok(typed.length <= URL_MAX_LENGTH && new URL(typed).href.length > URL_MAX_LENGTH);
+  refused('iosAppStoreUrl', typed);
+  const fits = `${head}${'a'.repeat(URL_MAX_LENGTH - head.length - tail.length)}${tail}`;
+  assert.equal(fits.length, URL_MAX_LENGTH);
+  ok('iosAppStoreUrl', fits);
+  refused('iosAppStoreUrl', `${head}${'a'.repeat(URL_MAX_LENGTH - head.length - tail.length + 1)}${tail}`);
+  assert.deepEqual(validateConfigPatch({ iosAppStoreUrl: typed }), { error: 'invalid_url', status: 400, field: 'iosAppStoreUrl' });
 });
 
 test('safeStoreUrl gives the address only while it still passes', () => {
@@ -210,11 +259,43 @@ test('campaign values are trimmed and lower-cased; anything else is null', () =>
   }
 });
 
-test('a page is a path with no query string', () => {
+test('B1: a page is one of the /join paths the website builds, or nothing', () => {
+  assert.deepEqual(JOIN_PAGES, ['/join', '/join/', '/sw/join', '/sw/join/']);
+  for (const page of JOIN_PAGES) assert.equal(cleanPage(page), page);
   assert.equal(cleanPage('/join?utm_source=x&phone=0712'), '/join');
   assert.equal(cleanPage('/join/#top'), '/join/');
-  assert.equal(cleanPage(`/${'a'.repeat(200)}`).length, 120);
-  for (const bad of ['join', 'https://evil.com/join', '//evil.com/join', '', null, 5]) assert.equal(cleanPage(bad), '', JSON.stringify(bad));
+  assert.equal(cleanPage('  /sw/join  '), '/sw/join');
+  for (const other of [
+    'join', '/', '/pricing', '/join/0712345678', '/join/asha@example.com', '/JOIN', '/sw/join/index.html', '/en/join', '/join//', '/join/../admin',
+    `/${'a'.repeat(200)}`, 'https://evil.com/join', '//evil.com/join', '/join\u0000', '', null, undefined, 5, {}, ['/join'],
+  ]) assert.equal(cleanPage(other), '', JSON.stringify(other));
+});
+
+test('B2: a value that looks like a phone number or a mailbox is never stored, whatever key it comes under', () => {
+  for (const phone of ['255712345678', '0712345678', '712345678', '0712-345-678', '255.712.345.678', '255_712_345_678', '123456789', '123456789012345']) {
+    assert.equal(looksPersonal(phone), true, phone);
+    assert.equal(cleanAttribution(phone), null, phone);
+  }
+  assert.equal(cleanAttribution(255712345678), null, 'a number too');
+  for (const mailbox of ['asha.gmail.com', 'asha-mrisho.yahoo.com', 'a_b.hotmail.co.tz', 'asha.icloud.com', 'gmail.com', 'Asha.Outlook.Com']) {
+    assert.equal(cleanAttribution(mailbox), null, mailbox);
+  }
+  // Ordinary campaign values, short numbers, dates and long ad ids are kept.
+  for (const fine of ['jan-launch', '2027', '20270115', '2027-01-15', '12345678', 'tr-0042', 'gym-msasani', 'ig.reel.7', 'go-live-tz', 'outlook-2027', 'gmail-ads', '1234567890123456', '120210000000000123', 'a255712345678']) {
+    assert.equal(cleanAttribution(fine), fine, fine);
+  }
+  const visitId = 'k3J9x0QmVt1b7Zc2LpXa';
+  const row = validateAcquisitionEvent({ event: 'page_view', visitId, attribution: { source: 'instagram', campaign: '0712345678', partner: 'asha.gmail.com', ref: '255-712-345-678', content: 'reel-1' } });
+  assert.deepEqual([row.source, row.campaign, row.partner, row.ref, row.content], ['instagram', null, null, null, 'reel-1']);
+  assert.deepEqual(validateUserSource({ method: 'link', ref: '0712345678' }), { error: 'nothing_to_save', status: 400 });
+  assert.equal(validateUserSource({ method: 'link', ref: '0712345678', campaign: 'jan-launch' }).value.ref, null);
+  // A visit id is random: one made only of digits is someone's number.
+  for (const id of ['2557123456780000', '0712345678071234', '1234-5678_9012-3456', '0'.repeat(40)]) assert.equal(validateAcquisitionEvent({ event: 'page_view', visitId: id }), null, id);
+  assert.equal(validateAcquisitionEvent({ event: 'page_view', visitId: '0123456789abcdef0123456789abcdef' }).visitId, '0123456789abcdef0123456789abcdef', 'what the page sends: 32 hex characters');
+});
+
+test('B3, B5, B6: the limits are named constants', () => {
+  assert.deepEqual([EVENT_RETENTION_DAYS, EVENT_GLOBAL_PER_MINUTE, ATTRIBUTION_TRUST, SMALL_GROUP_MIN], [400, 3000, 'client_asserted', 5]);
 });
 
 test('an event is kept only with a known name and a well-formed visit id', () => {

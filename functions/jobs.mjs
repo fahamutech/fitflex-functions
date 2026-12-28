@@ -488,3 +488,14 @@ export const testflightExpiryCheck = {
     if (s.raised || s.cleared) console.log(`[acquisition] testflight expiry: state=${s.state} raised=${s.raised} cleared=${s.cleared}`);
   }
 };
+
+export const acquisitionEventPurge = {
+  created, rule: '40 2 * * *', // every day 02:40 UTC (05:40 East Africa Time)
+  description: 'Acquisition gateway: delete /join page event rows older than 400 days (EVENT_RETENTION_DAYS). Does nothing unless ACQUISITION_GATEWAY is on. The work is in src/bootstrap/services.mjs (acquisition-event-purge).',
+  onJob: async () => {
+    if (!acquisitionGatewayOn()) return;
+    const r = await opsService.runJob('acquisition-event-purge');
+    const s = r?.stats ?? {};
+    if (s.deleted) console.log(`[acquisition] event retention: deleted=${s.deleted} before=${s.before}`);
+  }
+};

@@ -23,6 +23,7 @@ Rules: `src/shared/acquisition.mjs`. Service: `src/services/acquisition-service.
 | `ACQUISITION_GATEWAY` | `true` to open the module. Off by default. |
 | `ACQUISITION_ORIGINS` | Comma-separated origins allowed to send events. Default `https://www.fitflex.africa,https://fitflex.africa`. An entry `https://*.example.pages.dev` allows every preview address under it. |
 | `ANDROID_APP_ID` | The Android package the Google Play address must name. Default `com.fitflexafrica.mobile`. |
+| `IOS_APP_STORE_ID` | The App Store app id the App Store address must name (6 to 12 digits). Default `6828055385`, FitFlex's App Store Connect app id (`fitflex-mobile/docs/ios-testflight-ci.md`). A value that is not an app id is ignored and the default is used. |
 
 Already existing and used here: `NODE_ENV` (a request with no `Origin` header is counted only when it is not
 `production`), `PUBLIC_DOCS_TRUSTED_PROXY_HOPS` (how the client address is read for the rate limit), `OPS_ALERT_EMAILS`
@@ -51,7 +52,19 @@ The `/join` page sends people wherever this backend says, so an address is accep
 
 - `androidUrl`: `https://play.google.com/store/apps/details?id=<ANDROID_APP_ID>` (also allowed: `hl`, `gl`, `referrer`);
 - `iosTestflightUrl`: `https://testflight.apple.com/join/<6 to 16 letters or digits>`, nothing after it;
-- `iosAppStoreUrl`: `https://apps.apple.com/[cc/]app/[name/]id<6 to 12 digits>`.
+- `iosAppStoreUrl`: `https://apps.apple.com/[cc/]app/[name/]id<IOS_APP_STORE_ID>` — **the FitFlex app's page only**: the
+  id must equal `IOS_APP_STORE_ID`. No query string at all and no fragment. The optional `name` part may hold letters,
+  digits, `. _ ~ -` and percent-escapes of other letters (a name in another script); an `@`, and an escape of a
+  control character or of `/ ? # % @ \` space `" < >` or a backtick, is refused.
+
+**TestFlight is not pinned to the app, and cannot be.** A public TestFlight link is
+`https://testflight.apple.com/join/<code>`, where the code is made up by Apple and says nothing about which app it
+opens; FitFlex's public link does not exist yet, so there is no value to compare with. The host and the shape of the
+path are checked, nothing more: an admin holding `growth` could save another app's TestFlight link. Every change is
+audited with its reason, and once the App Store listing is live the channel moves to the pinned App Store address.
+
+An address must also fit in 300 characters **as it is saved** (a pasted non-Latin name grows when it is
+percent-encoded): too long is `400 invalid_url`, as any other address that does not pass.
 
 https only, no `user@`, no port, no other host. The check runs when an admin saves **and again on every public read**:
 a stored address that no longer passes is not served and its platform is reported as not available. `""` or `null`
@@ -76,14 +89,28 @@ may keep it for 5 minutes. A change therefore reaches every visitor within about
 - `event`: `page_view`, `platform_detected`, `platform_selected`, `android_click`, `ios_testflight_click`,
   `ios_app_store_click`, `partner_click`, `lead_submitted`. The list lives in `src/shared/acquisition.mjs`
   (`ACQUISITION_EVENTS`); the column is plain text, so adding an event needs no migration.
-- `visitId`: 16 to 40 of `A-Z a-z 0-9 _ -`, random for each page load, made in the browser, never kept in a cookie.
+- `visitId`: 16 to 40 of `A-Z a-z 0-9 _ -`, random for each page load, made in the browser, never kept in a cookie
+  (the page sends 32 hex characters). One made **only of digits** is not random but a number someone chose: the event
+  is dropped.
 - `platform`: `android`, `ios`, `desktop`, `other` (anything else is counted as `other`). `lang`: `en`, `sw`
-  (anything else is `en`). `page`: a path; the query string is removed.
+  (anything else is `en`).
+- `page`: kept only when, with its query string and fragment removed, it is exactly one of the paths the website
+  builds for the page: `/join`, `/join/`, `/sw/join`, `/sw/join/`. Anything else is stored as the empty string (the
+  column is `NOT NULL DEFAULT ''`; empty means "not recorded"). No report reads `page`; it only tells the English and
+  Swahili pages apart in the raw rows, and it can hold nothing else.
 - Attribution values are trimmed and lower-cased and must match `^[a-z0-9][a-z0-9._-]{0,63}$`; a value that does not
   is stored as null and the event is still counted.
+- A link can be written by anyone, so a value that fits that pattern but **looks like a phone number or a mailbox**
+  is stored as null too: 9 to 15 digits once `. _ -` are removed (`0712345678`, `255-712-345-678`), or a value ending
+  in a mailbox domain with the `@` written as a separator (`asha.gmail.com`, `asha-yahoo.co.tz`; gmail, googlemail,
+  yahoo, ymail, hotmail, outlook, icloud, protonmail). Shorter numbers, dates (`2027-01-15`) and ad ids of 16 digits
+  or more are kept. **Do not use a 9 to 15 digit number as a campaign, partner or ref code**: it will not be counted
+  under that code. The same rule applies to `POST /me/acquisition-source`.
 - One row per `(visitId, event)`; a repeat is ignored.
 - Dropped quietly (still `204`): an unknown event, a malformed `visitId`, an origin not in `ACQUISITION_ORIGINS`,
-  no `Origin` header in production, a body over 2 000 characters, and anything past 60 events a minute from one address.
+  no `Origin` header in production, a body over 2 000 characters, anything past 60 events a minute from one address,
+  and anything past **3 000 accepted events a minute on one server** whoever sends them (`EVENT_GLOBAL_PER_MINUTE`;
+  in memory, so with several servers the real ceiling is servers × 3 000).
 - The page sends the JSON as `text/plain` with `navigator.sendBeacon` (a "simple" request, so no CORS preflight),
   exactly as it does for `/website/events`; `application/json` is accepted too.
 
@@ -99,11 +126,37 @@ may keep it for 5 minutes. A change therefore reaches every visitor within about
   (`partnerNoticeId` is null: a partner paying a partner invoice does not count).
 - `campaigns` is the top 100 by visits; the row with null keys is traffic and answers that carry no campaign.
   `partners` lists rows where `partner` or `ref` is set.
+- **Small groups.** In `campaigns[]` and `partners[]`, `checkedIn` and `paid` are `null` when the row's `registered`
+  is below 5 (`smallGroupMin` in the answer): with one member behind a unique ref, those two numbers would be that
+  person's own check-in and payment status. `registered`, `visits` and `storeClicks` are always numbers, and the
+  totals in `attributedFunnel` are not suppressed. Clients must treat `null` as "not shown", not as zero.
+- **Trust.** The answer carries `attributionTrust: "client_asserted"`: everything about accounts in it
+  (`registrations.attributed`, `attributedFunnel`, `campaigns[].registered/checkedIn/paid`, `partners[]…`) rests on
+  what each client said about itself. See "A person's own answer" below.
 
 Web numbers and account numbers are put side by side **only by the campaign or partner key they carry**. A visit is
 never joined to a person, so the report cannot say which visitor became which member. Limits to keep in mind: a visit
 with no campaign key in the link cannot be attributed; a person who installs later or on another device is counted
 only if the app passes the key on or they answer the question; TestFlight and the stores pass nothing back.
+
+### A person's own answer is client-asserted
+
+`POST /me/acquisition-source` saves what the app sends: `method` (`self_reported` or `link`), `heardVia`, `source`,
+`medium`, `campaign`, `partner`, `ref`. **Nothing proves any of it.** `method: "link"` means the app says the person
+came by a link, not that the server saw them do so, and anyone with a session can send any partner or ref code once.
+
+So these values are for **marketing counts only**. They must **never** be used to credit a partner, to pay or
+calculate a referral reward or commission, or as an input to a payout or settlement. Anything that pays needs its own
+server-verified record. The code says the same where the values are checked and saved
+(`validateUserSource` in `src/shared/acquisition.mjs`, `saveUserSource` in the service).
+
+### Retention
+
+Job `acquisition-event-purge` (daily, 02:40 UTC; cron export `acquisitionEventPurge` in `functions/jobs.mjs`). While
+the gateway is on it deletes `AcquisitionEvent` rows whose day is more than **400 days** ago
+(`EVENT_RETENTION_DAYS` in `src/shared/acquisition.mjs`: a year-on-year comparison plus a month). 400 is a default
+the owner may change; it is a constant in code, not a setting. The report's longest range is 92 days, so nothing it
+shows depends on older rows. With the flag off the job does nothing and rows are kept as they are.
 
 ### TestFlight expiry
 
@@ -134,6 +187,10 @@ Migration: `db/migrations/20270505090000-acquisition-gateway.cjs` (additive; `do
 
 - An event row holds **no IP address, no user agent and no hash of either**, and no account. The client address is
   used in memory for the rate limit only.
+- Free text cannot get into an event row: `page` is one of four fixed paths or empty, and a campaign value that
+  looks like a phone number or a mailbox is not stored.
+- Event rows are deleted after 400 days.
+- The report does not show check-in or payment counts for a campaign or partner key with fewer than 5 members.
 - **No cookies** and no local storage are needed: `visitId` lasts one page load.
 - `UserAcquisition` is the only personal row. It holds what the person chose to say, is written once, is never
   returned by the API (only `{ set }`), and is **removed with the account** (cascade; covered in

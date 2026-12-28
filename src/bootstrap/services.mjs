@@ -2140,6 +2140,11 @@ opsService.register({
   description: 'Acquisition gateway: while TestFlight is the iPhone install channel and switched on, raises one high-severity exception per build when its recorded expiry is 30, 14 and 7 days away and when it has expired (the staff alert job emails OPS_ALERT_EMAILS), and a medium one when no expiry date is recorded. Closes alerts that no longer apply. Does nothing unless ACQUISITION_GATEWAY is on.',
   run: ctx => acquisitionService.checkTestflightExpiry({ raise: e => ctx.raise(e), clear: (key, why) => ctx.clear(key, why) }),
 });
+opsService.register({
+  name: 'acquisition-event-purge', hidden: () => !acquisitionGatewayOn(), title: 'Acquisition event retention', schedule: { type: 'daily', utc: '02:40' }, quiet: true,
+  description: 'Acquisition gateway: deletes /join page event rows (AcquisitionEvent) older than 400 days (EVENT_RETENTION_DAYS in src/shared/acquisition.mjs). Does nothing unless ACQUISITION_GATEWAY is on.',
+  run: () => acquisitionService.purgeOldEvents(),
+});
 
 // Flexi knowledge base (AI-2B). Dormant: its only routes (functions/assistant-knowledge-admin.mjs) answer 404 unless
 // AI_KNOWLEDGE_ADMIN is on, and no customer-facing route, job or assistant endpoint uses it. Staff permissions are
