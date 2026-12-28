@@ -51,6 +51,21 @@ test('an app-link request texts the link once a day, under the app_link category
   assert.equal(calls.sms[0].recipients[0].phone, '+255712000111');
   assert.match(calls.sms[0].recipients[0].dedupeKey, /^app_link:\+255712000111:\d{4}-\d{2}-\d{2}$/);
   assert.equal((await db('WebsiteLead').where({ id: out.id }).first()).alertStatus, 'alert_sent,sms_sent');
+  assert.equal(out.sms, 'accepted');
+});
+
+test('the app-link answer tells the website whether the text went: accepted, duplicate or failed', async () => {
+  const dup = service({ smsResult: { outcome: 'skipped', reason: 'duplicate' } });
+  const a = await dup.svc.submitLead({ ip: ip(), body: { type: 'sms_link', fields: { phone: '0712000222' } } });
+  ids.push(a.id);
+  assert.equal(a.sms, 'duplicate');
+  const off = service({ smsResult: { outcome: 'skipped', reason: 'not_configured' } });
+  const b = await off.svc.submitLead({ ip: ip(), body: { type: 'sms_link', fields: { phone: '0712000333' } } });
+  ids.push(b.id);
+  assert.equal(b.sms, 'failed');
+  const c = await off.svc.submitLead({ ip: ip(), body: { type: 'contact', fields: { name: 'No sms', consent: 'yes' } } });
+  ids.push(c.id);
+  assert.equal(c.sms, undefined);
 });
 
 test('a bot (honeypot) is told it worked, and nothing is stored', async () => {

@@ -70,7 +70,7 @@ const P5C_FLAGS = ['PARTNER_BILLING_PROVIDER', 'PARTNER_BILLING_PROVIDER_INITIAT
 // P5c.1 §3: the older tests exercise automatic allocation, which needs the (default-off) amount attestation switch; the P5c.1
 // tests call on() without it (onHeld) to prove the default holds every success.
 const ATTESTED = 'PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED';
-const ALL = [...BASE_FLAGS, ...P5C_FLAGS, ATTESTED, 'PARTNER_BILLING_JOBS', 'PARTNER_PLANS_ENFORCE', 'AZAMPAY_SANDBOX_UNSIGNED_CALLBACKS'];
+const ALL = [...BASE_FLAGS, ...P5C_FLAGS, ATTESTED, 'PARTNER_BILLING_PROVIDER_ALLOCATION_PAUSED', 'PARTNER_BILLING_JOBS', 'PARTNER_PLANS_ENFORCE', 'AZAMPAY_SANDBOX_UNSIGNED_CALLBACKS'];
 const C = '/admin/partner-commercial'; const B = '/admin/partner-billing'; const PV = '/admin/partner-billing/provider';
 const made = { users: [], plans: [], pays: [] };
 const A = {}; let PLAN; let server; let base;
@@ -1107,6 +1107,87 @@ test('P5c.1 §10: partner payment methods, payment position and history, receipt
   assert.ok([403, 404].includes((await api('GET', '/partner/billing/payments', A.billing)).status), 'staff have no own billing account');
   delete process.env.PARTNER_BILLING_PROVIDER_CHECKOUT;
   try { assert.equal((await api('GET', '/partner/billing/payment-methods', p.claims)).status, 404); } finally { on(); }
+});
+
+test('P6 F-1: a late callback that opens a case takes the invoice lock first, so it cannot interleave with a checkout for the same invoice', async () => {
+  onHeld();
+  const p = await partnerWithInvoice();
+  const r = ok(await checkout(p), 201);
+  // Someone (here: the test, standing in for a checkout) holds the invoice lock.
+  const trx = await db.transaction();
+  let done = false;
+  try {
+    await trx('PartnerInvoice').where({ id: p.invoice.id }).forUpdate().first('id');
+    const pending = cb(r.attempt.reference, { amount: 17700 }).then((x) => { done = true; return x; });
+    await sleep(400);
+    assert.equal(done, false, 'the callback waits for the invoice lock');
+    assert.equal(await db('PartnerProviderCase').where({ attemptId: r.attempt.id }).first(), undefined, 'no case opened while the invoice is locked');
+    await trx.commit();
+    ok(await pending);
+  } finally { if (!trx.isCompleted()) await trx.rollback(); }
+  assert.equal((await db('PartnerProviderCase').where({ attemptId: r.attempt.id, status: 'open' })).length, 1);
+  // And the checkout that follows sees the case: no second push while money is under review.
+  assert.equal((await checkout(p)).body.error, 'provider_payment_under_review');
+  // Concurrent checkouts and late cases never deadlock and always end consistent.
+  const q = await partnerWithInvoice();
+  fake.answer = { code: 200, body: { success: false, message: 'Declined' } };
+  const r1 = ok(await checkout(q), 201);
+  fake.answer = null;
+  assert.equal((await attemptRow(r1.attempt.id)).status, 'failed');
+  looseLimits(); await sleep(1100);
+  const [late, again] = await Promise.all([cb(r1.attempt.reference, { amount: 17700 }), checkout(q)]);
+  assert.equal(late.status, 200);
+  const caseRow = await db('PartnerProviderCase').where({ attemptId: r1.attempt.id, status: 'open' }).first();
+  assert.ok(caseRow, 'the late success is held');
+  if (again.status === 201) assert.ok(new Date(caseRow.openedAt) >= new Date((await attemptRow(again.body.attempt.id)).createdAt), 'checkout first: the case came after it');
+  else assert.equal(again.body.error, 'provider_payment_under_review', 'case first: the checkout is refused');
+});
+
+test('P6 F-2/F-4: the emergency pause stops automated allocation but keeps every verification; reconciliation reports the unallocated money; unpausing allocates once', async () => {
+  on('PARTNER_BILLING_PROVIDER_ALLOCATION_PAUSED', 'PARTNER_BILLING_PROVIDER_RECONCILE');
+  const p = await partnerWithInvoice();
+  const r = ok(await checkout(p), 201);
+  ok(await cb(r.attempt.reference, { amount: 17700 }));
+  let a = await attemptRow(r.attempt.id);
+  assert.equal(a.status, 'verification_pending', 'verified and recorded'); assert.equal(a.noticeId, null, 'not allocated while paused');
+  assert.equal(a.allocationTries, 0, 'a pause is not a failed try');
+  assert.equal((await invoiceRow(p.invoice.id)).status, 'issued');
+  const later = new Date(Date.now() + 15 * 60_000);
+  const paused = await pay.reconcile({ at: later, force: true });
+  assert.equal(paused.status, 200); assert.equal(paused.retried.paused, true); assert.equal(paused.retried.allocated, 0);
+  assert.ok(paused.verifiedNotAllocated.count >= 1 && paused.verifiedNotAllocated.tzs >= 17700, JSON.stringify(paused.verifiedNotAllocated));
+  assert.equal((await attemptRow(r.attempt.id)).noticeId, null);
+  const h = ok(await api('GET', `${PV}/health`, A.view));
+  assert.equal(h.switches.allocationPaused, true);
+  const f = ok(await api('GET', `${PV}/summary?billingAccountId=${p.accountId}`, A.view));
+  assert.equal(f.verifiedNotAllocatedTzs, 17700); assert.equal(f.verifiedTzs, 0); assert.equal(f.booksBalanced, true);
+  delete process.env.PARTNER_BILLING_PROVIDER_ALLOCATION_PAUSED;
+  const resumed = await pay.reconcile({ at: later, force: true });
+  assert.equal(resumed.retried.paused, false); assert.ok(resumed.retried.allocated >= 1);
+  a = await attemptRow(r.attempt.id);
+  assert.equal(a.status, 'allocated');
+  await pay.reconcile({ at: later, force: true });
+  assert.equal((await db('PartnerPaymentAllocation').where({ noticeId: a.noticeId })).length, 1, 'allocated once');
+  assert.equal((await invoiceRow(p.invoice.id)).status, 'paid');
+});
+
+test('P6 F-3: rotating the fingerprint key keeps the destination limit window (every configured key version is counted)', async () => {
+  onHeld();
+  const saved = process.env.PARTNER_PAYMENT_FINGERPRINT_KEYS;
+  try {
+    looseLimits(); process.env.PARTNER_CHECKOUT_LIMIT_DESTINATION_PER_HOUR = '2';
+    const shared = phone();
+    const [a1, a2] = await Promise.all([partnerWithInvoice(), partnerWithInvoice()]);
+    ok(await checkout(a1, { ph: shared }), 201); ok(await checkout(a2, { ph: shared }), 201);
+    // Rotation: a new current version first, the old one kept for verification.
+    process.env.PARTNER_PAYMENT_FINGERPRINT_KEYS = `s2:${randomUUID()}${randomUUID()},${saved}`;
+    const a3 = await partnerWithInvoice();
+    const refused = await checkout(a3, { ph: shared });
+    assert.equal(refused.status, 429, JSON.stringify(refused.body)); assert.equal(refused.body.limit, 'destination_per_hour');
+    // Another number is fine, and is keyed under the new version.
+    const fine = ok(await checkout(a3), 201);
+    assert.match((await attemptRow(fine.attempt.id)).destinationKey, /^s2\./);
+  } finally { process.env.PARTNER_PAYMENT_FINGERPRINT_KEYS = saved; looseLimits(); }
 });
 
 test('performance: initiation, callbacks, verification, allocation and recovery across many accounts (P5C_PERF=1 only)', { skip: process.env.P5C_PERF !== '1' }, async () => {

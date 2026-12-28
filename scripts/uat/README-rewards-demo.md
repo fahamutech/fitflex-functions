@@ -87,3 +87,17 @@ Cleanup removes exactly what that run made: its gyms, people, visits, membership
 ## Browser and phone
 
 This data drives **browser** UAT: Flutter web against a local backend, with a fake camera for QR. Camera scanning on a real phone, push notifications and app background/resume on iOS and Android still need a **real device** and are reported separately.
+
+## Optional: campaign-management UAT profile (M7, D-R122)
+
+The device UAT environment (`scripts/uat/uat.mjs`, settings in `~/.fitflex-uat/uat.env`) has two Rewards profiles. Both use the same isolated database, fake providers and synthetic accounts; neither is read by any production or release build.
+
+| Profile | `uat.env` | Backend switches added | Portal build | App build |
+|---|---|---|---|---|
+| M6f baseline (unchanged) | `UAT_REWARDS=true` + UAT code key | the nine in `REWARDS_UAT_FLAGS` | `NEXT_PUBLIC_LOYALTY_PARTNER_REDEMPTION` | `LOYALTY_REWARDS`, `LOYALTY_REDEMPTION`, `LOYALTY_PARTNER_REDEMPTION` |
+| Campaign management | the baseline **plus** `UAT_REWARDS_CAMPAIGNS=true` | also `LOYALTY_LIFECYCLE` (starts and ends campaigns on their dates) | also `NEXT_PUBLIC_LOYALTY_CAMPAIGNS` | also `--dart-define=LOYALTY_PARTNER_CAMPAIGNS=true` |
+
+- `UAT_REWARDS_CAMPAIGNS=true` without `UAT_REWARDS=true` is refused with a plain message.
+- Leaving `UAT_REWARDS_CAMPAIGNS` out gives exactly the M6f baseline; a spec checks that the only difference between the two profiles is the campaign switch.
+- The app switch is a build argument. A local simulator or web build passes it by hand; the UAT APK workflow is not changed by this profile.
+- Rebuild the UAT portal after changing the profile (`uat.mjs` builds it with the profile's switches); `uat.mjs status` then reports the campaign profile as its own line.

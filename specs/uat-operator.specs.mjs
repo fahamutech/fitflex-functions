@@ -173,6 +173,31 @@ test('the operator refuses links outside a starting session, resets without --ye
   assert.equal(run('deploy').status, 2);
 });
 
+// D-R122 (2026-12-24): the optional campaign-management profile sits beside the M6f baseline and changes nothing without its own switch.
+test('Rewards campaign UAT profile: off by default, needs the Rewards baseline, adds only campaign switches', async () => {
+  const { backendEnv, rewardsPortalEnv, REWARDS_UAT_FLAGS, REWARDS_CAMPAIGNS_UAT_FLAGS } = await import('../scripts/uat/uat-lib.mjs');
+  const key = `uat1:${'a'.repeat(64)}`;
+  const uat = { UAT_DB_ROLE: 'fitflex_uat_app', UAT_DB_PASSWORD: 'p', FITFLEX_EXPECTED_DB: 'fitflex_uat_gymdir', JWT_SECRET: 'j' };
+  const baseline = backendEnv({ uat: { ...uat, UAT_REWARDS: 'true', UAT_LOYALTY_CODE_HMAC_KEYS: key }, baseEnv: { PATH: '/bin' } });
+  for (const f of REWARDS_CAMPAIGNS_UAT_FLAGS) assert.equal(baseline[f], undefined, `${f} stays off in the M6f baseline`);
+  assert.deepEqual(rewardsPortalEnv({ UAT_REWARDS: 'true' }), { NEXT_PUBLIC_LOYALTY_PARTNER_REDEMPTION: 'true' });
+  assert.deepEqual(rewardsPortalEnv({}), {});
+  assert.deepEqual(rewardsPortalEnv({ UAT_REWARDS_CAMPAIGNS: 'true' }), {}, 'the portal never gets campaign screens without the Rewards baseline');
+
+  const on = backendEnv({ uat: { ...uat, UAT_REWARDS: 'true', UAT_REWARDS_CAMPAIGNS: 'true', UAT_LOYALTY_CODE_HMAC_KEYS: key }, baseEnv: { PATH: '/bin' } });
+  for (const f of [...REWARDS_UAT_FLAGS, ...REWARDS_CAMPAIGNS_UAT_FLAGS]) assert.equal(on[f], 'true', f);
+  assert.deepEqual(rewardsPortalEnv({ UAT_REWARDS: 'true', UAT_REWARDS_CAMPAIGNS: 'true' }),
+    { NEXT_PUBLIC_LOYALTY_PARTNER_REDEMPTION: 'true', NEXT_PUBLIC_LOYALTY_CAMPAIGNS: 'true' });
+  // Everything that makes the environment isolated is identical in both profiles.
+  const same = ['FITFLEX_ENV', 'FITFLEX_EXPECTED_DB', 'DATABASE_URL', 'VERIFICATION_EMAIL_PROVIDER', 'VERIFICATION_SMS_PROVIDER', 'ZEBRA_BASE_URL', 'KYC_ENFORCEMENT', 'LOYALTY_CODE_HMAC_KEYS'];
+  for (const k of same) assert.equal(on[k], baseline[k], k);
+  const added = Object.keys(on).filter(k => !(k in baseline));
+  assert.deepEqual(added.sort(), [...REWARDS_CAMPAIGNS_UAT_FLAGS].sort(), 'nothing but the campaign switches is added');
+  assert.ok(!Object.keys(on).some(k => /^(FIREBASE_|AZAMPAY_|SELCOM_|BEEM_|WHATSAPP_|SMTP_|MAILGUN_|SENDGRID_)/.test(k)));
+  // The campaign profile without the baseline is a mistake, said plainly.
+  assert.throws(() => backendEnv({ uat: { ...uat, UAT_REWARDS_CAMPAIGNS: 'true' }, baseEnv: { PATH: '/bin' } }), /needs UAT_REWARDS=true/);
+});
+
 // M6f (2026-12-22): Rewards device UAT switches only when the owner turns them on, with a UAT-only code key.
 test('Rewards UAT: off by default; on only with UAT_REWARDS=true and a well-formed UAT key', async () => {
   const { backendEnv, rewardsEnv, REWARDS_UAT_FLAGS } = await import('../scripts/uat/uat-lib.mjs');
@@ -189,5 +214,17 @@ test('Rewards UAT: off by default; on only with UAT_REWARDS=true and a well-form
     assert.throws(() => rewardsEnv({ UAT_REWARDS: 'true', UAT_LOYALTY_CODE_HMAC_KEYS: bad }), /UAT-only key/);
   }
   // No production integration ever comes in through this profile.
+  assert.ok(!Object.keys(on).some(k => /^(FIREBASE_|AZAMPAY_|SELCOM_|BEEM_|WHATSAPP_|SMTP_|MAILGUN_|SENDGRID_)/.test(k)));
+});
+
+// P7.0 §8 (24 Dec 2026): partner commercial UAT switches only when the owner turns them on; the money switches never.
+test('Partner commercial UAT: off by default; on only with UAT_PARTNER_COMMERCIAL=true; provider, attestation, notifications, enforcement and auto-issue never', async () => {
+  const { backendEnv, PARTNER_COMMERCIAL_UAT_FLAGS, PARTNER_COMMERCIAL_UAT_NEVER } = await import('../scripts/uat/uat-lib.mjs');
+  const uat = { UAT_DB_ROLE: 'fitflex_uat_app', UAT_DB_PASSWORD: 'p', FITFLEX_EXPECTED_DB: 'fitflex_uat_pcc', JWT_SECRET: 'j' };
+  const off = backendEnv({ uat, baseEnv: { PATH: '/bin' } });
+  for (const f of [...PARTNER_COMMERCIAL_UAT_FLAGS, ...PARTNER_COMMERCIAL_UAT_NEVER]) assert.equal(off[f], undefined, f);
+  const on = backendEnv({ uat: { ...uat, UAT_PARTNER_COMMERCIAL: 'true', PARTNER_BILLING_PROVIDER_PAYMENTS: 'true', PARTNER_PLANS_ENFORCE: 'true' }, baseEnv: { PATH: '/bin', PARTNER_BILLING_PROVIDER_AMOUNT_ATTESTED: '1' } });
+  for (const f of PARTNER_COMMERCIAL_UAT_FLAGS) assert.equal(on[f], 'true', f);
+  for (const f of PARTNER_COMMERCIAL_UAT_NEVER) assert.equal(on[f], undefined, `${f} never comes from uat.env or the operator's shell`);
   assert.ok(!Object.keys(on).some(k => /^(FIREBASE_|AZAMPAY_|SELCOM_|BEEM_|WHATSAPP_|SMTP_|MAILGUN_|SENDGRID_)/.test(k)));
 });

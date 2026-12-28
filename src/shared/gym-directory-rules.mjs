@@ -26,22 +26,25 @@ const bad = (field, reason = 'invalid', extra = {}) => ({ error: 'invalid_field'
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const CLOSE = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
 
+/** → { links } (null when every value is empty) | { platform }: the first value that is refused (null: not an object or an unknown site). */
 function social(v) {
-  if (typeof v !== 'object' || Array.isArray(v)) return null;
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return { platform: null };
   const out = {};
   for (const [k, raw] of Object.entries(v)) {
-    if (!SOCIAL_HOSTS[k]) return null;
+    if (!SOCIAL_HOSTS[k]) return { platform: null };
     if (!raw) continue;
     let text = String(raw).trim();
     // "@gymname" is how people write it; the full address is what is kept.
     if (/^@[A-Za-z0-9._-]{1,60}$/.test(text) && ['instagram', 'tiktok', 'facebook', 'youtube'].includes(k)) text = `https://www.${SOCIAL_HOSTS[k][0]}/${k === 'instagram' || k === 'facebook' ? text.slice(1) : text}`;
-    let url; try { url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`); } catch { return null; }
+    // A WhatsApp number as people write it (0712 345 678, +255 712 345 678) becomes its wa.me link.
+    if (k === 'whatsapp' && /^[+\d\s().-]+$/.test(text)) { const phone = normalizePhone(text); if (!phone) return { platform: k }; text = `https://wa.me/${phone.slice(1)}`; }
+    let url; try { url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`); } catch { return { platform: k }; }
     const host = url.hostname.toLowerCase().replace(/^(www|m)\./, '');
-    if (!SOCIAL_HOSTS[k].includes(host) || url.username || url.pathname === '/' || url.href.length > 300) return null;
+    if (!SOCIAL_HOSTS[k].includes(host) || url.username || url.pathname === '/' || url.href.length > 300) return { platform: k };
     url.protocol = 'https:';
     out[k] = url.href;
   }
-  return Object.keys(out).length ? out : null;
+  return { links: Object.keys(out).length ? out : null };
 }
 function hours(v) {
   if (typeof v !== 'object' || Array.isArray(v)) return null;
@@ -130,8 +133,10 @@ export function readListing(body, { areas, prior = null }) {
     out.amenities = [...new Set(list.map(a => a.trim()).filter(Boolean))];
   }
   if (body.socialLinks !== undefined) {
-    out.socialLinks = body.socialLinks === null ? null : social(body.socialLinks);
-    if (body.socialLinks !== null && !out.socialLinks && Object.values(body.socialLinks).some(Boolean)) return bad('socialLinks');
+    // A refused value names its site (`platform`), so the form can point at that one box.
+    const s = body.socialLinks === null ? { links: null } : social(body.socialLinks);
+    if (!('links' in s)) return bad('socialLinks', 'invalid', s.platform ? { platform: s.platform } : {});
+    out.socialLinks = s.links;
   }
   return { fields: out };
 }

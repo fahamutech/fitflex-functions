@@ -523,3 +523,91 @@ test('D-R111: a terminated campaign stays terminated through switch transitions,
   const after = await w.row();
   assert.deepEqual([after.status, after.endReason, +after.terminatedAt, +after.attendanceCutoffAt], [ended.status, ended.endReason, +ended.terminatedAt, +ended.attendanceCutoffAt]);
 });
+
+// ── F-1 regression (D-R112): two-person termination is unchanged after a reject / correct / same-reviewer approve cycle ──
+
+test('F-1: the reviewer who rejected and then approved the corrected terms may propose termination, never approve it; an independent second admin does', async () => {
+  const g = await gym();
+  const ownerId = await user('gym_operator', { gymIds: [g] });
+  const owner = { id: ownerId, role: 'owner', gymIds: [g] };
+  const [x, y] = [await admin(), await admin()];
+  const startDay = R.eatDay(new Date(Date.now() + DAY));
+  const T0 = R.eatDayBounds(startDay).start;
+  let now = new Date();
+  const clock = () => now;
+  const svc = createLoyaltyCampaignService({ db, gymGate, flags: loyaltyFlags, now: clock });
+  const enrol = createLoyaltyEnrolmentService({ db, gymGate, flags: loyaltyFlags, now: clock });
+  const rec = createLoyaltyReconcileService({ db, stamps: createLoyaltyStampService({ db, flags: loyaltyFlags, now: clock, log: silent }), flags: loyaltyFlags, now: clock, log: silent });
+  const life = createLoyaltyLifecycleService({ db, gymGate, flags: loyaltyFlags, now: clock, reconciler: rec });
+  let c = (await svc.createDraft({ actor: owner, gymId: g, body: {
+    name: bi('Visit 3 times'), description: bi('A stamp per visit'), rewardName: bi('Gym towel'), rewardDescription: bi('One towel'), terms: bi('One reward per member.'),
+    stampsRequired: 3, rewardValidityDays: 30, inventoryTotal: 10, estimatedCostTzs: 15000, startsAt: startDay, endsAt: R.eatDay(new Date(+T0 + 19 * DAY + 12 * HOUR)), welcomeCredits: 0, passWindowDays: 30 } })).campaign;
+  c = (await svc.submit({ actor: owner, gymId: g, campaignId: c.id, body: { version: c.version } })).campaign;
+  const rj = await svc.reject({ actor: x.actor, campaignId: c.id, body: { version: c.version, reasonCategory: 'reward_details', reason: 'The reward terms need one change',
+    requiredChanges: [{ field: 'terms', message: 'State one reward per member' }] } });
+  assert.ok(rj.campaign, JSON.stringify(rj));
+  const ed = await svc.editDraft({ actor: owner, gymId: g, campaignId: c.id, body: { version: rj.campaign.version, terms: bi('One reward per member. Not transferable.') } });
+  assert.ok(ed.campaign, JSON.stringify(ed));
+  c = (await svc.submit({ actor: owner, gymId: g, campaignId: c.id, body: { version: ed.campaign.version } })).campaign;
+  const ap = await svc.approve({ actor: x.actor, campaignId: c.id, body: { version: c.version } });
+  assert.ok(ap.campaign, `the same independent reviewer approves the corrected terms: ${JSON.stringify(ap)}`);
+  now = new Date(+T0 + 60_000);
+  process.env.LOYALTY_LIFECYCLE = 'true'; await life.run(); delete process.env.LOYALTY_LIFECYCLE;
+  const approved = await db('LoyaltyCampaignTerms').where({ campaignId: c.id, status: 'approved' }).first();
+  const u = await user('member');
+  await db('Subscription').insert({ id: uid('sub'), memberId: u, type: 'direct_sub', tier: 'standard', status: 'active', startedAt: new Date(+T0 - 5 * DAY), cycleStartedAt: new Date(+T0 - 5 * DAY),
+    renewsAt: new Date(+T0 + 60 * DAY), expiresAt: new Date(+T0 + 60 * DAY), homeGymId: g, createdAt: new Date(+T0 - 5 * DAY) });
+  const j = await enrol.enrol({ actor: { id: u, role: 'member' }, campaignId: c.id, body: { termsId: approved.id, acceptTerms: true, consentVersion: R.LOYALTY_CONSENT_VERSION, idempotencyKey: uid('join') } });
+  assert.ok(j.enrolment, JSON.stringify(j));
+  const w = { c, svc, row: () => db('LoyaltyCampaign').where({ id: c.id }).first() };
+  const t = (await propose(w, x)).termination;
+  assert.ok(t, 'the earlier reviewer may propose');
+  assert.ok((await approve(w, x, t)).error, 'never approves their own proposal');
+  const ok = await approve(w, y, t);
+  assert.ok(ok.campaign, JSON.stringify(ok));
+  assert.ok((await w.row()).terminatedAt);
+  const fin = await db('LoyaltyCampaignTerms').where({ id: approved.id }).first();
+  assert.deepEqual([fin.createdBy, fin.submittedBy, fin.decidedBy], [ownerId, ownerId, x.id], 'author, submitter and approving reviewer kept through the termination');
+});
+
+test('D-R132 / D-R131: while FitFlex reviews a possible termination the gym sees a neutral note and one primary status, never the allegation', async () => {
+  const w = await world();
+  await w.joined(await w.member(), w.at(0, 8));
+  w.set(w.at(1, 8));
+  const a1 = await admin();
+  const GYM = `/owner/loyalty/gyms/${w.g}`;
+  const before = (await hit('GET', `${GYM}/campaigns/${w.c.id}`, w.claims.owner)).body.campaign;
+  assert.deepEqual([before.terminationReview, before.restrictions, before.primaryStatus, before.operations],
+    [null, [], 'active', { enrolment: true, earning: true, redemption: true }]);
+  const t = (await propose(w, a1)).termination;
+  assert.ok(t?.id, 'proposed');
+  for (const who of ['owner', 'manager']) {
+    const one = await hit('GET', `${GYM}/campaigns/${w.c.id}`, w.claims[who]);
+    assert.equal(one.status, 200, JSON.stringify(one.body));
+    const c = one.body.campaign;
+    assert.deepEqual(Object.keys(c.terminationReview).sort(), ['since', 'underReview']);
+    assert.deepEqual([c.terminationReview.underReview, c.restrictions, c.primaryStatus, c.status], [true, ['termination_review'], 'termination_review', 'active'],
+      'a proposal alone does not suspend the campaign');
+    assert.deepEqual(c.operations, { enrolment: true, earning: true, redemption: true });
+    const list = await hit('GET', `${GYM}/campaigns`, w.claims[who]);
+    assert.equal(list.body.campaigns.find(x => x.id === w.c.id).terminationReview?.underReview, true);
+    const ov = await hit('GET', `${GYM}/campaign-overview`, w.claims[who]);
+    const row = ov.body.overview.campaigns.find(x => x.id === w.c.id);
+    assert.deepEqual([row.terminationReview?.underReview, row.primaryStatus, row.terminated, row.outstandingCommitments], [true, 'termination_review', false, 1]);
+    const notices = await hit('GET', `${GYM}/campaign-notices`, w.claims[who]);
+    assert.ok(notices.body.notices.items.some(n => n.kind === 'termination_under_review'), 'the notice is there');
+    const history = await hit('GET', `${GYM}/campaigns/${w.c.id}/history`, w.claims[who]);
+    for (const [label, body] of [['campaign', one.body], ['list', list.body], ['overview', ov.body], ['notices', notices.body], ['history', history.body]]) {
+      const text = JSON.stringify(body);
+      for (const secret of ['suspected_fraud', 'absent members', 'staff-entered', a1.id, '"initiatedBy"', '"explanation"', '"impactFingerprint"']) {
+        assert.equal(text.includes(secret), false, `${who} ${label} carries ${secret}`);
+      }
+    }
+  }
+  // The redeem-only desk account has no campaign management view at all.
+  assert.equal((await hit('GET', `${GYM}/campaigns/${w.c.id}`, w.claims.redeemer)).status, 403);
+  // Withdrawn by its initiator: the note goes and the campaign is simply active again.
+  assert.equal((await w.svc.withdrawTermination({ actor: a1.actor, campaignId: w.c.id, body: { terminationId: t.id, reason: 'Checked, no action needed' } })).termination.status, 'withdrawn');
+  const after = (await hit('GET', `${GYM}/campaigns/${w.c.id}`, w.claims.owner)).body.campaign;
+  assert.deepEqual([after.terminationReview, after.primaryStatus], [null, 'active']);
+});

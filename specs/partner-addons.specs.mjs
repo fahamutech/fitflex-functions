@@ -39,7 +39,7 @@ const DAY = 86_400_000;
 const FLAGS = ['PARTNER_PLANS', 'PARTNER_COMMERCIAL', 'PARTNER_PLANS_ENFORCE', 'PARTNER_BILLING', 'PARTNER_BILLING_INVOICING', 'PARTNER_BILLING_PAYMENTS', 'PARTNER_BILLING_JOBS', 'PARTNER_BILLING_NOTIFICATIONS', 'PARTNER_ADDONS', 'PARTNER_ADDONS_SELF_SERVICE'];
 const C = '/admin/partner-commercial'; const B = '/admin/partner-billing'; const X = '/admin/partner-addons';
 const today = () => new Date().toISOString().slice(0, 10);
-const made = { users: [], plans: [], addOns: [] };
+const made = { users: [], plans: [], addOns: [], gyms: [] };
 const A = {}; const P = {}; const PLAN = {};
 let server; let base;
 
@@ -81,7 +81,11 @@ async function plan(partnerType, rank, entitlements) {
   return { planId: created.body.plan.id, versionId: draft.body.version.id };
 }
 const partner = async (userType, { jurisdiction = 'TZ-PATEST', limitedPlan = null } = {}) => {
-  const id = await user(userType, userType === 'vendor' ? { approvalStatus: 'approved' } : {});
+  // P6.1 §3: a gym owner buys only as the gym's explicitly designated billing owner.
+  const gymId = userType === 'gym_operator' ? uid('gym') : null;
+  if (gymId) { await db('Gym').insert({ id: gymId, name: `PA gym ${gymId.slice(-4)}`, tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() }); made.gyms.push(gymId); }
+  const id = await user(userType, userType === 'vendor' ? { approvalStatus: 'approved' } : gymId ? { gymId, gymIds: [gymId] } : {});
+  if (gymId) await commercial('billing_owner_set', { gymId, ownerUserId: id, commitmentsReviewed: true });
   const subjectType = { trainer: 'trainer', vendor: 'vendor', gym_operator: 'gym_owner' }[userType];
   if (jurisdiction) ok(await bill('/accounts/tax-jurisdiction', { subjectType, subjectId: id, jurisdiction }));
   // A plan with real limits, given by an arrangement, so that what an add-on adds can be seen. (The free default plan gives everything.)
@@ -208,6 +212,7 @@ after(async () => {
   await db('PartnerFinancialRequest').whereIn('id', finReq).del();
   await db('PartnerEntitlementOverride').whereIn('billingAccountId', accounts).del();
   await db('PartnerCommercialRequest').whereIn('id', comReq).del();
+  await db('PartnerGymBillingOwner').whereIn('gymId', made.gyms).del();
   if (await db.schema.hasTable('PartnerTaxJurisdictionAssignment')) await db('PartnerTaxJurisdictionAssignment').whereIn('billingAccountId', accounts).del();
   await db('PartnerBillingAccount').whereIn('id', accounts).del();
   await db('PartnerPlanVersion').whereIn('planId', made.plans).del();
@@ -216,6 +221,7 @@ after(async () => {
   await db('PartnerAddOnFamily').where('key', 'like', 'pa\\_%').orWhereIn('key', TEST_FAMILIES.map(f => f.key)).del();
   await db('AuditLog').whereIn('actor', staff).del();
   await db('User').whereIn('id', made.users).del();
+  await db('Gym').whereIn('id', made.gyms).del();
   await new Promise(r => server.close(r));
   await db.destroy();
 });
@@ -710,7 +716,9 @@ test('partners order only for themselves and see only their own; the add-on char
   process.env.PARTNER_ADDONS_SELF_SERVICE = '1';
   const o = await api('POST', '/partner/addons/orders', mine.claims, { addOnVersionId: a.versionId, subjectType: theirs.subjectType, subjectId: theirs.subjectId, billingAccountId: await accountId(theirs) });
   assert.equal(o.status, 201);
-  assert.equal(o.body.addOn.billingAccountId, await accountId(mine), 'whatever the body names, the order is for the caller');
+  // P6.1 §4: the answer carries no account id; the row proves the order is the caller's.
+  assert.equal('billingAccountId' in o.body.addOn, false);
+  assert.equal((await db('PartnerAddOnInstance').where({ id: o.body.addOn.id }).first()).billingAccountId, await accountId(mine), 'whatever the body names, the order is for the caller');
   assert.equal((await db('PartnerAddOnInstance').where({ billingAccountId: await accountId(theirs) })).length, 0);
   assert.equal((await db('PartnerAddOnOrder').where({ instanceId: o.body.addOn.id }).first()).orderedRole, 'partner');
   assert.equal((await api('GET', '/partner/addons', { sub: await user('member'), userType: 'member' })).status, 404);
@@ -1179,7 +1187,7 @@ test('P4b.1 simulator: entitlements with sources, capacity, problems and an esti
   assert.deepEqual([cold.partner.hasBillingAccount, cold.pricing.tax, cold.pricing.estimatedInvoice.totalTzs, Boolean(cold.pricing.taxNote)], [false, null, 5000, true]);
   // The partner's own preview: same rules, their own account only, whatever the body names.
   const mine = await api('POST', '/partner/addons/preview', p.claims, { items: [{ addOnVersionId: extra.versionId }], subjectType: stranger.subjectType, subjectId: stranger.subjectId });
-  assert.deepEqual([mine.status, mine.body.partner.subjectId, mine.body.createsObligation, mine.body.entitlements.map(e => e.key)], [200, p.subjectId, false, ['trainer.pa_extra']]);
+  assert.deepEqual([mine.status, 'subjectId' in mine.body.partner, mine.body.createsObligation, mine.body.entitlements.map(e => e.key)], [200, false, false, ['trainer.pa_extra']], 'P6.1 §4: no internal subject id in the partner answer');
   assert.equal(mine.body.nextTier, undefined, 'no upgrade prompt for partners');
   assert.equal((await api('POST', `${X}/simulate`, p.claims, { ...p, items })).status, 403);
   assert.equal((await post('/simulate', { ...p, items: 'x' }, A.view)).body.field, 'items');
@@ -1229,7 +1237,8 @@ test('P4b.1 reports and the partner contract: revenue by source, adoption and at
   // The partner's own contract: their add-ons and statuses, and nobody else's.
   const other = await partner('trainer');
   const mine = await api('GET', '/partner/addons/mine', p.claims);
-  assert.deepEqual([mine.status, mine.body.addOns.length, mine.body.addOns.every(a => a.billingAccountId === acc)], [200, 3, true]);
+  assert.deepEqual([mine.status, mine.body.addOns.length, mine.body.addOns.some(a => 'billingAccountId' in a)], [200, 3, false]);
+  assert.ok((await db('PartnerAddOnInstance').whereIn('id', mine.body.addOns.map(a => a.id))).every(r => r.billingAccountId === acc), 'only their own');
   assert.deepEqual((await api('GET', '/partner/addons/mine', other.claims)).body.addOns, []);
   assert.deepEqual((await api('POST', `/partner/addons/${e.addOn.id}/cancel`, other.claims, { reason: 'Not mine at all' })).body, { error: 'not_found' });
   assert.deepEqual((await api('POST', `/partner/addons/${e.addOn.id}/resume`, other.claims, {})).body, { error: 'not_found' });

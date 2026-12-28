@@ -8,6 +8,8 @@ import { randomUUID, createHash } from 'node:crypto';
 import { validateLead, validateSiteEvent, leadAlertText, appLinkText, LEAD_RATE, LEAD_MAX_BYTES } from '../shared/website-intake.mjs';
 
 const fail = (error, status) => ({ error, status });
+/** The app-link outcome in the website's words: accepted | duplicate | failed. */
+export const smsAnswer = note => (note === 'sms_sent' ? 'accepted' : note === 'sms_skipped_duplicate' ? 'duplicate' : 'failed');
 
 /**
  * @param {{ db: import('knex').Knex, sms?: { send: Function }, fetchImpl?: Function, now?: () => Date, env?: object }} deps
@@ -65,8 +67,12 @@ export function createWebsiteIntakeService({ db, sms = null, fetchImpl = globalT
       submittedAt: v.submittedAt, status: 'new', source: 'website', createdAt: at, updatedAt: at,
     });
     const notes = [await alert({ id, type: v.type, fields: v.fields, page: v.page, lang: v.lang })];
-    if (v.type === 'sms_link' && v.phone) notes.push(await sendAppLink(v.phone, v.lang, at));
+    let smsNote = null;
+    if (v.type === 'sms_link' && v.phone) { smsNote = await sendAppLink(v.phone, v.lang, at); notes.push(smsNote); }
     await db('WebsiteLead').where({ id }).update({ alertStatus: notes.join(','), updatedAt: now() });
+    // The website's app-link form says "sent" only for accepted, "already sent today" for duplicate, and asks the
+    // visitor to try again otherwise (src/assets/js/site.js in the website repository).
+    if (smsNote) return { ok: true, id, sms: smsAnswer(smsNote) };
     return { ok: true, id };
   }
 

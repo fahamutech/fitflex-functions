@@ -1,5 +1,7 @@
 // Composition root — every service is instantiated exactly once here with its
 // dependencies injected, then imported by the thin REST modules in functions/.
+import { createPartnerCentreService } from '../services/partner-centre-service.mjs';
+import { partnerCentreOn, partnerSubscriptionSelfServiceOn, partnerBillingOn as pcBillingOn, partnerAddOnsOn as pcAddOnsOn, partnerAddOnsSelfServiceOn as pcAddOnsSelfServiceOn, partnerUsageOn as pcUsageOn, partnerBillingPaymentsOn as pcPaymentsOn } from '../shared/feature-flags.mjs';
 import { createMobileMoneyService } from '../services/mobile-money-service.mjs';
 import { createAzamPayClient, azampaySettings, azampayConfigProblem } from '../integrations/payments/azampay.mjs';
 import { pageReturnTargets, pageReturnUrls } from '../shared/azampay-return.mjs';
@@ -39,7 +41,7 @@ import { createOrgMembershipService } from '../services/org-membership-service.m
 import { createInvitationService } from '../services/invitation-service.mjs';
 import { createIdentifierService } from '../services/identifier-service.mjs';
 import { createHrOrgConversionService } from '../services/hr-org-conversion-service.mjs';
-import { partnerBillingProviderOn, partnerProviderInitiationOn, partnerProviderCheckoutOn, partnerProviderAdminOn, partnerProviderReconcileOn, partnerProviderAmountAttestedOn } from '../shared/feature-flags.mjs';
+import { partnerBillingProviderOn, partnerProviderInitiationOn, partnerProviderCheckoutOn, partnerProviderAdminOn, partnerProviderReconcileOn, partnerProviderAmountAttestedOn, partnerProviderAllocationPaused } from '../shared/feature-flags.mjs';
 import { azampayPaymentsOn, azampayTrainerProductsOn, azampayShopOrdersOn, azampaySandboxSettlesOn, azampaySandboxUnsignedCallbacksOn, azampayBankCheckoutOn, azampayCheckoutPageOn, scheduledRenewalsOn } from '../shared/feature-flags.mjs';
 import { orgOnlySponsorsOn, identityFlag, trainerSessionOutcomesOn, vendorVatOn, eventsModuleOn } from '../shared/feature-flags.mjs';
 import { createPgEventStore } from '../infra/event-store-pg.mjs';
@@ -259,6 +261,11 @@ import { mustChangeStartCredential } from '../shared/credential-change.mjs';
 import { createHeroImageService } from '../services/hero-image-service.mjs';
 import { createPgHeroImageStore } from '../infra/hero-image-store-pg.mjs';
 import { db } from '../infra/knex-store.mjs';
+import { createKnowledgeStore } from '../assistant/knowledge/knowledge-store.mjs';
+import { createKnowledgeRetrieval } from '../assistant/knowledge/knowledge-retrieval.mjs';
+import { createKnowledgeAdminService } from '../assistant/knowledge/knowledge-admin-service.mjs';
+import { PRODUCT_REGISTER } from '../assistant/product-availability.mjs';
+import { RUNTIME_CONTROL_NAMES, wireRuntimeProbes } from '../assistant/runtime-controls.mjs';
 import knexFactory from 'knex';
 import { createGymReferences } from '../infra/gym-references-pg.mjs';
 import { createGymVisibility } from '../services/gym-visibility.mjs';
@@ -2022,7 +2029,15 @@ export const partnerRetentionService = createPartnerRetentionService({ db, billi
 // already exist are processed whatever the switches say (routed inside POST /webhooks/azampay by the "pbk" reference).
 export const partnerProviderPaymentService = createPartnerProviderPaymentService({
   db, billing: partnerBillingService, client: () => azampayClient,
-  flags: { provider: partnerBillingProviderOn, initiation: partnerProviderInitiationOn, checkout: partnerProviderCheckoutOn, admin: partnerProviderAdminOn, reconcile: partnerProviderReconcileOn, amountAttested: partnerProviderAmountAttestedOn },
+  flags: { provider: partnerBillingProviderOn, initiation: partnerProviderInitiationOn, checkout: partnerProviderCheckoutOn, admin: partnerProviderAdminOn, reconcile: partnerProviderReconcileOn, amountAttested: partnerProviderAmountAttestedOn, allocationPaused: partnerProviderAllocationPaused },
+});
+// P6 (PARTNER_COMMERCIAL_CENTRE, PARTNER_SUBSCRIPTION_SELF_SERVICE; both off): the partner-facing commercial centre.
+export const partnerCentreService = createPartnerCentreService({
+  db, plans: partnerPlanService, billing: partnerBillingService, lifecycle: partnerBillingLifecycle,
+  flags: {
+    centre: partnerCentreOn, selfService: partnerSubscriptionSelfServiceOn, billing: pcBillingOn, addOns: pcAddOnsOn, addOnsSelfService: pcAddOnsSelfServiceOn,
+    usage: pcUsageOn, payments: pcPaymentsOn, checkout: partnerProviderCheckoutOn,
+  },
 });
 // P5b (PARTNER_BILLING_LOOKUP, off): finance-only billing-account lookup, scope partner_billing_lookup.
 export const partnerLookupService = createPartnerLookupService({ db, billing: partnerBillingService });
@@ -2102,3 +2117,13 @@ export const loyaltyRedemptionCaseService = createLoyaltyRedemptionCaseService({
 // Website intake (dormant: routes behind WEBSITE_INTAKE): the public website's lead forms and button counts, moved here
 // from the website's own Supabase project. WEBSITE_INTAKE.md.
 export const websiteIntakeService = createWebsiteIntakeService({ db, sms: smsService });
+
+// Flexi knowledge base (AI-2B). Dormant: its only routes (functions/assistant-knowledge-admin.mjs) answer 404 unless
+// AI_KNOWLEDGE_ADMIN is on, and no customer-facing route, job or assistant endpoint uses it. Staff permissions are
+// read from the stored account on every request; nobody has one until it is granted.
+wireRuntimeProbes({ liveCollection: () => azampaySettings()?.environment === 'live', rewardsOn: () => loyaltyFlags().loyalty === true });
+const assistantKnowledgeStore = createKnowledgeStore({ db, knownProducts: Object.keys(PRODUCT_REGISTER), knownControls: RUNTIME_CONTROL_NAMES });
+export const assistantKnowledgeAdminService = createKnowledgeAdminService({
+  store: assistantKnowledgeStore, retrieval: createKnowledgeRetrieval({ db }), db,
+  readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
+});

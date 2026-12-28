@@ -17,6 +17,7 @@ import { dateFilterError, parseDateFilter } from '../shared/date-filters.mjs';
 const DAY_MS = 86_400_000;
 
 export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () => null, logger = console }) {
+  const { issueIfStandard } = billing.internals;
   const { event, audit, notify, run, refuse, fail, off, uid, iso, n, str, pageSize, policyAt, priceFor, jurisdictionAt, syncDueJurisdictions, versionWithPlan, accountFrom, createCharge, draftInvoiceIn, draftOrJoin, issueIn, accountViews, creditBalance, heldCredit, spendableCredit, flags, now, SYSTEM } = billing.internals;
   const { subShape, chargeShape, invoiceShape, noticeShape, requestShape } = billing.shapes;
 
@@ -42,7 +43,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
 
   // ── Admin actions ────────────────────────────────────────────────────────
   /** One standard trial per billing account. No charge, no invoice. */
-  async function startTrial({ subjectType, subjectId, planVersionId, billingPeriod, actor }) {
+  async function startTrial({ subjectType, subjectId, planVersionId, billingPeriod, actor, source = 'admin' }) {
     if (!flags.billing()) return off();
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { subjectType, subjectId }, actor);
@@ -52,10 +53,13 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       await sellable(planVersionId, billingPeriod, trx);
       if (account.trialUsedAt) refuse('trial_already_used', 409, { trialUsedAt: iso(account.trialUsedAt) });
       if (await liveSub(trx, account.id)) refuse('subscription_exists', 409);
+      // P6 security review M-3: a paid request waiting for payment would, once paid, collide with the trial (one live
+      // subscription per account) and leave the money paid-but-unapplied. Withdraw the request first.
+      if (await trx('PartnerSubscription').where({ billingAccountId: account.id, status: 'payment_pending' }).first('id')) refuse('payment_already_pending', 409);
       const at = now();
       const end = addDays(at, policy.rules.trialDays);
       const id = uid('psub');
-      await trx('PartnerSubscription').insert({ id, billingAccountId: account.id, planVersionId, status: 'trialing', source: 'admin', billingPeriod, currentPeriodStart: at, currentPeriodEnd: end, trialEndsAt: end, policyVersionId: policy.id, createdBy: actor, createdAt: at, updatedAt: at });
+      await trx('PartnerSubscription').insert({ id, billingAccountId: account.id, planVersionId, status: 'trialing', source: source === 'self' ? 'self' : 'admin', billingPeriod, currentPeriodStart: at, currentPeriodEnd: end, trialEndsAt: end, policyVersionId: policy.id, createdBy: actor, createdAt: at, updatedAt: at });
       await trx('PartnerBillingAccount').where({ id: account.id }).update({ trialUsedAt: at, updatedAt: at });
       await event(trx, { kind: 'trial_started', billingAccountId: account.id, refType: 'subscription', refId: id, actor, data: { planVersionId, trialEndsAt: iso(end), policyVersion: policy.version } });
       await audit(trx, { actor, action: 'partner_trial_started', target: id, after: { planVersionId, trialEndsAt: iso(end) } });
@@ -70,7 +74,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
    * Nothing is active until the invoice is settled by a verified, approved payment. With a live plan of a
    * lower rank this is an upgrade; with a higher or equal one it is refused (downgrades are scheduled).
    */
-  async function subscribe({ subjectType, subjectId, planVersionId, billingPeriod, actor }) {
+  async function subscribe({ subjectType, subjectId, planVersionId, billingPeriod, actor, source = 'admin' }) {
     if (!flags.billing()) return off();
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { subjectType, subjectId }, actor);
@@ -86,7 +90,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
       }
       const at = now();
       const id = uid('psub');
-      await trx('PartnerSubscription').insert({ id, billingAccountId: account.id, planVersionId, status: 'payment_pending', source: 'admin', billingPeriod, policyVersionId: policy.id, replacesSubscriptionId: current?.id ?? null, createdBy: actor, createdAt: at, updatedAt: at });
+      await trx('PartnerSubscription').insert({ id, billingAccountId: account.id, planVersionId, status: 'payment_pending', source: source === 'self' ? 'self' : 'admin', billingPeriod, policyVersionId: policy.id, replacesSubscriptionId: current?.id ?? null, createdBy: actor, createdAt: at, updatedAt: at });
       const sub = await trx('PartnerSubscription').where({ id }).first();
       const { charge } = await createCharge(trx, {
         account, sourceType: 'subscription_activation', sourceKey: `subscription:${id}:activation`, subscription: sub, planVersionId, planPriceId: target.price.id, billingPeriod,
@@ -105,8 +109,11 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
         return { status: 201, subscription: subShape(await trx('PartnerSubscription').where({ id }).first()), charge: chargeShape(charge), invoice: null };
       }
       if (charge.status === 'held') return { status: 201, subscription: subShape(sub), charge: chargeShape(charge), invoice: null, held: true };
-      const invoice = await draftInvoiceIn(trx, { account, chargeIds: [charge.id], actor, subscriptionId: id });
-      return { status: 201, subscription: subShape(sub), charge: chargeShape(await trx('PartnerCharge').where({ id: charge.id }).first()), invoice: invoiceShape(invoice, at) };
+      let invoice = await draftInvoiceIn(trx, { account, chargeIds: [charge.id], actor, subscriptionId: id });
+      // P6.1 §5: a partner's own standard request is issued at once when PARTNER_BILLING_STANDARD_AUTO_ISSUE is on (off).
+      let autoIssue = null;
+      if (source === 'self' && typeof issueIfStandard === 'function') ({ invoice, ...autoIssue } = await issueIfStandard(trx, invoice, { actor }));
+      return { status: 201, subscription: subShape(sub), charge: chargeShape(await trx('PartnerCharge').where({ id: charge.id }).first()), invoice: invoiceShape(invoice, at), ...(autoIssue ? { autoIssue } : {}) };
     });
     plans.invalidate?.();
     return out;

@@ -1,0 +1,652 @@
+{
+ "note": "PROPOSED DRAFTS (Wave 1), prepared from the owner's drafting directions of 27 Dec 2026. Not approved, not published, no Kiswahili. Import with scripts/assistant/import-knowledge-drafts.mjs --file; they are created as drafts and stay drafts.",
+ "source": "scripts/assistant/build-ai2d3-knowledge.py",
+ "wave": 1,
+ "counts": {
+  "wave1Questions": 24,
+  "drafted": 12,
+  "keptBlocked": 12,
+  "approved": 0,
+  "published": 0
+ },
+ "articles": [
+  {
+   "number": 2,
+   "articleKey": "where-fitflex-operates",
+   "categoryKey": "KB-01",
+   "productKey": "company_info",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026): \"FitFlex Africa is starting in Tanzania. Actual service availability depends on location, participating partners and approved product availability.\"",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Founder / Marketing",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "member.nearGyms"
+   ],
+   "evidenceNote": "Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026): \"FitFlex Africa is starting in Tanzania. Actual service availability depends on location, participating partners and approved product availability.\"",
+   "openPoints": [
+    "No city or region list is stated, because none is approved. No claim of nationwide coverage is made."
+   ],
+   "beforeApproval": "Founder / Marketing sign-off of the sentence.",
+   "decisionId": "KD-14",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "Where FitFlex operates",
+    "question": "Where does FitFlex operate?",
+    "answer": "FitFlex Africa is starting in Tanzania.\nWhat you can use depends on where you are, on the gyms and other partners taking part near you, and on which FitFlex services are open. The app shows the gyms and services available to you.",
+    "alternativeQuestions": [
+     "Is FitFlex available in my city?",
+     "Which countries is FitFlex in?",
+     "Is FitFlex in Tanzania?"
+    ],
+    "keywords": [
+     "where",
+     "country",
+     "tanzania",
+     "city",
+     "available"
+    ]
+   }
+  },
+  {
+   "number": 4,
+   "articleKey": "how-fitflex-differs-from-membership",
+   "categoryKey": "KB-01",
+   "productKey": "company_info",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "commercial",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (single-gym membership against an eligible FitFlex network pass). App wording pass.state.endingSoon: \"Nothing renews by itself; pay when you are ready.\"",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Founder / Marketing",
+   "review": "ENHANCED: business owner plus a named commercial approver",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "pass.state.endingSoon",
+    "passGyms.sheetTitle"
+   ],
+   "evidenceNote": "Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (single-gym membership against an eligible FitFlex network pass). App wording pass.state.endingSoon: \"Nothing renews by itself; pay when you are ready.\"",
+   "openPoints": [
+    "No price comparison is made. A gym's own pass, bought through FitFlex, is for that gym only and is not described here (KD-08)."
+   ],
+   "beforeApproval": "Enhanced approval: commercial approver as well as the business owner.",
+   "decisionId": "KD-14",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "FitFlex and a gym membership",
+    "question": "How is FitFlex different from a gym membership?",
+    "answer": "A traditional gym membership is for one gym. A FitFlex pass is for a network: it lets you visit the participating gyms that accept your pass, without joining each one.\nNot every gym accepts every pass. The app shows which gyms you can visit with yours.\nA FitFlex pass does not renew by itself: you pay again when you are ready.",
+    "alternativeQuestions": [
+     "What is the difference between FitFlex and a gym membership?",
+     "Why use FitFlex instead of joining a gym?",
+     "Is FitFlex a gym membership?"
+    ],
+    "keywords": [
+     "difference",
+     "gym membership",
+     "network",
+     "pass"
+    ]
+   }
+  },
+  {
+   "number": 5,
+   "articleKey": "fitflex-app-download",
+   "categoryKey": "KB-01",
+   "productKey": "company_info",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · Re-checked 27 Dec 2026: the public Google Play listing for com.fitflexafrica.mobile exists, titled \"Fitflex Af\", version 1.0.5, updated 7 Dec 2026. The App Store address for the iPhone app returns \"not found\"; release records show iPhone builds on TestFlight only.",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Founder / Marketing",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [],
+   "evidenceNote": "Re-checked 27 Dec 2026: the public Google Play listing for com.fitflexafrica.mobile exists, titled \"Fitflex Af\", version 1.0.5, updated 7 Dec 2026. The App Store address for the iPhone app returns \"not found\"; release records show iPhone builds on TestFlight only.",
+   "openPoints": [
+    "Marketing to confirm the name customers should search for (the store listing is titled \"Fitflex Af\").",
+    "No link and no iPhone release date is given. Update this article on the day the iPhone app is public."
+   ],
+   "beforeApproval": "Founder / Marketing sign-off. Re-check both stores on the day of approval.",
+   "decisionId": "KD-14",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "Getting the FitFlex app",
+    "question": "Where can I get the FitFlex app?",
+    "answer": "Android: FitFlex is on Google Play. Search for \"Fitflex Af\" in the Play Store on your phone and install it.\niPhone: the FitFlex app is not on the App Store yet. It is being tested, and only invited testers can install the test version.",
+    "alternativeQuestions": [
+     "How do I download FitFlex?",
+     "Is FitFlex on iPhone?",
+     "Is FitFlex on Google Play?",
+     "Is there an iOS app?"
+    ],
+    "keywords": [
+     "download",
+     "install",
+     "android",
+     "iphone",
+     "ios",
+     "google play",
+     "app store"
+    ]
+   }
+  },
+  {
+   "number": 25,
+   "articleKey": "partner-vs-listed-gym",
+   "categoryKey": "KB-04",
+   "productKey": "gym_directory",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (participating gyms, directory-only gyms, verified status and membership eligibility are four different things).",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Partnerships",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "gym.verified",
+    "passGyms.sheetTitle"
+   ],
+   "evidenceNote": "Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (participating gyms, directory-only gyms, verified status and membership eligibility are four different things).",
+   "openPoints": [
+    "The gym directory is switched off in production, so customers see no listed gyms today. This article cannot be served until the directory is confirmed and switched on.",
+    "Partnerships to confirm the customer-facing names (\"participating gym\", \"listed gym\")."
+   ],
+   "beforeApproval": "Partnerships sign-off; the gym directory confirmed in the product register.",
+   "decisionId": "KD-16",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "Participating gyms and listed gyms",
+    "question": "What is the difference between a partner gym and a listed gym?",
+    "answer": "A participating FitFlex gym takes part in FitFlex: you can check in there with a FitFlex pass that the gym accepts.\nA listed gym is shown for information only. A listing does not mean that you can use a FitFlex pass or check in there.\nEven at a participating gym, not every pass is accepted. The app shows which gyms you can visit with your pass.\nA Verified label shows that FitFlex has verified the gym. On its own it does not tell you that the gym takes part or that your pass is accepted there.",
+    "alternativeQuestions": [
+     "Can I use my pass at a listed gym?",
+     "What is a directory gym?",
+     "Does every gym on FitFlex accept my pass?"
+    ],
+    "keywords": [
+     "partner gym",
+     "listed gym",
+     "directory",
+     "participating",
+     "verified"
+    ]
+   }
+  },
+  {
+   "number": 27,
+   "articleKey": "gym-badges",
+   "categoryKey": "KB-04",
+   "productKey": "gym_discovery",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (\"A verified gym does not automatically establish commercial participation or member eligibility\"). App wording gym.verified.",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Partnerships",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "gym.verified",
+    "gym.unverified",
+    "passGyms.sheetTitle"
+   ],
+   "evidenceNote": "Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (\"A verified gym does not automatically establish commercial participation or member eligibility\"). App wording gym.verified.",
+   "openPoints": [
+    "Only the Verified label is described. Partnerships to say, in their words, what verification covers, and whether any other badge is shown to members."
+   ],
+   "beforeApproval": "Partnerships sign-off.",
+   "decisionId": "KD-16",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "The Verified label on a gym",
+    "question": "What do the badges on a gym mean?",
+    "answer": "A Verified label shows that FitFlex has verified the gym.\nOn its own it does not tell you that the gym accepts FitFlex passes, or that your pass can be used there. To see where you can use your pass, open the list of gyms for your pass in the app.",
+    "alternativeQuestions": [
+     "What does Verified mean on a gym?",
+     "What does the tick on a gym mean?",
+     "Is a verified gym a FitFlex partner?"
+    ],
+    "keywords": [
+     "verified",
+     "badge",
+     "label",
+     "tick"
+    ]
+   }
+  },
+  {
+   "number": 44,
+   "articleKey": "owner-join",
+   "categoryKey": "KB-07",
+   "productKey": "gym_owner_tools",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · App wording for the owner role and the Verification screen (kyc.*).",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Partnerships",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "role.owner",
+    "kyc.title",
+    "kyc.status.draft",
+    "kyc.submit.body",
+    "kyc.submit.done",
+    "owner.notApprovedYet"
+   ],
+   "evidenceNote": "App wording for the owner role and the Verification screen (kyc.*).",
+   "openPoints": [
+    "No fee, commission, timescale or commercial term is stated, and no number of customers is promised.",
+    "Registration is described in the mobile app, where it was verified. Whether a gym owner can also register on the web was not established."
+   ],
+   "beforeApproval": "Partnerships sign-off, and legal review of the partner terms before approval.",
+   "decisionId": "KD-03",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "How a gym joins FitFlex",
+    "question": "How does my gym join FitFlex?",
+    "answer": "Register in the FitFlex app and choose Gym Owner. Add your gym's details, complete each item on the Verification screen, then submit it for review.\nFitFlex checks your details and documents and lets you know the outcome. Approval is not automatic, and the app tells you while your gym is not approved yet.",
+    "alternativeQuestions": [
+     "How do I list my gym on FitFlex?",
+     "How do I register my gym?",
+     "How do I become a partner gym?"
+    ],
+    "keywords": [
+     "join",
+     "register",
+     "gym owner",
+     "partner",
+     "list my gym"
+    ]
+   }
+  },
+  {
+   "number": 45,
+   "articleKey": "owner-kyc",
+   "categoryKey": "KB-07",
+   "productKey": "gym_owner_tools",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · App wording on the Verification screen (kyc.*).",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Partnerships",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "kyc.title",
+    "kyc.doc.fileHint",
+    "kyc.error.fileTooLarge",
+    "kyc.status.draft",
+    "kyc.status.infoRequested"
+   ],
+   "evidenceNote": "App wording on the Verification screen (kyc.*).",
+   "openPoints": [
+    "The documents are not listed by name: Partnerships and counsel to decide whether Flexi may name them and say why each is needed."
+   ],
+   "beforeApproval": "Partnerships sign-off, and legal review of the verification wording.",
+   "decisionId": "KD-03",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "Documents a gym provides",
+    "question": "What documents does my gym need to provide?",
+    "answer": "The Verification screen in the app lists what your gym needs to provide. Add each document as a clear photo or PDF, up to 10 MB, with all corners visible and nothing covered.\nWhen every item is complete, submit it for review. If FitFlex needs more information, the app asks you to update the items and submit again.",
+    "alternativeQuestions": [
+     "What documents do I need to register my gym?",
+     "What is gym verification?",
+     "What does FitFlex need to verify my gym?"
+    ],
+    "keywords": [
+     "documents",
+     "verification",
+     "kyc",
+     "certificate",
+     "upload"
+    ]
+   }
+  },
+  {
+   "number": 56,
+   "articleKey": "become-trainer",
+   "categoryKey": "KB-08",
+   "productKey": "trainers",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · App wording for the trainer role and the Verification screen.",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Product / Partnerships",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "role.trainer",
+    "persona.addTrainer",
+    "kyc.title",
+    "kyc.submit.body",
+    "kyc.submit.done"
+   ],
+   "evidenceNote": "App wording for the trainer role and the Verification screen.",
+   "openPoints": [
+    "No fee, commission, payout timing or number of clients is stated.",
+    "A web registration page for trainers exists in the portal; whether it is switched on for the public was not established, so only the app is described."
+   ],
+   "beforeApproval": "Product / Partnerships sign-off, and legal review of the trainer terms.",
+   "decisionId": "KD-03",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "Becoming a trainer on FitFlex",
+    "question": "How do I become a trainer on FitFlex?",
+    "answer": "Register in the FitFlex app and choose Personal Trainer. If you already have a FitFlex account, use Become a trainer.\nComplete your profile and each item on the Verification screen, then submit it for review. FitFlex checks your details and documents and lets you know the outcome. Approval is not automatic.",
+    "alternativeQuestions": [
+     "How do I register as a personal trainer?",
+     "Can I offer training sessions on FitFlex?",
+     "How do I join FitFlex as a trainer?"
+    ],
+    "keywords": [
+     "trainer",
+     "personal trainer",
+     "register",
+     "become",
+     "join"
+    ]
+   }
+  },
+  {
+   "number": 59,
+   "articleKey": "become-vendor",
+   "categoryKey": "KB-09",
+   "productKey": "vendor_tools",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · App wording for the vendor role, the vendor banner and the Verification screen.",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Commercial",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "role.vendor",
+    "persona.addVendor",
+    "vendor.pendingBanner",
+    "kyc.submit.body",
+    "kyc.submit.done"
+   ],
+   "evidenceNote": "App wording for the vendor role, the vendor banner and the Verification screen.",
+   "openPoints": [
+    "No fee, commission, payout timing or sales volume is stated."
+   ],
+   "beforeApproval": "Commercial sign-off, and legal review of the vendor terms.",
+   "decisionId": "KD-03",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "Selling on FitFlex",
+    "question": "How do I sell on FitFlex?",
+    "answer": "Register in the FitFlex app and choose Fitness Vendor. If you already have a FitFlex account, use Open a store.\nComplete each item on the Verification screen and submit it for review. FitFlex checks your details and documents and lets you know the outcome. Approval is not automatic.\nYou can add your products while you wait. They appear in the shop once your verification is approved.",
+    "alternativeQuestions": [
+     "How do I become a vendor?",
+     "How do I open a shop on FitFlex?",
+     "Can I sell fitness products on FitFlex?"
+    ],
+    "keywords": [
+     "sell",
+     "vendor",
+     "shop",
+     "store",
+     "products"
+    ]
+   }
+  },
+  {
+   "number": 81,
+   "articleKey": "corporate-what",
+   "categoryKey": "KB-14",
+   "productKey": "corporate_wellness",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (\"an organisational wellness proposition available subject to approved arrangements\"). App wording benefits.tile.",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Founder / B2B",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "benefits.tile"
+   ],
+   "evidenceNote": "Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (\"an organisational wellness proposition available subject to approved arrangements\"). App wording benefits.tile.",
+   "openPoints": [
+    "No price, package or minimum size is stated.",
+    "B2B to confirm that the support page is the route for a new organisation, or supply the sales contact."
+   ],
+   "beforeApproval": "Founder / B2B sign-off.",
+   "decisionId": "KD-14",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "FitFlex for Business",
+    "question": "What is FitFlex for companies?",
+    "answer": "FitFlex for Business lets an organisation, such as an employer, give its people wellness benefits through FitFlex, for example gym visits and sessions with a trainer.\nIt is set up through an arrangement between the organisation and FitFlex, and what is included depends on that arrangement.\nIf your organisation already works with FitFlex, the app shows your benefits under \"From your employer, insurer or club\".\nTo ask about an arrangement for your organisation, contact FitFlex through the support page.",
+    "alternativeQuestions": [
+     "Does FitFlex work with employers?",
+     "Can my company offer FitFlex to staff?",
+     "What is corporate wellness on FitFlex?"
+    ],
+    "keywords": [
+     "company",
+     "corporate",
+     "employer",
+     "business",
+     "organisation",
+     "wellness"
+    ]
+   }
+  },
+  {
+   "number": 93,
+   "articleKey": "contact-support",
+   "categoryKey": "KB-18",
+   "productKey": "support",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (\"Use the existing Contact Support destination\"; no hours, service levels or resolution times are stated).",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Operations",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "member.contactSupport"
+   ],
+   "evidenceNote": "Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (\"Use the existing Contact Support destination\"; no hours, service levels or resolution times are stated).",
+   "openPoints": [
+    "No phone number, hours or response time is given, because none is approved.",
+    "Operations to confirm the sentence asking people not to send a PIN, password or card details."
+   ],
+   "beforeApproval": "Operations sign-off.",
+   "decisionId": "KD-18",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "Contacting FitFlex support",
+    "question": "How do I contact FitFlex support?",
+    "answer": "Tap Contact support in the FitFlex app.\nTell us what happened and, where it helps, when it happened and at which gym.\nPlease do not send your PIN, your password or your card details.",
+    "alternativeQuestions": [
+     "How can I get help?",
+     "How do I reach customer support?",
+     "Who do I contact about a problem?"
+    ],
+    "keywords": [
+     "support",
+     "help",
+     "contact",
+     "customer service"
+    ]
+   }
+  },
+  {
+   "number": 95,
+   "articleKey": "report-problem-gym",
+   "categoryKey": "KB-18",
+   "productKey": "support",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D3 (Wave 1) · Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (gym name, location, visit date and a brief description; no credentials or unnecessary personal data).",
+   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-27",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Operations",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "member.contactSupport"
+   ],
+   "evidenceNote": "Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026) (gym name, location, visit date and a brief description; no credentials or unnecessary personal data).",
+   "openPoints": [
+    "What happens after a report, and how long it takes, is not stated: Operations has not supplied it."
+   ],
+   "beforeApproval": "Operations sign-off.",
+   "decisionId": "KD-18",
+   "wave": 1,
+   "class": "Draftable with verified evidence",
+   "en": {
+    "locale": "en",
+    "title": "Reporting a problem with a gym",
+    "question": "How do I report a problem with a gym?",
+    "answer": "Tap Contact support in the FitFlex app and tell us about it.\nIt helps to include:\n- the gym's name and where it is\n- the date of your visit\n- a short description of what happened\nPlease do not include your PIN, your password or your card details.",
+    "alternativeQuestions": [
+     "How do I complain about a gym?",
+     "A gym refused my pass. Who do I tell?",
+     "I had a bad experience at a gym"
+    ],
+    "keywords": [
+     "report",
+     "problem",
+     "complaint",
+     "gym",
+     "issue"
+    ]
+   }
+  }
+ ]
+}

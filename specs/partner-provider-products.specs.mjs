@@ -536,6 +536,69 @@ test('default path (amount not attested): subscription, recurring add-on and usa
   }
 });
 
+test('P6 F-5 default path (amount not attested) for every other category: upgrade, one-time pack, usage charges, a service, a debit adjustment and a consolidated invoice each wait for two people, then apply once', async () => {
+  // Upgrade: the old plan keeps running while the money is held.
+  on();
+  const p = await partnerWithInvoice();
+  await payByProvider(p, p.invoice);
+  onHeld();
+  const up = ok(await api('POST', `${B}/subscriptions`, A.billing, { ...sub(p), planVersionId: PLAN_HI.versionId, billingPeriod: 'monthly' }), 201);
+  await payHeld(p, await issue(up.invoice.id), async () => {
+    assert.equal((await db('PartnerSubscription').where({ id: p.subscription.id }).first()).status, 'active', 'old plan unchanged while held');
+    assert.equal((await db('PartnerSubscription').where({ id: up.subscription.id }).first()).status, 'payment_pending');
+  });
+  assert.deepEqual([(await db('PartnerSubscription').where({ id: p.subscription.id }).first()).status, (await db('PartnerSubscription').where({ id: up.subscription.id }).first()).status], ['cancelled', 'active']);
+  // One-time (fixed) pack.
+  await slots();
+  const pk = await addOn({ kind: 'fixed_pack', grants: { limits: { 'trainer.p5c_prod_slots': 20 } }, billingModel: 'one_time', durationDays: 30, maxQuantity: 3 }, { one_time: 10000 });
+  const t = await trainerAccount();
+  const o = ok(await order(t, pk.versionId), 201);
+  await payHeld(t, await issue(o.invoice.id), async () => {
+    assert.notEqual((await inst(o.addOn.id))?.status, 'active', 'pack not started while held');
+  });
+  assert.equal((await inst(o.addOn.id)).status, 'active');
+  assert.equal((await db('PartnerAddOnEvent').where({ kind: 'addon_activated', refId: o.addOn.id })).length, 1);
+  // Usage charges for a closed period.
+  on();
+  const m = await meter();
+  await approved('usage_rate_set', { meterId: m.id, unitPriceTzs: 35 }, { config: true });
+  await approved('usage_allowance_set', { meterId: m.id, sourceType: 'plan_version', sourceId: PLAN.versionId, quantity: 10, period: 'usage_period' }, { config: true });
+  const u = await partnerWithInvoice();
+  await payByProvider(u, u.invoice);
+  partnerPlanService.invalidate();
+  await approved('usage_overage_authorize', { billingAccountId: u.accountId, capTzs: 100_000, meterId: m.id, expiresAt: new Date(Date.now() + 30 * DAY).toISOString(), partnerReference: 'Signed letter P6 F-5' });
+  const e1 = await record(u, m, `u-${tag()}`, { quantity: 40 });
+  const later = createPartnerUsageService({ db, plans: partnerPlanService, billing, registerKinds: false, now: () => new Date(Date.now() + 40 * DAY) });
+  assert.equal((await later.closePeriod({ periodId: e1.event.periodId, actor: A.billing.sub })).status, 200);
+  const charge = await db('PartnerCharge').where({ billingAccountId: u.accountId, sourceType: 'usage' }).first();
+  onHeld();
+  const usageInv = await issue(charge.invoiceId);
+  await payHeld(u, usageInv, async () => {
+    assert.equal((await invoiceRow(usageInv.id)).status, 'issued', 'usage invoice unpaid while held');
+  });
+  assert.equal((await invoiceRow(usageInv.id)).status, 'paid');
+  assert.equal((await db('PartnerUsageRating').where({ eventId: e1.event.id }).first()).status, 'invoiced');
+  // A professional service, a debit adjustment, and both together on one consolidated invoice.
+  const s = await trainerAccount();
+  await approved('one_time_charge', { ...sub(s), description: 'TEST onboarding service', unitPriceTzs: 20000 });
+  const svc = await draftAndIssue(s);
+  await payHeld(s, svc, async () => { assert.equal((await invoiceRow(svc.id)).status, 'issued'); });
+  await approved('debit_adjustment', { ...sub(s), description: 'TEST under-billed service', amountTzs: 10000 });
+  const debit = await draftAndIssue(s);
+  await payHeld(s, debit, async () => { assert.equal((await invoiceRow(debit.id)).status, 'issued'); });
+  await approved('one_time_charge', { ...sub(s), description: 'TEST second service', unitPriceTzs: 5000 });
+  await approved('debit_adjustment', { ...sub(s), description: 'TEST second adjustment', amountTzs: 3000 });
+  const both = await draftAndIssue(s);
+  assert.equal((await db('PartnerInvoiceLine').where({ invoiceId: both.id })).length, 2);
+  await payHeld(s, both, async () => { assert.equal((await invoiceRow(both.id)).status, 'issued'); });
+  for (const id of [svc.id, debit.id, both.id]) assert.equal((await invoiceRow(id)).status, 'paid');
+  for (const x of [t, s]) {
+    const f = await books(x);
+    assert.equal(f.automatedVerifiedTzs, 0); assert.equal(f.twoPersonVerifiedTzs, f.verifiedTzs);
+  }
+  await books(p); await books(u);
+});
+
 // ── Paid but not applied, across products ───────────────────────────────────
 test('paid but not applied across products: money kept and reported for a subscription, a recurring add-on and a usage pack; finished once through P4', async () => {
   const m = await meter();

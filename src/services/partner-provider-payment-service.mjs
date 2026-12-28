@@ -41,6 +41,20 @@ export function createPartnerProviderPaymentService({
 }) {
   const B = billing.internals;
   const { run, refuse, fail, event, audit, notify, uid, iso, n } = B;
+  /**
+   * P6 (P5c.1 follow-up F-1): every path that changes an attempt or opens or closes a case locks the attempt's INVOICE first,
+   * as checkout does before it looks for open cases and live attempts. One lock order (invoice → case → attempt) for all of
+   * them: a checkout and a late callback, expiry or allocation for the same invoice can no longer interleave, so a new push
+   * never starts beside a case that is being opened, and no two of these paths can deadlock. The invoice id never changes.
+   */
+  async function lockInvoiceOf(trx, attemptId) {
+    const row = await trx('PartnerPaymentAttempt').where({ id: attemptId }).first('invoiceId');
+    if (row?.invoiceId) await trx('PartnerInvoice').where({ id: row.invoiceId }).forUpdate().first('id');
+  }
+  async function lockAttempt(trx, attemptId) {
+    await lockInvoiceOf(trx, attemptId);
+    return trx('PartnerPaymentAttempt').where({ id: attemptId }).forUpdate().first();
+  }
   const off = () => fail('feature_disabled', 404);
   const on = name => Boolean(flags[name]?.());
   const provider = () => (typeof client === 'function' ? client() : client);
@@ -89,6 +103,9 @@ export function createPartnerProviderPaymentService({
     const ask = { billingAccountId, invoiceId: String(invoiceId), network, msisdn };
     const rHash = requestFingerprint(keys, ask);
     const destKey = destinationKey(keys, msisdn);
+    // F-3: the destination limit counts attempts made under EVERY configured key version, so rotating the key (new current
+    // version first, old one kept) does not reset a number's hourly window.
+    const destKeys = [...keys.keys.keys()].map(v => destinationKey(keys, msisdn, v));
     const limits = checkoutLimits(env);
     const t1 = await run(async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [keyLock('partner_provider_checkout', billingAccountId, idempotencyKey)]);
@@ -121,7 +138,7 @@ export function createPartnerProviderPaymentService({
       if (openCase?.kind === 'outcome_unknown') refuse('previous_payment_unresolved', 409, { attemptId: openCase.attemptId });
       if (openCase) refuse('provider_payment_under_review', 409);
       const at = now();
-      await rateLimit(trx, { billingAccountId, invoiceId, destKey, at, limits });
+      await rateLimit(trx, { billingAccountId, invoiceId, destKey, destKeys, at, limits });
       const id = uid('pat');
       await trx('PartnerPaymentAttempt').insert({
         id, reference: attemptReference(), billingAccountId, invoiceId, invoiceNumber: invoice.number, amountTzs: amount, currency: 'TZS', provider: 'azampay',
@@ -159,13 +176,13 @@ export function createPartnerProviderPaymentService({
    * the destination lock is always the second). Only NEW attempts count: an idempotent replay returns before this point.
    * Status reads are never limited.
    */
-  async function rateLimit(trx, { billingAccountId, invoiceId, destKey, at, limits }) {
+  async function rateLimit(trx, { billingAccountId, invoiceId, destKey, destKeys = [destKey], at, limits }) {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner_provider_rate:account:${billingAccountId}`]);
     await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner_provider_rate:destination:${destKey}`]);
     const HOUR = 3_600_000; const DAY = 24 * HOUR;
     const windowCheck = async (limit, name, where, span) => {
       const since = new Date(+at - span);
-      const rows = await trx('PartnerPaymentAttempt').where(where).where('createdAt', '>', since).orderBy('createdAt', 'asc').limit(limit).pluck('createdAt');
+      const rows = await trx('PartnerPaymentAttempt').where(typeof where === 'function' ? where : q => q.where(where)).where('createdAt', '>', since).orderBy('createdAt', 'asc').limit(limit).pluck('createdAt');
       if (rows.length >= limit) {
         const retryAfterSeconds = Math.max(1, Math.ceil((+new Date(rows[0]) + span - +at) / 1000));
         refuse('checkout_rate_limited', 429, { limit: name, max: limit, retryAfterSeconds });
@@ -173,7 +190,7 @@ export function createPartnerProviderPaymentService({
     };
     await windowCheck(limits.INVOICE_PER_HOUR, 'invoice_per_hour', { invoiceId }, HOUR);
     await windowCheck(limits.ACCOUNT_PER_HOUR, 'account_per_hour', { billingAccountId }, HOUR);
-    await windowCheck(limits.DESTINATION_PER_HOUR, 'destination_per_hour', { destinationKey: destKey }, HOUR);
+    await windowCheck(limits.DESTINATION_PER_HOUR, 'destination_per_hour', q => q.whereIn('destinationKey', destKeys), HOUR);
     await windowCheck(limits.ACCOUNT_PER_DAY, 'account_per_day', { billingAccountId }, DAY);
     // A cooldown after a DEFINITIVE failure of this invoice's last attempt (a refusal at initiation or a signed failure).
     // (Two people confirming that no money arrived is not a provider failure and starts no cooldown.)
@@ -236,7 +253,7 @@ export function createPartnerProviderPaymentService({
 
   async function failure(attempt, record, dedupe) {
     return run(async (trx) => {
-      const a = await trx('PartnerPaymentAttempt').where({ id: attempt.id }).forUpdate().first();
+      const a = await lockAttempt(trx, attempt.id);
       // P5c.1 §5: a SIGNED failure for an attempt that expired without an answer is the definitive outcome: no money moved.
       if (a.status === 'expired' && await trx('PartnerProviderCase').where({ attemptId: a.id, kind: 'outcome_unknown', status: 'open' }).first('id')) {
         const e = await record(trx, 'failure_recorded', { dedupe });
@@ -262,7 +279,7 @@ export function createPartnerProviderPaymentService({
   /** T3: record the verification (or hold the money as a case). Commits before allocation: a crash after this loses nothing. */
   async function verify(attempt, record, dedupe, { transid, amountTzs, operator }) {
     return run(async (trx) => {
-      const a = await trx('PartnerPaymentAttempt').where({ id: attempt.id }).forUpdate().first();
+      const a = await lockAttempt(trx, attempt.id);
       if (a.providerTransactionId === transid) {
         await record(trx, 'duplicate');
         return { status: 200, ok: true, duplicate: true, ...(['verification_pending', 'verified'].includes(a.status) ? { allocate: true } : {}) };
@@ -317,7 +334,7 @@ export function createPartnerProviderPaymentService({
     const tid = usableTransactionId(transid) ? transid : null;
     const dedupe = `${attempt.id}:unreadable:${createHash('sha256').update(`${transid}|${amountTzs}`).digest('hex').slice(0, 24)}`;
     return run(async (trx) => {
-      const a = await trx('PartnerPaymentAttempt').where({ id: attempt.id }).forUpdate().first();
+      const a = await lockAttempt(trx, attempt.id);
       const e = await record(trx, 'held', { dedupe, detail: 'unreadable_success' });
       if (!e) return { status: 200, ok: true, duplicate: true };
       // P5c.1 review M1: the signed (if unreadable) report makes the outcome known; one open case per attempt, not two.
@@ -336,9 +353,11 @@ export function createPartnerProviderPaymentService({
   // ── Allocation (T4) ──────────────────────────────────────────────────────
   /** Allocate a recorded verification. Idempotent: an attempt that has its notice is never allocated again. */
   async function allocateAttempt(attemptId) {
+    // F-2: paused. The verification stays recorded; nothing is counted as a failed try; the job picks it up after the pause.
+    if (on('allocationPaused')) return { state: 'verification_pending', paused: true };
     try {
       const out = await run(async (trx) => {
-        const a = await trx('PartnerPaymentAttempt').where({ id: attemptId }).forUpdate().first();
+        const a = await lockAttempt(trx, attemptId);
         if (!a) refuse('not_found', 404);
         if (!['verification_pending', 'verified'].includes(a.status) || a.noticeId) return { state: a.status };
         const at = now();
@@ -379,7 +398,7 @@ export function createPartnerProviderPaymentService({
   }
   async function toCase(attemptId, kind) {
     await run(async (trx) => {
-      const a = await trx('PartnerPaymentAttempt').where({ id: attemptId }).forUpdate().first();
+      const a = await lockAttempt(trx, attemptId);
       if (!a || !['verification_pending', 'verified'].includes(a.status)) return;
       await trx('PartnerProviderCase').insert({ id: uid('ppc'), attemptId: a.id, billingAccountId: a.billingAccountId, invoiceId: a.invoiceId, kind, providerTransactionId: a.providerTransactionId,
         reportedAmountTzs: a.verifiedAmountTzs, expectedAmountTzs: a.amountTzs, status: 'open', openedAt: now(), isTest: true }).onConflict().ignore();
@@ -433,6 +452,7 @@ export function createPartnerProviderPaymentService({
       const expired = [];
       for (const id of await db('PartnerPaymentAttempt').whereIn('status', ['initiating', 'pending_provider']).where('expiresAt', '<', at).pluck('id')) {
         const row = await db.transaction(async (trx) => {
+          await lockInvoiceOf(trx, id);
           const [e] = await trx('PartnerPaymentAttempt').where({ id }).whereIn('status', ['initiating', 'pending_provider'])
             .update({ status: 'expired', failureReason: 'no_provider_answer', closedAt: at, updatedAt: at }).returning(['id', 'billingAccountId', 'invoiceId', 'amountTzs']);
           if (!e) return null;
@@ -444,15 +464,19 @@ export function createPartnerProviderPaymentService({
         if (row) expired.push(row);
       }
       const due = await db('PartnerPaymentAttempt').whereIn('status', ['verification_pending', 'verified']).where('updatedAt', '<', new Date(+at - ALLOCATION_RETRY_AFTER_MS)).pluck('id');
-      const retried = { allocated: 0, failed: 0 };
-      for (const id of due) {
+      const retried = { allocated: 0, failed: 0, paused: on('allocationPaused') };
+      for (const id of retried.paused ? [] : due) {
         const r = await allocateAttempt(id);
         if (r.error) retried.failed += 1; else retried.allocated += 1;
       }
       const synced = await syncFromNotices(at);
       const books = await checkBooks();
       const stale = await staleCounts(at);
-      const stats = { expired: expired.length, retried, synced, books, stale, day: eatDate(at) };
+      // F-4: verified but not yet allocated (allocation pending, retrying or paused) is reconciled every run: its count and
+      // amount are reported beside the books, and an old one raises the daily alert. Never part of verified/allocated totals.
+      const unallocated = await db('PartnerPaymentAttempt').whereIn('status', ['verification_pending', 'verified']).sum({ t: 'verifiedAmountTzs' }).count({ c: '*' }).first();
+      const verifiedNotAllocated = { count: Number(unallocated?.c ?? 0), tzs: n(unallocated?.t), stale: stale.verificationPending, paused: retried.paused };
+      const stats = { expired: expired.length, retried, synced, books, stale, verifiedNotAllocated, day: eatDate(at) };
       if (books.mismatches.length || stale.verificationPending || stale.openCases) {
         await db.transaction(trx => event(trx, { kind: 'provider_reconciliation_alert', billingAccountId: null, refType: 'job_run', refId: runId, actor: SYSTEM_ALLOCATOR, dedupeKey: `provider_reconciliation_alert:${eatDate(at)}`, data: stats })).catch(() => {});
       }
@@ -618,7 +642,7 @@ export function createPartnerProviderPaymentService({
     const lastOk = await db('JobRun').where({ job: 'partner_provider_reconcile', status: 'ok' }).orderBy('startedAt', 'desc').first();
     return {
       status: 200, isTestData: true,
-      switches: { provider: on('provider'), initiation: on('initiation'), checkout: on('checkout'), admin: on('admin'), reconcile: on('reconcile'), amountAttested: on('amountAttested') },
+      switches: { provider: on('provider'), initiation: on('initiation'), checkout: on('checkout'), admin: on('admin'), reconcile: on('reconcile'), amountAttested: on('amountAttested'), allocationPaused: on('allocationPaused') },
       provider: { name: 'azampay', configured: Boolean(c), environment: c?.environment ?? null, initiationAllowed: Boolean(c) && c.environment === 'sandbox', collectionStatusQuery: false, statementApi: false },
       job: { lastRunAt: iso(last?.startedAt), lastStatus: last?.status ?? null, lastSuccessAt: iso(lastOk?.finishedAt ?? lastOk?.startedAt), lastError: last?.status === 'failed' ? last.error : null, lastStats: lastOk?.stats ?? null },
       stale: await staleCounts(now()),
@@ -735,7 +759,10 @@ export function createPartnerProviderPaymentService({
           summary: { caseKind: c.kind, reportedAmountTzs: c.reportedAmountTzs == null ? null : n(c.reportedAmountTzs), expectedAmountTzs: n(c.expectedAmountTzs) } };
       },
       async apply(trx, r, p, actor) {
+        const pre = await trx('PartnerProviderCase').where({ id: p.caseId }).first('invoiceId');
+        if (pre?.invoiceId) await trx('PartnerInvoice').where({ id: pre.invoiceId }).forUpdate().first('id');
         const c = await trx('PartnerProviderCase').where({ id: p.caseId }).forUpdate().first();
+        if (!c) refuse('not_found', 404);
         const a = await trx('PartnerPaymentAttempt').where({ id: c.attemptId }).forUpdate().first();
         // P5c.1 review L2: the case may have changed since the proposal (e.g. a signed callback superseded an unknown outcome).
         if (!c || c.status !== 'open') refuse('case_not_open', 409);

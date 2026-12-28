@@ -15,6 +15,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerPlanService as svc } from '../src/bootstrap/services.mjs';
 import { partnerPlansOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
+import { partnerContract } from '../src/shared/partner-response-contract.mjs';
 import { PARTNER_PLAN_ROLES } from '../src/shared/partner-plans.mjs';
 
 const created = new Date().toISOString();
@@ -42,18 +43,21 @@ async function answer(res, work) {
   }
 }
 
+// P6.1 §4: partner answers go through the partner response contract.
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o); });
+
 export const partnerPlanCatalogue = {
   created, method: 'get', path: '/partner/plans',
   description: 'Partner: the plans for my kind of partner (gym, trainer or vendor), lowest first. `{ partnerType, plans: [{ key, partnerType, name, nameSw, rank, isDefault, version, priceTzs, currency, billingPeriod, trialDays, graceDays, entitlements: { features, limits } }] }`. In `entitlements`, "*" means every feature / every limit and -1 means unlimited. Read-only. 404 feature_disabled while PARTNER_PLANS is off.',
   onGuard: partnerGuard,
-  onRequest: (req, res) => answer(res, () => svc.catalogue(req.user)),
+  onRequest: (req, res) => answerP(res, () => svc.catalogue(req.user)),
 };
 
 export const myPartnerPlan = {
   created, method: 'get', path: '/me/partner-plan',
   description: 'Partner: my organisation\'s plan and what it allows. Gym staff get the plan of their gym\'s billing owner (optional ?gymId= for staff of several gyms; a gym that is not theirs is 404 not_found), vendor staff their vendor\'s. `{ partnerType, billingSubject: { type, self, gymId? }, plan, version, isDefaultPlan, subscription, entitlements: { features, limits }, restrictionsApplied: false }`. Without a subscription this is the default plan. 403 acl_forbidden when the account no longer holds the role; 409 no_gym / billing_owner_not_found for gym staff without a gym or whose gym has no owner account. Read-only: nothing is refused because of a plan.',
   onGuard: partnerGuard,
-  onRequest: (req, res) => answer(res, () => svc.myPlan(req.user, { gymId: text(req.query?.gymId) })),
+  onRequest: (req, res) => answerP(res, () => svc.myPlan(req.user, { gymId: text(req.query?.gymId) })),
 };
 
 export const adminPartnerPlans = {

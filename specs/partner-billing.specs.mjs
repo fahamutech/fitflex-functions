@@ -975,7 +975,8 @@ test('partners see and pay only their own invoices; staff, members and other par
   assert.equal((await api('POST', `/partner/billing/invoices/${b.invoice.id}/payment-notices`, mine.claims, notice)).status, 404);
   const sent = await api('POST', `/partner/billing/invoices/${a.invoice.id}/payment-notices`, mine.claims, notice);
   assert.equal(sent.status, 201);
-  assert.deepEqual([sent.body.notice.submittedRole, sent.body.notice.status, sent.body.notice.billingAccountId], ['partner', 'submitted', a.invoice.billingAccountId]);
+  assert.deepEqual([sent.body.notice.submittedRole, sent.body.notice.status, 'billingAccountId' in sent.body.notice], ['partner', 'submitted', false]);
+  assert.equal((await db('PartnerPaymentNotice').where({ id: sent.body.notice.id }).first()).billingAccountId, a.invoice.billingAccountId);
   assert.equal((await subRow(a.subscription.id)).status, 'payment_pending');
   // Only the sender withdraws it.
   assert.equal((await api('POST', `/partner/billing/payment-notices/${sent.body.notice.id}/withdraw`, theirs.claims)).status, 404);

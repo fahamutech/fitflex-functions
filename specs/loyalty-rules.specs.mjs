@@ -426,6 +426,7 @@ test('roles: owner, manager (loyalty_manage), staff (loyalty_redeem); existing s
 
 test('capabilities: ordinary staff only redeem; managers manage; approvals, adjustments and reviews are FitFlex\'s', () => {
   assert.equal(R.can('staff', 'reward.redeem'), true);
+  assert.equal(R.can('manager', 'reward.redeem'), false, 'D-R119: managing never implies redeeming');
   for (const cap of ['campaign.manage', 'campaign.inventory', 'participants.view', 'report.view', 'stamps.adjust', 'campaign.cancel']) assert.equal(R.can('staff', cap), false, cap);
   assert.equal(R.can('manager', 'campaign.manage'), true);
   assert.equal(R.can('manager', 'campaign.cancel'), false);

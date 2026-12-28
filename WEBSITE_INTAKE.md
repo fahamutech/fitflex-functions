@@ -13,7 +13,7 @@ the new tables. Behaviour matches the Supabase functions, so the website only ha
 
 | Route | Who | What |
 | --- | --- | --- |
-| `POST /website/leads` | Public, no session | One form: `{ type, fields, page?, lang?, submittedAt? }` → `200 { ok, id }`. Types: `gym_application`, `trainer_application`, `vendor_interest`, `business_call`, `contact`, `sms_link`. Consent `"yes"` is required except for `sms_link`; phones are stored as `+255…`. A filled hidden `website` field (honeypot) answers `{ ok: true }` and stores nothing. 5 leads per address per 10 minutes, then `429 rate_limited`. |
+| `POST /website/leads` | Public, no session | One form: `{ type, fields, page?, lang?, submittedAt? }` → `200 { ok, id }`, plus `sms: accepted | duplicate | failed` for `sms_link` (the website's app-link form shows its message from it). Types: `gym_application`, `trainer_application`, `vendor_interest`, `business_call`, `contact`, `sms_link`. Consent `"yes"` is required except for `sms_link`; phones are stored as `+255…`. A filled hidden `website` field (honeypot) answers `{ ok: true }` and stores nothing. 5 leads per address per 10 minutes, then `429 rate_limited`. |
 | `POST /website/events` | Public, no session | One button count `{ event, label?, page?, lang? }` → always `204`. Counted only from the website's own origins (`WEBSITE_ORIGINS`). Accepts the website's `text/plain` body as well as JSON. |
 
 ## Data
