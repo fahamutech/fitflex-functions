@@ -19,7 +19,7 @@ const workbook = () => parseCsv(read(FILES.workbook));
 const realInputs = () => ({ currentText: read(CURRENT_FILE), inventoryCsv: read(FILES.inventory), p1p2Csv: read(FILES.p1p2), workbookCsv: read(FILES.workbook),
   reviewPacks: FILES.reviewPacks.filter(b => fs.existsSync(path.join(ROOT, `${b}.csv`))).map(base => ({ base, csv: read(`${base}.csv`), md: read(`${base}.md`) })) });
 
-test('the latest version of each draft wins: 43 articles, the 14 revised answers come from revision 1', () => {
+test('the latest version of each draft wins: 43 articles, the 14 revised answers come from revision 1; revision 2 rewords one article\'s alternative questions', () => {
   const drafts = currentDrafts();
   assert.equal(drafts.length, 43);
   assert.equal(new Set(drafts.map(a => a.articleKey)).size, 43);
@@ -29,21 +29,30 @@ test('the latest version of each draft wins: 43 articles, the 14 revised answers
   assert.deepEqual(revised.map(a => `${a.articleKey}.answer`).sort(), [...BEFORE.changed].sort(), 'exactly the answers the AI-2D3 workbook had in their first wording');
   for (const a of drafts) {
     assert.equal(a.draftVersion.sourceHash, textHash(a.en), 'the version reference is the hash the knowledge base stores on a translation');
-    assert.match(a.draftVersion.ref, /^(batch-1\.r1|wave-1\.r0)$/);
+    assert.match(a.draftVersion.ref, /^(batch-1\.r1|batch-1\.r2|wave-1\.r0)$/);
   }
-  assert.equal(drafts.filter(a => a.draftVersion.ref === 'batch-1.r1').length, 31);
+  assert.equal(drafts.filter(a => a.draftVersion.ref === 'batch-1.r1').length, 30);
+  // AI-3B.2 (owner decision §2): revision 2 changes ONE article, and in it only the three alternative questions that did
+  // not say who registers. The title, the question and the answer are the ones of revision 1, and revision 1 is kept.
+  const r2 = drafts.filter(a => a.draftVersion.ref === 'batch-1.r2');
+  assert.deepEqual(r2.map(a => a.articleKey), ['create-account']);
+  const r1 = json('docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1-revision-1.json').articles.find(a => a.articleKey === 'create-account');
+  for (const f of ARTICLE_FIELDS) assert.equal(r2[0].en[f], r1.en[f]);
+  assert.deepEqual(r1.en.alternativeQuestions, ['How do I sign up?', 'How do I register?', 'How do I join FitFlex?', 'Can I sign up with my phone number?'], 'the earlier wording is preserved in its own file');
+  assert.deepEqual(r2[0].en.alternativeQuestions, ['How do I sign up as a gym member?', 'How do I register a personal FitFlex account as a member?', 'How do I join FitFlex to access gyms?', 'Can I sign up with my phone number?']);
+  assert.deepEqual(r2[0].draftVersion.supersedes.map(s => s.ref), ['batch-1.r0', 'batch-1.r1']);
   assert.equal(drafts.filter(a => a.draftVersion.ref === 'wave-1.r0').length, 12);
 });
 
 test('a later revision file is picked up without touching any generator; a broken history is refused', () => {
-  const files = [...DRAFT_FILES, { file: 'rev2.json', set: 'batch-1', revision: 2 }];
+  const files = [...DRAFT_FILES, { file: 'rev2.json', set: 'batch-1', revision: 3 }];
   const real = f => json(`docs/ai/knowledge-drafts/${f}`);
   const load = f => (f === 'rev2.json' ? { articles: [{ ...real(DRAFT_FILES[1].file).articles[0], en: { ...real(DRAFT_FILES[1].file).articles[0].en, answer: 'A later synthetic wording.' } }] } : real(f));
   const a = currentDrafts(load, files).find(x => x.number === 1);
   assert.equal(a.en.answer, 'A later synthetic wording.');
-  assert.equal(a.draftVersion.ref, 'batch-1.r2');
+  assert.equal(a.draftVersion.ref, 'batch-1.r3');
   assert.deepEqual(a.draftVersion.supersedes.map(s => s.ref), ['batch-1.r0', 'batch-1.r1']);
-  assert.throws(() => draftHistory(f => (f === 'rev2.json' ? { articles: [real(DRAFT_FILES[2].file).articles[0]] } : real(f)), files), /in two sets/);
+  assert.throws(() => draftHistory(f => (f === 'rev2.json' ? { articles: [real(DRAFT_FILES.find(d => d.set === 'wave-1').file).articles[0]] } : real(f)), files), /in two sets/);
   assert.throws(() => draftHistory(f => ({ articles: [real(DRAFT_FILES[0].file).articles[0], real(DRAFT_FILES[0].file).articles[0]] }), [DRAFT_FILES[0]]), /twice/);
 });
 
@@ -268,9 +277,16 @@ test('real-draft evaluation: isolated, English only, split in two, and it change
   // AI-3B, owner decision (brief §3): a request to register that names no account type is asked which journey is meant.
   // Three alternative questions stored on `create-account` are exactly such requests, so they no longer answer directly.
   // They are named here, one by one: any other draft wording that stops answering fails this test.
+  // AI-3B.2, owner decision (brief §2): those three are reworded in draft revision 2 to say they concern members, so every
+  // stored wording answers directly again. Any draft wording that stops answering fails this test.
   const notDirect = own.filter(r => classify(r.scenario, r.seen) !== 'correct_answer');
-  assert.deepEqual(notDirect.map(r => r.scenario.text).sort(), ['How do I join FitFlex?', 'How do I register?', 'How do I sign up?']);
-  assert.ok(notDirect.every(r => r.seen.kind === 'clarify' && r.scenario.accept.includes('create-account') && (r.seen.journeys ?? []).includes('member')), 'each is asked which journey, and the member journey is among the choices');
+  assert.deepEqual(notDirect.map(r => r.scenario.text), []);
+  for (const q of ['How do I sign up as a gym member?', 'How do I register a personal FitFlex account as a member?', 'How do I join FitFlex to access gyms?']) assert.ok(own.some(r => r.scenario.text === q && r.seen.shown[0] === 'create-account'), q);
+  // The earlier wording, which names nobody, is still asked which journey is meant: the decision of AI-3B stands.
+  for (const q of ['How do I join FitFlex?', 'How do I register?', 'How do I sign up?']) {
+    const [r] = runEvaluation(decide, drafts, [{ id: 'x', text: q, role: null, language: 'en', expect: 'clarify', accept: ['create-account'] }], { mode: 'as_if_approved' });
+    assert.ok(r.seen.kind === 'clarify' && (r.seen.journeys ?? []).includes('member'), q);
+  }
   // The targets are reported as they are. Today they are not met, and the report must not say otherwise.
   assert.equal(s.allMet, false);
   assert.match(read('docs/ai/flexi-ai2d4-retrieval-evaluation-2026-12-27.md'), /The targets are \*\*not met\*\*/);

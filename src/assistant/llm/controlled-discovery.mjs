@@ -29,6 +29,9 @@ const HARMLESS = new Set(['rules_already_answered', 'rules_returned_clarify', 'n
 /** Why the cautious reading forbids a consultation, or null. */
 export function cautiousStop(cautiousResult) {
   const stop = discoveryNotAllowed(cautiousResult);
+  // AI-3B.2 (§2, §11): where the cautious reading asks WHICH registration or business journey is meant, a model must not
+  // settle that by pointing at one journey's article. The rules' outcome stands, and the journey question is for a person to review.
+  if (stop === 'rules_returned_clarify' && Array.isArray(cautiousResult.customer?.journeys)) return 'cautious_reading_asks_which_journey';
   return stop && !HARMLESS.has(stop) ? `cautious_reading_${stop}` : null;
 }
 /** May this request go to a model at all? → null | reason. The one rule, used by the lab and by the offline comparison alike. */

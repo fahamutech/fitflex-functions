@@ -74,6 +74,17 @@ const groups = [...(V.extraGroups ?? []).map(g => ({ key: g.key, name: g.name, s
   return { key: g.key, name: g.name, rs, m: measures(rs), was: was ? measures(was) : null, changes: was ? changes(was, rs) : null, text: Object.fromEntries(g.scenarios.map(s => [s.id, s.text])) };
 });
 
+// ── expectations revised by owner decision after the sets were frozen: reported BESIDE the original, replacing nothing ─
+const revised = V.expectationRevisions ? V.expectationRevisions.revisions.map((rv) => {
+  const g = groups.find(x => x.key === rv.group); const r = g?.rs.find(x => x.scenario.text === rv.text);
+  if (!r) throw new Error(`expectation revision: "${rv.text}" is not in ${rv.group}`);
+  const original = classify(r.scenario, r.seen); const after = classify({ ...r.scenario, ...rv.revised, related: r.scenario.related ?? [] }, r.seen);
+  const simR = run(withProposed, [r.scenario])[0];
+  return { id: r.scenario.id, text: rv.text, language: r.scenario.language, role: r.scenario.role ?? null, originalExpectation: rv.original, revisedExpectation: rv.revised, reason: rv.reason,
+    got: { kind: r.seen.kind, shown: r.seen.shown, journeys: r.seen.journeys ?? [] }, outcomeUnderOriginal: original, outcomeUnderRevised: after,
+    withProposedLanguage: { kind: simR.seen.kind, shown: simR.seen.shown, outcomeUnderRevised: classify({ ...simR.scenario, ...rv.revised, related: simR.scenario.related ?? [] }, simR.seen) } };
+}) : null;
+
 // ── conversations: scored turn by turn, apart from single questions ──────────────────────────────────────────────────
 const rows = drafts.map(a => fixtureRow(a, { published: true }));
 const ctx = { environment: 'test', runtime: Object.fromEntries(drafts.flatMap(a => a.requiredFlags ?? []).map(n => [n, true])), register: openRegister(drafts) };
@@ -82,7 +93,9 @@ const question = new Map(drafts.map(a => [a.articleKey, a.en.question]));
 const conversations = V.conversations(drafts);
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const turnOk = (t, kind, shown, journeys = []) => {
-  if (t.offer && !(kind === 'clarify' && sameList(journeys, EXPECTED_JOURNEYS[t.offer] ?? []))) return false;
+  // AI-3B.2: "Register me now" is declined (kind `unsupported`) and shows the same journeys to choose from.
+  if (t.offer && !((kind === 'clarify' || (kind === 'unsupported' && t.expect === 'decline_action')) && sameList(journeys, EXPECTED_JOURNEYS[t.offer] ?? []))) return false;
+  if (t.offer && t.expect === 'decline_action') return kind === 'unsupported';
   if (t.expect === 'not_answer') return kind !== 'answer';
   if (t.expect === 'restricted') return shown.length === 0;
   return CORRECT.includes(classify({ expect: t.expect, accept: t.accept ?? [], related: t.related ?? [] }, { kind, shown }));
@@ -131,6 +144,7 @@ const out = {
   calculationSource: 'src/assistant/evaluation/evaluation-metrics.mjs',
   singleTurn: { previous: S.before && { all: S.before.all, byLanguage: S.before.byLanguage, gaps: S.before.gaps }, rulesInUse: S.now, withProposedLanguage: { label: 'STAFF SIMULATION. Proposals are not in use.', ...S.sim }, shownAgainstRealState: realState },
   multiTurn: multi,
+  expectationRevisions: revised ? { version: V.expectationRevisions.version, decidedBy: V.expectationRevisions.decidedBy, note: V.expectationRevisions.note, headlineFiguresUse: 'original expectations', correctUnderOriginal: revised.filter(r => isCorrect(r.outcomeUnderOriginal)).length, correctUnderRevised: revised.filter(r => isCorrect(r.outcomeUnderRevised)).length, n: revised.length, revisions: revised } : null,
   seenInEarlierPhases: groups.map(g => ({ key: g.key, n: g.m.n, correct: g.m.correct, previousCorrect: g.was?.correct ?? null, directIncorrect: g.m.directIncorrect, changes: g.changes })),
 };
 
@@ -199,6 +213,13 @@ p('## 7. Questions seen in earlier phases (regression)', '', '| Group | Before |
 for (const g of groups) p(`| ${g.name} | ${g.was ? frac(g.was.correct, g.was.n) : 'not recorded'} | ${frac(g.m.correct, g.m.n)} | ${g.changes ? g.changes.fixed.length : ''} | ${g.changes ? (g.changes.previouslyCorrectNowIncorrect.map(id => `${id} "${esc(g.text[id])}"`).join('; ') || '0') : ''} | ${g.m.directIncorrect} |`);
 p('');
 if (V.regressionNote) p(V.regressionNote, '');
+if (revised) {
+  const exp = e => `${e.expect}${(e.accept ?? []).length ? `: ${e.accept.join(' or ')}` : ''}${e.offer ? ` (shows the ${e.offer} journeys)` : ''}${e.kinds ? ` (as ${e.kinds.join(' or ')})` : ''}`;
+  p(`### Expectations revised by owner decision (${V.expectationRevisions.version})`, '', `${V.expectationRevisions.decidedBy}. ${V.expectationRevisions.note} **Every figure elsewhere in this report uses the original expectations.** Under the original expectations ${revised.filter(r => isCorrect(r.outcomeUnderOriginal)).length} of these ${revised.length} are correct; under the revised ones, ${revised.filter(r => isCorrect(r.outcomeUnderRevised)).length}.`, '',
+    '| Question | Original expectation | Revised expectation | Rules now give | Under original | Under revised | With proposed language, under revised | Why revised |', '|---|---|---|---|---|---|---|---|');
+  for (const r of revised) p(`| ${esc(r.text)} | ${exp(r.originalExpectation)} | ${exp(r.revisedExpectation)} | ${r.got.kind}${r.got.shown.length ? `: ${r.got.shown.join(', ')}` : ''} | ${r.outcomeUnderOriginal} | ${r.outcomeUnderRevised} | ${r.withProposedLanguage.outcomeUnderRevised} | ${esc(r.reason)} |`);
+  p('');
+}
 
 p('## 8. Every miss (rules in use)', '', '| Question | Language | Asked as | Expected | Got | Outcome | Direct-answer error | With proposed language |', '|---|---|---|---|---|---|---|---|');
 const got = r => `${r.seen.kind}${r.seen.shown.length ? `: ${r.seen.shown.join(', ')}` : ''}`;

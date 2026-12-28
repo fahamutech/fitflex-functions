@@ -18,6 +18,8 @@ export const DRAFTS_DIR = 'docs/ai/knowledge-drafts';
 export const DRAFT_FILES = Object.freeze([
   { file: 'flexi-knowledge-drafts-batch-1.json', set: 'batch-1', revision: 0 },
   { file: 'flexi-knowledge-drafts-batch-1-revision-1.json', set: 'batch-1', revision: 1 },
+  // AI-3B.2 (owner decision §2): the three alternative questions of `create-account` that did not say who registers.
+  { file: 'flexi-knowledge-drafts-batch-1-revision-2.json', set: 'batch-1', revision: 2 },
   { file: 'flexi-knowledge-drafts-wave-1.json', set: 'wave-1', revision: 0 },
 ]);
 export const ARTICLE_FIELDS = Object.freeze(['title', 'question', 'answer']);

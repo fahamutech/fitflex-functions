@@ -3,6 +3,7 @@
   "sources": [
     "flexi-knowledge-drafts-batch-1.json",
     "flexi-knowledge-drafts-batch-1-revision-1.json",
+    "flexi-knowledge-drafts-batch-1-revision-2.json",
     "flexi-knowledge-drafts-wave-1.json"
   ],
   "counts": {
@@ -402,9 +403,9 @@
         "question": "How do I create an account?",
         "answer": "Open the FitFlex app and sign up with your email address or with Google.\n1. Choose your language.\n2. Tell us who you are: gym member, gym owner, personal trainer or fitness vendor.\n3. Tap Sign up, then enter your email address or tap Continue with Google.\n4. If you signed up with email, open the verification link we send you, then come back to the app and continue.\n5. Complete your profile.\nSigning up with only a mobile number is not available yet.",
         "alternativeQuestions": [
-          "How do I sign up?",
-          "How do I register?",
-          "How do I join FitFlex?",
+          "How do I sign up as a gym member?",
+          "How do I register a personal FitFlex account as a member?",
+          "How do I join FitFlex to access gyms?",
           "Can I sign up with my phone number?"
         ],
         "keywords": [
@@ -415,18 +416,24 @@
         ]
       },
       "revision": {
-        "number": 1,
-        "changed": false,
-        "reason": "No change. The answer is direct, follows the released sign-up screens and already says that mobile-number-only sign-up is not available.",
-        "supportingSource": "auth.signUp, auth.continueWithGoogle, auth.verifyEmailBody, auth.phoneSignUpUnavailable.",
-        "remainingApproval": "Business owner approval by a second person; Kiswahili from a native speaker.",
-        "enhancedApproval": false
+        "number": 2,
+        "changed": true,
+        "reason": "Owner decision (AI-3B.2 §2). The three alternative questions \"How do I sign up?\", \"How do I register?\" and \"How do I join FitFlex?\" did not say who is registering, and conflicted with the decision that a generic request to register must ask which journey is meant. They are reworded to concern members explicitly. The title, question and answer are unchanged.",
+        "supportingSource": "AI-3B.2 brief §2; AI-3B.1 evaluation (alt.create-account.1 to .3).",
+        "remainingApproval": "Business owner approval by a second person; Kiswahili from a native speaker. This revision approves nothing.",
+        "enhancedApproval": false,
+        "previousAlternativeQuestions": [
+          "How do I sign up?",
+          "How do I register?",
+          "How do I join FitFlex?",
+          "Can I sign up with my phone number?"
+        ]
       },
       "draftVersion": {
         "set": "batch-1",
-        "revision": 1,
-        "ref": "batch-1.r1",
-        "file": "flexi-knowledge-drafts-batch-1-revision-1.json",
+        "revision": 2,
+        "ref": "batch-1.r2",
+        "file": "flexi-knowledge-drafts-batch-1-revision-2.json",
         "sourceHash": "a9b4a170c93c186be49f8e5087752af021abf8456590cd9383a066a3fbaa8b40",
         "fieldHashes": {
           "title": "dbf1d7985b9ec13dda4b9a89981dba2944cae2f54854351a3b7968af37c6a7e6",
@@ -436,6 +443,11 @@
         "supersedes": [
           {
             "ref": "batch-1.r0",
+            "sourceHash": "a9b4a170c93c186be49f8e5087752af021abf8456590cd9383a066a3fbaa8b40",
+            "changedFields": []
+          },
+          {
+            "ref": "batch-1.r1",
             "sourceHash": "a9b4a170c93c186be49f8e5087752af021abf8456590cd9383a066a3fbaa8b40",
             "changedFields": []
           }

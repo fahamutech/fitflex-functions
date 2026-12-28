@@ -12,6 +12,9 @@
 // For C and D this file measures only what can be known without a model: which questions WOULD reach a provider,
 // whether the right article would be among the candidates sent, and what the requests would cost at the published
 // prices. It reports no accuracy, latency or token usage for a provider, because there is none. No model is called.
+// AI-3B.2: FROZEN. The rules changed after this comparison was written, so it is history: the six-configuration comparison
+// (build-ai3b2-comparison.mjs) replaces it. Importing this module still gives its helpers; running it writes nothing.
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +36,7 @@ import { ANTHROPIC } from '../llm/providers/anthropic.mjs';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const DOC = 'docs/ai/flexi-ai3b-comparison-2026-12-28.md'; const OUT = 'src/assistant/evaluation/ai3b-comparison.json';
 const read = rel => (fs.existsSync(path.join(ROOT, rel)) ? fs.readFileSync(path.join(ROOT, rel), 'utf8') : null);
+console.error('The AI-3B.1 comparison is history (frozen by AI-3B.2) and is not written again. See build-ai3b2-comparison.mjs.'); process.exit(1);
 const checking = process.argv.includes('--check');
 const MAX_OUTPUT_TOKENS = 300; // the connector's default cap; the contract's reply is far smaller
 const PROPOSED_BUDGET_USD = 10; // the owner's PROPOSED combined budget. Not an authorisation.

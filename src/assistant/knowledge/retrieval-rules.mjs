@@ -25,7 +25,7 @@ export const OUTCOMES = Object.freeze({
 });
 /** What a customer is given. Nothing else is ever sent to one. */
 export const CUSTOMER_KINDS = Object.freeze(['answer', 'clarify', 'say_more', 'no_answer', 'sign_in_required', 'not_for_role',
-  'not_available', 'unavailable_now', 'unsupported', 'handoff']);
+  'not_available', 'unavailable_now', 'unsupported', 'handoff', 'enquiry']);
 /**
  * AI-2E · why a single article was, or was not, given as the answer. Staff diagnostics only.
  * An article is answered directly only when every one of these holds; "one candidate is left" is never enough.
@@ -346,6 +346,8 @@ const INSTRUCTION = [
   new RegExp(`^(please )?${DO}\\b.{0,60}\\b(my|me|mine)\\b`),
   new RegExp(`^(please )?(can|could|will|would) you (please )?${DO}\\b`),
   new RegExp(`^(please )?i (want|need) you to ${DO}\\b`),
+  // AI-3B.2 · the same instruction in mixed language: "ni-renew pass yangu", "naomba uni-book trainer" ("do it for me").
+  new RegExp(`^(tafadhali |please |naomba |nisaidie )?(u )?ni ${DO}\\b`),
 ];
 /**
  * AI-2E · is this an instruction for Flexi to DO something, as opposed to a question about how it is done?
@@ -356,9 +358,18 @@ const UNSUPPORTED = [
   ...INSTRUCTION,
   /\b(diagnos\w*|prescri\w*|medication|dosage|legal advice)\b/,
   /\b(nilipie|nirudishie|nirejeshee|nighairie|nibadilishie|nifutie)\b/,
+  // AI-3B.2 · "do it for me" in Kiswahili for the things Flexi explains and never performs. Unreviewed, like the list
+  // above: it only ever makes Flexi decline; it answers nothing.
+  /\b(nisajili|nisajilie|niandikishe|tusajili|nihuishie|niboreshee|niwekee|niingize|nikatie)\b/,
 ];
+/** AI-3B.2 (§11) · an instruction to register the person. Flexi registers nobody: it explains the journeys instead. */
+const REGISTER_ME = /^(please |tafadhali |naomba )?(register|enrol|enroll|sign) (me|us)\b|\b(sign|register|enrol|enroll) (me|us) (up|now|today|please)\b|\b(nisajili|nisajilie|niandikishe|tusajili)\b|^(tafadhali |naomba )?(u )?ni (register|sign)\b/;
+export const asksToBeRegistered = text => REGISTER_ME.test(core(text ?? ''));
 const PERSON = [/\b(speak|talk|chat)\b.{0,20}\b(to|with)\b.{0,20}\b(a |an )?(human|person|agent|someone|somebody|staff|representative|customer care)\b/,
-  /\b(human|real person|live agent|customer care)\b/, /\b(kuongea|niongee|kuzungumza|nizungumze)\b.{0,20}\b(na)\b.{0,10}\b(mtu|mhudumu)\b/];
+  /\b(human|real person|live agent|customer care|customer service (agent|team|person|rep|representative))\b/,
+  // AI-3B.2 (§11) · an agent, asked for in any language around the word ("nataka kuongea na agent", "naomba agent anisaidie").
+  /\b(an |the |a |na |kwa )?agent\b(?! (app|fee|fees|code|number))/,
+  /\b(kuongea|niongee|kuzungumza|nizungumze|kuwasiliana|niwasiliane|kuongelea)\b.{0,20}\b(na)\b.{0,14}\b(mtu|mhudumu|wakala|binadamu|msaidizi|huduma kwa wateja)\b/];
 /** → 'unsupported' | 'human' | null, from the words of the request alone. */
 export function requestKind(text) {
   const flat = core(text);
@@ -541,6 +552,12 @@ function rank(articles, asked, textsOf, dropped = null) {
 /** Words that make a Kiswahili sentence a question. They carry no subject and map to nothing: they only say "this asks". */
 const KISWAHILI_QUESTION_WORDS = new Set('nini gani vipi je lini wapi nani kwanini mbona ngapi namna jinsi'.split(' '));
 export function decide(args = {}) {
+  // AI-3B.2 (§11) · "I do not want to renew, what happens to my pass?": what is declined is not what is asked. The
+  // question that follows is read on its own, with the declined action left out of it.
+  if (!args.key && !args.journey && typeof args.query === 'string') {
+    const after = askedAfterDeclining(core(args.query));
+    if (after && after.split(' ').length >= 3) { const r = decideOnce({ ...args, query: after }); if (r.customer.kind === 'answer') return { ...r, diagnostics: { ...r.diagnostics, readAfterDeclining: true } }; }
+  }
   const first = decideOnce(args);
   // AI-3A v2 · the request alone found nothing, and the sentence also reported a circumstance ("my pass expired
   // yesterday, how do I buy a new one?"). Read it again with the circumstance weighed. That fuller reading may only
@@ -602,7 +619,10 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
   diagnostics.candidates = ranked.slice(0, 10).map(brief);
   const exact = verbatim(ranked[0]);
   const concern = key ? null : either(paymentConcern);
-  const topic = key ? null : either(sensitiveTopic);
+  const topicRead = key ? null : either(sensitiveTopic);
+  // AI-3B.2 (§3) · an insurer speaking for its company ("we are an insurance company…") is making a partnership
+  // enquiry; it is not a member's question about insurance cover. Terms and prices stay refused further down.
+  const topic = topicRead === 'insurance' && frame.speaker === 'insurance' ? null : topicRead;
   // What is said when there is no approved answer: the conservative wording for a payment concern or a sensitive
   // subject where there is one, otherwise "no information" with the way to support.
   const nothing = (reason, extra = {}) => done(OUTCOMES.NO_MATCH, { kind: 'no_answer', ...(topic && !STRICT_CONCERNS.has(concern) ? { topic: 'sensitive', concern: topic } : isPaymentQuestion(query) ? paymentFallback(query) : {}) }, { reasonCodes: [reason], ...extra });
@@ -629,6 +649,19 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
   // article, which explains how the person does it themselves, is the answer. AI-2E: otherwise Flexi says it cannot do
   // it and, when exactly one article explains how the person does that very thing, points to it. Explaining is not doing.
   if (kind === 'unsupported' && !exact) {
+    // AI-3B.2 (§11) · "Register me now", "Nisajili": Flexi registers nobody and says so. Where the message says as
+    // what, the route for that journey is pointed to; otherwise the journeys are shown, exactly as for "I want to register".
+    if (!concern && !topic && !frame.restricted.length && asksToBeRegistered(query)) {
+      const reg = readRegistration({ query, frame: { ...frame, open: frame.open.length ? frame.open : ['register'] }, understood });
+      const route = reg?.kind === 'journey' ? journeyArticles(showable, t => understand(t, lexicon))[reg.journey] : null;
+      if (route) return done(OUTCOMES.UNSUPPORTED, { kind: 'unsupported', options: [option(route)] }, { reasonCodes: ['unsupported_request', 'explains_how_not_performed'] });
+      if (!reg || reg.kind === 'joining_unclear') {
+        const arts = journeyArticles(showable, t => understand(t, lexicon));
+        const journeys = JOURNEY_SETS.joining.map((j) => { const a = j.article ? arts[j.article] : null; return { code: j.code, ...(a ? option(a) : { articleKey: null }) }; });
+        const options = journeys.filter(j => j.articleKey).map(({ code, ...o }) => o);
+        if (options.length > 1) return done(OUTCOMES.UNSUPPORTED, { kind: 'unsupported', about: 'joining', journeys, options }, { reasonCodes: ['unsupported_request', 'registers_nothing_explains_the_journeys'] });
+      }
+    }
     const howTo = instruction && !frame.restricted.length && !concern && !topic ? agreeing[0] : null;
     const alone = Boolean(howTo) && (!agreeing[1] || howTo.score - agreeing[1].score >= T.lead);
     return done(OUTCOMES.UNSUPPORTED, { kind: 'unsupported', ...(topic ? { topic: 'sensitive', concern: topic } : {}), ...(alone ? { options: [option(howTo)] } : {}) }, { reasonCodes: ['unsupported_request', ...(alone ? ['explains_how_not_performed'] : [])] });
@@ -677,19 +710,22 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
   };
   // A partnership or commercial enquiry with no approved information: no article, never a guess; the way to support.
   const noPartnerInfo = (what, reason) => done(OUTCOMES.NO_MATCH, { kind: 'no_answer', topic: 'partnership', concern: what }, { reasonCodes: [reason] });
+  // AI-3B.2 (§6) · the enquiry itself is welcome: it is acknowledged and pointed to the verified support route. No
+  // programme is said to exist, and no price, term, contact or approval is given.
+  const partnerEnquiry = (what, reason) => done(OUTCOMES.NO_MATCH, { kind: 'enquiry', topic: 'partnership', concern: what }, { reasonCodes: [reason] });
   const giveJourney = (name, reason) => { const a = routes()[name]; return a ? done(OUTCOMES.HIGH_CONFIDENCE, { kind: 'answer', article: pick(a), notice: a.notice }, { availability: a.availability, reasonCodes: [reason, ...(a.notice ? [a.languageGap] : [])] }) : null; };
   // A journey picked from the choices just offered. Decided again here, in full, for this caller.
   if (journey) {
     const j = journeyByCode(journey);
     if (!j) return nothing('journey_unknown');
     if (j.next) return askJourney(j.next, 'journey_chosen_asks_which_business');
-    return (j.article && giveJourney(j.article, 'journey_chosen')) || noPartnerInfo(j.code, 'partnership_without_approved_information');
+    return (j.article && giveJourney(j.article, 'journey_chosen')) || partnerEnquiry(j.code, 'partnership_without_approved_information');
   }
   if (!key && !concern && !topic && !instruction && kind !== 'unsupported') {
     // AI-3B §5 · what is refused or not wanted is not a question about how it is done, and Flexi cannot see an account.
     if (!exact && declinedIntention(flat)) return nothing('intention_declined_not_a_question');
     if (!exact && OWN_STATE.test(flat)) return nothing('own_account_state_not_visible');
-    const reg = readRegistration({ query, frame, understood });
+    const reg = readRegistration({ query, frame, understood, role: session?.userType ?? null });
     diagnostics.query.registration = reg ? { ...reg } : null;
     if (reg?.kind === 'joining_unclear' || reg?.kind === 'business_unclear') {
       const set = reg.kind === 'joining_unclear' ? 'joining' : 'business';
@@ -698,9 +734,9 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
     }
     if (reg && !exact) {
       if (reg.kind === 'journey') { const given = giveJourney(reg.journey, 'journey_stated'); if (given) return given; }
-      if (reg.kind === 'unconfirmed') return noPartnerInfo(reg.journey, 'partnership_without_approved_information');
+      if (reg.kind === 'unconfirmed') return partnerEnquiry(reg.journey, 'partnership_without_approved_information');
       if (reg.kind === 'no_commitment') return noPartnerInfo('terms', 'price_terms_or_acceptance_not_stated');
-      if (reg.kind === 'no_route') return noPartnerInfo('contact', 'no_approved_contact_route');
+      if (reg.kind === 'no_route') return partnerEnquiry('contact', 'no_approved_contact_route');
     }
   }
   if (!exact && !asksSomething && !frame.actions.length && !asked.intents.length && frame.head && frame.objects.filter(o => !lexicon.weak.has(o)).length <= 1 && asked.asked.length <= 3 && !asked.unexplained.length && !concern && !topic) {
@@ -713,8 +749,24 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
       return done(OUTCOMES.MULTIPLE_PLAUSIBLE, { kind: 'clarify', about: frame.head, options: options.map(option) }, { reasonCodes: ['thing_named_nothing_asked'], conflict: false });
     }
   }
+  // AI-3B.2 (§3) · a question that belongs to another role. "Who checked in at my gym today?" from someone who is not
+  // signed in as that gym's owner shares its words with the member's article on checking in, and must not be answered
+  // with it. Articles withheld ONLY for sign-in or role are read the same way as the ones that may be shown; when one of
+  // them asks everything the showable best asks AND something more of what was asked, the question is that article's,
+  // and its own safe sentence (sign in, or not for this account) is the reply. No word of the withheld article is shown.
+  const roleGated = () => rank(checked.filter(c => !c.showable && ['sign_in_required', 'not_for_role'].includes(customerKindFor(c.reasons))), asked, c => c.allTexts)
+    .filter(c => c.frame && c.frame.agree >= FRAME_POINTS.direct && !c.frame.broad);
+  const belongsToAnotherRole = (top) => {
+    // A reported failure ("I could not check in today") is a problem to help with, whoever's article shares its words.
+    if (exact || concern || topic || frame.problem || !frame.actions.length) return null;
+    const mine = top?.frame && !top.frame.broad ? (top.matchDetail?.sharedActions ?? []) : [];
+    return roleGated().find((h) => { const theirs = h.matchDetail?.sharedActions ?? []; return theirs.length > mine.length && mine.every(a => theirs.includes(a)); }) ?? null;
+  };
+  const gated = (h) => done(OUTCOMES.RESTRICTED, { kind: customerKindFor(h.reasons) }, { reasonCodes: [...h.reasons, 'question_belongs_to_another_role'], availability: h.availability, blocked: [{ articleKey: h.articleKey, version: h.version, productKey: h.productKey, score: h.score, matchReason: h.matchReason, reasons: h.reasons, classification: h.availability?.classification ?? null }] });
   if (ranked.length) {
     const [top, second] = ranked;
+    const elsewhere = belongsToAnotherRole(top);
+    if (elsewhere) return gated(elsewhere);
     const tied = second && second.score === top.score && !(ownQuestion(top) && !ownQuestion(second));
     const read = frame.actions.length > 0;
     const agreed = Boolean(top.frame) && top.frame.agree >= FRAME_POINTS.direct && !top.frame.broad;
@@ -742,7 +794,8 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
     // AI-3B §5 · a high word score cannot stand for a sentence that was mostly not read. When more of its words are
     // unread (by the language resource and by the article) than read, and it has none of the small words that show its structure was understood ("Check-in
     // imekataa leo"), the product word alone says nothing about what is being asked: offer, do not answer.
-    const structure = frame.surface.some(w => STOP.has(w) || lexicon.functionWords.has(w));
+    // AI-3B.2: read on the sentence as understood, so the "in" of "check in" is not taken for a sign that an otherwise unread sentence was understood.
+    const structure = frame.text.split(' ').some(w => STOP.has(w) || lexicon.functionWords.has(w));
     const unread = asked.unexplained.filter(a => !mine.some(w => wordMatch(a, w) > 0)); // nor does the article itself use the word
     const mostlyUnread = !exact && !structure && unread.length >= 2 && unread.length > asked.distinct.length - unread.length;
     const unknownThing = Boolean(after) && asked.unexplained.includes(subjectWord(after)) && !knownPairs(rows).has(`fitflex ${after}`);
@@ -797,9 +850,12 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
   }
 
   // 3 · nothing showable matches. Was the question about something this caller may not be shown?
+  if (!ranked.length) { const elsewhere = belongsToAnotherRole(null); if (elsewhere) return gated(elsewhere); }
   const blocked = blockedMatches();
   diagnostics.blocked = blocked.slice(0, 10).map(c => ({ articleKey: c.articleKey, version: c.version, productKey: c.productKey, score: c.score, matchReason: c.matchReason, reasons: c.reasons, classification: c.availability?.classification ?? null }));
-  if (blocked.length) {
+  // AI-3B.2 · a reported failure is offered the way to support before another role's how-to article is taken to be what was asked.
+  const problemFirst = !ranked.length && frame.problem && !concern && !topic && !unmet.length && blocked.length > 0 && ['sign_in_required', 'not_for_role'].includes(customerKindFor(blocked[0].reasons)) && supportFor().length > 0;
+  if (blocked.length && !problemFirst) {
     const top = blocked[0];
     const customerKind = customerKindFor(top.reasons);
     const outcome = customerKind === 'no_answer' ? OUTCOMES.NO_MATCH : customerKind === 'unavailable_now' ? OUTCOMES.UNAVAILABLE : OUTCOMES.RESTRICTED;
@@ -818,8 +874,10 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
 }
 
 // AI-3B §5 · "I do not want to renew my pass" is not a question about renewing, unless a question follows it.
-const DECLINED = /\b(i|we) (do not|dont|don t|no longer|never|wont|will not|would not|wouldnt) (want|wish|need|plan|intend|like)( to)?\b|\bnot interested in\b/;
-const ASKS_AFTER = /\b(how|what|where|when|which|can i|can we|could i|should i|is there|are there)\b/;
+const DECLINED = /\b(i|we) (do not|dont|don t|no longer|never|wont|will not|would not|wouldnt) (want|wish|need|plan|intend|like)( to)?\b|\bnot interested in\b|\b(i|we) (have |ve |had )?(decided|chosen|chose|choose|prefer|would prefer|am going|are going|m going) not to\b|\b(i|we) (am|are|m) not (going|planning|intending) to\b|\b(sitaki|hatutaki|sihitaji|hatuhitaji|sitahuisha|sipendi)\b/;
+const ASKS_AFTER = /\b(how|what|where|when|which|can i|can we|could i|should i|is there|are there|nini|vipi|je|lini|wapi)\b/;
+/** AI-3B.2 · where a question follows what is declined ("I do not want to renew, what happens to my pass?"): that question. */
+export const askedAfterDeclining = (flatText) => { const t = String(flatText ?? ''); const m = DECLINED.exec(t); if (!m) return null; const rest = t.slice(m.index + m[0].length); const q = ASKS_AFTER.exec(rest); return q ? rest.slice(q.index) : null; };
 export const declinedIntention = (flatText) => { const m = DECLINED.exec(String(flatText ?? '')); return Boolean(m) && !ASKS_AFTER.test(flatText.slice(m.index + m[0].length)); };
 // "Is my pass still active?", "Has my payment gone through?": the state of the person's own account, which Flexi cannot see.
 const OWN_STATE = /^(please )?(is|are|was|were|has|have|did|does|do|can you (check|see|tell me)( if| whether)?|could you (check|see|tell me)( if| whether)?|check (if|whether)|tell me (if|whether)) (my|our)\b.{0,40}\b(active|valid|still (on|running|working|good|there)|approved|confirmed|verified|paid|received|gone through|blocked|suspended|cancelled|canceled|renewed|live|activated)\b/;

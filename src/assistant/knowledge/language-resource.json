@@ -260,7 +260,10 @@
    "checkin": [
     "checkin",
     "qr",
-    "scanner"
+    "scanner",
+    "attendance",
+    "visitor",
+    "attendee"
    ],
    "payment": [
     "payment"
@@ -485,8 +488,7 @@
     "words": [
      "settlement",
      "payout",
-     "commission",
-     "insurance"
+     "commission"
     ],
     "restricted": true
    },
@@ -682,7 +684,10 @@
      "view",
      "count",
      "who",
-     "published"
+     "published",
+     "attendance",
+     "visitor",
+     "attendee"
     ],
     "patterns": [
      "\\bwhere (is|are) my (checkin|event|result)\\b",
@@ -1011,7 +1016,9 @@
    "exactly",
    "actually",
    "basically",
-   "here"
+   "here",
+   "today",
+   "todays"
   ],
   "spellings": [
    "receive",
@@ -1089,8 +1096,8 @@
     "\\bhotel\\b"
    ],
    "insurance": [
-    "\\b(i work for|we are|i am from|i represent) (a |an )?insurance\\b",
-    "\\binsurance (company|firm|provider)\\b"
+    "\\b(i work for|we are|i am from|i represent) (a |an )?(health |medical |life |general )?insurance\\b",
+    "\\binsurance (company|firm|provider|business)\\b"
    ]
   },
   "determiners": [

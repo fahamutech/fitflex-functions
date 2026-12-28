@@ -76,10 +76,11 @@ test('choosing a journey: only one that was offered, decided again by the rules;
   // A typed answer to the question works the same way.
   const typed = converse([{ text: 'I want to register' }, { text: 'as a gym owner' }]);
   assert.equal(typed[1].result.customer.article?.articleKey, 'owner-join');
-  // Hospitality and "other partnership": no approved route or contact exists, so none is given.
+  // Hospitality and "other partnership": no approved route or contact exists, so none is given. AI-3B.2 (§6): the enquiry is
+  // acknowledged and pointed to the support route (kind `enquiry`); it is still told nothing about a programme, a price or a contact.
   const h = converse([{ text: 'I want to register my business' }, { journey: 'hospitality' }])[1].result;
   const hs = said(h);
-  assert.deepEqual([h.customer.kind, h.customer.topic], ['no_answer', 'partnership']);
+  assert.deepEqual([h.customer.kind, h.customer.topic, hs.actions], ['enquiry', 'partnership', ['support']]);
   assert.doesNotMatch(hs.text, /@|\+?\d{6,}|https?:|whatsapp|commission|discount|\bTZS\b|\d+ ?%/i, 'no contact detail, price or commercial promise');
   // The role a person is signed in as is kept: a journey choice grants nothing.
   const asMember = converse([{ text: 'I want to register my business' }, { journey: 'gym' }], 'member')[1].result;
@@ -382,7 +383,9 @@ test('the migration: one table for usage, with no column that could hold a messa
   for (const c of ['id', 'seq', 'at', 'state', 'purpose', 'environment', 'provider', 'model', 'contract', 'questionSha256', 'questionChars', 'reservedUsd', 'actualUsd', 'outcome']) assert.ok(cols.includes(c), c);
   assert.ok(!cols.some(c => /text|message|query|body|prompt|answer|content|customer|user|phone|email/i.test(c)), `no column for a message or a person: ${cols.join(', ')}`);
   await assert.rejects(db('AssistantModelUsage').insert({ id: `amu_${run}_p`, state: 'reserved', purpose: 'lab', environment: 'production', provider: 'anthropic', model: 'm', contract: 'c', questionSha256: 'a'.repeat(64), questionChars: 1, locale: 'en', candidateCount: 1, reservedUsd: 0 }), 'production is refused by the table itself');
-  execFileSync('node', ['src/assistant/evaluation/build-ai3b-comparison.mjs', '--check'], { cwd: root, stdio: 'pipe' });
+  // AI-3B.2 changed the rules: the AI-3B.1 comparison (A, B measured; C, D not run) is history, held by hash, and its generator no longer writes it.
+  for (const [rel, hash] of Object.entries({ 'src/assistant/evaluation/ai3b-comparison.json': 'bf8f357baac1c886b2f3d4ba92d448c738b86556017bb24d8fc924696b03b038', 'docs/ai/flexi-ai3b-comparison-2026-12-28.md': '6f1485b508bb75e46e763dd8d32c5b1f20395bd4bb4a9621a44ac316f2bee274' })) assert.equal(createHash('sha256').update(fs.readFileSync(path.join(root, rel))).digest('hex'), hash, `${rel} is history and must not change`);
+  assert.throws(() => execFileSync('node', ['src/assistant/evaluation/build-ai3b-comparison.mjs'], { cwd: root, stdio: 'pipe' }), 'the AI-3B.1 comparison is not regenerated');
   const cmp = json('src/assistant/evaluation/ai3b-comparison.json');
   assert.deepEqual([cmp.configurations.C.ran, cmp.configurations.D.ran, cmp.configurations.C.accuracy, cmp.configurations.D.actualCostUsd, cmp.projectedCost.actualExpenditureUsd, cmp.projectedCost.proposedBudgetIsAuthorisation], [false, false, null, 0, 0, false]);
   assert.equal(cmp.calculationSource, 'src/assistant/evaluation/evaluation-metrics.mjs');
@@ -391,14 +394,21 @@ test('the migration: one table for usage, with no column that could hold a messa
   assert.equal(collection.questions.length, 272);
 });
 
-test('the AI-3B evaluation: a new version on a set frozen before the rules changed; earlier versions untouched; targets and regressions reported as they are', () => {
+test('the AI-3B evaluation: preserved as written once AI-3B.2 changed the rules; targets and regressions reported as they were', () => {
   const sha = text => createHash('sha256').update(text).digest('hex');
   const freeze = json('src/assistant/evaluation/unseen-ai3b-freeze.json');
   assert.equal(sha(JSON.stringify(ai3bSource())), freeze.sha256, 'the questions are the ones frozen before any AI-3B rule change');
   assert.deepEqual([freeze.singleTurn, freeze.conversations, freeze.conversationTurns, freeze.writtenBy], [86, 12, 27, 'implementing engineer (not independent)']);
-  const config = json('src/assistant/evaluation/ai3b-evaluated-config.json');
-  for (const [rel, hash] of Object.entries(config.files)) assert.equal(sha(fs.readFileSync(path.join(root, rel))), hash, `${rel} changed after AI-3B was scored: that needs a new evaluation version`);
-  execFileSync('node', ['src/assistant/evaluation/build-evaluation-version.mjs', 'ai3b-v1', '--check'], { cwd: root, stdio: 'pipe' });
+  // AI-3B.2 changed the rules and one draft, so this version is history: its report, results, configuration hashes and the
+  // outcomes recorded before it are held as written, and its generator refuses to write it again (brief §2, §11).
+  const PRESERVED = {
+    'docs/ai/flexi-ai3b-evaluation-2026-12-28.md': 'acbf2115f55b9e033261b5088062fd98b471f62e1f8e7661592a3850214ae8f4',
+    'src/assistant/evaluation/ai3b-evaluation.json': '7be1e5ccf5d23626b70780c2118372f538adbfd31e385db99bce4bc8efda1e8b',
+    'src/assistant/evaluation/ai3b-evaluated-config.json': '8a906b025077c665b9ca00411ddd2e6417a0bbf4620c674d52eb92c62dedc32d',
+    'src/assistant/evaluation/unseen-ai3b-freeze.json': '19915918b2a56656a7e60d81c13b7388331405c90538ddf591f9aa3d77b60fa1',
+  };
+  for (const [rel, hash] of Object.entries(PRESERVED)) assert.equal(sha(fs.readFileSync(path.join(root, rel))), hash, `${rel} is history and must not change`);
+  assert.throws(() => execFileSync('node', ['src/assistant/evaluation/build-evaluation-version.mjs', 'ai3b-v1'], { cwd: root, stdio: 'pipe' }), 'AI-3B version 1 is not regenerated');
   const out = json('src/assistant/evaluation/ai3b-evaluation.json');
   assert.deepEqual([out.evidence, out.independentQuestionsSupplied, out.independentQuestionsRequired, out.calculationSource], ['engineering_generated_not_independent', 0, 300, 'src/assistant/evaluation/evaluation-metrics.mjs']);
   const now = out.singleTurn.rulesInUse; const was = out.singleTurn.previous;

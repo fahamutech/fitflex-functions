@@ -81,6 +81,14 @@ export const KNOWLEDGE_COPY_AI3B = Object.freeze({
   partnershipContact: pending('The way to reach FitFlex about a partnership is the support page. I don\'t have another contact to give you.'),
 });
 
+// AI-3B.2 (§6, §11) · PROPOSED wording, approved by nobody. Kept apart for the same reason as the AI-3B set above.
+// None of it says that a partnership programme exists, or gives a price, a term, a contact or an approval.
+export const KNOWLEDGE_COPY_AI3B2 = Object.freeze({
+  partnershipWelcome: pending('Thank you for your interest in working with FitFlex. I can\'t confirm a partnership of this kind or give terms here. To take it further, please contact FitFlex through the support page and tell us about your organisation and what you have in mind.'),
+  partnershipWelcomeContact: pending('Thank you for your interest in working with FitFlex. The way to reach FitFlex about a partnership is the support page. I don\'t have another contact to give you.'),
+  registerNotPerformed: pending('I can\'t register you from here, and nothing has been registered. You register yourself in the FitFlex app. Which of these describes you?'),
+});
+
 /** payment concern (retrieval-rules.mjs `paymentConcern`) → the sentence set for it. */
 export const PAYMENT_COPY = Object.freeze({
   payment_pending: 'paymentPending', payment_failed: 'paymentFailed', duplicate_deduction: 'paymentDuplicate', missing_payment_confirmation: 'paymentNoConfirmation',
@@ -112,7 +120,7 @@ const PLAN = Object.freeze({
  */
 export function customerReply(customer) {
   const locale = customer.locale === 'sw' ? 'sw' : 'en';
-  const say = key => (KNOWLEDGE_COPY[key] ?? KNOWLEDGE_COPY_AI3B[key])[locale];
+  const say = key => (KNOWLEDGE_COPY[key] ?? KNOWLEDGE_COPY_AI3B[key] ?? KNOWLEDGE_COPY_AI3B2[key])[locale];
   if (customer.kind === 'answer') {
     const a = customer.article;
     const notice = customer.notice === 'english_only' ? say('englishOnly') : null;
@@ -128,6 +136,16 @@ export function customerReply(customer) {
     const options = customer.options.map(o => ({ articleKey: o.articleKey, version: o.version, locale: o.locale, title: o.title }));
     const journeys = customer.journeys.map(j => ({ code: j.code, label: say(`journey_${customer.about}_${j.code}`), articleKey: j.articleKey ?? null }));
     return { kind: 'clarify', locale, about: customer.about, text: say(customer.about === 'business' ? 'clarifyBusiness' : 'clarifyJoining'), notice: null, article: null, options, journeys, actions: ['support'] };
+  }
+  // AI-3B.2 · "Register me now": declined, with the same journeys to choose from. Nothing is said to have been done.
+  if (customer.kind === 'unsupported' && Array.isArray(customer.journeys) && customer.about === 'joining') {
+    const options = customer.options.map(o => ({ articleKey: o.articleKey, version: o.version, locale: o.locale, title: o.title }));
+    const journeys = customer.journeys.map(j => ({ code: j.code, label: say(`journey_joining_${j.code}`), articleKey: j.articleKey ?? null }));
+    return { kind: 'unsupported', locale, about: 'joining', text: say('registerNotPerformed'), notice: null, article: null, options, journeys, actions: ['support'] };
+  }
+  // AI-3B.2 · a partnership enquiry: acknowledged, and pointed to the verified support route.
+  if (customer.kind === 'enquiry') {
+    return { kind: 'enquiry', locale, text: say(customer.concern === 'contact' ? 'partnershipWelcomeContact' : 'partnershipWelcome'), notice: null, article: null, options: [], actions: ['support'] };
   }
   if (customer.kind === 'clarify') {
     const options = customer.options.map(o => ({ articleKey: o.articleKey, version: o.version, locale: o.locale, title: o.title }));

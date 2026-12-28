@@ -157,7 +157,9 @@ export function understand(text, lexicon = ACTIVE_LEXICON, { weighCircumstances 
   words.forEach((w, i) => {
     let object = null;
     for (const f of forms(w)) if (lexicon.objectOf.has(f)) { object = lexicon.objectOf.get(f); break; }
-    const add = (o) => { if (!objects.includes(o)) { objects.push(o); if (i > 0 && (lexicon.prepositions.has(words[i - 1]) || (i > 1 && lexicon.prepositions.has(words[i - 2]) && lexicon.determiners.has(words[i - 1])))) modifiers.add(o); } };
+    // AI-3B.2 · "my gym's attendance" is about the attendance: a thing in the possessive, standing right before another thing, says whose.
+    const possessive = raw[i] === `${w}s` && i + 1 < words.length && forms(words[i + 1]).some(f => lexicon.objectOf.has(f));
+    const add = (o) => { if (!objects.includes(o)) { objects.push(o); if (possessive || (i > 0 && (lexicon.prepositions.has(words[i - 1]) || (i > 1 && lexicon.prepositions.has(words[i - 2]) && lexicon.determiners.has(words[i - 1]))))) modifiers.add(o); } };
     if (stemOf(w) === 'plan') {
       if (has('trainer') || has('activity') || has('trainingplan')) add('trainingplan');
       else { add('pass'); if (!['higher', 'bigger', 'upgrade', 'gym', 'pass', 'renew'].some(has)) add('trainingplan'); }
