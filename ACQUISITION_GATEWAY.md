@@ -133,7 +133,30 @@ may keep it for 5 minutes. A change therefore reaches every visitor within about
 - **paid**: at least one `PaymentRequest` row (`memberId`) with `status = 'approved'` that is a member product
   (`partnerNoticeId` is null: a partner paying a partner invoice does not count).
 - `campaigns` is the top 100 by visits; the row with null keys is traffic and answers that carry no campaign.
-  `partners` lists rows where `partner` or `ref` is set.
+- **Partner rows** (`partners[]`, at most 200) cover every event and answer where `partner` or `ref` is set. Each
+  one is counted in exactly one row, under **one key, the same on both sides: the code (`ref`) when it carries one,
+  else the partner name**. The reason: the /join page sends both the name and the code of a link
+  (`?partner=gym-msasani&ref=tr-42`), while the app sends only the code the member typed
+  (`{ method: "self_reported", heardVia, ref }`). Keyed on the code, the visits and the registrations of one link
+  are one row; keyed on the pair (as it was before) they were two rows that never met.
+  - `ref` is the row's key when at least one event or answer behind the row carried it as a code, else `null`
+    (a row that is only a partner name).
+  - `partner` is a **label**, not part of the key: the partner name when every event and answer behind the row that
+    names a partner names the same one; `null` when none names one, or when they disagree (two links with the same
+    code and different names). Nothing picks a winner.
+  - A link with a partner name and no code is keyed on the name. The page shows that name as the code to type
+    (it shows `ref`, else `partner`), so a member who types it lands in the same row (`partner` and `ref` then both
+    hold the name).
+  - **No name is ever mapped to a code or a code to a name.** There is no such table. A visit with only
+    `?partner=gym-solo` and an answer with only `ref: "gs-1"` are two rows; so are an answer that names
+    `partner: "gym-kino"` with no code and the row of the code `kn-7`. To have one row per link, give every partner
+    link a `ref` and print the same code for people to type.
+  - The fields of a row are unchanged: `{ partner, ref, visits, storeClicks, registered, checkedIn, paid }`.
+- **`web.leads` is 0 today.** `lead_submitted` is in the event list and `POST /public/acquisition/events` stores it
+  like any other event, but no client sends it: the /join page (`fitflex-website` `src/assets/js/join.js`) sends
+  the other seven only. The one form on /join is the "send me the link by SMS" form (`data-lead="sms_link"`, handled
+  in `src/assets/js/site.js`, posted to `/website/leads`); the page would send `lead_submitted` with the same
+  `visitId` once that form has been accepted. Until it does, read the figure as "not measured", not as "no leads".
 - **Small groups.** In `campaigns[]` and `partners[]`, `checkedIn` and `paid` are `null` when the row's `registered`
   is below 5 (`smallGroupMin` in the answer): with one member behind a unique ref, those two numbers would be that
   person's own check-in and payment status. `registered`, `visits` and `storeClicks` are always numbers, and the
@@ -142,7 +165,8 @@ may keep it for 5 minutes. A change therefore reaches every visitor within about
   (`registrations.attributed`, `attributedFunnel`, `campaigns[].registered/checkedIn/paid`, `partners[]…`) rests on
   what each client said about itself. See "A person's own answer" below.
 
-Web numbers and account numbers are put side by side **only by the campaign or partner key they carry**. A visit is
+Web numbers and account numbers are put side by side **only by the campaign key (`source`, `medium`, `campaign`) or
+the partner key (`ref`, else `partner`) they carry**. A visit is
 never joined to a person, so the report cannot say which visitor became which member. Limits to keep in mind: a visit
 with no campaign key in the link cannot be attributed; a person who installs later or on another device is counted
 only if the app passes the key on or they answer the question; TestFlight and the stores pass nothing back.

@@ -593,6 +593,59 @@ test('B6: a campaign or partner row says how many checked in and paid only from 
   assert.deepEqual(out.attributedFunnel, { registered: 10, checkedIn: 0, paid: 4 });
 });
 
+test('a partner row is keyed on the code (ref), else on the partner name, on both sides: a /join visit with partner + ref and an app answer with only that ref are one row', async () => {
+  flag(true);
+  const AUG = new Date('2019-08-10T09:00:00.000Z');
+  const svc = service({ now: () => AUG });
+  const visitFrom = async (tag, attribution, click = false) => {
+    const send = event => svc.recordEvent({ body: { event, visitId: visit(tag), platform: 'android', lang: 'en', page: '/join', attribution } });
+    await send('page_view');
+    if (click) await send('android_click');
+  };
+  // What the website sends: the partner name and the code of the link, whichever the link has.
+  await visitFrom('k1', { partner: 'gym-kino', ref: 'kn-7' }, true); await visitFrom('k2', { partner: 'gym-kino', ref: 'kn-7' });
+  await visitFrom('h1', { partner: 'hotel-bahari' });                                      // no ref: the page shows HOTEL-BAHARI as the code
+  await visitFrom('g1', { partner: 'gym-solo' });
+  await visitFrom('x1', { partner: 'gym-one', ref: 'shared-9' }); await visitFrom('x2', { partner: 'gym-two', ref: 'shared-9' });
+  await visitFrom('t1', { ref: 'tr-only' });
+  await visitFrom('n1', { source: 'instagram', medium: 'social', campaign: 'aug' });       // no partner, no ref: not a partner row
+
+  // What the app sends: only the code the member typed (method self_reported, heardVia, ref).
+  const typed = ref => ({ method: 'self_reported', heardVia: 'gym', ref });
+  const answers = [
+    ...[1, 2, 3, 4, 5].map(i => [`pk${i}`, typed('kn-7')]),
+    ['ph1', typed('hotel-bahari')],                                                        // typed the name the page showed as the code
+    ['pg1', typed('gs-1')],                                                                // nothing in the data says gs-1 is gym-solo
+    ['pl1', { method: 'link', partner: 'gym-kino' }],                                      // a name with no code: nothing says it is kn-7
+    ['pn1', { method: 'self_reported', heardVia: 'friend' }],                              // not a partner row
+  ];
+  for (const [tag, source] of answers) {
+    await member(tag, { createdAt: AUG });
+    await db('UserAcquisition').insert({ userId: uid(tag), ...source });
+  }
+  const payment = tag => db('PaymentRequest').insert({ id: uid(`pay_${tag}`), memberId: uid(tag), amountTzs: 1000, status: 'approved', provider: 'admin_approved', requestedAt: AUG });
+  await payment('pk1'); await payment('pk2'); await payment('ph1');
+
+  const out = await service().overview({ query: { from: '2019-08-09', to: '2019-08-11' } });
+  const row = (partner, ref, visits, storeClicks, registered, checkedIn = null, paid = null) => ({ partner, ref, visits, storeClicks, registered, checkedIn, paid });
+  // Most visits first, then most registered, then the key.
+  assert.deepEqual(out.partners, [
+    row('gym-kino', 'kn-7', 2, 1, 5, 0, 2),                 // THE JOIN: web (partner + ref) and app (ref only) in one row, named
+    row(null, 'shared-9', 2, 0, 0),                         // two names behind one code: one row, and no name is picked
+    row('hotel-bahari', 'hotel-bahari', 1, 0, 1),           // the name was the code: joined (and too small to say who paid)
+    row('gym-solo', null, 1, 0, 0),                         // name only ...
+    row(null, 'tr-only', 1, 0, 0),
+    row(null, 'gs-1', 0, 0, 1),                             // ... and a code is never turned into a name
+    row('gym-kino', null, 0, 0, 1),                         // a name with no code is not put under kn-7 either
+  ]);
+  // Every partner visit and every partner answer is in exactly one row.
+  assert.deepEqual([out.partners.reduce((s, r) => s + r.visits, 0), out.partners.reduce((s, r) => s + r.registered, 0)], [7, 8]);
+  assert.equal(out.attributionTrust, 'client_asserted');
+  // The totals do not depend on how rows are keyed.
+  assert.deepEqual(out.registrations, { total: 9, attributed: 8, selfReported: 1, unattributed: 0 });
+  assert.deepEqual(out.attributedFunnel, { registered: 8, checkedIn: 0, paid: 3 });
+});
+
 test('B3: no more than the per-server ceiling of events is stored in one minute, whoever sends them; the next minute starts again', async () => {
   flag(true);
   let at = new Date('2019-07-01T09:00:00.000Z');

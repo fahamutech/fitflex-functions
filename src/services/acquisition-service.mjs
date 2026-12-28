@@ -195,7 +195,7 @@ export function createAcquisitionService({ db, now = () => new Date(), env = pro
   //   paid           has at least one member-product "PaymentRequest" row (memberId) with status 'approved'
   //
   // Web counts (visits, clicks) and account counts (registered, checkedIn, paid) are put side by side ONLY by the
-  // campaign / partner KEY they carry. A visit is never joined to a person: AcquisitionEvent has no account, no
+  // campaign key (source, medium, campaign) or the partner key (ref, else partner name) they carry. A visit is never joined to a person: AcquisitionEvent has no account, no
   // address and no device, so the report cannot say which visitor became which member, by design.
 
   const STORE_CLICKS = sqlList(STORE_CLICK_EVENTS);
@@ -250,8 +250,17 @@ export function createAcquisitionService({ db, now = () => new Date(), env = pro
       from days d left join web w on w."day" = d."day" left join reg r on r."day" = d."day"
       order by d."day"`, [from, to, from, to, start, end])).rows;
 
-    // Keys are compared as '' for "not set" so the two sides can be matched with plain equality.
-    const keyed = async (keys, { where = 'true', limit }) => {
+    // A small group does not say how many of its members checked in or paid (SMALL_GROUP_MIN): null, not a number.
+    const counts = (r) => {
+      const big = n(r.registered) >= SMALL_GROUP_MIN;
+      return {
+        visits: n(r.visits), storeClicks: n(r.storeClicks), registered: n(r.registered),
+        checkedIn: big ? n(r.checkedIn) : null, paid: big ? n(r.paid) : null,
+      };
+    };
+
+    // Campaign rows. Keys are compared as '' for "not set" so the two sides can be matched with plain equality.
+    const campaignRows = async (keys, { limit }) => {
       const k = keys.map(c => `coalesce("${c}", '')`);
       const ak = keys.map(c => `coalesce(a."${c}", '')`);
       const on = keys.map((_, i) => `w.k${i} = r.k${i}`).join(' and ');
@@ -260,7 +269,7 @@ export function createAcquisitionService({ db, now = () => new Date(), env = pro
           select ${k.map((e, i) => `${e} as k${i}`).join(', ')},
             count(distinct "visitId") filter (where "event" = 'page_view') as "visits",
             count(distinct "visitId") filter (where "event" in (${STORE_CLICKS})) as "storeClicks"
-          from "${EVENT}" where "day" >= ?::date and "day" <= ?::date and (${where})
+          from "${EVENT}" where "day" >= ?::date and "day" <= ?::date
           group by ${k.map((_, i) => i + 1).join(', ')}),
         reg as (
           select ${ak.map((e, i) => `${e} as k${i}`).join(', ')},
@@ -268,7 +277,7 @@ export function createAcquisitionService({ db, now = () => new Date(), env = pro
             count(*) filter (where ${CHECKED_IN}) as "checkedIn",
             count(*) filter (where ${PAID}) as "paid"
           from "${USER_SOURCE}" a join "User" u on u."id" = a."userId"
-          where u."userType" = 'member' and u."createdAt" >= ? and u."createdAt" < ? and (${where.replace(/"(partner|ref)"/g, 'a."$1"')})
+          where u."userType" = 'member' and u."createdAt" >= ? and u."createdAt" < ?
           group by ${ak.map((_, i) => i + 1).join(', ')})
         select ${keys.map((c, i) => `coalesce(w.k${i}, r.k${i}) as "${c}"`).join(', ')},
           coalesce(w."visits", 0) as "visits", coalesce(w."storeClicks", 0) as "storeClicks",
@@ -276,16 +285,47 @@ export function createAcquisitionService({ db, now = () => new Date(), env = pro
         from web w full outer join reg r on ${on}
         order by "visits" desc, "registered" desc, ${keys.map((_, i) => i + 1).join(', ')}
         limit ${Number(limit)}`, [from, to, start, end]);
-      // A small group does not say how many of its members checked in or paid (SMALL_GROUP_MIN): null, not a number.
-      const big = r => n(r.registered) >= SMALL_GROUP_MIN;
-      return rows.map(r => ({
-        ...Object.fromEntries(keys.map(c => [c, blank(r[c])])),
-        visits: n(r.visits), storeClicks: n(r.storeClicks), registered: n(r.registered),
-        checkedIn: big(r) ? n(r.checkedIn) : null, paid: big(r) ? n(r.paid) : null,
-      }));
+      return rows.map(r => ({ ...Object.fromEntries(keys.map(c => [c, blank(r[c])])), ...counts(r) }));
     };
-    const campaigns = await keyed(['source', 'medium', 'campaign'], { limit: CAMPAIGN_LIMIT });
-    const partners = await keyed(['partner', 'ref'], { where: '"partner" is not null or "ref" is not null', limit: PARTNER_LIMIT });
+
+    // Partner rows. ONE key per row, the same rule on both sides: the code (`ref`) when the event or the answer
+    // carries one, else the partner name. The /join page sends both the name and the code of a link
+    // (?partner=…&ref=…) while the app sends only the code the member typed, so a row keyed on the pair would never
+    // hold both the visits and the registrations of one link. The page also shows the visitor "ref, or the partner
+    // name when the link has no ref" as the code to type, so the same rule is what a member's typed code matches.
+    //   ref      the key, when at least one event or answer behind the row carried it as a code; else null
+    //   partner  a LABEL: the partner name, when every event and answer behind the row that names a partner names
+    //            the same one; null when none does, or when they disagree (nothing here decides which is right)
+    // No table maps names to codes and none is guessed: a visit with only ?partner=acme and an answer with only
+    // ref "ac1" stay two rows.
+    const partnerRows = async ({ limit }) => {
+      const { rows } = await db.raw(`
+        with web as (
+          select coalesce("ref", "partner") as k, min("partner") as "nameMin", max("partner") as "nameMax", bool_or("ref" is not null) as "coded",
+            count(distinct "visitId") filter (where "event" = 'page_view') as "visits",
+            count(distinct "visitId") filter (where "event" in (${STORE_CLICKS})) as "storeClicks"
+          from "${EVENT}" where "day" >= ?::date and "day" <= ?::date and ("partner" is not null or "ref" is not null)
+          group by 1),
+        reg as (
+          select coalesce(a."ref", a."partner") as k, min(a."partner") as "nameMin", max(a."partner") as "nameMax", bool_or(a."ref" is not null) as "coded",
+            count(*) as "registered",
+            count(*) filter (where ${CHECKED_IN}) as "checkedIn",
+            count(*) filter (where ${PAID}) as "paid"
+          from "${USER_SOURCE}" a join "User" u on u."id" = a."userId"
+          where u."userType" = 'member' and u."createdAt" >= ? and u."createdAt" < ? and (a."partner" is not null or a."ref" is not null)
+          group by 1)
+        select coalesce(w.k, r.k) as "key",
+          case when least(w."nameMin", r."nameMin") = greatest(w."nameMax", r."nameMax") then least(w."nameMin", r."nameMin") end as "partner",
+          case when coalesce(w."coded", false) or coalesce(r."coded", false) then coalesce(w.k, r.k) end as "ref",
+          coalesce(w."visits", 0) as "visits", coalesce(w."storeClicks", 0) as "storeClicks",
+          coalesce(r."registered", 0) as "registered", coalesce(r."checkedIn", 0) as "checkedIn", coalesce(r."paid", 0) as "paid"
+        from web w full outer join reg r on w.k = r.k
+        order by "visits" desc, "registered" desc, 1
+        limit ${Number(limit)}`, [from, to, start, end]);
+      return rows.map(r => ({ partner: blank(r.partner), ref: blank(r.ref), ...counts(r) }));
+    };
+    const campaigns = await campaignRows(['source', 'medium', 'campaign'], { limit: CAMPAIGN_LIMIT });
+    const partners = await partnerRows({ limit: PARTNER_LIMIT });
 
     const heardVia = (await db.raw(`
       select a."heardVia", count(*) as "count"
