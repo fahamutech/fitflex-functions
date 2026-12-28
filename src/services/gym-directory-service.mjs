@@ -1,5 +1,6 @@
 // Gym directory Phase 2 — the admin's tools for directory listings (GYM_DIRECTORY, permission `directory`).
-// docs/gym-directory/20-phase-2-plan.md. Nothing here is public: a listing is shown to nobody until Phase 3.
+// docs/gym-directory/20-phase-2-plan.md. Only the three public… reads at the end are for anyone else (Phase 3,
+// GYM_DIRECTORY_PUBLIC, off by default); everything above them is for staff.
 //
 // These tools act on LISTINGS only (commercialStatus 'none'). A partner gym answers 409 not_a_directory_listing, so
 // directory staff can never change, unpublish or merge away a partner.
@@ -25,6 +26,8 @@ import { looksLikeSvg, prepareHeroUpload, sniffImageType } from '../infra/hero-i
 import { COMPLETENESS_CLASSES, COMPLETENESS_KEYS, completenessOf, readWeights } from '../shared/gym-directory-completeness.mjs';
 import { eatDay, readRange, teamReport } from '../shared/gym-directory-team-report.mjs';
 import { CSV_BOM, csvRow } from '../shared/csv-export.mjs';
+import { publicListing } from '../shared/public-gym-directory.mjs';
+import { OPEN_PUBLIC_GATE } from './moderation-gate.mjs';
 
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const iso = v => (v ? new Date(v).toISOString() : null);
@@ -38,7 +41,7 @@ const DETAIL = [...EDITABLE_FIELDS, 'slug', 'publicationBasis', 'publicationBasi
 const PHOTO_SIZES = { large: { edge: 1600, quality: 80 }, small: { edge: 480, quality: 72 } };
 const PHOTO_TYPES = new Set(['jpeg', 'png', 'webp', 'heif']);
 
-export function createGymDirectoryService({ db, gyms, gymService, enabled = () => false, now = () => new Date(), imageGate,
+export function createGymDirectoryService({ db, gyms, gymService, enabled = () => false, publicEnabled = () => false, publicGate = OPEN_PUBLIC_GATE, now = () => new Date(), imageGate,
   bases = () => [PUBLICATION_BASIS.OWNER_CONSENT], months = () => 6 }) {
   const off = () => fail('feature_disabled', 404);
   /** The completeness weights: GYM_DIRECTORY_COMPLETENESS_WEIGHTS when valid, else the approved default (said once in the log). */
@@ -948,5 +951,55 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     return { file: { buffer: Buffer.from(text, 'utf8'), mimeType: 'text/csv; charset=utf-8', filename: `fitflex-gym-directory-${kind}-${eatDay(at)}.csv` }, count: rows.length };
   }
 
-  return { team, resolvedDuplicates, exportCsv, list, overview, map, areas, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, withdrawPhoto, reinstatePhoto, photoFile };
+  // ---- The public read (Phase 3; docs/public-gym-directory.md). Published listings only, never a partner gym. ----
+  const PUBLIC_ROW = ['id', 'name', 'description', 'location', 'neighbourhood', 'coordinates', 'regionId', 'cityId', 'districtId', 'adminRegionId', 'adminDistrictId', 'adminWardId',
+    'publicPhone', 'publicEmail', 'publicWebsite', 'socialLinks', 'operatingHours', 'amenities', 'operatingStatus'];
+  /**
+   * The listings anyone may see now. The database already takes a listing down when its owner says no; the owner's answer
+   * is read again here all the same, so a listing is never sent out on its published mark alone.
+   */
+  async function publicRows(id = null) {
+    const rows = await db('Gym').where({ commercialStatus: COMMERCIAL.NONE, listingVisibility: LISTING.PUBLISHED }).whereNull('mergedIntoGymId').whereNull('archivedAt')
+      .whereNot('operatingStatus', OPERATING.PERMANENTLY_CLOSED).modify(b => { if (id != null) b.where({ id: String(id) }); }).select(PUBLIC_ROW);
+    if (!rows.length) return [];
+    const [said, hidden] = await Promise.all([consents(db, rows.map(g => g.id)), publicGate.blocked('gym')]);
+    return rows.filter(g => said.get(g.id)?.decision === 'granted' && !hidden.has(g.id));
+  }
+  async function publicViews(rows) {
+    if (!rows.length) return [];
+    const place = await placer(); const placed = rows.map(place);
+    const [areas, photos] = await Promise.all([
+      areaMap(db, { ids: placed.map(g => g.adminWardId) }),
+      db('GymListingPhoto').whereIn('gymId', rows.map(g => g.id)).whereNull('withdrawnAt').orderBy('position').orderBy('createdAt').select('id', 'gymId', 'description', 'width', 'height'),
+    ]);
+    const photosFor = new Map();
+    for (const p of photos) photosFor.set(p.gymId, [...(photosFor.get(p.gymId) ?? []), p]);
+    return placed.map(g => publicListing(g, { area: areaOf(g, areas), photos: photosFor.get(g.id) ?? [] }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+  }
+  async function publicList() {
+    if (!publicEnabled()) return off();
+    return { gyms: await publicViews(await publicRows()) };
+  }
+  /** An address someone saved before two records were merged leads to the gym that was kept. */
+  async function publicGet({ id }) {
+    if (!publicEnabled()) return off();
+    const [gym] = await publicViews(await publicRows(id ?? ''));
+    if (gym) return { gym };
+    const was = await db('Gym').where({ id: String(id ?? '') }).first('mergedIntoGymId');
+    if (was?.mergedIntoGymId) {
+      if ((await publicRows(was.mergedIntoGymId)).length) return { movedTo: { id: was.mergedIntoGymId, kind: 'listing' } };
+      const kept = await gymService.loadById(was.mergedIntoGymId);
+      if (kept && !isDirectoryOnly(kept) && gymService.isPubliclyListed(kept) && !await publicGate.isBlocked('gym', kept.id)) return { movedTo: { id: kept.id, kind: 'partner' } };
+    }
+    return fail('not_found', 404);
+  }
+  async function publicPhotoFile({ id, photoId, size }) {
+    if (!publicEnabled()) return off();
+    if (!(await publicRows(id ?? '')).length) return fail('not_found', 404);
+    const result = await photoFile({ id, photoId, size });
+    return result.error === 'photo_not_found' ? fail('not_found', 404) : result;
+  }
+
+  return { publicList, publicGet, publicPhotoFile, team, resolvedDuplicates, exportCsv, list, overview, map, areas, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, withdrawPhoto, reinstatePhoto, photoFile };
 }
