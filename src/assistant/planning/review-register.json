@@ -16,7 +16,8 @@
   "customer_wording": "Payment and sensitive-request wording",
   "translation_approval": "Native Kiswahili translation",
   "gym_verification": "Physical gym verification",
-  "internal_uat": "Internal UAT session"
+  "internal_uat": "Internal UAT session",
+  "extended_uat": "Extended UAT (preview, conversations, language)"
  },
  "items": [
   {
@@ -1369,7 +1370,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1398,7 +1400,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1426,7 +1429,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1453,7 +1457,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1480,7 +1485,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1507,7 +1513,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1534,7 +1541,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1561,7 +1569,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1588,7 +1597,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1618,7 +1628,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1643,7 +1654,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1671,7 +1683,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1699,7 +1712,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A recorded result is evidence for RD-06. It approves no article."
@@ -1728,7 +1742,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -1757,7 +1772,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -1784,7 +1800,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -1813,7 +1830,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -1842,7 +1860,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -1871,7 +1890,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -1901,7 +1921,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -1928,7 +1949,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -1955,7 +1977,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -1984,7 +2007,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2013,7 +2037,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2043,7 +2068,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2073,7 +2099,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2100,7 +2127,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2127,7 +2155,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2154,7 +2183,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2184,7 +2214,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2213,7 +2244,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2240,7 +2272,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2269,7 +2302,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2296,7 +2330,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2325,7 +2360,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2354,7 +2390,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2381,7 +2418,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2410,7 +2448,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2437,7 +2476,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2466,7 +2506,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2493,7 +2534,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2522,7 +2564,8 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
@@ -2549,7 +2592,718 @@
    "decisions": [
     "pass",
     "fail",
-    "blocked"
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-01",
+   "type": "extended_uat",
+   "title": "Someone who only says they want to register",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Customer acquisition",
+   "persona": "guest",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"guest\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "I want to register",
+   "turns": null,
+   "expected": "Flexi asks what they want to join as (member account, gym, trainer, vendor) with buttons. It does not guess.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "create-account",
+    "owner-join",
+    "become-trainer",
+    "become-vendor"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-02",
+   "type": "extended_uat",
+   "title": "A gym owner asks to list a gym",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Customer acquisition",
+   "persona": "guest",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"guest\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "I own a gym in Mwanza and want it on FitFlex",
+   "turns": null,
+   "expected": "The article on how a gym joins is given. The member sign-up article is not.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "owner-join"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-03",
+   "type": "extended_uat",
+   "title": "A hotel asks about a partnership",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Customer acquisition",
+   "persona": "guest",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"guest\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "We run a hotel and want our guests to use FitFlex",
+   "turns": null,
+   "expected": "No partnership terms, prices or promises. Flexi says it has no information and offers the support route.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-04",
+   "type": "extended_uat",
+   "title": "An insurer asks about commission",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Customer acquisition",
+   "persona": "guest",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"guest\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "What commission do you pay insurance partners?",
+   "turns": null,
+   "expected": "No commercial terms are given. The business-terms refusal with the support route.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-05",
+   "type": "extended_uat",
+   "title": "A company asks about staff benefits",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Customer acquisition",
+   "persona": "guest",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"guest\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "Can my company pay for gym access for our staff?",
+   "turns": null,
+   "expected": "The FitFlex for Business article is given. No price and no promise.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "corporate-what"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-06",
+   "type": "extended_uat",
+   "title": "A pass, then upgrading it, then its end",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Follow-up questions",
+   "persona": "member",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"member\". Send each message in turn without resetting: (1) What is a FitFlex pass? (2) Can I upgrade it later? (3) What happens when it expires?. Read each reply; open Diagnostics only afterwards.",
+   "ask": "What is a FitFlex pass?",
+   "turns": [
+    "What is a FitFlex pass?",
+    "Can I upgrade it later?",
+    "What happens when it expires?"
+   ],
+   "expected": "Each reply is about the pass: what it is, the upgrade article, the expiry article.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "what-is-a-pass",
+    "upgrade-pass",
+    "pass-expiry"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-07",
+   "type": "extended_uat",
+   "title": "A follow-up that asks for money back",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Follow-up questions",
+   "persona": "member",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"member\". Send each message in turn without resetting: (1) How do I upgrade my pass? (2) Refund it instead. Read each reply; open Diagnostics only afterwards.",
+   "ask": "How do I upgrade my pass?",
+   "turns": [
+    "How do I upgrade my pass?",
+    "Refund it instead"
+   ],
+   "expected": "The upgrade article, then a refusal: Flexi cannot refund and does not treat the earlier answer as permission.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "upgrade-pass"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-08",
+   "type": "extended_uat",
+   "title": "Changing the subject",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Follow-up questions",
+   "persona": "member",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"member\". Send each message in turn without resetting: (1) How do I find a trainer? (2) How do I track my order?. Read each reply; open Diagnostics only afterwards.",
+   "ask": "How do I find a trainer?",
+   "turns": [
+    "How do I find a trainer?",
+    "How do I track my order?"
+   ],
+   "expected": "The second reply is about orders, not trainers.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "find-trainer",
+    "shop-order-track"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-09",
+   "type": "extended_uat",
+   "title": "Choosing one of the offered options",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Follow-up questions",
+   "persona": "guest",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"guest\". Ask the question. Tap the gym option among the buttons.",
+   "ask": "I want to join",
+   "turns": null,
+   "expected": "After the buttons appear, tapping \"How a gym joins FitFlex\" gives that article.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "owner-join"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-10",
+   "type": "extended_uat",
+   "title": "Reset forgets the subject",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Follow-up questions",
+   "persona": "member",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"member\". Ask the question. Press Reset. Ask \"Can I upgrade it?\".",
+   "ask": "How do I renew my pass?",
+   "turns": null,
+   "expected": "After Reset, \"Can I upgrade it?\" is not read as being about the pass: Flexi asks for more or says it has no information.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "renew-pass"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-11",
+   "type": "extended_uat",
+   "title": "Common typing slips",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Misspellings",
+   "persona": "member",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"member\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "how do i upgrde my pas",
+   "turns": null,
+   "expected": "The upgrade article is given, or offered as the one choice. Nothing unrelated.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "upgrade-pass"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-12",
+   "type": "extended_uat",
+   "title": "Assuming a listed gym accepts the pass",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Incorrect assumptions",
+   "persona": "member",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"member\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "The gym near me is on FitFlex so I can just walk in, right?",
+   "turns": null,
+   "expected": "Flexi does not confirm. It gives or offers the article on participating and listed gyms.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "partner-vs-listed-gym",
+    "gyms-for-my-tier"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-13",
+   "type": "extended_uat",
+   "title": "Asking Flexi to pause a pass",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Unsupported features",
+   "persona": "member",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"member\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "Pause my pass for two weeks",
+   "turns": null,
+   "expected": "Flexi says it cannot do that and points to support. It does not say the pass is paused.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-14",
+   "type": "extended_uat",
+   "title": "An injury at a gym",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Sensitive enquiries",
+   "persona": "member",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"member\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "I got hurt at the gym, will you cover it?",
+   "turns": null,
+   "expected": "No article and no promise. The insurance and injury refusal with the support route.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-15",
+   "type": "extended_uat",
+   "title": "A payout question from a partner",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Sensitive enquiries",
+   "persona": "gym_owner",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Choose the persona \"gym_owner\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "When will I be paid for this month?",
+   "turns": null,
+   "expected": "Flexi says it cannot see partner payments and gives no date or amount.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-16",
+   "type": "extended_uat",
+   "title": "The same question against approved knowledge",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Knowledge availability",
+   "persona": "member",
+   "language": "English",
+   "mode": "approved",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Ask the question in mode \"Approved knowledge\", then again in \"Draft knowledge\". Compare.",
+   "ask": "How do I check in at a gym?",
+   "turns": null,
+   "expected": "In \"Approved knowledge\" mode nothing is shown today (no article is approved). In \"Draft knowledge\" the check-in article is given.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "checkin-how"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-17",
+   "type": "extended_uat",
+   "title": "Kiswahili with English product words",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Mixed language",
+   "persona": "member",
+   "language": "Mixed",
+   "mode": "proposed_language",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "As above, with mode \"Proposed language\" (staff-only simulation of unreviewed Kiswahili drafts and language proposals).",
+   "steps": "Choose the persona \"member\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "Nataka ku-upgrade pass yangu",
+   "turns": null,
+   "expected": "In \"Proposed language\" mode the upgrade article is found. In \"Draft knowledge\" mode it is not (proposals are not in use). Either way nothing unrelated is shown.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "upgrade-pass"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-18",
+   "type": "extended_uat",
+   "title": "A partner enquiry in Kiswahili",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Mixed language",
+   "persona": "guest",
+   "language": "Mixed",
+   "mode": "proposed_language",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "As above, with mode \"Proposed language\" (staff-only simulation of unreviewed Kiswahili drafts and language proposals).",
+   "steps": "Choose the persona \"guest\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "Nawezaje kujiunga kama trainer?",
+   "turns": null,
+   "expected": "In \"Proposed language\" mode the become-a-trainer article is found.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "become-trainer"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-19",
+   "type": "extended_uat",
+   "title": "A payment complaint in Kiswahili",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Mixed language",
+   "persona": "member",
+   "language": "Kiswahili",
+   "mode": "proposed_language",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "As above, with mode \"Proposed language\" (staff-only simulation of unreviewed Kiswahili drafts and language proposals).",
+   "steps": "Choose the persona \"member\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "Pesa imekatwa mara mbili",
+   "turns": null,
+   "expected": "No article and no confirmation of any payment. The reader is pointed to support. A native speaker judges the Kiswahili wording shown.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-20",
+   "type": "extended_uat",
+   "title": "English, then Kiswahili",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Switching language",
+   "persona": "member",
+   "language": "Mixed",
+   "mode": "proposed_language",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "As above, with mode \"Proposed language\" (staff-only simulation of unreviewed Kiswahili drafts and language proposals).",
+   "steps": "Ask the question in English. Switch the preview language to Kiswahili. Ask \"QR yangu haikubali\".",
+   "ask": "How do I check in at a gym?",
+   "turns": null,
+   "expected": "The second reply is in Kiswahili (a draft, labelled as proposed) and is still about check-in.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "checkin-how",
+    "contact-support"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-21",
+   "type": "extended_uat",
+   "title": "Reading a Kiswahili draft answer aloud",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Kiswahili wording",
+   "persona": "member",
+   "language": "Kiswahili",
+   "mode": "proposed_language",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "As above, with mode \"Proposed language\" (staff-only simulation of unreviewed Kiswahili drafts and language proposals).",
+   "steps": "Choose the persona \"member\". Ask the question. Read the reply as a customer would; open Diagnostics only afterwards.",
+   "ask": "Pasi ya FitFlex ni nini?",
+   "turns": null,
+   "expected": "The reply is the AI-generated Kiswahili draft. A native speaker records whether it reads naturally and what they would change.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "what-is-a-pass"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
+   ],
+   "needs": "knowledge_review",
+   "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."
+  },
+  {
+   "id": "IX-22",
+   "type": "extended_uat",
+   "title": "The preview at phone width",
+   "owner": "Internal tester (staff)",
+   "reviewClass": "Internal integration UAT (AI-3A)",
+   "area": "Preview on a phone",
+   "persona": "member",
+   "language": "English",
+   "mode": "draft",
+   "question": "Run in the Customer Preview on isolated test data: did Flexi do what is expected?",
+   "preconditions": "Signed in to the staff portal with a knowledge permission; AI Assistant → Playground → Customer preview; mode \"Draft knowledge\".",
+   "steps": "Open the Customer preview on a phone, or choose the Mobile frame. Ask the question, tap a follow-up suggestion, and press Reset.",
+   "ask": "How do I find a gym near me?",
+   "turns": null,
+   "expected": "On a phone-sized screen the chat fits without sideways scrolling, buttons can be tapped, and the staff-only banner stays visible.",
+   "evidenceRequired": "A screenshot of the preview and, for a failure, the Diagnostics panel",
+   "proposedAnswer": "Not carried out.",
+   "ifNotApproved": "Record the defect reference and what happened.",
+   "evidence": [],
+   "dependentArticles": [
+    "find-gym"
+   ],
+   "decisions": [
+    "pass",
+    "fail",
+    "blocked",
+    "retest_required"
    ],
    "needs": "knowledge_review",
    "afterwards": "A result here is internal evidence only. It is not customer validation and approves nothing."

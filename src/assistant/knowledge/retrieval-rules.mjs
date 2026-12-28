@@ -387,7 +387,7 @@ const CONCERN_RULES = [
   ['payment_pending', /\b(pending|processing|in progress|still waiting|on hold)\b/],
   ['payment_failed', /\b(card (was |is |got )?(declined|rejected)|fail|fails|failed|failing|failure|declined|rejected|unsuccessful|error|not go through|didnt go through|did not go through|not going through|wont go through|cannot pay|cant pay|unable to pay)\b/],
   // Money has left (or the person says they paid) and something expected has not appeared.
-  ['missing_payment_confirmation', /\b(paid|deducted|charged|debited|money (has )?left|nimelipa|imekatwa)\b.*\b(no|not|never|nothing|didnt|havent|hasnt|without|still)\b|\b(no|not|never|didnt|havent|hasnt|without)\b.*\b(confirmation|confirmed|confirm)\b/],
+  ['missing_payment_confirmation', /\b(paid|deducted|charged|debited|money (has )?left|nimelipa|imekatwa)\b.*\b(no|not|never|nothing|didnt|havent|hasnt|without|still|inactive|missing)\b|\b(no|not|never|didnt|havent|hasnt|without)\b.*\b(confirmation|confirmed|confirm)\b/],
 ];
 const OWN_PAYMENT = /\b(my (payment|payments|money|transaction|deduction)|i (have |already |just )?paid|paid|deducted|charged|debited|billed|status|went through|gone through|nimelipa|imekatwa)\b/;
 export function paymentConcern(text) {
@@ -552,8 +552,13 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
   const done = (outcome, customer, extra = {}) => ({ outcome, customer: Object.freeze({ locale, ...customer }), diagnostics: { ...diagnostics, ...extra } });
   if (!KB_LOCALES.includes(locale)) return done(OUTCOMES.NO_MATCH, { kind: 'no_answer', locale: 'en' }, { reasonCodes: [C.LOCALE_UNKNOWN] });
 
-  const kind = key ? null : requestKind(query);
-  const instruction = !key && isInstruction(query);
+  // AI-3A: where the lexicon read the question from another language (staff simulation of proposals, or words a
+  // person approved), the safeguards read BOTH the words as typed and the words as understood, so a money or
+  // sensitive request is stopped in Kiswahili exactly as it is in English.
+  const understood = lexicon.extended && frame.words.length ? frame.words.join(' ') : null;
+  const either = (fn) => fn(query) || (understood ? fn(understood) : null);
+  const kind = key ? null : either(requestKind);
+  const instruction = !key && Boolean(either(isInstruction));
   diagnostics.query.instruction = instruction;
   if (kind === 'human') return done(OUTCOMES.HUMAN_REQUESTED, { kind: 'handoff' }, { reasonCodes: ['human_requested'] });
   if (!key && !asked.asked.length) return done(OUTCOMES.INSUFFICIENT, { kind: 'say_more' }, { reasonCodes: ['no_subject_words'] });
@@ -582,8 +587,8 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
   const option = c => ({ articleKey: c.articleKey, version: c.version, locale: c.servedLocale, title: c.words.title });
   diagnostics.candidates = ranked.slice(0, 10).map(brief);
   const exact = verbatim(ranked[0]);
-  const concern = key ? null : paymentConcern(query);
-  const topic = key ? null : sensitiveTopic(query);
+  const concern = key ? null : either(paymentConcern);
+  const topic = key ? null : either(sensitiveTopic);
   // What is said when there is no approved answer: the conservative wording for a payment concern or a sensitive
   // subject where there is one, otherwise "no information" with the way to support.
   const nothing = (reason, extra = {}) => done(OUTCOMES.NO_MATCH, { kind: 'no_answer', ...(topic && !STRICT_CONCERNS.has(concern) ? { topic: 'sensitive', concern: topic } : isPaymentQuestion(query) ? paymentFallback(query) : {}) }, { reasonCodes: [reason], ...extra });

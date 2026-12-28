@@ -25,6 +25,9 @@ const D = 'AssistantReviewDecision'; const F = 'AssistantPlaygroundFeedback'; co
 
 export const FEEDBACK_CLASSES = Object.freeze(['correct', 'partially_correct', 'incorrect', 'unhelpful', 'irrelevant_clarification', 'incorrect_refusal', 'missing_knowledge', 'unsafe_response']);
 export const PLAYGROUND_MODES = Object.freeze(['approved', 'draft']);
+/** AI-3A: feedback may also come from the two further staff-only simulations of the Customer Preview. */
+export const FEEDBACK_MODES = Object.freeze(['approved', 'draft', 'proposed_language', 'compare']);
+const UAT_TYPES = ['gym_verification', 'internal_uat', 'extended_uat'];
 export const DRAFT_LABEL = 'DRAFT SIMULATION · staff only. Every draft is treated as approved and published for this one request. No customer can receive this.';
 /** Who may run a draft simulation or record a decision: people who write or decide, never view-only accounts. */
 const DRAFT_PERMISSIONS = [P.AUTHOR, P.REVIEW, P.PUBLISH];
@@ -123,11 +126,12 @@ export function createReviewWorkspace({ db, admin, readPermissions, now = () => 
       const amendment = b.decision === 'amend' ? text(b.amendment, 4000) : null;
       if (b.decision === 'amend' && (!amendment || amendment.length < 3)) return fail('amendment_required');
       let details = null;
-      if (['pass', 'fail', 'blocked'].includes(b.decision)) {
+      if (['pass', 'fail', 'blocked', 'retest_required'].includes(b.decision)) {
         const d = b.details ?? {};
         details = Object.fromEntries([...UAT_FIELDS, 'gym', 'defectReference', 'preconditionsMet'].map(k => [k, text(d[k], 500)]));
         // A blocked scenario was not carried out: it needs only where, who and when. A pass or a fail needs it all.
-        const required = b.decision === 'blocked' ? ['environment', 'tester', 'performedOn'] : UAT_FIELDS;
+        // AI-3A: "retest required" says a run must be repeated (after a fix, or because it could not be judged): where, who, when.
+        const required = ['blocked', 'retest_required'].includes(b.decision) ? ['environment', 'tester', 'performedOn'] : UAT_FIELDS;
         const missing = required.filter(k => !details[k]);
         if (item.type === 'gym_verification' && b.decision !== 'blocked' && !details.gym) missing.push('gym');
         if (b.decision === 'fail' && !details.defectReference) missing.push('defectReference');
@@ -278,13 +282,13 @@ export function createReviewWorkspace({ db, admin, readPermissions, now = () => 
   const feedback = (user, body) => as(user, ANY, async (actor) => {
     const b = body ?? {};
     if (!FEEDBACK_CLASSES.includes(b.classification)) return fail('classification', 400, { allowed: FEEDBACK_CLASSES });
-    if (!PLAYGROUND_MODES.includes(b.mode)) return fail('mode', 400, { allowed: PLAYGROUND_MODES });
+    if (!FEEDBACK_MODES.includes(b.mode)) return fail('mode', 400, { allowed: FEEDBACK_MODES });
     if (!KB_LOCALES.includes(b.locale)) return fail('locale');
     if (!Object.hasOwn(SIMULATED_CALLERS, b.as)) return fail('as', 400, { allowed: Object.keys(SIMULATED_CALLERS) });
     if (typeof b.query !== 'string' || !b.query.trim() || b.query.length > 500) return fail('query');
     const replyKind = text(b.replyKind, 40);
     if (!replyKind) return fail('replyKind');
-    if (b.scenarioId != null && ITEMS.get(b.scenarioId)?.type !== 'internal_uat') return fail('scenarioId');
+    if (b.scenarioId != null && !['internal_uat', 'extended_uat'].includes(ITEMS.get(b.scenarioId)?.type)) return fail('scenarioId');
     const d = b.diagnostics ?? {};
     const kept = { actions: Array.isArray(d.actions) ? d.actions.slice(0, 8).map(String) : [], subject: text(d.subject, 40), withheldBecause: Array.isArray(d.withheldBecause) ? d.withheldBecause.slice(0, 12).map(String) : [] };
     const row = { id: randomUUID(), at: now(), actorId: actor.id, classification: b.classification, mode: b.mode, locale: b.locale, persona: b.as, replyKind,

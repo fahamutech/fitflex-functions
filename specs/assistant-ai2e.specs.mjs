@@ -246,7 +246,11 @@ test('retrieval is reported in six separate groups, each with its own numerator 
   assert.deepEqual(GROUPS.map(g => g.key), ['stored_exact', 'stored_alternative', 'development', 'held_back', 'unseen', 'independent']);
   const groups = Object.fromEntries(evaluationGroups(drafts).map(g => [g.key, g.scenarios.length]));
   assert.deepEqual(groups, { stored_exact: 43, stored_alternative: 132, development: 137, held_back: 76, unseen: 168, independent: 0 });
-  execFileSync('node', ['src/assistant/evaluation/build-ai2e-evaluation.mjs', '--check'], { cwd: root, stdio: 'pipe' });
+  // AI-3A: this report is the frozen AI-2E baseline (119/168 on its unseen questions). It is kept byte for byte as
+  // regression evidence and no longer regenerated from the rules, which have moved on; the AI-3A report holds today's figures.
+  const frozen = rel => createHash('sha256').update(fs.readFileSync(path.join(root, rel))).digest('hex');
+  assert.equal(frozen('docs/ai/flexi-ai2e-retrieval-evaluation-2026-12-28.json'), 'ec70646b671b082d0e66ea7aef7adb31ac386f59cd03676da6c13d6f6256cf88');
+  assert.equal(frozen('docs/ai/flexi-ai2e-retrieval-evaluation-2026-12-28.md'), '278bce67315c12a3e1d50a8f8b74ee94aa2b305222497a9adf488ec2395310fb');
   const out = JSON.parse(fs.readFileSync(path.join(root, 'docs/ai/flexi-ai2e-retrieval-evaluation-2026-12-28.json'), 'utf8'));
   assert.equal(out.targetsMet, false, 'the targets are not met and the report says so');
   for (const g of out.groups.filter(x => x.questions)) assert.ok(Number.isInteger(g.after.correct) && g.after.n === g.questions, g.key);
@@ -263,7 +267,8 @@ test('retrieval is reported in six separate groups, each with its own numerator 
 import { hybridDecide, hybridDecideSync, readerNotAllowed, scriptedReader, lexicalVectorReader } from '../src/assistant/intent/intent-reader.mjs';
 
 test('AI-3A preparation: no model, provider, key or network call exists; nothing in the product imports the reader', () => {
-  execFileSync('node', ['src/assistant/intent/build-ai3a-comparison.mjs', '--check'], { cwd: root, stdio: 'pipe' });
+  // AI-3A: the AI-2E preparation document is frozen with the rest of that baseline.
+  assert.equal(createHash('sha256').update(fs.readFileSync(path.join(root, 'docs/ai/flexi-ai2e-ai3a-architecture-comparison-2026-12-28.md'))).digest('hex'), 'c921cfc2285a8ddcfcbf752a9fbf7a1cce575a4cbfe2b28e4e7f60f0145d5322');
   const dir = path.join(root, 'src/assistant/intent');
   for (const f of fs.readdirSync(dir)) {
     const text = fs.readFileSync(path.join(dir, f), 'utf8');
@@ -272,7 +277,8 @@ test('AI-3A preparation: no model, provider, key or network call exists; nothing
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.ok(!Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some(d => /openai|anthropic|cohere|langchain|genai|mistral|ollama|pinecone|weaviate/i.test(d)), 'no AI provider package was added');
   const importers = execFileSync('grep', ['-rl', 'intent-reader', 'src', 'functions'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(f => !f.startsWith('src/assistant/intent/'));
-  assert.deepEqual(importers, [], 'no route, service or job uses the reader');
+  // AI-3A: the staff-only comparison lab is the one user; no customer path, route handler or job imports it.
+  assert.deepEqual(importers, ['src/assistant/knowledge/review-workspace-ai3a.mjs'], 'only the staff comparison lab uses the reader');
   const doc = fs.readFileSync(path.join(root, 'docs/ai/flexi-ai2e-ai3a-architecture-comparison-2026-12-28.md'), 'utf8');
   assert.match(doc, /No AI model\s+was connected/);
   assert.match(doc, /Architecture C[^.]*was \*\*not run\*\*/);

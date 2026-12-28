@@ -50,7 +50,9 @@ export function compileLexicon(resource = RESOURCE, { includeProposed = false } 
   const speakers = Object.entries(b.speakers ?? {}).map(([role, ps]) => ({ role, patterns: ps.map(p => new RegExp(p)) }));
   roots.sort((x, y) => y.root.length - x.root.length);
   return Object.freeze({ roots, speakers, contractions: b.contractions ?? {}, determiners: new Set(b.determiners ?? ['a', 'an', 'the', 'my', 'your', 'this']), weak: new Set(b.weakObjects ?? ['fitflex']), phraseList, synonyms, objectOf, actions, negators, prepositions: new Set(b.prepositions), functionWords: new Set([...b.functionWords, ...(b.fillers ?? [])]), vocabulary,
-    restricted: new Set(actions.filter(a => a.restricted).map(a => a.name)), open: new Set(actions.filter(a => a.open).map(a => a.name)), includeProposed, spellable, known: new Set([...Object.keys(synonyms), ...objectOf.keys(), ...actions.flatMap(a => a.words), ...Object.keys(phrases).flatMap(p => p.split(' '))]), related: b.related ?? {} });
+    restricted: new Set(actions.filter(a => a.restricted).map(a => a.name)), open: new Set(actions.filter(a => a.open).map(a => a.name)), includeProposed,
+    // true when any entry beyond the engineering baseline is being read (approved by people, or the staff simulation)
+    extended: (resource.entries ?? []).some(e => entryInUse(e) || (includeProposed && e.status === 'synthetic_proposed' && ENTRY_KINDS.includes(e.kind))), spellable, known: new Set([...Object.keys(synonyms), ...objectOf.keys(), ...actions.flatMap(a => a.words), ...Object.keys(phrases).flatMap(p => p.split(' '))]), related: b.related ?? {} });
 }
 export const ACTIVE_LEXICON = compileLexicon();
 

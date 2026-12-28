@@ -10,7 +10,7 @@
 // Design: docs/ai/flexi-ai2b-retrieval-and-admin-api.md.
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
-import { assistantKnowledgeAdminService as svc, assistantReviewWorkspace as work } from '../src/bootstrap/services.mjs';
+import { assistantKnowledgeAdminService as svc, assistantReviewWorkspace as work, assistantReviewWorkspaceAi3a as lab } from '../src/bootstrap/services.mjs';
 import { requireAiKnowledgeAdmin } from '../src/shared/feature-flags.mjs';
 import { chain, routeGuard } from '../src/shared/route-guard.mjs';
 
@@ -145,3 +145,46 @@ export const adminKnowledgePlaygroundFeedback = route('post', '/playground/feedb
 export const adminKnowledgePlaygroundFeedbackSummary = route('get', '/playground/feedback',
   'Staff (any knowledge permission): internal tester feedback, counted by classification, with the most recent 200.',
   req => work.feedbackSummary(req.user));
+
+// ── AI-3A · Customer Preview, proposed-language simulation, comparison lab, Kiswahili draft states, assignment and
+// the UAT summary. Same switch, sign-in and permissions. Staff only: nothing here is a customer route, nothing is
+// published or approved by it, no model is called and no conversation is stored.
+export const adminKnowledgePreviewOptions = route('get', '/preview/options',
+  'Staff (any knowledge permission): what the Customer Preview needs: modes and their staff-only labels, personas, languages, starter questions and the comparison designs.',
+  req => lab.previewOptions(req.user));
+export const adminKnowledgePreviewMessage = route('post', '/preview/messages',
+  'Staff: one message of a Customer Preview conversation. Body: { query?, select?, context?, reset?, locale?, as?, mode?: approved | draft | proposed_language }. `context` is what the previous reply returned; the server stores no conversation and decides every message again in full. mode approved: any knowledge permission. draft and proposed_language (`knowledge_author`, `knowledge_review` or `knowledge_publish`): staff-only simulations that no customer route can reach.',
+  req => lab.converse(req.user, req.body || {}), { query: 'How do I upgrade my pass?', as: 'member', mode: 'draft' });
+export const adminKnowledgePreviewCompare = route('post', '/preview/compare',
+  'Staff (`knowledge_author`, `knowledge_review` or `knowledge_publish`): the same question through each retrieval design on draft knowledge: deterministic rules, the local offline component alone, hybrid tie-breaking, hybrid eligible discovery. The LLM design is listed as not run: no model is connected. Body: { query, locale?, as?, proposedLanguage?, expectedArticleKey? }.',
+  req => lab.compare(req.user, req.body || {}), { query: 'How do I upgrade my pass?', as: 'member' });
+export const adminKnowledgeTranslationDrafts = route('get', '/review/translations',
+  'Staff (any knowledge permission): every customer-facing Kiswahili entry with its state (missing, AI-generated draft, human-edited draft, awaiting native review, changes requested, native approved, published), the existing draft, the AI-generated draft and the working text. Query: state, priority, group, q.',
+  req => lab.translationDrafts(req.user, req.query || {}));
+export const adminKnowledgeTranslationDraftHistory = route('get', '/review/translations/:key/history',
+  'Staff (any knowledge permission): every edit, submission and review of one Kiswahili entry, newest first.',
+  req => lab.translationHistory(req.user, req.params.key));
+export const adminKnowledgeTranslationDraftEdit = route('put', '/review/translations/:key',
+  'Staff (`knowledge_translate` or `knowledge_author`): write or correct the Kiswahili of one entry. Body: { text, editedBy, basedOn?: ai_draft | existing_draft | written }. Placeholders must be kept. The result is a human-edited draft: not approved, not published.',
+  req => lab.editDraft(req.user, req.params.key, req.body || {}), { text: 'Synthetic', editedBy: 'Synthetic translator' });
+export const adminKnowledgeTranslationDraftSubmit = route('post', '/review/translations/:key/submit',
+  'Staff (`knowledge_translate` or `knowledge_author`): send a human-edited draft to the native reviewer.',
+  req => lab.submitDraft(req.user, req.params.key));
+export const adminKnowledgeTranslationDraftReview = route('post', '/review/translations/:key/review',
+  'Staff (`knowledge_translation_review`): the native reviewer approves the text or asks for changes. Body: { decision: approve | request_changes, reviewedBy, note? }. Not by the account or the person who wrote it. Approval publishes nothing.',
+  req => lab.reviewDraft(req.user, req.params.key, req.body || {}), { decision: 'request_changes', reviewedBy: 'Synthetic reviewer', note: 'Synthetic' });
+export const adminKnowledgeReviewQueue = route('get', '/review/queue',
+  'Staff (any knowledge permission): the review items grouped as business decisions, wording reviews, translation reviews and UAT, each with its reviewer, target date, overdue flag, priority, comment count, dependent articles and how many articles a decision could move on. Query: group, state, mine, overdue, priority.',
+  req => lab.queue(req.user, req.query || {}));
+export const adminKnowledgeReviewAssign = route('post', '/review/items/:itemId/assignment',
+  'Staff (`knowledge_author`, `knowledge_review`, `knowledge_publish` or `knowledge_translation_review`): set the reviewer, target date and priority of a review item. Body: { assignee?, assignToMe?, targetDate?, priority? }. Decides nothing; every change is kept.',
+  req => lab.assign(req.user, req.params.itemId, req.body || {}), { assignee: 'Synthetic reviewer', priority: 'normal' });
+export const adminKnowledgeReviewComment = route('post', '/review/items/:itemId/comments',
+  'Staff (any knowledge permission): add a comment and an optional evidence reference to a review item. Body: { comment, evidenceRef? }. Decides nothing.',
+  req => lab.comment(req.user, req.params.itemId, req.body || {}), { comment: 'Synthetic comment' });
+export const adminKnowledgeReviewNotes = route('get', '/review/items/:itemId/notes',
+  'Staff (any knowledge permission): the assignment, its history and the comments of one review item.',
+  req => lab.notes(req.user, req.params.itemId));
+export const adminKnowledgeUatSummary = route('get', '/review/uat-summary',
+  'Staff (any knowledge permission): UAT execution counted from recorded results: not tested, passed, failed, blocked, retest required, evidence provided and defect references, for the gym scenarios, the internal session and the extended session.',
+  req => lab.uatSummary(req.user));
