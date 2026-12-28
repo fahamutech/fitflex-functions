@@ -130,7 +130,7 @@ test('CL-03 only listings the public can see are found or claimed, with only wha
 test('CL-04 a claim needs a reachable person and honest fields; the same one twice is one', async () => {
   const g = await listing();
   refused(await submit(await owner({ verified: false }), g.id), 403, 'contact_not_verified');
-  refused(await submit(await owner({ accountStatus: 'suspended' }), g.id), 403, 'account_not_allowed');
+  refused(await submit(await owner({ accountStatus: 'suspended' }), g.id), 403, 'account_suspended'); // stopped at the door, before the service
   const as = await owner();
   refused(await submit(as, g.id, { role: 'boss' }), 400, 'invalid_field');
   refused(await submit(as, g.id, { contactPhone: '12' }), 400, 'invalid_field');
