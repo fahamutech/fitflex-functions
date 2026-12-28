@@ -69,7 +69,10 @@ export function workbookEntries() {
 /**
  * @param {object} deps { db, admin, base (the AI-2E workspace), readPermissions, now }
  */
-export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, now = () => new Date() }) {
+export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, now = () => new Date(), extraEntries = () => [] }) {
+  // AI-3B: wording added after the AI-2D4 workbook (its own list, each entry with its own AI draft) is reviewed by
+  // the same steps. The workbook itself, and its count, are unchanged.
+  const allEntries = () => [...workbookEntries().map(e => ({ ...e, origin: 'ai2d4_workbook' })), ...extraEntries()];
   async function as(user, needed, work) {
     const id = typeof user?.sub === 'string' && user.sub ? user.sub : null;
     if (!id) return fail('not_signed_in', 401);
@@ -84,11 +87,11 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
 
   // ── Kiswahili drafts ────────────────────────────────────────────────────────────────────────────────────────────
   const entryView = (e, row) => {
-    const ai = AI_DRAFTS.entries[e.key] ?? null;
+    const ai = e.ai ?? AI_DRAFTS.entries[e.key] ?? null;
     const aiCurrent = Boolean(ai?.text) && ai.sourceHash === e.sourceHash;
     const state = row ? STORED_STATE[row.state] : e.existing ? 'awaiting_native_review' : aiCurrent ? 'ai_generated_draft' : 'missing';
     const working = row ? row.text : e.existing ?? (aiCurrent ? ai.text : null);
-    return { key: e.key, priority: e.priority, group: e.group, english: e.english, sourceVersion: e.sourceVersion, sourceHash: e.sourceHash, placeholders: e.placeholders, terminology: e.terminology, context: e.context,
+    return { key: e.key, origin: e.origin ?? 'ai2d4_workbook', priority: e.priority, group: e.group, english: e.english, sourceVersion: e.sourceVersion, sourceHash: e.sourceHash, placeholders: e.placeholders, terminology: e.terminology, context: e.context,
       state, workingText: working, workingTextOrigin: row ? `person (${row.basedOn})` : e.existing ? 'existing draft (unreviewed)' : aiCurrent ? 'AI-generated draft (unreviewed)' : null,
       existingDraft: e.existing, aiDraft: ai?.text ? { text: ai.text, kind: ai.kind, current: aiCurrent, label: 'AI-generated. Not reviewed. Not approved.' } : null,
       sourceChanged: row ? row.sourceHash !== e.sourceHash : Boolean(ai?.text) && !aiCurrent,
@@ -99,7 +102,7 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
   const translationDrafts = (user, { state = null, priority = null, group = null, q = null } = {}) => as(user, ANY, async () => {
     if (state && !TRANSLATION_STATES.includes(state)) return fail('state', 400, { allowed: TRANSLATION_STATES });
     const rows = new Map((await db(T).select()).map(r => [r.key, r]));
-    const all = workbookEntries().map(e => entryView(e, rows.get(e.key)));
+    const all = allEntries().map(e => entryView(e, rows.get(e.key)));
     let entries = all;
     if (state) entries = entries.filter(e => e.state === state);
     if (priority) entries = entries.filter(e => e.priority === priority);
@@ -107,17 +110,18 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
     if (q) { const needle = flat(q); entries = entries.filter(e => flat(`${e.key} ${e.english} ${e.workingText ?? ''}`).includes(needle)); }
     const count = f => Object.fromEntries(TRANSLATION_STATES.map(s => [s, all.filter(e => e.state === s && f(e)).length]));
     return { states: TRANSLATION_STATES, counts: count(() => true), p1: count(e => e.priority === 'P1'), p2: count(e => e.priority === 'P2'), total: all.length,
+      workbookTotal: all.filter(e => e.origin === 'ai2d4_workbook').length, addedSinceWorkbook: all.filter(e => e.origin !== 'ai2d4_workbook').length,
       withAiAlternative: all.filter(e => e.existingDraft && e.aiDraft).length, groups: [...new Set(all.map(e => e.group))].sort(), terms: AI_DRAFTS.terms, entries,
       note: 'An AI-generated draft is unreviewed and unapproved. "Native approved" needs a native reviewer who is not the person who wrote the text. Nothing is published from this screen: publication goes through the existing knowledge approval and release steps.' };
   });
   const history = (user, key) => as(user, ANY, async () => {
-    if (!workbookEntries().some(e => e.key === key)) return fail('entry_not_found', 404);
+    if (!allEntries().some(e => e.key === key)) return fail('entry_not_found', 404);
     return { key, events: await db(E).where({ key }).orderBy('seq', 'desc').select('id', 'action', 'state', 'text', 'actorId', 'actorName', 'note', 'at') };
   });
   const record = (trx, key, action, state, body, actor, name, note = null) => trx(E).insert({ id: randomUUID(), key, action, state, text: body, actorId: actor.id, actorName: name, note, at: now() });
   /** A person writes or corrects the Kiswahili. body: { text, editedBy, basedOn?: ai_draft | existing_draft | written } */
   const editDraft = (user, key, body) => as(user, [P.TRANSLATE, P.AUTHOR], async (actor) => {
-    const entry = workbookEntries().find(e => e.key === key);
+    const entry = allEntries().find(e => e.key === key);
     if (!entry) return fail('entry_not_found', 404);
     const b = body ?? {};
     const words = text(b.text, 6000); const editedBy = text(b.editedBy, 120);
@@ -155,7 +159,7 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
     if (!row) return fail('nothing_to_review', 409, { message: 'Only text a person has written or corrected can be reviewed. An AI-generated draft is never approved as it stands.' });
     if (row.state !== 'awaiting_native_review') return fail('wrong_state', 409, { state: STORED_STATE[row.state] });
     if (row.editedByActorId === actor.id || flat(row.editedBy) === flat(reviewedBy)) return fail('reviewer_must_differ_from_writer', 409, { message: 'The native reviewer must be a different person from the one who wrote the text.' });
-    const entry = workbookEntries().find(e => e.key === key);
+    const entry = allEntries().find(e => e.key === key);
     if (b.decision === 'approve' && entry && entry.sourceHash !== row.sourceHash) return fail('english_changed', 409, { message: 'The English changed after this text was written. Correct the Kiswahili against the current English first.' });
     const state = b.decision === 'approve' ? 'native_approved' : 'changes_requested';
     // The decision applies to the exact text that was read. If it was corrected meanwhile, nothing is approved or recorded.
@@ -281,7 +285,8 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
 
   /**
    * One message of a preview conversation.
-   * body: { query?, select?, context?, reset?, locale?, as?, mode?: approved | draft | proposed_language }
+   * body: { query?, select?, journey?, context?, reset?, locale?, as?, mode?: approved | draft | proposed_language }
+   * `journey` (AI-3B) picks one of the registration journeys the previous reply offered.
    * Returns what a customer would see (`preview`), the context to send back with the next message, and the staff
    * diagnostics kept apart from it. Nothing is stored.
    */
@@ -295,19 +300,19 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
       const locale = b.locale ?? 'en';
       if (!KB_LOCALES.includes(locale)) return fail('locale');
       const hasText = typeof b.query === 'string' && b.query.trim().length > 0;
-      if (b.select == null && !hasText) return fail('query', 400, { message: 'Type a question.' });
+      if (b.select == null && b.journey == null && !hasText) return fail('query', 400, { message: 'Type a question.' });
       if (hasText && b.query.length > 500) return fail('query', 400, { message: 'The question is too long (500 characters at most).' });
       const { internal, rows, lexicon } = await setting(mode);
       // A context never travels between personas, and a reset starts from nothing.
       const given = cleanContext(b.context, lexicon);
       const context = b.reset === true || (given.persona && given.persona !== who) ? emptyContext() : given;
-      const turn = resolveTurn({ text: hasText ? b.query : '', select: b.select ?? null, context, lexicon });
+      const turn = resolveTurn({ text: hasText ? b.query : '', select: b.select ?? null, journey: b.journey ?? null, context, lexicon });
       if (turn.rejected) return fail('selection_was_not_offered', 409, { message: 'That choice is no longer on offer. Ask the question again.' });
       const started = Date.now();
-      const sim = await admin.simulate(user, { query: turn.key ? undefined : turn.query, key: turn.key ?? undefined, locale, as: who }, internal);
+      const sim = await admin.simulate(user, { query: turn.key || turn.journey ? undefined : turn.query, key: turn.key ?? undefined, locale, as: who }, turn.journey ? { ...(internal ?? {}), journey: turn.journey } : internal);
       if (sim.error) return sim;
       const reply = sim.proposedCustomerResponse;
-      const result = { customer: { kind: reply.kind, article: reply.article, options: reply.options } };
+      const result = { customer: { kind: reply.kind, article: reply.article, options: reply.options, journeys: reply.journeys ?? null, about: reply.about ?? null } };
       let next = nextContext({ context, turn, result, questionOf: k => questionOf(rows, k), locale, persona: who, text: hasText ? b.query : '', lexicon });
       // Follow-up suggestions: other articles this caller may see about the same subject. Each is asked for by key and
       // decided again by the rules when tapped.
@@ -321,10 +326,10 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
       return {
         mode, staffOnly: true, label: MODE_LABELS[mode], customerCouldReceiveThis: mode === 'approved' ? sim.customerDisplay?.actualCustomerEligible === true : false,
         preview: { kind: reply.kind, locale: reply.locale, text: reply.text, notice: reply.notice, title: reply.article?.title ?? null,
-          options: reply.options.map(o => ({ articleKey: o.articleKey, title: o.title })), followUps, quickActions: reply.actions.includes('support') ? [{ kind: 'support', route: '/support' }] : [],
+          options: reply.options.map(o => ({ articleKey: o.articleKey, title: o.title })), journeys: (reply.journeys ?? []).map(j => ({ code: j.code, label: j.label })), about: reply.about ?? null, followUps, quickActions: reply.actions.includes('support') ? [{ kind: 'support', route: '/support' }] : [],
           wordingIsProposed: proposedWording && reply.kind === 'answer' && reply.article?.locale === 'sw' },
         context: next,
-        diagnostics: { read: { used: turn.used, reason: turn.reason, readAs: turn.key ? null : turn.query, selected: turn.key, topicChange: turn.topicChange, topicBefore: context.topic, topicAfter: next.topic },
+        diagnostics: { read: { used: turn.used, reason: turn.reason, readAs: turn.key || turn.journey ? null : turn.query, selected: turn.key, journey: turn.journey ?? null, topicChange: turn.topicChange, topicBefore: context.topic, topicAfter: next.topic },
           matchedArticle: sim.matched ? { articleKey: sim.matched.articleKey, version: sim.matched.version, matchReason: sim.matched.matchReason, matchPoints: sim.matched.matchPoints } : null,
           intent: { actions: sim.query?.actions ?? [], subject: sim.query?.subject ?? null, journey: sim.query?.journey ?? null, unsupportedIntents: sim.query?.unsupportedIntents ?? [] },
           reasonCodes: sim.reasonCodes ?? [], directAnswerChecks: sim.direct?.checks ?? null, withheldBecause: sim.direct?.failed ?? [],
@@ -393,5 +398,5 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
       lab: { designs: [{ key: 'A', name: 'Deterministic rules' }, { key: 'B', name: 'Local component alone' }, { key: 'C', name: 'LLM-assisted intent classification', ran: false }, { key: 'D1', name: 'Hybrid: tie-breaking' }, { key: 'D2', name: 'Hybrid: eligible knowledge discovery' }], thresholds: LAB } };
   });
 
-  return { translationDrafts, translationHistory: history, editDraft, submitDraft, reviewDraft, queue, assign, comment, notes, uatSummary, converse, compare, previewOptions, proposedRows };
+  return { translationDrafts, translationHistory: history, editDraft, submitDraft, reviewDraft, queue, assign, comment, notes, uatSummary, converse, compare, previewOptions, proposedRows, setting, entryViews: async () => { const rows = new Map((await db(T).select()).map(r => [r.key, r])); return allEntries().map(e => entryView(e, rows.get(e.key))); } };
 }

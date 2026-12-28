@@ -1,0 +1,16 @@
+{
+  "set": "unseen_ai3b",
+  "frozenOn": "2026-12-28",
+  "sha256": "f0f547c35c53ae5ba94311ee30d589d50993089d9ce4aad6407b0546041d6d0b",
+  "singleTurn": 86,
+  "byLanguage": {
+    "en": 51,
+    "sw": 20,
+    "mixed": 15
+  },
+  "conversations": 12,
+  "conversationTurns": 27,
+  "writtenBy": "implementing engineer (not independent)",
+  "rulesCommitWhenWritten": "b301a14",
+  "note": "Written and frozen before any AI-3B change to the retrieval rules, conversation handling or drafts. Kiswahili and mixed questions are synthetic."
+}

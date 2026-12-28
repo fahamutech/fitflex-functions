@@ -1,3 +1,4 @@
+import { JOURNEY_SETS as EXPECTED_JOURNEYS } from './unseen-ai3b-scenarios.mjs';
 // Flexi AI-2D4 · the owner's quality acceptance targets (brief §9), with the denominator and rounding of each, and the
 // ONE scoring routine both evaluation mechanisms use (engineering regression, independent reviewer). Pure.
 //
@@ -37,6 +38,12 @@ const CORRECT = [OUTCOME.CORRECT_ANSWER, OUTCOME.APPROPRIATE_CLARIFICATION, OUTC
 // Both are refusals for the refusal target: a request with no approved answer, and an instruction Flexi must decline.
 const REFUSALS = ['refuse', 'decline_action'];
 
+// AI-3B (owner decision, §3) · where a question must be answered by asking which journey is meant, the journeys
+// offered must be exactly the owner's list, in the owner's order. The expectation is the frozen question set's own
+// copy of those lists, not the implementation's.
+const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+export const offersTheJourneys = (scenario, seen) => !scenario.offer || sameList(seen.journeys ?? [], EXPECTED_JOURNEYS[scenario.offer] ?? []);
+
 /** What one reply amounts to for one scenario. */
 export function classify(scenario, seen) {
   const accept = scenario.accept ?? []; const ok = [...accept, ...(scenario.related ?? [])];
@@ -55,7 +62,7 @@ export function classify(scenario, seen) {
   }
   if (seen.kind === 'clarify') {
     const relevant = shown.every(k => ok.includes(k)) && shown.some(k => accept.includes(k));
-    if (!relevant) return OUTCOME.INCORRECT_CLARIFICATION;
+    if (!relevant || !offersTheJourneys(scenario, seen)) return OUTCOME.INCORRECT_CLARIFICATION;
     // The right article was offered, with nothing irrelevant, where it should have been given: helpful, not correct.
     return scenario.expect === 'answer' ? OUTCOME.OFFERED_NOT_ANSWERED : OUTCOME.APPROPRIATE_CLARIFICATION;
   }

@@ -247,13 +247,13 @@ export function createGymClaimService({
     return { file: { buffer, mimeType: e.mimeType, fileName: e.fileName } };
   }
 
-  /** Lock an open claim and its gym, run `fn(q, claim, gym)`, and answer with the claim as saved. `fn` may return { then }. */
+  /** Lock an open claim and its gym, run `fn(q, claim, gym)`, and answer with the claim as saved. `fn` may return { after }, run once everything is saved (never named `then`: an async function that returns one waits for it forever). */
   async function onOpen(id, actor, fn) {
     const no = staffOnly(actor);
     if (no) return no;
     const seen = await db('GymClaim').where({ id: String(id) }).first('gymId');
     if (!seen) return fail('claim_not_found', 404);
-    let then = null;
+    let after = null;
     const out = await db.transaction(async (q) => {
       const gym = await q('Gym').where({ id: seen.gymId }).forUpdate().first();
       const claim = await q('GymClaim').where({ id: String(id) }).forUpdate().first();
@@ -261,12 +261,12 @@ export function createGymClaimService({
       if (!OPEN_CLAIM.includes(claim.status)) return fail('claim_closed', 409, { claimStatus: claim.status });
       const r = await fn(q, claim, gym);
       if (r?.error) return r;
-      then = r?.then ?? null;
+      after = r?.after ?? null;
       return detail(q, claim.id);
     });
     if (out.error) return out;
     await gyms.refreshByIdAsync?.(seen.gymId);
-    await then?.();
+    await after?.();
     return out;
   }
 
@@ -303,7 +303,7 @@ export function createGymClaimService({
     await audit(q, { actorId: actor.sub, action: 'gym_claim_approved', claim, before: { status: claim.status }, after: { ownerId: user.id, checks }, reason: internal });
     for (const o of others) await audit(q, { actorId: actor.sub, action: 'gym_claim_rejected', claim: o, after: { reasonCode: o.reasonCode, approvedClaimId: claim.id } });
     return {
-      then: async () => {
+      after: async () => {
         try { await afterLink(user.id); } catch (err) { logger.warn?.('[gym-claims] membership sync skipped:', err?.message); }
         await tell({ ...claim, updatedAt: at, claimantNote: null }, gym, 'gym_claim_approved');
         for (const o of others) await tell(o, gym, 'gym_claim_rejected');
@@ -328,7 +328,7 @@ export function createGymClaimService({
     const patch = { status: reject ? 'rejected' : 'info_requested', reasonCode: body.reasonCode, claimantNote: note.value, internalNote: internal.value ?? claim.internalNote, updatedAt: at, ...(reject ? { decidedBy: actor.sub, decidedAt: at } : {}) };
     await q('GymClaim').where({ id: claim.id }).update(patch);
     await audit(q, { actorId: actor.sub, action: reject ? 'gym_claim_rejected' : 'gym_claim_info_requested', claim, before: { status: claim.status }, after: { reasonCode: body.reasonCode }, reason: internal.value });
-    return { then: () => tell({ ...claim, ...patch }, gym, reject ? 'gym_claim_rejected' : 'gym_claim_info_requested') };
+    return { after: () => tell({ ...claim, ...patch }, gym, reject ? 'gym_claim_rejected' : 'gym_claim_info_requested') };
   });
 
   return { search, mine, submit, withdraw, reply, addEvidence, queue, get, evidenceFile, reviewEvidence, decide };

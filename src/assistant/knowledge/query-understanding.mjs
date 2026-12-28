@@ -180,10 +180,17 @@ export function understand(text, lexicon = ACTIVE_LEXICON, { weighCircumstances 
     if (a.needsObject && !(a.needsObject.every(o => withObjects.includes(o)) || (a.orPattern && a.orPattern.test(s)))) return;
     // Negated when ANY of its words is ("the QR code does not scan"): a negator within three words before it.
     const negated = wordAt >= 0 && !pattern && words.some((w, i) => forms(w).some(f => a.words.includes(f)) && words.slice(Math.max(0, i - 3), i).some(x => lexicon.negators.has(x)));
-    const name = negated ? `not_${a.name}` : a.name;
+    // AI-3B · the same for an action recognised only by a phrase ("could not get into the gym"): a negator within
+    // three words before the phrase makes it a reported failure, not a request for instructions.
+    const phraseNegated = !negated && wordAt < 0 && pattern && a.patterns.some((re) => {
+      const m = re.exec(joined); if (!m) return false;
+      return joined.slice(0, m.index).trim().split(' ').filter(Boolean).slice(-3).some(x => lexicon.negators.has(x));
+    });
+    const isNegated = negated || phraseNegated;
+    const name = isNegated ? `not_${a.name}` : a.name;
     if (!actions.includes(name)) actions.push(name);
-    if (a.broad && !negated) broad[name] = a.broad;
-    if (a.implies && !negated) implied.push(a.implies);
+    if (a.broad && !isNegated) broad[name] = a.broad;
+    if (a.implies && !isNegated) implied.push(a.implies);
     if (a.head && objects.includes(a.head)) about = a.head;
   };
   // Words that carry their own subject first ("renew" means a pass), so the others can be read beside it.

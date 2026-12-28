@@ -167,9 +167,9 @@ test('context never authorises: sensitive and unsupported follow-ups are read on
 });
 
 test('context is small, session-scoped and cleaned: only a subject, offered keys, language and persona', () => {
-  assert.deepEqual(Object.keys(emptyContext()).sort(), ['articleKey', 'locale', 'offered', 'persona', 'topic', 'turns']);
+  assert.deepEqual(Object.keys(emptyContext()).sort(), ['articleKey', 'journeySet', 'locale', 'offered', 'offeredJourneys', 'persona', 'topic', 'turns']);   // AI-3B adds the journey question that was asked
   const dirty = cleanContext({ topic: 'pass', articleKey: 'upgrade-pass', offered: ['renew-pass', 'DROP TABLE', 42, ...Array(20).fill('pass-expiry')], locale: 'fr', persona: 'member', turns: 99999, userId: 'usr_1', paid: true, entitlement: 'gold', text: 'my secret' });
-  assert.deepEqual(dirty, { topic: 'pass', articleKey: 'upgrade-pass', offered: ['renew-pass', 'pass-expiry', 'pass-expiry', 'pass-expiry', 'pass-expiry', 'pass-expiry'], locale: null, persona: 'member', turns: 20 });
+  assert.deepEqual(dirty, { topic: 'pass', articleKey: 'upgrade-pass', offered: ['renew-pass', 'pass-expiry', 'pass-expiry', 'pass-expiry', 'pass-expiry', 'pass-expiry'], locale: null, persona: 'member', turns: 20, offeredJourneys: [], journeySet: null });
   assert.equal(cleanContext({ topic: 'refund-approved' }).topic, null, 'a subject is one of the things the language resource knows, nothing else');
   // Choosing an option: only one that was offered, and it still goes through the rules.
   const offered = converse([{ text: 'I want to register' }], null)[0];
@@ -220,10 +220,13 @@ test('no model, provider, key or network call exists; only the staff lab uses th
   const pkg = json('package.json');
   assert.ok(!Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some(d => /openai|anthropic|cohere|langchain|genai|mistral|ollama|pinecone|weaviate|transformers|onnx/i.test(d)), 'no AI or model package was added');
   const importers = pattern => execFileSync('grep', ['-rlE', pattern, 'src', 'functions'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(f => f && !f.startsWith('src/assistant/intent/') && !f.startsWith('src/assistant/evaluation/'));
-  assert.deepEqual(importers('intent-reader|local-retriever'), ['src/assistant/knowledge/review-workspace-ai3a.mjs'], 'only the staff comparison lab');
+  // AI-3B: the model design reads the reader's one rule on when a model may be consulted. It is reached only from the staff lab.
+  assert.deepEqual(importers('intent-reader|local-retriever').sort(), ['src/assistant/knowledge/review-workspace-ai3a.mjs', 'src/assistant/llm/controlled-discovery.mjs'], 'only the staff comparison lab and the (shut) model design');
+  assert.deepEqual(importers('controlled-discovery').filter(f => !f.startsWith('src/assistant/llm/')), ['src/assistant/knowledge/review-workspace-ai3b.mjs']);
   assert.deepEqual(importers('conversation-turn').sort(), ['src/assistant/knowledge/review-workspace-ai3a.mjs']);
-  assert.deepEqual(importers('review-workspace-ai3a'), ['src/bootstrap/services.mjs']);
-  assert.deepEqual(importers('kiswahili-ai-drafts'), ['src/assistant/knowledge/review-workspace-ai3a.mjs'], 'AI-generated Kiswahili is read by the staff workspace only');
+  // AI-3B: an offline generator (the engineering review of the Kiswahili drafts) also reads both. Nothing a customer reaches does.
+  assert.deepEqual(importers('review-workspace-ai3a').sort(), ['src/assistant/planning/build-kiswahili-review-ai3b.mjs', 'src/bootstrap/services.mjs']);
+  assert.deepEqual(importers('kiswahili-ai-drafts').sort(), ['src/assistant/knowledge/review-workspace-ai3a.mjs', 'src/assistant/planning/build-kiswahili-review-ai3b.mjs'], 'AI-generated Kiswahili is read by the staff workspace and an offline review generator only');
   for (const f of ['src/assistant/knowledge/knowledge-retrieval.mjs', 'src/assistant/knowledge/knowledge-copy.mjs', 'src/assistant/assistant-service.mjs']) {
     assert.doesNotMatch(fs.readFileSync(path.join(root, f), 'utf8'), /includeProposed|kiswahili-ai-drafts|proposedRows|intent-reader|local-retriever/, f);
   }
@@ -422,7 +425,7 @@ test('Customer Preview: modes are labelled staff-only, drafts and proposals stay
   const draft = ok(await lab.converse(author, { query: 'What is a synthetic pass?', mode: 'draft', as: 'member' }));
   assert.deepEqual([draft.preview.kind, draft.preview.text, draft.customerCouldReceiveThis, draft.label], ['answer', 'Synthetic answer about a pass.', false, MODE_LABELS.draft]);
   // The preview holds nothing an engineer would read: no keys, scores or statuses outside `diagnostics`.
-  assert.deepEqual(Object.keys(draft.preview).sort(), ['followUps', 'kind', 'locale', 'notice', 'options', 'quickActions', 'text', 'title', 'wordingIsProposed']);
+  assert.deepEqual(Object.keys(draft.preview).sort(), ['about', 'followUps', 'journeys', 'kind', 'locale', 'notice', 'options', 'quickActions', 'text', 'title', 'wordingIsProposed']);   // AI-3B adds the journey choices
   assert.ok(draft.diagnostics.matchedArticle.articleKey.endsWith('preview-pass'));
   // The customer retrieval path still finds nothing: the draft never entered it.
   const customer = await retrieval.retrieve({ query: 'What is a synthetic pass?', locale: 'en', session: { sub: 'synthetic', userType: 'member' } });
@@ -436,7 +439,7 @@ test('Customer Preview conversation: follow-up, choice, change of persona and re
   const say = (body, who = author) => lab.converse(who, { mode: 'draft', as: 'member', ...body });
   const first = ok(await say({ query: 'What is a synthetic pass?' }));
   assert.equal(first.context.topic, 'pass');
-  assert.deepEqual(Object.keys(first.context).sort(), ['articleKey', 'locale', 'offered', 'persona', 'topic', 'turns']);
+  assert.deepEqual(Object.keys(first.context).sort(), ['articleKey', 'journeySet', 'locale', 'offered', 'offeredJourneys', 'persona', 'topic', 'turns']);
   const second = ok(await say({ query: 'What happens when it expires?', context: first.context }));
   assert.deepEqual([second.diagnostics.read.used, second.diagnostics.read.readAs], ['context', 'What happens when the pass expires?']);
   // Without the context the same words have no subject.
@@ -473,7 +476,7 @@ test('comparison lab: four designs side by side, the model design marked as not 
 });
 
 // ── §14 · the evaluations. Version 1 is history, held by hash; version 2 (corrections) is generated and current ────
-test('the AI-3A evaluations: version 1 is preserved as written; version 2 is current, on a frozen configuration, with targets reported as not met', () => {
+test('the AI-3A evaluations: versions 1 and 2 are preserved as written, with targets reported as not met', () => {
   const sha = rel => createHash('sha256').update(fs.readFileSync(path.join(root, rel))).digest('hex');
   // Version 1: the first report, its results, its configuration hashes and the recorded outcomes. Never regenerated.
   const PRESERVED = {
@@ -482,6 +485,10 @@ test('the AI-3A evaluations: version 1 is preserved as written; version 2 is cur
     'src/assistant/evaluation/ai3a-evaluated-config.json': 'cef262aa1e77da24a227e4b08771f03525c0cb5fd73ea856ef81f52e43ffbf56',
     'src/assistant/evaluation/ai3a-v1-outcomes.json': 'ff63ce7434b0d28c3eb29496aee055c060a571952d4f64a77b44c8badc9bb77f',
     'src/assistant/evaluation/ai3a-baseline-ai2e-rules.json': '6d9f3433e3ddb558241133595769b698416aba0ad3fed9100365be3b09ffeae4',
+    // Version 2 became history when AI-3B changed the rules: its report, results and configuration hashes are kept as written.
+    'docs/ai/flexi-ai3a-evaluation-v2-2026-12-28.md': 'a8f86955b0b8b59a15ac91a328bafd93c2d34bfa44d3f35d9f9240e6dc7e002b',
+    'src/assistant/evaluation/ai3a-evaluation-v2.json': '74c39676e3c9141878d0a784a2247d27e8a94955ee5015b3c20d3758f5e1045c',
+    'src/assistant/evaluation/ai3a-evaluated-config-v2.json': 'bd8941431fe1666e0cfdadae27cfd426bf97c22afe093025f7eba4645250bd37',
   };
   for (const [rel, hash] of Object.entries(PRESERVED)) assert.equal(sha(rel), hash, `${rel} is history and must not change`);
   const v1 = json('src/assistant/evaluation/ai3a-evaluation.json');
@@ -490,8 +497,9 @@ test('the AI-3A evaluations: version 1 is preserved as written; version 2 is cur
   // Version 2: its own configuration hashes hold the files; the report and results are what the rules produce now.
   const config = json('src/assistant/evaluation/ai3a-evaluated-config-v2.json');
   assert.equal(config.supersedes, 'ai3a-v1');
-  for (const [rel, hash] of Object.entries(config.files)) assert.equal(sha(rel), hash, `${rel} changed after version 2 was scored: that needs a new evaluation version`);
-  execFileSync('node', ['src/assistant/evaluation/build-evaluation-version.mjs', 'ai3a-v2', '--check'], { cwd: root, stdio: 'pipe' });
+  // AI-3B changed the rules, so version 2 is no longer what the rules produce: it is frozen, and its generator refuses to write it again.
+  assert.equal(Object.keys(config.files).length > 5, true);
+  assert.throws(() => execFileSync('node', ['src/assistant/evaluation/build-evaluation-version.mjs', 'ai3a-v2'], { cwd: root, stdio: 'pipe' }), 'version 2 is not regenerated');
   const out = json('src/assistant/evaluation/ai3a-evaluation-v2.json');
   assert.deepEqual([out.evidence, out.independentQuestionsSupplied, out.independentQuestionsRequired, out.calculationSource], ['engineering_generated_not_independent', 0, 300, 'src/assistant/evaluation/evaluation-metrics.mjs']);
   assert.deepEqual([out.questionSet.questions, out.questionSet.conversations, out.questionSet.turns], [186, 15, 42]);
