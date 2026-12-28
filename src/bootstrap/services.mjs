@@ -212,6 +212,8 @@ import { createPgShopPreferenceStore, forgetShopPreference } from '../infra/shop
 import { signServedToken } from '../auth/promotion-token.mjs';
 import { createPromotionEventsService } from '../services/promotion-events-service.mjs';
 import { createWebsiteIntakeService } from '../services/website-intake-service.mjs';
+import { createAcquisitionService } from '../services/acquisition-service.mjs';
+import { acquisitionGatewayOn } from '../shared/feature-flags.mjs';
 import { createPromotionAnalyticsService } from '../services/promotion-analytics-service.mjs';
 import { createZebraDocumentStore, createZebraPublicStore } from '../infra/storage-client.mjs';
 import { createPgEventCatalogueStore } from '../infra/event-catalogue-store-pg.mjs';
@@ -2117,6 +2119,15 @@ export const loyaltyRedemptionCaseService = createLoyaltyRedemptionCaseService({
 // Website intake (dormant: routes behind WEBSITE_INTAKE): the public website's lead forms and button counts, moved here
 // from the website's own Supabase project. WEBSITE_INTAKE.md.
 export const websiteIntakeService = createWebsiteIntakeService({ db, sms: smsService });
+
+// Acquisition gateway (initiative IOS; dormant: everything behind ACQUISITION_GATEWAY): the permanent install link's
+// store addresses, the /join page's cookie-less events, a person's own source and the funnel report. ACQUISITION_GATEWAY.md.
+export const acquisitionService = createAcquisitionService({ db, enabled: acquisitionGatewayOn });
+opsService.register({
+  name: 'testflight-expiry-check', hidden: () => !acquisitionGatewayOn(), title: 'TestFlight build expiry check', schedule: { type: 'daily', utc: '05:10' }, quiet: true,
+  description: 'Acquisition gateway: while TestFlight is the iPhone install channel and switched on, raises one high-severity exception per build when its recorded expiry is 30, 14 and 7 days away and when it has expired (the staff alert job emails OPS_ALERT_EMAILS), and a medium one when no expiry date is recorded. Closes alerts that no longer apply. Does nothing unless ACQUISITION_GATEWAY is on.',
+  run: ctx => acquisitionService.checkTestflightExpiry({ raise: e => ctx.raise(e), clear: (key, why) => ctx.clear(key, why) }),
+});
 
 // Flexi knowledge base (AI-2B). Dormant: its only routes (functions/assistant-knowledge-admin.mjs) answer 404 unless
 // AI_KNOWLEDGE_ADMIN is on, and no customer-facing route, job or assistant endpoint uses it. Staff permissions are

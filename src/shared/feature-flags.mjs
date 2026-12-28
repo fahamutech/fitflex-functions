@@ -1147,6 +1147,20 @@ export function requireWebsiteIntake(req, res, next) {
 }
 
 /**
+ * Acquisition gateway (initiative IOS; ACQUISITION_GATEWAY.md): the permanent install link's store addresses
+ * (GET /public/app-distribution, /admin/app-distribution), the /join page's cookie-less events
+ * (POST /public/acquisition/events), a person's own "how did you hear of us" (/me/acquisition-source), the funnel
+ * report (/admin/acquisition/overview) and the TestFlight expiry check. Off unless ACQUISITION_GATEWAY is set, so a
+ * deploy changes nothing: the public config answers { enabled: false }, every other route 404 feature_disabled
+ * (before sign-in is checked), and the job does nothing.
+ */
+export const acquisitionGatewayOn = () => on('ACQUISITION_GATEWAY');
+export function requireAcquisitionGateway(req, res, next) {
+  if (!acquisitionGatewayOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/**
  * Partner monetisation · P6 Partner Commercial Centre (docs/partner-centre-api.md). Both OFF by default.
  *   PARTNER_COMMERCIAL_CENTRE          the partner-facing centre reads (overview, entitlements, plans, notices, terms) and billing
  *                                      enquiries. Needs PARTNER_PLANS. Reads only; nothing is charged or restricted.

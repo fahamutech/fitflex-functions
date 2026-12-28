@@ -88,6 +88,7 @@ async function world() {
   await db('GymReview').insert({ id: gymReview, gymId, memberId: id, rating: 4, text: 'Asha loves this gym', status: 'published', updatedAt: at });
   await db('DeviceToken').insert({ id: uid('dvc'), userId: id, token: uid('token'), platform: 'android' });
   await db('Notification').insert({ id: uid('ntf'), userId: id, type: 't', title: 't', body: 'b' });
+  await db('UserAcquisition').insert({ userId: id, method: 'link', heardVia: 'gym', source: 'qr', campaign: 'jan-launch', partner: 'gym-msasani' });
   await db('Activity').insert({ id: uid('act'), userId: id, type: 'run', source: 'manual', startedAt: at, durationMinutes: 30, createdAt: at });
   const activity = await db('Activity').where({ userId: id }).first('id');
   await db('ActivityRoute').insert({ id: activity.id, userId: id, segments: JSON.stringify([[[-6.8, 39.2]]]) });
@@ -167,6 +168,7 @@ test('sign-in material, tokens, contacts, messages and personal activity are rem
   assert.equal((await del(w.id)).statusCode, 200);
   for (const [table, where] of [
     ['DeviceToken', { userId: w.id }], ['Notification', { userId: w.id }], ['Activity', { userId: w.id }], ['ActivityRoute', { userId: w.id }],
+    ['UserAcquisition', { userId: w.id }],
     ['TrainerEngagement', { memberId: w.id }], ['MarketplaceEnquiry', { buyerId: w.id }], ['SmsLog', { phone: w.phone }],
     ['LoginIdentifier', { personId: w.personId }], ['VerificationCode', { personId: w.personId }], ['FriendInvitation', { identifierValue: w.phone }],
   ]) assert.equal((await db(table).where(where)).length, 0, `${table} still has rows`);
