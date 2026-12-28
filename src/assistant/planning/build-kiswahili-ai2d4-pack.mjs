@@ -77,7 +77,8 @@ function build() {
 
   const n = t => rows.filter(t).length;
   const p1 = n(r => r.Priority === 'P1'); const p2 = n(r => r.Priority === 'P2');
-  if (rows.length !== 199 || p1 !== 70 || p2 !== 129) throw new Error(`expected 199 customer-facing entries (70 P1 + 129 P2), found ${rows.length} (${p1} + ${p2})`);
+  // AI-2E: the 199 entries accepted at AI-2D4 (70 P1 + 129 P2) plus 11 proposed sentences for sensitive requests (P1).
+  if (rows.length !== 210 || p1 !== 81 || p2 !== 129) throw new Error(`expected 210 customer-facing entries (81 P1 + 129 P2), found ${rows.length} (${p1} + ${p2})`);
   const repeats = new Set(rows.filter(r => r['Repeated wording']).map(r => r['Repeated wording'].slice(0, 3)));
   const exceptions = rows.filter(r => r['Glossary exception']);
   const stale = rows.filter(r => r['Review state'] === REVIEW.STALE);
@@ -103,7 +104,15 @@ The workbook is \`${path.basename(FILES.workbook)}\`. It opens in Excel or Googl
 | P2 · the 43 proposed articles (title, question, answer) | ${p2} |
 | **Customer-facing total** | **${rows.length}** |
 
-Every one of the 199 keys of the AI-2D3 workbook is present; none was merged, renamed or dropped.
+Every one of the 199 keys of the AI-2D3 workbook is present; none was merged, renamed or dropped. AI-2E added ${rows.length - 199} proposed sentences for sensitive requests (first priority, no Kiswahili yet), so the workbook now holds ${rows.length}.
+
+| Translation state | Entries |
+|---|---:|
+| Existing Kiswahili draft, waiting for native review | ${n(r => r['Existing Kiswahili draft'])} |
+| No Kiswahili at all: a person must write it (a marked placeholder in code is not a draft) | ${n(r => !r['Existing Kiswahili draft'])} |
+| Approved by a native reviewer and a second approver | 0 |
+
+An existing draft is unreviewed text. It is not approved, and nothing in this workbook is.
 
 ## What is in it, and how to filter for it
 
@@ -203,7 +212,7 @@ ${r.results.map(t => `| ${t.name} | ${t.fields.join(', ')} | ${t.compared} of ${
 
 ${r.articles} articles. The business review pack and its spreadsheet hold the question and the answer but not the title, so they are compared on two fields.
 ${r.totals.unresolved ? `\n**Unresolved discrepancies:**\n\n${r.results.filter(t => t.unresolved).map(t => `- ${t.name}: changed ${t.changed.join(', ') || 'none'}; missing ${t.missing.join(', ') || 'none'}; duplicates ${t.duplicates.join(', ') || 'none'}; unexpected ${t.unexpected.join(', ') || 'none'}`).join('\n')}\n` : '\nUnresolved discrepancies: none.\n'}
-## The 199 customer-facing keys
+## The customer-facing keys (199 at AI-2D4, ${rows.length} now)
 
 | | |
 |---|---:|

@@ -109,8 +109,8 @@ export function customerReply(customer) {
     return { kind: customer.kind, locale, text: say(PAYMENT_COPY[customer.concern] ?? 'paymentCare'), notice: null, article: null, options: [], actions: ['support'] };
   }
   // A subject Flexi never improvises on, with no approved article for it.
-  if (customer.topic === 'sensitive' && customer.kind === 'no_answer' && SENSITIVE_COPY[customer.concern]) {
-    return { kind: 'no_answer', locale, text: say(SENSITIVE_COPY[customer.concern]), notice: null, article: null, options: [], actions: ['support'] };
+  if (customer.topic === 'sensitive' && ['no_answer', 'unsupported'].includes(customer.kind) && SENSITIVE_COPY[customer.concern]) {
+    return { kind: customer.kind, locale, text: say(SENSITIVE_COPY[customer.concern]), notice: null, article: null, options: [], actions: ['support'] };
   }
   // An instruction Flexi cannot carry out, with the one article that explains how the person does it themselves.
   if (customer.kind === 'unsupported' && customer.options?.length === 1) {

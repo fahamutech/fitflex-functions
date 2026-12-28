@@ -37,8 +37,9 @@ const baselineKeys = parse(fs.readFileSync(path.join(root, 'docs/ai/flexi-kiswah
 const have = new Set(all.map(r => r['Unique key']));
 const lost = baselineKeys.filter(k => !have.has(k));
 if (baselineKeys.length !== 850 || lost.length) problems.push(`the 850 first-inventory keys must all be present; missing ${lost.length}`);
-if (all.length !== 955) problems.push(`expected 955 entries, found ${all.length}`);
-if (count('P1') !== 70 || count('P2') !== 129 || count('P3') !== 756) problems.push(`expected P1 70 / P2 129 / P3 756, found ${count('P1')} / ${count('P2')} / ${count('P3')}`);
+// AI-2E: 11 proposed sentences for sensitive requests were added (P1), so 955 became 966 and P1 70 became 81.
+if (all.length !== 966) problems.push(`expected 966 entries, found ${all.length}`);
+if (count('P1') !== 81 || count('P2') !== 129 || count('P3') !== 756) problems.push(`expected P1 81 / P2 129 / P3 756, found ${count('P1')} / ${count('P2')} / ${count('P3')}`);
 if (new Set(all.map(r => r['Unique key'])).size !== all.length) problems.push('unique keys are not unique');
 if (all.some(r => /approved$/.test(r['Approval status']) && !/pending|awaiting/.test(r['Approval status']))) problems.push('an entry is marked approved');
 if (problems.length) { console.error(problems.join('\n')); process.exit(1); }

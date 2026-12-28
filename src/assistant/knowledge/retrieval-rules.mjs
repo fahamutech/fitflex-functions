@@ -599,7 +599,7 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
   if (kind === 'unsupported' && !exact) {
     const howTo = instruction && !frame.restricted.length && !concern && !topic ? agreeing[0] : null;
     const alone = Boolean(howTo) && (!agreeing[1] || howTo.score - agreeing[1].score >= T.lead);
-    return done(OUTCOMES.UNSUPPORTED, { kind: 'unsupported', ...(alone ? { options: [option(howTo)] } : {}) }, { reasonCodes: ['unsupported_request', ...(alone ? ['explains_how_not_performed'] : [])] });
+    return done(OUTCOMES.UNSUPPORTED, { kind: 'unsupported', ...(topic ? { topic: 'sensitive', concern: topic } : {}), ...(alone ? { options: [option(howTo)] } : {}) }, { reasonCodes: ['unsupported_request', ...(alone ? ['explains_how_not_performed'] : [])] });
   }
   // A product name the knowledge never mentions ("FitFlex Gold") is not answered from an article about something else.
   if (!key && !exact) {

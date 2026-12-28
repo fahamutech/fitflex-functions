@@ -8,21 +8,21 @@ Prepared 2026-12-27 from `docs/ai/flexi-kiswahili-review-inventory-2026-12-27.cs
 
 | | Entries |
 |---|---:|
-| Total | 955 |
-| P1 · sentences the assistant itself says | 70 |
+| Total | 966 |
+| P1 · sentences the assistant itself says | 81 |
 | P2 · the 43 proposed articles: 31 from batch 1 and 12 from Wave 1 (title, question, answer) | 129 |
 | P3 · staff portal labels (internal) | 756 |
-| Unique keys | 955 |
+| Unique keys | 966 |
 | Marked approved | 0 |
 
-## 2. Review pack for P1 and P2 (199 entries)
+## 2. Review pack for P1 and P2 (210 entries)
 
 `docs/ai/flexi-kiswahili-p1-p2-review-pack-2026-12-27.csv` opens in Excel or Google Sheets. One row per entry: unique key, English wording, existing Kiswahili draft, context, variables, singular/plural, terminology, then three columns for the reviewer (decision, corrected text, approval status).
 
 | | Entries |
 |---|---:|
 | With an existing Kiswahili draft to check (P1) | 59 |
-| With no draft: to be supplied by a human translator (P2) | 140 |
+| With no draft: to be supplied by a human translator (P2) | 151 |
 | P2 answers shown in their revision 1 wording (the first wording is superseded; translate only after the English is approved) | 14 |
 | With variables | 15 |
 | With a singular and a plural form in English | 2 |
@@ -79,8 +79,8 @@ Terms already decided in the glossary are noted on the entries that use them:
 - Pass: pasi (never "kifurushi"): 28 entries
 - Plan: mpango: 13 entries
 - Rewards: Zawadi (never "tuzo"): 1 entries
-- Customer support: Huduma kwa wateja (proposed, contextual: native review): 26 entries
-- Refund: Marejesho ya fedha: 3 entries
+- Customer support: Huduma kwa wateja (proposed, contextual: native review): 35 entries
+- Refund: Marejesho ya fedha: 4 entries
 - Personal trainer: Trainer Binafsi (never "mkufunzi" or "kocha"): 21 entries
 - Membership: Uanachama: 4 entries
 - FitFlex pass: Pasi ya FitFlex (never "kifurushi"): 7 entries

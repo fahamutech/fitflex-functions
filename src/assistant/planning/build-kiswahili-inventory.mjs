@@ -26,7 +26,9 @@ const add = (priority, group, key, en, sw, context, version = 'code') => {
   const draft = sw && !PLACEHOLDER.test(sw) ? sw : '';
   const variables = [...new Set((en.match(/\{[A-Za-z0-9_]+\}/g) ?? []))].join(' ');
   const plural = /\{(n|count|total|used|left|days|visits)\}/i.test(en) || /\(s\)/.test(en) ? 'Check: the wording changes with the number; give the form for 1 and for many' : '';
-  rows.push({ key, priority, group, en, draft, terminology: TERMS.filter(([re]) => re.test(en)).map(([, t]) => t).join(' | '), context, variables, plural, decision: '', corrected: '', status: sw ? 'pending_native_review' : 'awaiting_translation', version });
+  rows.push({ key, priority, group, en, draft, terminology: TERMS.filter(([re]) => re.test(en)).map(([, t]) => t).join(' | '), context, variables, plural, decision: '', corrected: '', // AI-2E (§2B): a marked placeholder is not a draft. Only an entry with real Kiswahili text waits for native review;
+    // everything else waits for a person to write it. The status must never suggest text exists where it does not.
+    status: draft ? 'pending_native_review' : 'awaiting_translation', version });
 };
 /** Every { en, sw } leaf under an object, with its dotted path. */
 function leaves(node, at, out = []) {

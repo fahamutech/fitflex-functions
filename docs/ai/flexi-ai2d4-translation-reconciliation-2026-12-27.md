@@ -44,13 +44,13 @@ Changed: `what-is-fitflex.answer`, `who-fitflex-is-for.answer`, `what-is-a-pass.
 
 Unresolved discrepancies: none.
 
-## The 199 customer-facing keys
+## The customer-facing keys (199 at AI-2D4, 210 now)
 
 | | |
 |---|---:|
 | Keys in the AI-2D3 workbook | 199 |
 | Of those, present now | 199 |
-| Keys now | 199 |
+| Keys now | 210 |
 | Existing Kiswahili drafts carried over unchanged | 59 of 59 |
 | Review decisions recorded before / now | 0 / 0 |
 | Entries marked approved | 0 |
