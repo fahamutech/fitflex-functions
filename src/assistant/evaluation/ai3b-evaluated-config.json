@@ -1,0 +1,16 @@
+{
+ "note": "The configuration AI-3B v1 was scored on. A spec holds these files to these hashes; changing one needs a new evaluation version.",
+ "version": "ai3b-v1",
+ "frozenOn": "2026-12-28",
+ "supersedes": "ai3a-v2",
+ "files": {
+  "src/assistant/knowledge/retrieval-rules.mjs": "6258512feadf847e127c60330b43b9a461e09a4da88dfb3e8e27545526ee0807",
+  "src/assistant/knowledge/query-understanding.mjs": "0200ae82a39b9052904467c90243f3f44f5a19fefdce3a17e31ec0a51045a85a",
+  "src/assistant/knowledge/language-resource.json": "0d663c692fe83426c06d21fc0150a2876ac11ba8572ed1a5d049f18ba44d3ec0",
+  "src/assistant/knowledge/conversation-turn.mjs": "76dd1231d593e20416062ce81fa57f61d812002140b8fd6a62951db8eae9d9c0",
+  "src/assistant/intent/intent-reader.mjs": "cc659badcc5e1e913c45d58d2a80f6507134d4281b90cc7cf92ae600d0a07a6c",
+  "src/assistant/intent/local-retriever.mjs": "29e536e9b0807501a09a4630a84578d885dfd44b721ce18a0dec173ad5c80c70",
+  "src/assistant/knowledge/knowledge-copy.mjs": "1565afbfac619fd1904db42cf427c33503ab23a316dc7bb72583563ccd3a139d",
+  "src/assistant/knowledge/registration-intent.mjs": "cf1c0adf0f63b7b48cc74af055bd0002961236ceb9d5f8a97af2ce539fb6303c"
+ }
+}

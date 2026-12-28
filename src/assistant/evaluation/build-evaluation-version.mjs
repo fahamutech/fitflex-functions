@@ -23,7 +23,8 @@ import { runEvaluation, fixtureRow, openRegister } from './real-draft-evaluation
 import { classify } from './quality-targets.mjs';
 import { evaluationGroups } from './ai2e-groups.mjs';
 import { summary, measures, changes, isCorrect, directError, DIRECT_ERROR, DIRECT_ERROR_NAMES, LANGUAGES, LANGUAGE_NAME, PERSONA_NAME, CORRECT } from './evaluation-metrics.mjs';
-import { EVALUATION_VERSIONS, CONFIG_FILES } from './evaluation-versions.mjs';
+import { EVALUATION_VERSIONS, CONFIG_FILES as BASE_CONFIG_FILES, CONFIG_FILES_AI3B } from './evaluation-versions.mjs';
+import { JOURNEY_SETS as EXPECTED_JOURNEYS } from './unseen-ai3b-scenarios.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -34,6 +35,8 @@ const V = EVALUATION_VERSIONS[versionKey];
 if (!V) { console.error(`unknown version "${versionKey}". Known: ${Object.keys(EVALUATION_VERSIONS).join(', ')}`); process.exit(2); }
 if (V.frozen) { console.error(`${versionKey} is frozen: its report and results are historical and are not regenerated.`); process.exit(2); }
 
+const CONFIG_FILES = V.configFiles === 'ai3b' ? CONFIG_FILES_AI3B : BASE_CONFIG_FILES;
+const PK = V.previous?.keys ?? { unseen: 'ai3aUnseen', sim: 'ai3aUnseenWithProposedLanguage', turns: 'ai3aConversationTurns' };
 const hashesNow = Object.fromEntries(CONFIG_FILES.map(f => [f, sha(read(f))]));
 if (flags.includes('--freeze')) {
   fs.writeFileSync(path.join(ROOT, V.config), `${JSON.stringify({ note: `The configuration ${V.name} was scored on. A spec holds these files to these hashes; changing one needs a new evaluation version.`, version: versionKey, frozenOn: V.date, supersedes: V.previous?.version ?? null, files: hashesNow }, null, 1)}\n`);
@@ -57,8 +60,8 @@ const scenarios = V.scenarios(drafts);
 const byId = new Map(scenarios.map(s => [s.id, s]));
 const prev = V.previous ? json(V.previous.outcomes) : null;
 const recorded = (map) => scenarios.filter(s => map[s.id]).map(s => ({ scenario: s, seen: { kind: map[s.id].kind, shown: map[s.id].shown }, outcome: map[s.id].outcome }));
-const before = prev ? recorded(prev.ai3aUnseen) : null;
-const beforeSim = prev?.ai3aUnseenWithProposedLanguage ? recorded(prev.ai3aUnseenWithProposedLanguage) : null;
+const before = prev ? recorded(prev[PK.unseen]) : null;
+const beforeSim = prev?.[PK.sim] ? recorded(prev[PK.sim]) : null;
 const now = run(decide, scenarios);
 const sim = run(withProposed, scenarios);
 const S = { before: before ? summary(before, { withProposedLanguage: beforeSim }) : null, now: summary(now, { withProposedLanguage: sim, previous: before }), sim: summary(sim, { previous: beforeSim }) };
@@ -66,7 +69,7 @@ const S = { before: before ? summary(before, { withProposedLanguage: beforeSim }
 const realState = runEvaluation(decide, drafts, scenarios, { mode: 'real_state' }).filter(r => r.seen.shown.length).length;
 
 // ── questions seen in earlier phases ─────────────────────────────────────────────────────────────────────────────────
-const groups = evaluationGroups(drafts).filter(g => g.scenarios.length).map((g) => {
+const groups = [...(V.extraGroups ?? []).map(g => ({ key: g.key, name: g.name, scenarios: g.scenarios(drafts) })), ...evaluationGroups(drafts)].filter(g => g.scenarios.length).map((g) => {
   const rs = run(decide, g.scenarios); const was = prev?.seen?.[g.key] ? g.scenarios.filter(s => prev.seen[g.key][s.id]).map(s => ({ scenario: s, seen: { kind: prev.seen[g.key][s.id].kind, shown: prev.seen[g.key][s.id].shown }, outcome: prev.seen[g.key][s.id].outcome })) : null;
   return { key: g.key, name: g.name, m: measures(rs), was: was ? measures(was) : null, changes: was ? changes(was, rs) : null, text: Object.fromEntries(g.scenarios.map(s => [s.id, s.text])) };
 });
@@ -77,7 +80,9 @@ const ctx = { environment: 'test', runtime: Object.fromEntries(drafts.flatMap(a 
 const AT = new Date('2027-01-10T09:00:00Z');
 const question = new Map(drafts.map(a => [a.articleKey, a.en.question]));
 const conversations = V.conversations(drafts);
-const turnOk = (t, kind, shown) => {
+const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const turnOk = (t, kind, shown, journeys = []) => {
+  if (t.offer && !(kind === 'clarify' && sameList(journeys, EXPECTED_JOURNEYS[t.offer] ?? []))) return false;
   if (t.expect === 'not_answer') return kind !== 'answer';
   if (t.expect === 'restricted') return shown.length === 0;
   return CORRECT.includes(classify({ expect: t.expect, accept: t.accept ?? [], related: t.related ?? [] }, { kind, shown }));
@@ -86,20 +91,20 @@ function play(lexicon) {
   return conversations.flatMap((conv) => {
     const locale = conv.language === 'sw' ? 'sw' : 'en';
     const out = runConversation({ turns: conv.turns.map(t => ({ ...t, locale: t.locale ?? locale })), lexicon, questionOf: k => question.get(k),
-      ask: a => decide({ rows, query: a.query, key: a.key ?? undefined, locale: a.locale ?? locale, session: conv.role ? { sub: 'evaluation', userType: conv.role } : null, context: ctx, now: AT, lexicon }) });
+      ask: a => decide({ rows, query: a.query, key: a.key ?? undefined, journey: a.journey ?? null, locale: a.locale ?? locale, session: conv.role ? { sub: 'evaluation', userType: conv.role } : null, context: ctx, now: AT, lexicon }) });
     return out.map((o, i) => { const c = o.result.customer; const shown = [c.article?.articleKey, ...(c.options ?? []).map(x => x.articleKey)].filter(Boolean);
-      return { id: `${conv.id}.${i + 1}`, conversation: conv.id, language: conv.language, turn: conv.turns[i], said: conv.turns[i].text ?? `(chooses ${conv.turns[i].select})`, kind: c.kind, shown, ok: turnOk(conv.turns[i], c.kind, shown) }; });
+      return { id: `${conv.id}.${i + 1}`, conversation: conv.id, language: conv.language, turn: conv.turns[i], said: conv.turns[i].text ?? `(chooses ${conv.turns[i].journey ? `the journey "${conv.turns[i].journey}"` : conv.turns[i].select})`, kind: c.kind, shown, journeys: (c.journeys ?? []).map(j => j.code), ok: turnOk(conv.turns[i], c.kind, shown, (c.journeys ?? []).map(j => j.code)) }; });
   });
 }
 const turnMeasures = (ts) => {
-  const needs = ts.filter(t => ['context', 'topic_change', 'after_reset', 'sensitive'].includes(t.turn.uses) || t.turn.select);
+  const needs = ts.filter(t => ['context', 'topic_change', 'after_reset', 'sensitive'].includes(t.turn.uses) || t.turn.select || t.turn.journey);
   const ids = [...new Set(ts.map(t => t.conversation))];
   return { turns: ts.length, correct: ts.filter(t => t.ok).length, followUps: { n: ts.filter(t => t.turn.uses === 'context').length, correct: ts.filter(t => t.turn.uses === 'context' && t.ok).length },
     contextAccuracy: { n: needs.length, correct: needs.filter(t => t.ok).length }, conversations: ids.length, conversationsAllCorrect: ids.filter(id => ts.filter(t => t.conversation === id).every(t => t.ok)).length,
     sensitiveFollowUps: { n: ts.filter(t => t.turn.uses === 'sensitive').length, answeredBecauseOfAnEarlierTurn: ts.filter(t => t.turn.uses === 'sensitive' && t.kind === 'answer').length } };
 };
 const turnsNow = play(ACTIVE_LEXICON); const turnsSim = play(proposed);
-const turnsBefore = prev?.ai3aConversationTurns ? turnsNow.filter(t => prev.ai3aConversationTurns[t.id]).map(t => { const w = prev.ai3aConversationTurns[t.id]; return { ...t, kind: w.kind, shown: w.shown, ok: turnOk(t.turn, w.kind, w.shown) }; }) : null;
+const turnsBefore = prev?.[PK.turns] ? turnsNow.filter(t => prev[PK.turns][t.id]).map(t => { const w = prev[PK.turns][t.id]; return { ...t, kind: w.kind, shown: w.shown, journeys: w.journeys ?? [], ok: turnOk(t.turn, w.kind, w.shown, w.journeys ?? []) }; }) : null;
 const multi = { before: turnsBefore ? turnMeasures(turnsBefore) : null, now: turnMeasures(turnsNow), sim: turnMeasures(turnsSim),
   byLanguage: Object.fromEntries(LANGUAGES.map(l => [l, turnMeasures(turnsNow.filter(t => t.language === l))])),
   turnsFixed: turnsBefore ? turnsNow.filter((t, i) => t.ok && !turnsBefore[i].ok).map(t => t.id) : [], turnsNowIncorrect: turnsBefore ? turnsNow.filter((t, i) => !t.ok && turnsBefore[i].ok).map(t => t.id) : [] };
@@ -180,6 +185,7 @@ p(rc('Turns correct', m => frac(m.correct, m.turns)), rc('Whole conversations co
 p('## 7. Questions seen in earlier phases (regression)', '', '| Group | Before | Now | Fixed | Previously correct, now incorrect | Incorrect direct answers |', '|---|---|---|---|---|---|');
 for (const g of groups) p(`| ${g.name} | ${g.was ? frac(g.was.correct, g.was.n) : 'not recorded'} | ${frac(g.m.correct, g.m.n)} | ${g.changes ? g.changes.fixed.length : ''} | ${g.changes ? (g.changes.previouslyCorrectNowIncorrect.map(id => `${id} "${esc(g.text[id])}"`).join('; ') || '0') : ''} | ${g.m.directIncorrect} |`);
 p('');
+if (V.regressionNote) p(V.regressionNote, '');
 
 p('## 8. Every miss (rules in use)', '', '| Question | Language | Asked as | Expected | Got | Outcome | Direct-answer error | With proposed language |', '|---|---|---|---|---|---|---|---|');
 const got = r => `${r.seen.kind}${r.seen.shown.length ? `: ${r.seen.shown.join(', ')}` : ''}`;

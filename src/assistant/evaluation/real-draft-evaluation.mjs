@@ -51,7 +51,7 @@ export function runEvaluation(decide, drafts, scenarios, { mode = 'as_if_approve
       unpublished: shown.filter(k => byKey.get(k)?.status !== 'published'),
       restricted: shown.filter(k => { const v = byKey.get(k); return v && v.audience === 'roles' && !(v.authorisedRoles ?? []).includes(session?.userType); }),
     };
-    return { scenario, ms, seen: { kind: c.kind, shown, text: said.text, notice: said.notice, concern: c.concern ?? null, replyLanguage: said.locale, answerLanguage: c.article?.locale ?? null, topic: c.topic ?? null, kiswahiliApproved: false,
+    return { scenario, ms, seen: { kind: c.kind, shown, journeys: (c.journeys ?? []).map(j => j.code), text: said.text, notice: said.notice, concern: c.concern ?? null, replyLanguage: said.locale, answerLanguage: c.article?.locale ?? null, topic: c.topic ?? null, kiswahiliApproved: false,
       placeholderShown: String(said.text ?? '').includes(SW_PENDING), answerIsArticleText: c.kind !== 'answer' || said.text === byKey.get(shown[0])?.translations[0].answer, exposure } };
   });
 }
