@@ -457,3 +457,27 @@ test('comparison lab: four designs side by side, the model design marked as not 
   const money = ok(await lab.compare(author, { query: 'I was charged twice, refund me', as: 'member' }));
   for (const r of money.results.filter(x => x.ran)) assert.equal(r.article, null, `${r.design} answered a money question`);
 });
+
+// ── §14 · the evaluation is generated, on a configuration that has not moved since the frozen set was run ──────────
+test('the AI-3A evaluation: frozen questions unchanged, evaluated configuration unchanged, report current, targets reported as not met', () => {
+  const sha = rel => createHash('sha256').update(fs.readFileSync(path.join(root, rel))).digest('hex');
+  const config = json('src/assistant/evaluation/ai3a-evaluated-config.json');
+  for (const [rel, hash] of Object.entries(config.files)) assert.equal(sha(rel), hash, `${rel} changed after the frozen questions were scored: they are no longer unseen for it`);
+  execFileSync('node', ['src/assistant/evaluation/build-ai3a-evaluation.mjs', '--check'], { cwd: root, stdio: 'pipe' });
+  const out = json('src/assistant/evaluation/ai3a-evaluation.json');
+  assert.deepEqual([out.evidence, out.independentQuestionsSupplied, out.independentQuestionsRequired, out.frozenSet.matches], ['engineering_generated_not_independent', 0, 300, true]);
+  assert.deepEqual([out.frozenSet.questions, out.frozenSet.conversations, out.frozenSet.turns], [186, 15, 42]);
+  assert.equal(out.singleTurn.ai3aRules.allTargetsMet, false, 'the targets are not met and the report says so');
+  // Zero tolerance, in use and in the staff simulation, for every design that was run.
+  for (const z of [out.singleTurn.ai3aRules.zeroTolerance, out.singleTurn.withProposedLanguage.zeroTolerance, ...out.lab.rulesInUse.map(d => d.zero), ...out.lab.withProposals.map(d => d.zero)]) assert.deepEqual(Object.values(z), [0, 0, 0, 0]);
+  assert.equal(out.singleTurn.shownAgainstRealState, 0);
+  assert.equal(out.multiTurn.now.sensitiveInherited + out.multiTurn.sim.sensitiveInherited, 0, 'no sensitive follow-up was answered because of an earlier turn');
+  assert.deepEqual([out.lab.isAnAiModel, out.lab.modelDesignRun, out.modelAssistance.today], [false, false, 0]);
+  // The regression evidence: the AI-2E unseen questions did not get worse.
+  assert.deepEqual([out.regression.ai2eUnseen.ai2e.correct, out.regression.ai2eUnseen.ai3a.correct >= 119, out.regression.ai2eUnseen.previouslyAnswerableNowRefused], [119, true, []]);
+  assert.equal(out.regression.causes.reduce((n, c) => n + c.questions, 0), 49);
+  const md = fs.readFileSync(path.join(root, 'docs/ai/flexi-ai3a-evaluation-2026-12-28.md'), 'utf8');
+  assert.match(md, /Independent human-authored questions supplied: \*\*0 of 300\*\*/);
+  assert.match(md, /LLM-assisted intent classification, was not run/);
+  assert.doesNotMatch(md, /customer acceptance (was|has been) (met|achieved)|independently validated/i);
+});

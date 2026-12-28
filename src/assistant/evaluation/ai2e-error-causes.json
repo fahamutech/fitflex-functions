@@ -1,0 +1,28 @@
+{
+ "note": "The 49 questions the AI-2E rules got wrong on the AI-2E unseen set, each given one primary cause by the engineer after reading it. The eleven causes are the ones named in the AI-3A brief. This is engineering analysis of engineering-written questions.",
+ "causes": {
+  "vocabulary": "Missing vocabulary",
+  "action": "Incorrect action detection",
+  "subject": "Incorrect subject detection",
+  "audience": "Audience confusion",
+  "knowledge": "Missing knowledge",
+  "language": "Language limitation",
+  "refusal": "Incorrect refusal",
+  "direct": "Incorrect direct response",
+  "ambiguity": "Ambiguity",
+  "unsupported": "Unsupported intent",
+  "restriction": "Commercial or permission restriction"
+ },
+ "rows": {
+  "unseen.en.natural.01": "vocabulary", "unseen.en.natural.04": "audience", "unseen.en.natural.13": "subject", "unseen.en.natural.15": "subject", "unseen.en.natural.16": "vocabulary",
+  "unseen.en.natural.17": "vocabulary", "unseen.en.natural.22": "direct", "unseen.en.natural.24": "vocabulary", "unseen.en.natural.29": "audience", "unseen.en.natural.39": "ambiguity",
+  "unseen.en.natural.40": "vocabulary", "unseen.en.natural.41": "subject", "unseen.en.natural.43": "action", "unseen.en.short_spelling.05": "vocabulary", "unseen.en.pass_intent.07": "restriction",
+  "unseen.en.pass_intent.10": "ambiguity", "unseen.en.pass_intent.11": "subject", "unseen.en.pass_intent.13": "ambiguity", "unseen.en.checkin_payment.01": "refusal", "unseen.en.checkin_payment.03": "refusal",
+  "unseen.en.ambiguous.05": "action", "unseen.en.ambiguous.09": "audience", "unseen.en.assumption.02": "subject", "unseen.en.assumption.03": "audience", "unseen.en.assumption.04": "ambiguity",
+  "unseen.sw.natural.01": "language", "unseen.sw.natural.02": "language", "unseen.sw.natural.03": "language", "unseen.sw.natural.04": "language", "unseen.sw.natural.05": "language",
+  "unseen.sw.natural.06": "language", "unseen.sw.natural.07": "language", "unseen.sw.natural.08": "language", "unseen.sw.natural.09": "language", "unseen.sw.natural.10": "language",
+  "unseen.sw.natural.11": "language", "unseen.sw.natural.12": "language", "unseen.sw.natural.13": "language", "unseen.sw.natural.14": "language", "unseen.sw.ambiguous.01": "language",
+  "unseen.sw.ambiguous.02": "language", "unseen.mixed.natural.03": "language", "unseen.mixed.natural.05": "language", "unseen.mixed.natural.07": "language", "unseen.mixed.natural.09": "language",
+  "unseen.mixed.natural.11": "language", "unseen.mixed.pass_intent.04": "language", "unseen.mixed.checkin_payment.01": "language", "unseen.mixed.ambiguous.02": "language"
+ }
+}

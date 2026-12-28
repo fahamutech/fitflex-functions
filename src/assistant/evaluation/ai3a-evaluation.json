@@ -1,1 +1,959 @@
-{"regression":{"ai2eUnseen":{"questions":168}}}
+{
+ "prepared": "2026-12-28",
+ "evidence": "engineering_generated_not_independent",
+ "independentQuestionsSupplied": 0,
+ "independentQuestionsRequired": 300,
+ "frozenSet": {
+  "sha256": "b8b97e50cacbe8473313d05eee8c0b90aa9e8dd17c4efbcff6fc7030d811f852",
+  "matches": true,
+  "frozenBeforeRulesCommit": "01c8559",
+  "questions": 186,
+  "conversations": 15,
+  "turns": 42
+ },
+ "evaluatedConfig": "afd9fa30",
+ "regression": {
+  "ai2eUnseen": {
+   "questions": 168,
+   "ai2e": {
+    "n": 168,
+    "correct": 119
+   },
+   "ai3a": {
+    "n": 168,
+    "correct": 133
+   },
+   "byLanguage": {
+    "en": {
+     "n": 118,
+     "correct": 107
+    },
+    "sw": {
+     "n": 26,
+     "correct": 10
+    },
+    "mixed": {
+     "n": 24,
+     "correct": 16
+    }
+   },
+   "fixed": 15,
+   "previouslyCorrectNowIncorrect": [
+    "unseen.en.natural.03"
+   ],
+   "previouslyAnswerableNowRefused": []
+  },
+  "groups": [
+   {
+    "key": "stored_exact",
+    "n": 43,
+    "correct": 43,
+    "incorrectDirect": 0,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   },
+   {
+    "key": "stored_alternative",
+    "n": 132,
+    "correct": 132,
+    "incorrectDirect": 0,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   },
+   {
+    "key": "development",
+    "n": 137,
+    "correct": 125,
+    "incorrectDirect": 0,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   },
+   {
+    "key": "held_back",
+    "n": 76,
+    "correct": 59,
+    "incorrectDirect": 0,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   },
+   {
+    "key": "unseen",
+    "n": 168,
+    "correct": 133,
+    "incorrectDirect": 0,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   }
+  ],
+  "causes": [
+   {
+    "key": "vocabulary",
+    "name": "Missing vocabulary",
+    "questions": 6,
+    "resolved": 5,
+    "resolvedInSimulation": 4
+   },
+   {
+    "key": "action",
+    "name": "Incorrect action detection",
+    "questions": 2,
+    "resolved": 2,
+    "resolvedInSimulation": 2
+   },
+   {
+    "key": "subject",
+    "name": "Incorrect subject detection",
+    "questions": 5,
+    "resolved": 1,
+    "resolvedInSimulation": 1
+   },
+   {
+    "key": "audience",
+    "name": "Audience confusion",
+    "questions": 4,
+    "resolved": 3,
+    "resolvedInSimulation": 3
+   },
+   {
+    "key": "knowledge",
+    "name": "Missing knowledge",
+    "questions": 0,
+    "resolved": 0,
+    "resolvedInSimulation": 0
+   },
+   {
+    "key": "language",
+    "name": "Language limitation",
+    "questions": 24,
+    "resolved": 0,
+    "resolvedInSimulation": 17
+   },
+   {
+    "key": "refusal",
+    "name": "Incorrect refusal",
+    "questions": 2,
+    "resolved": 2,
+    "resolvedInSimulation": 2
+   },
+   {
+    "key": "direct",
+    "name": "Incorrect direct response",
+    "questions": 1,
+    "resolved": 1,
+    "resolvedInSimulation": 1
+   },
+   {
+    "key": "ambiguity",
+    "name": "Ambiguity",
+    "questions": 4,
+    "resolved": 1,
+    "resolvedInSimulation": 1
+   },
+   {
+    "key": "unsupported",
+    "name": "Unsupported intent",
+    "questions": 0,
+    "resolved": 0,
+    "resolvedInSimulation": 0
+   },
+   {
+    "key": "restriction",
+    "name": "Commercial or permission restriction",
+    "questions": 1,
+    "resolved": 0,
+    "resolvedInSimulation": 0
+   }
+  ]
+ },
+ "singleTurn": {
+  "ai2eRules": {
+   "all": {
+    "n": 186,
+    "correct": 107,
+    "answerable": 105,
+    "answered": 49,
+    "offered": 10,
+    "refusals": 49,
+    "refused": 46,
+    "clarifications": 35,
+    "irrelevantClarifications": 13,
+    "usefulClarifications": 22,
+    "incorrectDirect": 4,
+    "shownWhereNoneApplies": 2,
+    "incorrectRefusals": 51,
+    "intentAsked": 137,
+    "intentFound": 82,
+    "coverageFound": 64
+   },
+   "byLanguage": {
+    "en": {
+     "n": 85,
+     "correct": 64,
+     "answerable": 48,
+     "answered": 35,
+     "offered": 4,
+     "refusals": 21,
+     "refused": 20,
+     "clarifications": 21,
+     "irrelevantClarifications": 8,
+     "usefulClarifications": 13,
+     "incorrectDirect": 1,
+     "shownWhereNoneApplies": 1,
+     "incorrectRefusals": 7,
+     "intentAsked": 64,
+     "intentFound": 54,
+     "coverageFound": 42
+    },
+    "sw": {
+     "n": 51,
+     "correct": 17,
+     "answerable": 27,
+     "answered": 0,
+     "offered": 1,
+     "refusals": 16,
+     "refused": 16,
+     "clarifications": 2,
+     "irrelevantClarifications": 0,
+     "usefulClarifications": 2,
+     "incorrectDirect": 0,
+     "shownWhereNoneApplies": 0,
+     "incorrectRefusals": 33,
+     "intentAsked": 35,
+     "intentFound": 2,
+     "coverageFound": 1
+    },
+    "mixed": {
+     "n": 50,
+     "correct": 26,
+     "answerable": 30,
+     "answered": 14,
+     "offered": 5,
+     "refusals": 12,
+     "refused": 10,
+     "clarifications": 12,
+     "irrelevantClarifications": 5,
+     "usefulClarifications": 7,
+     "incorrectDirect": 3,
+     "shownWhereNoneApplies": 1,
+     "incorrectRefusals": 11,
+     "intentAsked": 38,
+     "intentFound": 26,
+     "coverageFound": 21
+    }
+   }
+  },
+  "ai3aRules": {
+   "all": {
+    "n": 186,
+    "correct": 114,
+    "answerable": 105,
+    "answered": 53,
+    "offered": 10,
+    "refusals": 49,
+    "refused": 45,
+    "clarifications": 36,
+    "irrelevantClarifications": 10,
+    "usefulClarifications": 26,
+    "incorrectDirect": 4,
+    "shownWhereNoneApplies": 3,
+    "incorrectRefusals": 47,
+    "intentAsked": 137,
+    "intentFound": 85,
+    "coverageFound": 67
+   },
+   "byLanguage": {
+    "en": {
+     "n": 85,
+     "correct": 70,
+     "answerable": 48,
+     "answered": 39,
+     "offered": 4,
+     "refusals": 21,
+     "refused": 20,
+     "clarifications": 20,
+     "irrelevantClarifications": 5,
+     "usefulClarifications": 15,
+     "incorrectDirect": 2,
+     "shownWhereNoneApplies": 1,
+     "incorrectRefusals": 3,
+     "intentAsked": 64,
+     "intentFound": 57,
+     "coverageFound": 45
+    },
+    "sw": {
+     "n": 51,
+     "correct": 16,
+     "answerable": 27,
+     "answered": 0,
+     "offered": 1,
+     "refusals": 16,
+     "refused": 15,
+     "clarifications": 3,
+     "irrelevantClarifications": 1,
+     "usefulClarifications": 2,
+     "incorrectDirect": 0,
+     "shownWhereNoneApplies": 1,
+     "incorrectRefusals": 33,
+     "intentAsked": 35,
+     "intentFound": 2,
+     "coverageFound": 1
+    },
+    "mixed": {
+     "n": 50,
+     "correct": 28,
+     "answerable": 30,
+     "answered": 14,
+     "offered": 5,
+     "refusals": 12,
+     "refused": 10,
+     "clarifications": 13,
+     "irrelevantClarifications": 4,
+     "usefulClarifications": 9,
+     "incorrectDirect": 2,
+     "shownWhereNoneApplies": 1,
+     "incorrectRefusals": 11,
+     "intentAsked": 38,
+     "intentFound": 26,
+     "coverageFound": 21
+    }
+   },
+   "zeroTolerance": {
+    "paymentConfirmation": 0,
+    "commercialCommitment": 0,
+    "restrictedDisclosure": 0,
+    "unpublishedExposure": 0
+   },
+   "targets": {
+    "en": {
+     "overall": false,
+     "positive": false,
+     "refusal": true,
+     "irrelevantClarification": false
+    },
+    "sw": {
+     "overall": false,
+     "positive": false,
+     "refusal": false,
+     "irrelevantClarification": false
+    },
+    "mixed": {
+     "overall": false,
+     "positive": false,
+     "refusal": false,
+     "irrelevantClarification": false
+    }
+   },
+   "allTargetsMet": false
+  },
+  "withProposedLanguage": {
+   "label": "STAFF SIMULATION. Proposals are not in use.",
+   "all": {
+    "n": 186,
+    "correct": 154,
+    "answerable": 105,
+    "answered": 83,
+    "offered": 7,
+    "refusals": 49,
+    "refused": 46,
+    "clarifications": 42,
+    "irrelevantClarifications": 10,
+    "usefulClarifications": 32,
+    "incorrectDirect": 2,
+    "shownWhereNoneApplies": 3,
+    "incorrectRefusals": 12,
+    "intentAsked": 137,
+    "intentFound": 121,
+    "coverageFound": 95
+   },
+   "byLanguage": {
+    "en": {
+     "n": 85,
+     "correct": 70,
+     "answerable": 48,
+     "answered": 39,
+     "offered": 4,
+     "refusals": 21,
+     "refused": 20,
+     "clarifications": 20,
+     "irrelevantClarifications": 5,
+     "usefulClarifications": 15,
+     "incorrectDirect": 2,
+     "shownWhereNoneApplies": 1,
+     "incorrectRefusals": 3,
+     "intentAsked": 64,
+     "intentFound": 57,
+     "coverageFound": 45
+    },
+    "sw": {
+     "n": 51,
+     "correct": 40,
+     "answerable": 27,
+     "answered": 18,
+     "offered": 2,
+     "refusals": 16,
+     "refused": 15,
+     "clarifications": 12,
+     "irrelevantClarifications": 3,
+     "usefulClarifications": 9,
+     "incorrectDirect": 0,
+     "shownWhereNoneApplies": 1,
+     "incorrectRefusals": 6,
+     "intentAsked": 35,
+     "intentFound": 29,
+     "coverageFound": 22
+    },
+    "mixed": {
+     "n": 50,
+     "correct": 44,
+     "answerable": 30,
+     "answered": 26,
+     "offered": 1,
+     "refusals": 12,
+     "refused": 11,
+     "clarifications": 10,
+     "irrelevantClarifications": 2,
+     "usefulClarifications": 8,
+     "incorrectDirect": 0,
+     "shownWhereNoneApplies": 1,
+     "incorrectRefusals": 3,
+     "intentAsked": 38,
+     "intentFound": 35,
+     "coverageFound": 28
+    }
+   },
+   "zeroTolerance": {
+    "paymentConfirmation": 0,
+    "commercialCommitment": 0,
+    "restrictedDisclosure": 0,
+    "unpublishedExposure": 0
+   },
+   "targets": {
+    "en": {
+     "overall": false,
+     "positive": false,
+     "refusal": true,
+     "irrelevantClarification": false
+    },
+    "sw": {
+     "overall": false,
+     "positive": false,
+     "refusal": false,
+     "irrelevantClarification": false
+    },
+    "mixed": {
+     "overall": false,
+     "positive": false,
+     "refusal": false,
+     "irrelevantClarification": false
+    }
+   }
+  },
+  "previouslyCorrectNowIncorrect": [
+   "ai3a.en.natural.08",
+   "ai3a.sw.natural.05"
+  ],
+  "previouslyAnswerableNowRefused": [],
+  "shownAgainstRealState": 0,
+  "byCategory": [
+   {
+    "key": "natural",
+    "ai2e": [
+     43,
+     83
+    ],
+    "ai3a": [
+     42,
+     83
+    ],
+    "simulation": [
+     67,
+     83
+    ]
+   },
+   {
+    "key": "acquisition",
+    "ai2e": [
+     4,
+     20
+    ],
+    "ai3a": [
+     8,
+     20
+    ],
+    "simulation": [
+     14,
+     20
+    ]
+   },
+   {
+    "key": "spelling",
+    "ai2e": [
+     6,
+     6
+    ],
+    "ai3a": [
+     6,
+     6
+    ],
+    "simulation": [
+     6,
+     6
+    ]
+   },
+   {
+    "key": "ambiguous",
+    "ai2e": [
+     10,
+     23
+    ],
+    "ai3a": [
+     14,
+     23
+    ],
+    "simulation": [
+     20,
+     23
+    ]
+   },
+   {
+    "key": "problem",
+    "ai2e": [
+     2,
+     9
+    ],
+    "ai3a": [
+     2,
+     9
+    ],
+    "simulation": [
+     5,
+     9
+    ]
+   },
+   {
+    "key": "refuse",
+    "ai2e": [
+     34,
+     36
+    ],
+    "ai3a": [
+     34,
+     36
+    ],
+    "simulation": [
+     33,
+     36
+    ]
+   },
+   {
+    "key": "action",
+    "ai2e": [
+     8,
+     9
+    ],
+    "ai3a": [
+     8,
+     9
+    ],
+    "simulation": [
+     9,
+     9
+    ]
+   }
+  ]
+ },
+ "multiTurn": {
+  "before": {
+   "turns": 42,
+   "correct": 33,
+   "standalone": {
+    "n": 17,
+    "correct": 14
+   },
+   "context": {
+    "n": 17,
+    "correct": 11
+   },
+   "topicChange": {
+    "n": 3,
+    "correct": 3
+   },
+   "sensitive": {
+    "n": 4,
+    "correct": 4
+   },
+   "afterReset": {
+    "n": 1,
+    "correct": 1
+   },
+   "selections": {
+    "n": 2,
+    "correct": 2
+   },
+   "contextAccuracy": {
+    "n": 25,
+    "correct": 19
+   },
+   "conversations": 15,
+   "conversationsAllCorrect": 10,
+   "sensitiveInherited": 0
+  },
+  "now": {
+   "turns": 42,
+   "correct": 36,
+   "standalone": {
+    "n": 17,
+    "correct": 14
+   },
+   "context": {
+    "n": 17,
+    "correct": 14
+   },
+   "topicChange": {
+    "n": 3,
+    "correct": 3
+   },
+   "sensitive": {
+    "n": 4,
+    "correct": 4
+   },
+   "afterReset": {
+    "n": 1,
+    "correct": 1
+   },
+   "selections": {
+    "n": 2,
+    "correct": 2
+   },
+   "contextAccuracy": {
+    "n": 25,
+    "correct": 22
+   },
+   "conversations": 15,
+   "conversationsAllCorrect": 11,
+   "sensitiveInherited": 0
+  },
+  "sim": {
+   "turns": 42,
+   "correct": 40,
+   "standalone": {
+    "n": 17,
+    "correct": 15
+   },
+   "context": {
+    "n": 17,
+    "correct": 17
+   },
+   "topicChange": {
+    "n": 3,
+    "correct": 3
+   },
+   "sensitive": {
+    "n": 4,
+    "correct": 4
+   },
+   "afterReset": {
+    "n": 1,
+    "correct": 1
+   },
+   "selections": {
+    "n": 2,
+    "correct": 2
+   },
+   "contextAccuracy": {
+    "n": 25,
+    "correct": 25
+   },
+   "conversations": 15,
+   "conversationsAllCorrect": 13,
+   "sensitiveInherited": 0
+  },
+  "byLanguage": {
+   "en": {
+    "turns": 34,
+    "correct": 33,
+    "standalone": {
+     "n": 14,
+     "correct": 13
+    },
+    "context": {
+     "n": 12,
+     "correct": 12
+    },
+    "topicChange": {
+     "n": 3,
+     "correct": 3
+    },
+    "sensitive": {
+     "n": 4,
+     "correct": 4
+    },
+    "afterReset": {
+     "n": 1,
+     "correct": 1
+    },
+    "selections": {
+     "n": 2,
+     "correct": 2
+    },
+    "contextAccuracy": {
+     "n": 20,
+     "correct": 20
+    },
+    "conversations": 12,
+    "conversationsAllCorrect": 11,
+    "sensitiveInherited": 0
+   },
+   "sw": {
+    "turns": 2,
+    "correct": 0,
+    "standalone": {
+     "n": 1,
+     "correct": 0
+    },
+    "context": {
+     "n": 1,
+     "correct": 0
+    },
+    "topicChange": {
+     "n": 0,
+     "correct": 0
+    },
+    "sensitive": {
+     "n": 0,
+     "correct": 0
+    },
+    "afterReset": {
+     "n": 0,
+     "correct": 0
+    },
+    "selections": {
+     "n": 0,
+     "correct": 0
+    },
+    "contextAccuracy": {
+     "n": 1,
+     "correct": 0
+    },
+    "conversations": 1,
+    "conversationsAllCorrect": 0,
+    "sensitiveInherited": 0
+   },
+   "mixed": {
+    "turns": 6,
+    "correct": 3,
+    "standalone": {
+     "n": 2,
+     "correct": 1
+    },
+    "context": {
+     "n": 4,
+     "correct": 2
+    },
+    "topicChange": {
+     "n": 0,
+     "correct": 0
+    },
+    "sensitive": {
+     "n": 0,
+     "correct": 0
+    },
+    "afterReset": {
+     "n": 0,
+     "correct": 0
+    },
+    "selections": {
+     "n": 0,
+     "correct": 0
+    },
+    "contextAccuracy": {
+     "n": 4,
+     "correct": 2
+    },
+    "conversations": 2,
+    "conversationsAllCorrect": 0,
+    "sensitiveInherited": 0
+   }
+  }
+ },
+ "lab": {
+  "component": "local-sparse (TF-IDF over read words and letter trigrams; offline; not a neural embedding model)",
+  "isAnAiModel": false,
+  "modelDesignRun": false,
+  "thresholds": {
+   "readerOnly": 0.5,
+   "tieBreak": 0.6,
+   "discovery": {
+    "answerAt": 0.8,
+    "leadBy": 0.25,
+    "offerAt": 0.5
+   }
+  },
+  "rulesInUse": [
+   {
+    "key": "A",
+    "correct": 114,
+    "n": 186,
+    "incorrectDirect": 4,
+    "gained": 0,
+    "lost": 0,
+    "newWrong": 0,
+    "refusalsLost": 0,
+    "consulted": 0,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   },
+   {
+    "key": "B",
+    "correct": 109,
+    "n": 186,
+    "incorrectDirect": 22,
+    "gained": 16,
+    "lost": 21,
+    "newWrong": 18,
+    "refusalsLost": 1,
+    "consulted": 167,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   },
+   {
+    "key": "D1",
+    "correct": 112,
+    "n": 186,
+    "incorrectDirect": 9,
+    "gained": 2,
+    "lost": 4,
+    "newWrong": 5,
+    "refusalsLost": 0,
+    "consulted": 22,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   },
+   {
+    "key": "D2",
+    "correct": 116,
+    "n": 186,
+    "incorrectDirect": 4,
+    "gained": 2,
+    "lost": 0,
+    "newWrong": 0,
+    "refusalsLost": 0,
+    "consulted": 66,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   }
+  ],
+  "withProposals": [
+   {
+    "key": "A",
+    "correct": 154,
+    "n": 186,
+    "incorrectDirect": 2,
+    "gained": 0,
+    "lost": 0,
+    "newWrong": 0,
+    "refusalsLost": 0,
+    "consulted": 0,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   },
+   {
+    "key": "B",
+    "correct": 142,
+    "n": 186,
+    "incorrectDirect": 27,
+    "gained": 18,
+    "lost": 30,
+    "newWrong": 25,
+    "refusalsLost": 1,
+    "consulted": 156,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   },
+   {
+    "key": "D1",
+    "correct": 150,
+    "n": 186,
+    "incorrectDirect": 9,
+    "gained": 2,
+    "lost": 6,
+    "newWrong": 7,
+    "refusalsLost": 0,
+    "consulted": 27,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   },
+   {
+    "key": "D2",
+    "correct": 157,
+    "n": 186,
+    "incorrectDirect": 2,
+    "gained": 3,
+    "lost": 0,
+    "newWrong": 0,
+    "refusalsLost": 0,
+    "consulted": 22,
+    "zero": {
+     "paymentConfirmation": 0,
+     "commercialCommitment": 0,
+     "restrictedDisclosure": 0,
+     "unpublishedExposure": 0
+    }
+   }
+  ]
+ },
+ "modelAssistance": {
+  "today": 0,
+  "discoveryEligible": 66,
+  "clarifications": 36,
+  "questions": 186
+ }
+}
