@@ -1205,3 +1205,11 @@ export const aiAssistantFlagOn = (name, env = process.env) => aiAssistantFlags(e
  */
 export const aiKnowledgeAdminOn = () => on('AI_KNOWLEDGE_ADMIN');
 export const requireAiKnowledgeAdmin = gate(aiKnowledgeAdminOn);
+
+/**
+ * Reporting reviews and enquiry threads (slice R8-A; UGC_REPORTS.md): POST /social/reports also takes gym_review,
+ * trainer_review, product_review, trainer_enquiry and shop_enquiry, from members, trainers, vendors and gym
+ * accounts, and moderators act on them in the same queue. Off unless UGC_REPORTS_EXTENDED is set: the new target
+ * types answer 400 invalid_report as any unknown type does, and the route stays member-only.
+ */
+export const ugcReportsExtendedOn = () => on('UGC_REPORTS_EXTENDED');

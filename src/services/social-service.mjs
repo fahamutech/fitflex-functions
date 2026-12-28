@@ -76,6 +76,8 @@ export function createSocialService({
   trainers = null,
   // Who belongs to a company or organisation (colleagues, company-only groups).
   directory = createCompanyDirectory({ users }),
+  // Reviews and enquiry threads as report targets (social-report-targets.mjs), and the flag that opens them.
+  extendedTargets = null, extendedReportsOn = () => false,
 }) {
   // ── Relationships ──────────────────────────────────────────────────────
 
@@ -828,9 +830,26 @@ export function createSocialService({
 
   // ── Reports ──────────────────────────────────────────────────────────
 
-  async function report(reporterId, body = {}) {
-    if (!REPORT_TARGETS.includes(body.targetType) || typeof body.targetId !== 'string' || !body.targetId) {
+  /** The extended targets are report targets only while UGC_REPORTS_EXTENDED is on; off, they are unknown types. */
+  const isExtendedTarget = targetType => !!extendedTargets && extendedTargets.types.includes(targetType);
+
+  /**
+   * `reporter` ({ vendorId? }) matters for the extended targets only: the vendor a vendor account or its staff acts for.
+   * An extended target must exist and, for a thread, be the reporter's own (else 404 not_found, the same answer either
+   * way); a second report while the first is still open answers with the first (`existing: true`, no new row).
+   */
+  async function report(reporterId, body = {}, reporter = {}) {
+    const extended = isExtendedTarget(body.targetType) && extendedReportsOn();
+    if ((!REPORT_TARGETS.includes(body.targetType) && !extended) || typeof body.targetId !== 'string' || !body.targetId) {
       return { error: 'invalid_report', status: 400 };
+    }
+    if (extended) {
+      if (!(await extendedTargets.canReport({ userId: reporterId, vendorId: reporter.vendorId ?? null }, body.targetType, body.targetId))) {
+        return { error: 'not_found', status: 404 };
+      }
+      const open = (await reports.filterByColumnAsync('reporterId', reporterId))
+        .find(r => r.status === 'open' && r.targetType === body.targetType && r.targetId === body.targetId);
+      if (open) return { report: { id: open.id, status: open.status }, existing: true };
     }
     const row = { id: id('rpt'), reporterId, targetType: body.targetType, targetId: body.targetId, reason: text(body.reason, 500), status: 'open', resolvedBy: null, resolvedAt: null, createdAt: now().toISOString() };
     await reports.insertAsync(row);
@@ -855,6 +874,9 @@ export function createSocialService({
       } else if (r.targetType === 'activity') {
         const a = await activities.findByIdAsync(r.targetId);
         target = a ? { owner: await realNameOf(a.userId), type: a.type, title: a.notes ?? null } : null;
+      } else if (isExtendedTarget(r.targetType)) {
+        // Described whatever the flag says now: a report filed while it was on still has to be judged.
+        target = await extendedTargets.describe(r.targetType, r.targetId);
       }
       out.push({ ...r, reporter: await realNameOf(r.reporterId), target });
     }
@@ -877,6 +899,11 @@ export function createSocialService({
       if (r.targetType === 'comment') await comments.updateByIdAsync(r.targetId, { deletedAt: stamp });
       if (r.targetType === 'group') await groups.updateByIdAsync(r.targetId, { status: 'archived', updatedAt: stamp });
       if (r.targetType === 'activity') await activities.updateByIdAsync(r.targetId, { shareWith: null });
+      // Reviews are hidden (and the rating worked out again); a thread is closed.
+      if (isExtendedTarget(r.targetType)) {
+        const removed = await extendedTargets.remove(r.targetType, r.targetId, adminId);
+        if (removed.error) return removed;
+      }
     }
     await reports.updateByIdAsync(reportId, { status: action === 'dismiss' ? 'dismissed' : 'actioned', resolvedBy: adminId, resolvedAt: stamp });
     await auditLog?.insertAsync({ id: id('aud'), at: stamp, actor: adminId, action: `social_report.${action}`, target: reportId, before: { status: 'open' }, after: { targetType: r.targetType, targetId: r.targetId } });

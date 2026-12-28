@@ -123,6 +123,8 @@ import { createWorkoutExerciseService } from '../services/training/workout-exerc
 import { createTrainerPlanService } from '../services/training/trainer-plan-service.mjs';
 import { createExerciseAdminService } from '../services/training/exercise-admin-service.mjs';
 import { createSocialService } from '../services/social-service.mjs';
+import { createSocialReportTargets } from '../services/social-report-targets.mjs';
+import { ugcReportsExtendedOn } from '../shared/feature-flags.mjs';
 import { createUsernameService } from '../services/username-service.mjs';
 import { createFriendInvitationService } from '../services/friend-invitation-service.mjs';
 import { createGymPassService } from '../services/gym-pass-service.mjs';
@@ -1163,7 +1165,13 @@ export const favoriteService = createFavoriteService({ users, gyms });
 export const companyDirectory = createCompanyDirectory({ users, corporateEmployees, beneficiaries: b2bBeneficiaries });
 // Member usernames (flag MEMBER_USERNAMES): the endpoints are off until it is set.
 export const usernameService = createUsernameService({ memberUsernames, usernameReleases, users, trainers, gyms, auditLog });
+// Reviews and enquiry threads as report targets (UGC_REPORTS_EXTENDED; UGC_REPORTS.md).
+export const socialReportTargets = createSocialReportTargets({
+  gymReviews, trainerReviews, productReviews, trainerEngagements, marketplaceEnquiries,
+  gyms, trainers, products, users, gymReviewService, trainerReviewService, shopService,
+});
 export const socialService = createSocialService({
+  extendedTargets: socialReportTargets, extendedReportsOn: ugcReportsExtendedOn,
   usernames: usernameService, directory: companyDirectory, trainers,
   users, activities, follows, blocks, profiles: socialProfiles, groups: socialGroups,
   groupMembers: socialGroupMembers, kudos: activityKudos, comments: activityComments, views: activityViews, reports: socialReports,

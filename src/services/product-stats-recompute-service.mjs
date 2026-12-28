@@ -4,7 +4,7 @@
 // Before functions#178 a vendor could type these on product create. Since then the server alone keeps them:
 //
 //   rating / reviewCount — shop-service reviewProduct(): after a review is saved, reviewCount = number of
-//     ProductReview rows for the product, rating = their plain average (sum / count, no rounding in code;
+//     published ProductReview rows for the product (status 'published'; a moderator can hide one), rating = their plain average (sum / count, no rounding in code;
 //     the column is numeric(3,2), so Postgres stores it rounded half away from zero to 2 decimals).
 //     No rows → the create path's 0 / 0.
 //
@@ -64,7 +64,8 @@ export function createProductStatsRecomputeService({ db, now = () => new Date() 
     if (!rows.length) return [];
     const productIds = rows.map(r => r.id);
 
-    const reviews = await q('ProductReview').whereIn('productId', productIds).groupBy('productId')
+    // Published reviews only: one a moderator hid leaves the rating and the count (shop-service recalcProductRating).
+    const reviews = await q('ProductReview').whereIn('productId', productIds).where('status', 'published').groupBy('productId')
       .select('productId', q.raw('COUNT(*)::int AS n'), q.raw('(SUM(rating)::numeric / COUNT(*))::numeric(3,2) AS avg'));
     const sold = (await q.raw(`
       SELECT i->>'productId' AS "productId", SUM(${LINE_QTY})::bigint AS qty

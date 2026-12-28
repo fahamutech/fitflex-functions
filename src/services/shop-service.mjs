@@ -72,6 +72,8 @@ export function buyerOrderView(order) {
   return view;
 }
 /** A review as the public sees it: no buyer or order identifiers. */
+/** Only published reviews are shown or counted; a moderator can hide one (ProductReview.status). Rows from before the column count as published. */
+export const isPublishedReview = review => (review?.status ?? 'published') === 'published';
 export const publicReview = ({ id, productId, rating, comment, createdAt }) => ({ id, productId, rating, comment, createdAt });
 const bool = value => value === true || value === 'true' || value === '1' ? true : value === false || value === 'false' || value === '0' ? false : undefined;
 // The seller's own price (discount price when below the price). Same rule as before flash sales; with
@@ -158,7 +160,7 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
   buyerRefs ||= createMemoryVendorBuyerRefStore();
   marketplaceEnquiries ||= { filterAsync: async () => [], findByIdAsync: async () => null };
   marketplaceNotifications ||= { insertAsync: async row => row, filterAsync: async () => [] };
-  productReviews ||= { insertAsync: async row => row, filterAsync: async () => [], findAsync: async () => null };
+  productReviews ||= { insertAsync: async row => row, filterAsync: async () => [], findAsync: async () => null, findByIdAsync: async () => null };
 
   async function notify(userId, type, data = {}) {
     return marketplaceNotifications.insertAsync({ id: makeId('ntf'), userId, type, data, read: false, createdAt: nowIso() });
@@ -256,7 +258,7 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
     const profile = publicProfile(await getVendorProfile(vendorId));
     if (!profile) return null;
     const storeProducts = await listProducts({ vendorId });
-    const reviews = (await productReviews.filterAsync(review => storeProducts.some(product => product.id === review.productId))).map(publicReview);
+    const reviews = (await productReviews.filterAsync(review => isPublishedReview(review) && storeProducts.some(product => product.id === review.productId))).map(publicReview);
     const rating = reviews.length ? reviews.reduce((sum, review) => sum + Number(review.rating || 0), 0) / reviews.length : 0;
     return { ...profile, rating, reviewCount: reviews.length, products: storeProducts, reviews };
   }
@@ -310,7 +312,7 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
     const product = await products.findByIdAsync(productId);
     if (!product || product.deletedAt) return null;
     if (!includeUnlisted && !(await listProducts({})).some(row => row.id === productId)) return null;
-    const reviews = (await productReviews.filterAsync(review => review.productId === productId)).map(publicReview);
+    const reviews = (await productReviews.filterAsync(review => review.productId === productId && isPublishedReview(review))).map(publicReview);
     const vendorUser = await users.findByIdAsync(product.vendorId);
     // Flash sales (flag on): the listed product is priced now; an unlisted one never gets a sale price.
     const base = includeUnlisted ? withoutTargets(product) : (await priced([withoutTargets(product)]))[0];
@@ -1743,9 +1745,26 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
     if (!order || order.buyerId !== buyerId || !['delivered', 'fulfilled'].includes(order.status) || !(order.items || []).some(item => item.productId === productId)) return { error: 'review_not_allowed', status: 403 };
     if (await productReviews.findAsync(review => review.buyerId === buyerId && review.orderId === orderId && review.productId === productId)) return { error: 'review_already_exists', status: 409 };
     const review = await productReviews.insertAsync({ id: makeId('rev'), buyerId, orderId, productId, rating: score, comment: String(comment || '').trim() || null, createdAt: nowIso() });
-    const reviews = await productReviews.filterAsync(item => item.productId === productId);
-    await products.updateByIdAsync(productId, { rating: reviews.reduce((sum, item) => sum + Number(item.rating), 0) / reviews.length, reviewCount: reviews.length, updatedAt: nowIso() });
+    await recalcProductRating(productId);
     return { review, status: 201 };
+  }
+  /** Product.rating / reviewCount from the product's published reviews (plain average; none → 0 / 0, as on create). */
+  async function recalcProductRating(productId) {
+    const reviews = await productReviews.filterAsync(item => item.productId === productId && isPublishedReview(item));
+    const rating = reviews.length ? reviews.reduce((sum, item) => sum + Number(item.rating), 0) / reviews.length : 0;
+    await products.updateByIdAsync(productId, { rating, reviewCount: reviews.length, updatedAt: nowIso() });
+    return { productId, rating, reviewCount: reviews.length };
+  }
+  /** Moderation (reports queue, UGC_REPORTS.md): hide | restore a product review, then work the product's rating out again. */
+  async function moderateProductReview({ reviewId, action, adminId }) {
+    const map = { hide: 'hidden', restore: 'published' };
+    if (!map[action]) return { error: 'invalid_action', status: 400 };
+    const review = await productReviews.findByIdAsync(reviewId);
+    if (!review) return { error: 'review_not_found', status: 404 };
+    await productReviews.updateByIdAsync(reviewId, { status: map[action], moderatedBy: adminId ?? null, moderatedAt: nowIso() });
+    await recalcProductRating(review.productId);
+    await auditLog?.insertAsync?.({ id: randomUUID(), at: nowIso(), actor: adminId ?? null, action: `product_review_${action}`, target: reviewId, before: { status: review.status ?? 'published' }, after: { status: map[action] } });
+    return { ok: true, reviewId, status: map[action] };
   }
   async function orderInvoice({ buyerId, orderId }) {
     const order = await shopOrders.findByIdAsync(orderId);
@@ -1761,5 +1780,5 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
     return (await marketplaceNotifications.filterAsync(notification => notification.userId === userId)).sort((a, b) => +new Date(b.createdAt || 0) - +new Date(a.createdAt || 0));
   }
 
-  return { lookupProductCode, canSeeCost, afterStockMoved, notifyVendor, vendorListProducts, adjustStock, stockMovements, lowStock, getVendorProfile, saveVendorProfile, getVendorStore, listProducts, getProduct, upsertProduct, duplicateProduct, deleteProduct, adminListProducts, adminCreateProduct, adminUpdateProductListing, adminListVendors, adminUpdateVendor, createOrder, applyPaymentToOrder, expireStaleReservations, buyerCancelOrder, markOrderRefunded, raiseMissingRefund, repairOrderPayment, checkOrderPayment, checkOrderPrompt, myOrders, vendorOrders, vendorOrdersPage, vendorOrder, canSeeOrderMoney, vendorMe, updateOrderStatus, vendorPayments, vendorStatement, sendEnquiry, vendorEnquiries, replyEnquiry, resolveEnquiry, createVendorStaff, listVendorStaff, disableVendorStaff, canStaff, authorizeStaff, isActiveStaff, vendorProfileFor, reviewProduct, orderInvoice, reorder, notifications };
+  return { lookupProductCode, canSeeCost, afterStockMoved, notifyVendor, vendorListProducts, adjustStock, stockMovements, lowStock, getVendorProfile, saveVendorProfile, getVendorStore, listProducts, getProduct, upsertProduct, duplicateProduct, deleteProduct, adminListProducts, adminCreateProduct, adminUpdateProductListing, adminListVendors, adminUpdateVendor, createOrder, applyPaymentToOrder, expireStaleReservations, buyerCancelOrder, markOrderRefunded, raiseMissingRefund, repairOrderPayment, checkOrderPayment, checkOrderPrompt, myOrders, vendorOrders, vendorOrdersPage, vendorOrder, canSeeOrderMoney, vendorMe, updateOrderStatus, vendorPayments, vendorStatement, sendEnquiry, vendorEnquiries, replyEnquiry, resolveEnquiry, createVendorStaff, listVendorStaff, disableVendorStaff, canStaff, authorizeStaff, isActiveStaff, vendorProfileFor, reviewProduct, moderateProductReview, orderInvoice, reorder, notifications };
 }
