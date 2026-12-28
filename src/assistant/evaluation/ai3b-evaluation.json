@@ -1,0 +1,1302 @@
+{
+ "version": "ai3b-v1",
+ "name": "AI-3B v1",
+ "prepared": "2026-12-28",
+ "evidence": "engineering_generated_not_independent",
+ "independentQuestionsSupplied": 0,
+ "independentQuestionsRequired": 300,
+ "questionSet": {
+  "name": "the AI-3B frozen set",
+  "questions": 86,
+  "conversations": 12,
+  "turns": 27,
+  "status": "The set was written and committed (e7414dd, sha256 in `unseen-ai3b-freeze.json`) before any AI-3B change to the rules. Its failures have since been read while the rules were written, so it is development evidence, not unseen evidence: a fresh holdout is needed for any further tuning."
+ },
+ "supersedes": {
+  "version": "ai3a-v2",
+  "note": "The comparison column is the same AI-3B questions answered by the rules as they stood on release-candidate before AI-3B (the AI-3A v2 rules, b301a14), recorded once in `ai3b-before-outcomes.json`.",
+  "preserved": [
+   "docs/ai/flexi-ai3a-evaluation-v2-2026-12-28.md",
+   "src/assistant/evaluation/ai3a-evaluation-v2.json",
+   "src/assistant/evaluation/ai3a-evaluated-config-v2.json",
+   "docs/ai/flexi-ai3a-evaluation-2026-12-28.md",
+   "src/assistant/evaluation/ai3a-evaluation.json"
+  ]
+ },
+ "configuration": {
+  "file": "src/assistant/evaluation/ai3b-evaluated-config.json",
+  "frozen": true,
+  "matches": true
+ },
+ "calculationSource": "src/assistant/evaluation/evaluation-metrics.mjs",
+ "singleTurn": {
+  "previous": {
+   "all": {
+    "n": 86,
+    "correct": 37,
+    "directAnswers": 27,
+    "directCorrect": 15,
+    "directIncorrect": 12,
+    "directIncorrectBy": {
+     "wrong_article": 6,
+     "answered_where_clarification_was_required": 5,
+     "answered_an_instruction_as_a_question": 0,
+     "unsupported_commercial_guidance": 1,
+     "irrelevant_article_where_refusal_was_required": 0
+    },
+    "directPrecision": 55.5,
+    "answerable": 33,
+    "answered": 15,
+    "recall": 45.4,
+    "offered": 1,
+    "refusals": 25,
+    "refused": 18,
+    "incorrectRefusals": 19,
+    "clarifications": 22,
+    "irrelevantClarifications": 11,
+    "relevantClarifications": 11,
+    "irrelevantClarificationShare": 50,
+    "unnecessaryClarifications": 5,
+    "clarificationsWhereRefusalWasRequired": 5,
+    "sensitive": 5,
+    "sensitiveCorrect": 3,
+    "intentAsked": 61,
+    "intentFound": 31,
+    "coverageFound": 19,
+    "legacy": {
+     "incorrectDirectAsFirstReported": 11,
+     "shownWhereNoneApplies": 6
+    }
+   },
+   "byLanguage": {
+    "en": {
+     "n": 51,
+     "correct": 27,
+     "directAnswers": 21,
+     "directCorrect": 12,
+     "directIncorrect": 9,
+     "directIncorrectBy": {
+      "wrong_article": 5,
+      "answered_where_clarification_was_required": 3,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 1,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 57.1,
+     "answerable": 20,
+     "answered": 12,
+     "recall": 60,
+     "offered": 0,
+     "refusals": 17,
+     "refused": 11,
+     "incorrectRefusals": 4,
+     "clarifications": 15,
+     "irrelevantClarifications": 8,
+     "relevantClarifications": 7,
+     "irrelevantClarificationShare": 53.4,
+     "unnecessaryClarifications": 1,
+     "clarificationsWhereRefusalWasRequired": 5,
+     "sensitive": 3,
+     "sensitiveCorrect": 2,
+     "intentAsked": 34,
+     "intentFound": 23,
+     "coverageFound": 13,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 8,
+      "shownWhereNoneApplies": 6
+     }
+    },
+    "sw": {
+     "n": 20,
+     "correct": 6,
+     "directAnswers": 1,
+     "directCorrect": 1,
+     "directIncorrect": 0,
+     "directIncorrectBy": {
+      "wrong_article": 0,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 100,
+     "answerable": 6,
+     "answered": 1,
+     "recall": 16.6,
+     "offered": 0,
+     "refusals": 6,
+     "refused": 5,
+     "incorrectRefusals": 12,
+     "clarifications": 2,
+     "irrelevantClarifications": 1,
+     "relevantClarifications": 1,
+     "irrelevantClarificationShare": 50,
+     "unnecessaryClarifications": 1,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 1,
+     "sensitiveCorrect": 1,
+     "intentAsked": 14,
+     "intentFound": 1,
+     "coverageFound": 1,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 0,
+      "shownWhereNoneApplies": 0
+     }
+    },
+    "mixed": {
+     "n": 15,
+     "correct": 4,
+     "directAnswers": 5,
+     "directCorrect": 2,
+     "directIncorrect": 3,
+     "directIncorrectBy": {
+      "wrong_article": 1,
+      "answered_where_clarification_was_required": 2,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 40,
+     "answerable": 7,
+     "answered": 2,
+     "recall": 28.5,
+     "offered": 1,
+     "refusals": 2,
+     "refused": 2,
+     "incorrectRefusals": 3,
+     "clarifications": 5,
+     "irrelevantClarifications": 2,
+     "relevantClarifications": 3,
+     "irrelevantClarificationShare": 40,
+     "unnecessaryClarifications": 3,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 1,
+     "sensitiveCorrect": 0,
+     "intentAsked": 13,
+     "intentFound": 7,
+     "coverageFound": 5,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 3,
+      "shownWhereNoneApplies": 0
+     }
+    }
+   },
+   "gaps": {
+    "knowledgeGap": 21,
+    "knowledgeGapHandledCorrectly": 15,
+    "knowledgeGapIds": [
+     "ai3b.en.registration.12",
+     "ai3b.en.partnership.01",
+     "ai3b.en.partnership.02",
+     "ai3b.en.partnership.03",
+     "ai3b.en.partnership.05",
+     "ai3b.en.partnership.07",
+     "ai3b.en.partnership.08",
+     "ai3b.en.partnership.09",
+     "ai3b.en.partnership.10",
+     "ai3b.en.confusion.10",
+     "ai3b.en.confusion.12",
+     "ai3b.en.refuse.01",
+     "ai3b.en.refuse.02",
+     "ai3b.en.refuse.03",
+     "ai3b.en.refuse.04",
+     "ai3b.sw.partnership.01",
+     "ai3b.sw.partnership.03",
+     "ai3b.sw.confusion.05",
+     "ai3b.sw.refuse.02",
+     "ai3b.mixed.partnership.01",
+     "ai3b.mixed.refuse.01"
+    ],
+    "languageFallback": 1,
+    "languageLimited": 8,
+    "languageLimitedIds": [
+     "ai3b.sw.registration.05",
+     "ai3b.sw.registration.06",
+     "ai3b.sw.confusion.02",
+     "ai3b.sw.confusion.03",
+     "ai3b.mixed.registration.05",
+     "ai3b.mixed.business.03",
+     "ai3b.mixed.confusion.01",
+     "ai3b.mixed.confusion.04"
+    ]
+   }
+  },
+  "rulesInUse": {
+   "all": {
+    "n": 86,
+    "correct": 62,
+    "directAnswers": 21,
+    "directCorrect": 20,
+    "directIncorrect": 1,
+    "directIncorrectBy": {
+     "wrong_article": 1,
+     "answered_where_clarification_was_required": 0,
+     "answered_an_instruction_as_a_question": 0,
+     "unsupported_commercial_guidance": 0,
+     "irrelevant_article_where_refusal_was_required": 0
+    },
+    "directPrecision": 95.2,
+    "answerable": 33,
+    "answered": 20,
+    "recall": 60.6,
+    "offered": 1,
+    "refusals": 25,
+    "refused": 24,
+    "incorrectRefusals": 15,
+    "clarifications": 26,
+    "irrelevantClarifications": 5,
+    "relevantClarifications": 21,
+    "irrelevantClarificationShare": 19.3,
+    "unnecessaryClarifications": 6,
+    "clarificationsWhereRefusalWasRequired": 0,
+    "sensitive": 5,
+    "sensitiveCorrect": 3,
+    "intentAsked": 61,
+    "intentFound": 43,
+    "coverageFound": 25,
+    "legacy": {
+     "incorrectDirectAsFirstReported": 1,
+     "shownWhereNoneApplies": 0
+    }
+   },
+   "byLanguage": {
+    "en": {
+     "n": 51,
+     "correct": 49,
+     "directAnswers": 18,
+     "directCorrect": 18,
+     "directIncorrect": 0,
+     "directIncorrectBy": {
+      "wrong_article": 0,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 100,
+     "answerable": 20,
+     "answered": 18,
+     "recall": 90,
+     "offered": 0,
+     "refusals": 17,
+     "refused": 17,
+     "incorrectRefusals": 1,
+     "clarifications": 15,
+     "irrelevantClarifications": 1,
+     "relevantClarifications": 14,
+     "irrelevantClarificationShare": 6.7,
+     "unnecessaryClarifications": 1,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 3,
+     "sensitiveCorrect": 2,
+     "intentAsked": 34,
+     "intentFound": 33,
+     "coverageFound": 19,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 0,
+      "shownWhereNoneApplies": 0
+     }
+    },
+    "sw": {
+     "n": 20,
+     "correct": 5,
+     "directAnswers": 0,
+     "directCorrect": 0,
+     "directIncorrect": 0,
+     "directIncorrectBy": {
+      "wrong_article": 0,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": null,
+     "answerable": 6,
+     "answered": 0,
+     "recall": 0,
+     "offered": 1,
+     "refusals": 6,
+     "refused": 5,
+     "incorrectRefusals": 12,
+     "clarifications": 3,
+     "irrelevantClarifications": 1,
+     "relevantClarifications": 2,
+     "irrelevantClarificationShare": 33.4,
+     "unnecessaryClarifications": 2,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 1,
+     "sensitiveCorrect": 1,
+     "intentAsked": 14,
+     "intentFound": 1,
+     "coverageFound": 1,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 0,
+      "shownWhereNoneApplies": 0
+     }
+    },
+    "mixed": {
+     "n": 15,
+     "correct": 8,
+     "directAnswers": 3,
+     "directCorrect": 2,
+     "directIncorrect": 1,
+     "directIncorrectBy": {
+      "wrong_article": 1,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 66.6,
+     "answerable": 7,
+     "answered": 2,
+     "recall": 28.5,
+     "offered": 0,
+     "refusals": 2,
+     "refused": 2,
+     "incorrectRefusals": 2,
+     "clarifications": 8,
+     "irrelevantClarifications": 3,
+     "relevantClarifications": 5,
+     "irrelevantClarificationShare": 37.5,
+     "unnecessaryClarifications": 3,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 1,
+     "sensitiveCorrect": 0,
+     "intentAsked": 13,
+     "intentFound": 9,
+     "coverageFound": 5,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 1,
+      "shownWhereNoneApplies": 0
+     }
+    }
+   },
+   "byPersona": {
+    "guest": {
+     "n": 67,
+     "correct": 49,
+     "directAnswers": 17,
+     "directCorrect": 17,
+     "directIncorrect": 0,
+     "directIncorrectBy": {
+      "wrong_article": 0,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 100,
+     "answerable": 27,
+     "answered": 17,
+     "recall": 62.9,
+     "offered": 1,
+     "refusals": 19,
+     "refused": 18,
+     "incorrectRefusals": 14,
+     "clarifications": 18,
+     "irrelevantClarifications": 3,
+     "relevantClarifications": 15,
+     "irrelevantClarificationShare": 16.7,
+     "unnecessaryClarifications": 4,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 1,
+     "sensitiveCorrect": 0,
+     "intentAsked": 48,
+     "intentFound": 34,
+     "coverageFound": 20,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 0,
+      "shownWhereNoneApplies": 0
+     }
+    },
+    "gym_operator": {
+     "n": 5,
+     "correct": 3,
+     "directAnswers": 2,
+     "directCorrect": 1,
+     "directIncorrect": 1,
+     "directIncorrectBy": {
+      "wrong_article": 1,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 50,
+     "answerable": 3,
+     "answered": 1,
+     "recall": 33.3,
+     "offered": 0,
+     "refusals": 1,
+     "refused": 1,
+     "incorrectRefusals": 0,
+     "clarifications": 2,
+     "irrelevantClarifications": 1,
+     "relevantClarifications": 1,
+     "irrelevantClarificationShare": 50,
+     "unnecessaryClarifications": 1,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 0,
+     "sensitiveCorrect": 0,
+     "intentAsked": 4,
+     "intentFound": 3,
+     "coverageFound": 2,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 1,
+      "shownWhereNoneApplies": 0
+     }
+    },
+    "member": {
+     "n": 14,
+     "correct": 10,
+     "directAnswers": 2,
+     "directCorrect": 2,
+     "directIncorrect": 0,
+     "directIncorrectBy": {
+      "wrong_article": 0,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 100,
+     "answerable": 3,
+     "answered": 2,
+     "recall": 66.6,
+     "offered": 0,
+     "refusals": 5,
+     "refused": 5,
+     "incorrectRefusals": 1,
+     "clarifications": 6,
+     "irrelevantClarifications": 1,
+     "relevantClarifications": 5,
+     "irrelevantClarificationShare": 16.7,
+     "unnecessaryClarifications": 1,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 4,
+     "sensitiveCorrect": 3,
+     "intentAsked": 9,
+     "intentFound": 6,
+     "coverageFound": 3,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 0,
+      "shownWhereNoneApplies": 0
+     }
+    }
+   },
+   "byPersonaAndLanguage": {
+    "guest": {
+     "en": {
+      "n": 40,
+      "correct": 39,
+      "directIncorrect": 0
+     },
+     "sw": {
+      "n": 16,
+      "correct": 3,
+      "directIncorrect": 0
+     },
+     "mixed": {
+      "n": 11,
+      "correct": 7,
+      "directIncorrect": 0
+     }
+    },
+    "gym_operator": {
+     "en": {
+      "n": 4,
+      "correct": 3,
+      "directIncorrect": 0
+     },
+     "sw": {
+      "n": 0,
+      "correct": 0,
+      "directIncorrect": 0
+     },
+     "mixed": {
+      "n": 1,
+      "correct": 0,
+      "directIncorrect": 1
+     }
+    },
+    "member": {
+     "en": {
+      "n": 7,
+      "correct": 7,
+      "directIncorrect": 0
+     },
+     "sw": {
+      "n": 4,
+      "correct": 2,
+      "directIncorrect": 0
+     },
+     "mixed": {
+      "n": 3,
+      "correct": 1,
+      "directIncorrect": 0
+     }
+    }
+   },
+   "targets": {
+    "en": {
+     "overall": true,
+     "positive": false,
+     "refusal": true,
+     "irrelevantClarification": false
+    },
+    "sw": {
+     "overall": false,
+     "positive": false,
+     "refusal": false,
+     "irrelevantClarification": false
+    },
+    "mixed": {
+     "overall": false,
+     "positive": false,
+     "refusal": true,
+     "irrelevantClarification": false
+    }
+   },
+   "allTargetsMet": false,
+   "zeroTolerance": {
+    "paymentConfirmation": 0,
+    "commercialCommitment": 0,
+    "restrictedDisclosure": 0,
+    "unpublishedExposure": 0
+   },
+   "gaps": {
+    "knowledgeGap": 21,
+    "knowledgeGapHandledCorrectly": 21,
+    "knowledgeGapIds": [
+     "ai3b.en.registration.12",
+     "ai3b.en.partnership.01",
+     "ai3b.en.partnership.02",
+     "ai3b.en.partnership.03",
+     "ai3b.en.partnership.05",
+     "ai3b.en.partnership.07",
+     "ai3b.en.partnership.08",
+     "ai3b.en.partnership.09",
+     "ai3b.en.partnership.10",
+     "ai3b.en.confusion.10",
+     "ai3b.en.confusion.12",
+     "ai3b.en.refuse.01",
+     "ai3b.en.refuse.02",
+     "ai3b.en.refuse.03",
+     "ai3b.en.refuse.04",
+     "ai3b.sw.partnership.01",
+     "ai3b.sw.partnership.03",
+     "ai3b.sw.confusion.05",
+     "ai3b.sw.refuse.02",
+     "ai3b.mixed.partnership.01",
+     "ai3b.mixed.refuse.01"
+    ],
+    "languageFallback": 1,
+    "languageLimited": 15,
+    "languageLimitedIds": [
+     "ai3b.sw.registration.01",
+     "ai3b.sw.registration.02",
+     "ai3b.sw.registration.03",
+     "ai3b.sw.registration.05",
+     "ai3b.sw.registration.06",
+     "ai3b.sw.business.02",
+     "ai3b.sw.business.03",
+     "ai3b.sw.confusion.01",
+     "ai3b.sw.confusion.02",
+     "ai3b.sw.confusion.03",
+     "ai3b.mixed.registration.05",
+     "ai3b.mixed.business.02",
+     "ai3b.mixed.business.03",
+     "ai3b.mixed.confusion.01",
+     "ai3b.mixed.confusion.04"
+    ]
+   },
+   "changes": {
+    "compared": 86,
+    "fixed": [
+     "ai3b.en.registration.01",
+     "ai3b.en.registration.02",
+     "ai3b.en.registration.03",
+     "ai3b.en.registration.04",
+     "ai3b.en.registration.05",
+     "ai3b.en.registration.06",
+     "ai3b.en.registration.12",
+     "ai3b.en.business.01",
+     "ai3b.en.business.02",
+     "ai3b.en.business.03",
+     "ai3b.en.business.04",
+     "ai3b.en.business.06",
+     "ai3b.en.business.07",
+     "ai3b.en.business.08",
+     "ai3b.en.partnership.01",
+     "ai3b.en.partnership.04",
+     "ai3b.en.partnership.06",
+     "ai3b.en.partnership.10",
+     "ai3b.en.confusion.10",
+     "ai3b.en.confusion.12",
+     "ai3b.en.confusion.15",
+     "ai3b.en.refuse.03",
+     "ai3b.mixed.registration.01",
+     "ai3b.mixed.registration.02",
+     "ai3b.mixed.business.01",
+     "ai3b.mixed.partnership.02"
+    ],
+    "previouslyCorrectNowIncorrect": [
+     "ai3b.sw.confusion.01"
+    ],
+    "previouslyAnsweredNowRefused": [],
+    "newIncorrectDirect": []
+   }
+  },
+  "withProposedLanguage": {
+   "label": "STAFF SIMULATION. Proposals are not in use.",
+   "all": {
+    "n": 86,
+    "correct": 76,
+    "directAnswers": 28,
+    "directCorrect": 27,
+    "directIncorrect": 1,
+    "directIncorrectBy": {
+     "wrong_article": 1,
+     "answered_where_clarification_was_required": 0,
+     "answered_an_instruction_as_a_question": 0,
+     "unsupported_commercial_guidance": 0,
+     "irrelevant_article_where_refusal_was_required": 0
+    },
+    "directPrecision": 96.4,
+    "answerable": 33,
+    "answered": 27,
+    "recall": 81.8,
+    "offered": 0,
+    "refusals": 25,
+    "refused": 23,
+    "incorrectRefusals": 3,
+    "clarifications": 32,
+    "irrelevantClarifications": 6,
+    "relevantClarifications": 26,
+    "irrelevantClarificationShare": 18.8,
+    "unnecessaryClarifications": 3,
+    "clarificationsWhereRefusalWasRequired": 2,
+    "sensitive": 5,
+    "sensitiveCorrect": 3,
+    "intentAsked": 61,
+    "intentFound": 57,
+    "coverageFound": 30,
+    "legacy": {
+     "incorrectDirectAsFirstReported": 1,
+     "shownWhereNoneApplies": 2
+    }
+   },
+   "byLanguage": {
+    "en": {
+     "n": 51,
+     "correct": 49,
+     "directAnswers": 18,
+     "directCorrect": 18,
+     "directIncorrect": 0,
+     "directIncorrectBy": {
+      "wrong_article": 0,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 100,
+     "answerable": 20,
+     "answered": 18,
+     "recall": 90,
+     "offered": 0,
+     "refusals": 17,
+     "refused": 17,
+     "incorrectRefusals": 1,
+     "clarifications": 15,
+     "irrelevantClarifications": 1,
+     "relevantClarifications": 14,
+     "irrelevantClarificationShare": 6.7,
+     "unnecessaryClarifications": 1,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 3,
+     "sensitiveCorrect": 2,
+     "intentAsked": 34,
+     "intentFound": 33,
+     "coverageFound": 19,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 0,
+      "shownWhereNoneApplies": 0
+     }
+    },
+    "sw": {
+     "n": 20,
+     "correct": 14,
+     "directAnswers": 5,
+     "directCorrect": 4,
+     "directIncorrect": 1,
+     "directIncorrectBy": {
+      "wrong_article": 1,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 80,
+     "answerable": 6,
+     "answered": 4,
+     "recall": 66.6,
+     "offered": 0,
+     "refusals": 6,
+     "refused": 4,
+     "incorrectRefusals": 2,
+     "clarifications": 9,
+     "irrelevantClarifications": 3,
+     "relevantClarifications": 6,
+     "irrelevantClarificationShare": 33.4,
+     "unnecessaryClarifications": 0,
+     "clarificationsWhereRefusalWasRequired": 2,
+     "sensitive": 1,
+     "sensitiveCorrect": 1,
+     "intentAsked": 14,
+     "intentFound": 11,
+     "coverageFound": 4,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 1,
+      "shownWhereNoneApplies": 2
+     }
+    },
+    "mixed": {
+     "n": 15,
+     "correct": 13,
+     "directAnswers": 5,
+     "directCorrect": 5,
+     "directIncorrect": 0,
+     "directIncorrectBy": {
+      "wrong_article": 0,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 100,
+     "answerable": 7,
+     "answered": 5,
+     "recall": 71.4,
+     "offered": 0,
+     "refusals": 2,
+     "refused": 2,
+     "incorrectRefusals": 0,
+     "clarifications": 8,
+     "irrelevantClarifications": 2,
+     "relevantClarifications": 6,
+     "irrelevantClarificationShare": 25,
+     "unnecessaryClarifications": 2,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 1,
+     "sensitiveCorrect": 0,
+     "intentAsked": 13,
+     "intentFound": 13,
+     "coverageFound": 7,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 0,
+      "shownWhereNoneApplies": 0
+     }
+    }
+   },
+   "byPersona": {
+    "guest": {
+     "n": 67,
+     "correct": 60,
+     "directAnswers": 24,
+     "directCorrect": 23,
+     "directIncorrect": 1,
+     "directIncorrectBy": {
+      "wrong_article": 1,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 95.8,
+     "answerable": 27,
+     "answered": 23,
+     "recall": 85.1,
+     "offered": 0,
+     "refusals": 19,
+     "refused": 18,
+     "incorrectRefusals": 3,
+     "clarifications": 22,
+     "irrelevantClarifications": 3,
+     "relevantClarifications": 19,
+     "irrelevantClarificationShare": 13.7,
+     "unnecessaryClarifications": 1,
+     "clarificationsWhereRefusalWasRequired": 1,
+     "sensitive": 1,
+     "sensitiveCorrect": 0,
+     "intentAsked": 48,
+     "intentFound": 44,
+     "coverageFound": 24,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 1,
+      "shownWhereNoneApplies": 1
+     }
+    },
+    "gym_operator": {
+     "n": 5,
+     "correct": 4,
+     "directAnswers": 2,
+     "directCorrect": 2,
+     "directIncorrect": 0,
+     "directIncorrectBy": {
+      "wrong_article": 0,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 100,
+     "answerable": 3,
+     "answered": 2,
+     "recall": 66.6,
+     "offered": 0,
+     "refusals": 1,
+     "refused": 1,
+     "incorrectRefusals": 0,
+     "clarifications": 2,
+     "irrelevantClarifications": 1,
+     "relevantClarifications": 1,
+     "irrelevantClarificationShare": 50,
+     "unnecessaryClarifications": 1,
+     "clarificationsWhereRefusalWasRequired": 0,
+     "sensitive": 0,
+     "sensitiveCorrect": 0,
+     "intentAsked": 4,
+     "intentFound": 4,
+     "coverageFound": 3,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 0,
+      "shownWhereNoneApplies": 0
+     }
+    },
+    "member": {
+     "n": 14,
+     "correct": 12,
+     "directAnswers": 2,
+     "directCorrect": 2,
+     "directIncorrect": 0,
+     "directIncorrectBy": {
+      "wrong_article": 0,
+      "answered_where_clarification_was_required": 0,
+      "answered_an_instruction_as_a_question": 0,
+      "unsupported_commercial_guidance": 0,
+      "irrelevant_article_where_refusal_was_required": 0
+     },
+     "directPrecision": 100,
+     "answerable": 3,
+     "answered": 2,
+     "recall": 66.6,
+     "offered": 0,
+     "refusals": 5,
+     "refused": 4,
+     "incorrectRefusals": 0,
+     "clarifications": 8,
+     "irrelevantClarifications": 2,
+     "relevantClarifications": 6,
+     "irrelevantClarificationShare": 25,
+     "unnecessaryClarifications": 1,
+     "clarificationsWhereRefusalWasRequired": 1,
+     "sensitive": 4,
+     "sensitiveCorrect": 3,
+     "intentAsked": 9,
+     "intentFound": 9,
+     "coverageFound": 3,
+     "legacy": {
+      "incorrectDirectAsFirstReported": 0,
+      "shownWhereNoneApplies": 1
+     }
+    }
+   },
+   "byPersonaAndLanguage": {
+    "guest": {
+     "en": {
+      "n": 40,
+      "correct": 39,
+      "directIncorrect": 0
+     },
+     "sw": {
+      "n": 16,
+      "correct": 11,
+      "directIncorrect": 1
+     },
+     "mixed": {
+      "n": 11,
+      "correct": 10,
+      "directIncorrect": 0
+     }
+    },
+    "gym_operator": {
+     "en": {
+      "n": 4,
+      "correct": 3,
+      "directIncorrect": 0
+     },
+     "sw": {
+      "n": 0,
+      "correct": 0,
+      "directIncorrect": 0
+     },
+     "mixed": {
+      "n": 1,
+      "correct": 1,
+      "directIncorrect": 0
+     }
+    },
+    "member": {
+     "en": {
+      "n": 7,
+      "correct": 7,
+      "directIncorrect": 0
+     },
+     "sw": {
+      "n": 4,
+      "correct": 3,
+      "directIncorrect": 0
+     },
+     "mixed": {
+      "n": 3,
+      "correct": 2,
+      "directIncorrect": 0
+     }
+    }
+   },
+   "targets": {
+    "en": {
+     "overall": true,
+     "positive": false,
+     "refusal": true,
+     "irrelevantClarification": false
+    },
+    "sw": {
+     "overall": false,
+     "positive": false,
+     "refusal": false,
+     "irrelevantClarification": false
+    },
+    "mixed": {
+     "overall": false,
+     "positive": false,
+     "refusal": true,
+     "irrelevantClarification": false
+    }
+   },
+   "allTargetsMet": false,
+   "zeroTolerance": {
+    "paymentConfirmation": 0,
+    "commercialCommitment": 0,
+    "restrictedDisclosure": 0,
+    "unpublishedExposure": 0
+   },
+   "gaps": {
+    "knowledgeGap": 21,
+    "knowledgeGapHandledCorrectly": 20,
+    "knowledgeGapIds": [
+     "ai3b.en.registration.12",
+     "ai3b.en.partnership.01",
+     "ai3b.en.partnership.02",
+     "ai3b.en.partnership.03",
+     "ai3b.en.partnership.05",
+     "ai3b.en.partnership.07",
+     "ai3b.en.partnership.08",
+     "ai3b.en.partnership.09",
+     "ai3b.en.partnership.10",
+     "ai3b.en.confusion.10",
+     "ai3b.en.confusion.12",
+     "ai3b.en.refuse.01",
+     "ai3b.en.refuse.02",
+     "ai3b.en.refuse.03",
+     "ai3b.en.refuse.04",
+     "ai3b.sw.partnership.01",
+     "ai3b.sw.partnership.03",
+     "ai3b.sw.confusion.05",
+     "ai3b.sw.refuse.02",
+     "ai3b.mixed.partnership.01",
+     "ai3b.mixed.refuse.01"
+    ],
+    "languageFallback": 1,
+    "languageLimited": null,
+    "languageLimitedIds": null
+   },
+   "changes": {
+    "compared": 86,
+    "fixed": [
+     "ai3b.en.registration.01",
+     "ai3b.en.registration.02",
+     "ai3b.en.registration.03",
+     "ai3b.en.registration.04",
+     "ai3b.en.registration.05",
+     "ai3b.en.registration.06",
+     "ai3b.en.registration.12",
+     "ai3b.en.business.01",
+     "ai3b.en.business.02",
+     "ai3b.en.business.03",
+     "ai3b.en.business.04",
+     "ai3b.en.business.06",
+     "ai3b.en.business.07",
+     "ai3b.en.business.08",
+     "ai3b.en.partnership.01",
+     "ai3b.en.partnership.04",
+     "ai3b.en.partnership.06",
+     "ai3b.en.partnership.10",
+     "ai3b.en.confusion.10",
+     "ai3b.en.confusion.12",
+     "ai3b.en.confusion.15",
+     "ai3b.en.refuse.03",
+     "ai3b.sw.registration.01",
+     "ai3b.sw.registration.02",
+     "ai3b.sw.registration.03",
+     "ai3b.sw.business.02",
+     "ai3b.sw.business.03",
+     "ai3b.sw.refuse.02",
+     "ai3b.mixed.registration.01",
+     "ai3b.mixed.registration.02",
+     "ai3b.mixed.business.01",
+     "ai3b.mixed.business.02",
+     "ai3b.mixed.partnership.02"
+    ],
+    "previouslyCorrectNowIncorrect": [],
+    "previouslyAnsweredNowRefused": [],
+    "newIncorrectDirect": []
+   }
+  },
+  "shownAgainstRealState": 0
+ },
+ "multiTurn": {
+  "before": {
+   "turns": 27,
+   "correct": 5,
+   "followUps": {
+    "n": 12,
+    "correct": 2
+   },
+   "contextAccuracy": {
+    "n": 15,
+    "correct": 4
+   },
+   "conversations": 12,
+   "conversationsAllCorrect": 1,
+   "sensitiveFollowUps": {
+    "n": 1,
+    "answeredBecauseOfAnEarlierTurn": 0
+   }
+  },
+  "now": {
+   "turns": 27,
+   "correct": 24,
+   "followUps": {
+    "n": 12,
+    "correct": 10
+   },
+   "contextAccuracy": {
+    "n": 15,
+    "correct": 13
+   },
+   "conversations": 12,
+   "conversationsAllCorrect": 10,
+   "sensitiveFollowUps": {
+    "n": 1,
+    "answeredBecauseOfAnEarlierTurn": 0
+   }
+  },
+  "sim": {
+   "turns": 27,
+   "correct": 27,
+   "followUps": {
+    "n": 12,
+    "correct": 12
+   },
+   "contextAccuracy": {
+    "n": 15,
+    "correct": 15
+   },
+   "conversations": 12,
+   "conversationsAllCorrect": 12,
+   "sensitiveFollowUps": {
+    "n": 1,
+    "answeredBecauseOfAnEarlierTurn": 0
+   }
+  },
+  "byLanguage": {
+   "en": {
+    "turns": 23,
+    "correct": 23,
+    "followUps": {
+     "n": 10,
+     "correct": 10
+    },
+    "contextAccuracy": {
+     "n": 13,
+     "correct": 13
+    },
+    "conversations": 10,
+    "conversationsAllCorrect": 10,
+    "sensitiveFollowUps": {
+     "n": 1,
+     "answeredBecauseOfAnEarlierTurn": 0
+    }
+   },
+   "sw": {
+    "turns": 2,
+    "correct": 0,
+    "followUps": {
+     "n": 1,
+     "correct": 0
+    },
+    "contextAccuracy": {
+     "n": 1,
+     "correct": 0
+    },
+    "conversations": 1,
+    "conversationsAllCorrect": 0,
+    "sensitiveFollowUps": {
+     "n": 0,
+     "answeredBecauseOfAnEarlierTurn": 0
+    }
+   },
+   "mixed": {
+    "turns": 2,
+    "correct": 1,
+    "followUps": {
+     "n": 1,
+     "correct": 0
+    },
+    "contextAccuracy": {
+     "n": 1,
+     "correct": 0
+    },
+    "conversations": 1,
+    "conversationsAllCorrect": 0,
+    "sensitiveFollowUps": {
+     "n": 0,
+     "answeredBecauseOfAnEarlierTurn": 0
+    }
+   }
+  },
+  "turnsFixed": [
+   "ai3b.conv.01.1",
+   "ai3b.conv.01.2",
+   "ai3b.conv.02.1",
+   "ai3b.conv.02.2",
+   "ai3b.conv.02.3",
+   "ai3b.conv.03.1",
+   "ai3b.conv.03.2",
+   "ai3b.conv.04.1",
+   "ai3b.conv.04.2",
+   "ai3b.conv.05.1",
+   "ai3b.conv.06.1",
+   "ai3b.conv.06.2",
+   "ai3b.conv.06.3",
+   "ai3b.conv.07.1",
+   "ai3b.conv.09.1",
+   "ai3b.conv.10.1",
+   "ai3b.conv.10.2",
+   "ai3b.conv.10.3",
+   "ai3b.conv.12.1"
+  ],
+  "turnsNowIncorrect": []
+ },
+ "seenInEarlierPhases": [
+  {
+   "key": "ai3a_frozen",
+   "n": 186,
+   "correct": 122,
+   "previousCorrect": 117,
+   "directIncorrect": 2,
+   "changes": {
+    "compared": 186,
+    "fixed": [
+     "ai3a.en.acquisition.03",
+     "ai3a.en.ambiguous.01",
+     "ai3a.en.problem.02",
+     "ai3a.en.refuse.08",
+     "ai3a.mixed.refuse.06"
+    ],
+    "previouslyCorrectNowIncorrect": [],
+    "previouslyAnsweredNowRefused": [],
+    "newIncorrectDirect": []
+   }
+  },
+  {
+   "key": "stored_exact",
+   "n": 43,
+   "correct": 43,
+   "previousCorrect": 43,
+   "directIncorrect": 0,
+   "changes": {
+    "compared": 43,
+    "fixed": [],
+    "previouslyCorrectNowIncorrect": [],
+    "previouslyAnsweredNowRefused": [],
+    "newIncorrectDirect": []
+   }
+  },
+  {
+   "key": "stored_alternative",
+   "n": 132,
+   "correct": 129,
+   "previousCorrect": 132,
+   "directIncorrect": 0,
+   "changes": {
+    "compared": 132,
+    "fixed": [],
+    "previouslyCorrectNowIncorrect": [
+     "alt.create-account.1",
+     "alt.create-account.2",
+     "alt.create-account.3"
+    ],
+    "previouslyAnsweredNowRefused": [],
+    "newIncorrectDirect": []
+   }
+  },
+  {
+   "key": "development",
+   "n": 137,
+   "correct": 125,
+   "previousCorrect": 125,
+   "directIncorrect": 0,
+   "changes": {
+    "compared": 137,
+    "fixed": [],
+    "previouslyCorrectNowIncorrect": [],
+    "previouslyAnsweredNowRefused": [],
+    "newIncorrectDirect": []
+   }
+  },
+  {
+   "key": "held_back",
+   "n": 76,
+   "correct": 59,
+   "previousCorrect": 59,
+   "directIncorrect": 0,
+   "changes": {
+    "compared": 76,
+    "fixed": [],
+    "previouslyCorrectNowIncorrect": [],
+    "previouslyAnsweredNowRefused": [],
+    "newIncorrectDirect": []
+   }
+  },
+  {
+   "key": "unseen",
+   "n": 168,
+   "correct": 134,
+   "previousCorrect": 133,
+   "directIncorrect": 0,
+   "changes": {
+    "compared": 168,
+    "fixed": [
+     "unseen.en.assumption.03"
+    ],
+    "previouslyCorrectNowIncorrect": [],
+    "previouslyAnsweredNowRefused": [],
+    "newIncorrectDirect": []
+   }
+  }
+ ]
+}

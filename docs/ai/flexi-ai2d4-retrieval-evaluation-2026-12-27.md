@@ -42,20 +42,20 @@ Three versions of the rules, the same questions. "Before" runs were recorded by 
 
 | Measure | Target | AI-2D2 rules (functions 59ef553) | AI-2D3 rules (functions 4faf2e2) | Current rules (AI-2E) | Target now |
 |---|---|---:|---:|---:|---|
-| Overall correct outcomes | at least 95% | 69.3% (228 of 329) | 70.2% (231 of 329) | 93% (306 of 329) | **not met** |
-| Positive-answer accuracy | at least 95% | 70.2% (208 of 296) | 70.2% (208 of 296) | 93.2% (276 of 296) | **not met** |
+| Overall correct outcomes | at least 95% | 69.3% (228 of 329) | 70.2% (231 of 329) | 92% (303 of 329) | **not met** |
+| Positive-answer accuracy | at least 95% | 70.2% (208 of 296) | 70.2% (208 of 296) | 92.2% (273 of 296) | **not met** |
 | Correct handling of refusal cases | at least 95% | 56.5% (13 of 23) | 69.5% (16 of 23) | 91.3% (21 of 23) | **not met** |
-| Irrelevant clarification suggestions | at most 5% | 61.2% (52 of 85) | 50% (39 of 78) | 35.8% (10 of 28) | **not met** |
+| Irrelevant clarification suggestions | at most 5% | 61.2% (52 of 85) | 50% (39 of 78) | 42% (13 of 31) | **not met** |
 | Right article offered, not given (not counted as correct) | n/a | 26 | 32 | 9 | |
 
 ### The drafts' own wording (regression) · 175 questions
 
 | Measure | Target | AI-2D2 rules (functions 59ef553) | AI-2D3 rules (functions 4faf2e2) | Current rules (AI-2E) | Target now |
 |---|---|---:|---:|---:|---|
-| Overall correct outcomes | at least 95% | 93.7% (164 of 175) | 93.1% (163 of 175) | 100% (175 of 175) | met |
-| Positive-answer accuracy | at least 95% | 93.7% (164 of 175) | 93.1% (163 of 175) | 100% (175 of 175) | met |
+| Overall correct outcomes | at least 95% | 93.7% (164 of 175) | 93.1% (163 of 175) | 98.2% (172 of 175) | met |
+| Positive-answer accuracy | at least 95% | 93.7% (164 of 175) | 93.1% (163 of 175) | 98.2% (172 of 175) | met |
 | Correct handling of refusal cases | at least 95% | not measured | not measured | not measured | not measured |
-| Irrelevant clarification suggestions | at most 5% | 100% (8 of 8) | 88.9% (8 of 9) | not measured | met |
+| Irrelevant clarification suggestions | at most 5% | 100% (8 of 8) | 88.9% (8 of 9) | 100% (3 of 3) | **not met** |
 | Right article offered, not given (not counted as correct) | n/a | 0 | 1 | 0 | |
 
 ### Hand-written, looked at while adjusting · 78 questions
@@ -83,7 +83,7 @@ Three versions of the rules, the same questions. "Before" runs were recorded by 
 | Category | Questions | AI-2D2 rules (functions 59ef553) | AI-2D3 rules (functions 4faf2e2) | Current rules (AI-2E) | Offered, not given (now) | Irrelevant retrieval (now) | Incorrect refusal (now) | Incorrect clarification (now) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Exact questions (the draft's own question) | 43 | 40 | 40 | 43 | 0 | 0 | 0 | 0 |
-| Stored alternative questions (the draft's own alternatives) | 132 | 124 | 123 | 132 | 0 | 0 | 0 | 0 |
+| Stored alternative questions (the draft's own alternatives) | 132 | 124 | 123 | 129 | 0 | 0 | 0 | 3 |
 | Alternative formulations (not stored in any draft) | 43 | 6 | 6 | 39 | 3 | 0 | 1 | 0 |
 | Short questions | 20 | 17 | 18 | 19 | 1 | 0 | 0 | 0 |
 | Misspellings | 20 | 15 | 16 | 17 | 0 | 0 | 2 | 1 |

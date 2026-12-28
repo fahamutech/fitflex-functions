@@ -769,5 +769,5 @@ test('AC-25: nothing existing uses the assistant, and it adds no route', () => {
   assert.equal([...routes.matchAll(/onGuard:/g)].length, 1, 'one guard, shared by every route');
   assert.doesNotMatch(routes, /method:\s*'(get|post|put|delete)'/, 'no route is declared outside route()');
   // AI-1 added no migration. AI-2A adds exactly one: the dormant knowledge tables (specs/assistant-ai2a-knowledge-db.specs.mjs).
-  assert.deepEqual(readdirSync(join(root, 'db', 'migrations')).filter(f => /assistant|flexi/i.test(f)), ['20270503100000-assistant-knowledge.cjs', '20270504100000-assistant-review-workspace.cjs', '20270505100000-assistant-ai3a-workspace.cjs']);   // the third: AI-3A Kiswahili draft states and review notes (three staff-only tables);   // the second: AI-2E staff review workspace (three staff-only tables)
+  assert.deepEqual(readdirSync(join(root, 'db', 'migrations')).filter(f => /assistant|flexi/i.test(f)), ['20270503100000-assistant-knowledge.cjs', '20270504100000-assistant-review-workspace.cjs', '20270505100000-assistant-ai3a-workspace.cjs', '20270506100000-assistant-ai3b-model-usage.cjs']);   // the third: AI-3A Kiswahili draft states and review notes (three staff-only tables);   // the second: AI-2E staff review workspace (three staff-only tables)
 });

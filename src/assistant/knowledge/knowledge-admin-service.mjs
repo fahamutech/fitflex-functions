@@ -450,7 +450,7 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
     const used = { environment: assume.environment ?? realEnvironment, runtime: { ...realRuntime, ...(internal?.runtime ?? {}), ...controls }, register };
     const role = SIMULATED_CALLERS[who];
     const result = await retrieval.retrieve({
-      query: b.query ?? '', key: b.key ?? null, locale, filters: b.filters ?? {},
+      query: b.query ?? '', key: b.key ?? null, journey: typeof internal?.journey === 'string' ? internal.journey : null, locale, filters: b.filters ?? {},
       session: role ? { sub: 'simulated', userType: role } : null,
       pilot: typeof assume.pilotMember === 'boolean' ? { member: assume.pilotMember } : null,
       eligibility: typeof assume.eligible === 'boolean' ? { allowed: assume.eligible } : null,
