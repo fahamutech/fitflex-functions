@@ -5,6 +5,7 @@
 //   /admin/gym-claims…                          a directory supervisor (directory_manage) or a super-admin
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
+import { requireGymOwner } from '../src/auth/org-authz.mjs';
 import { gymClaimService as svc } from '../src/bootstrap/services.mjs';
 import { parseMultipartRequest } from '../src/infra/storage-client.mjs';
 import { gymClaimsOn } from '../src/shared/feature-flags.mjs';
@@ -14,7 +15,8 @@ import { createVendorLimiter, limitOrNull } from '../src/shared/vendor-rate-limi
 
 const created = new Date().toISOString();
 const on = (_req, res, next) => (gymClaimsOn() ? next() : res.status(404).json({ error: 'feature_disabled' }));
-const owner = [on, requireAuth('gym_operator')];
+// The account holder only, never staff. Someone with no gym yet passes: a claim is how they get one.
+const owner = label => [on, requireAuth('gym_operator'), requireGymOwner(label)];
 const staff = [on, requireAuth('admin'), requireAcl('directory_manage')];
 
 // Per person and minute, checked before anything is read: searches, writes, and uploads.
@@ -37,7 +39,7 @@ const route = (method, path, description, run, { ok = 200, guards }) => ({
     try { return send(res, await run(args(req)), ok); } catch (err) { return failed(res, `${method} ${path}`, err); }
   },
 });
-const own = (method, path, description, run, { ok, limit } = {}) => route(method, path, `Owner (GYM_CLAIMS): ${description}`, run, { ok, guards: limit ? [...owner, limited(limit)] : owner });
+const own = (method, path, description, run, { ok, limit } = {}) => route(method, path, `Owner (GYM_CLAIMS): ${description}`, run, { ok, guards: [...owner(`${method.toUpperCase()} ${path}`), ...(limit ? [limited(limit)] : [])] });
 const admin = (method, path, description, run) => route(method, path, `Admin (GYM_CLAIMS), directory_manage only: ${description}`, run, { guards: staff });
 
 const CLAIM = 'Answers { claim }: id, status (submitted | info_requested | approved | rejected | withdrawn), role, contactPhone, contactEmail, message, reasonCode, note (from FitFlex), gym { id, name, address, area }, evidence [{ id, kind, fileName, mimeType, sizeBytes, status }], can { addEvidence, withdraw, reply }, dates.';
@@ -53,7 +55,7 @@ export const ownerGymClaimReply = own('post', '/owner/gym-claims/:id/reply', `I 
 export const ownerGymClaimEvidence = {
   created, method: 'post', path: '/owner/gym-claims/:id/evidence',
   description: `Owner (GYM_CLAIMS): add a document to my open claim, at most 5. multipart/form-data: file (PDF, JPEG, PNG or WebP, up to 10 MB; the type is read from the file itself), kind = business_licence | tax_certificate | lease_or_bill | letter_of_authority | other. Kept in private storage; only FitFlex reviewers can open it. ${CLAIM} 400 no_file_provided | unsupported_file_type | encrypted_pdf | pdf_with_active_content | unreadable_image; 409 claim_closed | too_many_documents { max }; 413 file_too_large; 429 rate_limited; 503 storage_service_unavailable.`,
-  onGuard: routeGuard('post', [...owner, limited('upload')]),
+  onGuard: routeGuard('post', [...owner('POST /owner/gym-claims/:id/evidence'), limited('upload')]),
   onRequest: async (req, res) => {
     let parsed;
     try { parsed = await parseMultipartRequest(req, { fileSize: DOCUMENT_MAX_BYTES + 1, files: 1, fields: 4, parts: 5, fieldSize: 1024 }); } catch { return res.status(400).json({ error: 'invalid_multipart' }); }
