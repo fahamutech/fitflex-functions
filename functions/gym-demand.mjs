@@ -3,7 +3,6 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { gymDemandService as svc } from '../src/bootstrap/services.mjs';
-import { DIRECTORY, DIRECTORY_MANAGE } from '../src/shared/directory-access.mjs';
 import { gymDemandOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
 import { createVendorLimiter, limitOrNull } from '../src/shared/vendor-rate-limit.mjs';
@@ -26,7 +25,7 @@ const route = (method, path, description, guards, run) => ({
   },
 });
 const member = (method, path, description, run) => route(method, path, `Member (GYM_DEMAND): ${description}`, method === 'get' ? [on, requireAuth('member')] : [on, requireAuth('member'), limited], run);
-const admin = (method, path, description, run) => route(method, path, `Admin (GYM_DEMAND), directory or directory_manage: ${description}`, [on, requireAuth('admin'), requireAcl(DIRECTORY, DIRECTORY_MANAGE)], run);
+const admin = (method, path, description, run) => route(method, path, `Admin (GYM_DEMAND), directory or directory_manage: ${description}`, [on, requireAuth('admin'), requireAcl('directory', 'directory_manage')], run);
 
 export const memberGymRequests = member('get', '/me/gym-requests', 'the listed gyms I asked for: { requests [{ gymId, interests [], notify, createdAt }] }.', a => svc.mine(a));
 export const memberGymRequestSave = member('put', '/directory/gyms/:id/request', 'I want this gym on FitFlex. Body: interests [] = fitflex_pass | gym_plans | classes | personal_training | corporate_wellness, notify (true: one message when it opens). One per member and gym; sending it again changes it. { request }. 404 not_found for a gym that is not publicly listed.', a => svc.ask(a));
