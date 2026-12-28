@@ -22,7 +22,7 @@ const route = (method, path, description, run) => ({
   },
 });
 
-const GYM = 'Answers { gym }: stage (claimed | setup | live | paused), terms { tier, commissionRate, ratePerDay, ratePerWeek, ratePerMonth, perVisitRate } or null, owners [{ id, name, phone, email, verified }], checks [{ key: owner | open | profile | prices | site_visit | tier | agreements | kyc, ok, missing?, status? }], can { start, activate }.';
+const GYM = 'Answers { gym }: stage (claimed | setup | live | paused), terms { tier, commissionRate, ratePerDay, ratePerWeek, ratePerMonth, perVisitRate } or null, owners [{ id, name, phone, email, verified }], kycCaseId (the verification case to open, or null), checks [{ key: owner | open | profile | prices | site_visit | tier | agreements | kyc, ok, missing?, status? }], can { start, activate }.';
 export const adminGymActivations = route('get', '/admin/gym-activation',
   'gyms on their way from the directory to partner, longest waiting first. ?stage = claimed (default) | setup | live | paused, page. { gyms [], total, page, limit, counts }.', a => svc.list(a));
 export const adminGymActivation = route('get', '/admin/gym-activation/:id', `one gym and what it still needs. ${GYM} 404 gym_not_found.`, a => svc.get(a));

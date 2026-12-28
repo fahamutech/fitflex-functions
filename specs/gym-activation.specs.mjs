@@ -138,6 +138,7 @@ test('AC-04 with everything in place the same gym becomes a partner: listed, and
   const { id, owner } = await claimed(); must(await start(id)); await profile(id); await verify(id, owner);
   const ready = await view(id);
   assert.deepEqual([missing(ready), ready.can.activate, ready.owners.map(o => [o.id, o.verified])], [[], true, [[owner, true]]]);
+  assert.equal(ready.kycCaseId, (await db('PartnerKycCase').where({ userId: owner }).first('id')).id);
   const g = must(await activate(id)).gym;
   assert.equal(g.stage, 'live');
   const row = await gymRow(id);

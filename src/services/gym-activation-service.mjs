@@ -91,7 +91,7 @@ export function createGymActivationService({ db, gyms, enabled = () => false, ky
   async function checksFor(gym, q = db) {
     const owners = await ownersOf(q, gym.id);
     const { owner, kyc } = await verified(owners);
-    return { owners, checks: activationChecks({ gym, ownerIds: owners.map(o => o.id), kyc }), kycOwnerId: owner?.id ?? null };
+    return { owners, checks: activationChecks({ gym, ownerIds: owners.map(o => o.id), kyc }), kycOwnerId: owner?.id ?? null, kycCaseId: kyc?.case?.id ?? null };
   }
   /** Keys still missing, for the older state route (gym-state-service), or null when this gym is not handled here. */
   async function problemsOf(gym) {
@@ -118,13 +118,13 @@ export function createGymActivationService({ db, gyms, enabled = () => false, ky
   }
 
   async function detail(gym, q = db) {
-    const { owners, checks, kycOwnerId } = await checksFor(gym, q);
+    const { owners, checks, kycOwnerId, kycCaseId } = await checksFor(gym, q);
     const ready = checks.every(c => c.ok);
     return {
       gym: {
         id: gym.id, name: gym.name, address: gym.location || null, stage: stageOf(gym), operatingStatus: gym.operatingStatus, listingVisibility: gym.listingVisibility, reason: gym.commercialStatusReason ?? null, since: iso(gym.stateChangedAt),
         terms: gym.commercialStatus === COMMERCIAL.NONE ? null : { tier: gym.tier, commissionRate: Number(gym.commissionRate), ...Object.fromEntries(RATES.map(k => [k, Number(gym[k])])) },
-        owners: owners.map(o => ({ id: o.id, name: o.displayName ?? null, phone: o.phone ?? null, email: o.email ?? null, verified: o.id === kycOwnerId && checks.find(c => c.key === 'kyc').ok })), kycOwnerId,
+        owners: owners.map(o => ({ id: o.id, name: o.displayName ?? null, phone: o.phone ?? null, email: o.email ?? null, verified: o.id === kycOwnerId && checks.find(c => c.key === 'kyc').ok })), kycCaseId,
         checks, tiers: PARTNER_TIERS,
         can: { start: gym.commercialStatus === COMMERCIAL.NONE && checks[0].ok && gym.operatingStatus === OPERATING.OPEN, activate: [COMMERCIAL.ONBOARDING, COMMERCIAL.SUSPENDED].includes(gym.commercialStatus) && ready },
       },
