@@ -317,7 +317,10 @@ test('every fallback is one fixed sentence in both languages, with no code or pr
   assert.equal(customerReply({ kind: 'something_new', locale: 'en', secret: 'x' }).kind, 'no_answer');
   assert.ok(!JSON.stringify(customerReply({ kind: 'no_answer', locale: 'en', reasons: ['runtime_control_off'], productKey: 'rewards' })).includes('rewards'));
   // New strings wait for a native speaker, and say so. Reused AI-1 strings are not counted here.
-  assert.deepEqual(pendingKiswahili().map(p => p.key).sort(), ['clarifyMany', 'clarifyOne', 'englishOnly', 'paymentCare', 'paymentDuplicate', 'paymentFailed', 'paymentNoConfirmation', 'paymentPending', 'paymentReceipt', 'paymentRefund', 'sayMore']);
+  assert.deepEqual(pendingKiswahili().map(p => p.key).sort(), [
+    // AI-2E added thirteen proposed sentences (sensitive requests, explain-not-perform, the support offer).
+    'cannotActHowTo', 'clarifyMany', 'clarifyOne', 'commissionTerms', 'englishOnly', 'insuranceQuestion', 'moneyAmount', 'moneyRefundStatus', 'moneyReversal', 'moneyUnauthorised', 'neverShareCode', 'partnerMoney',
+    'paymentCare', 'paymentDuplicate', 'paymentFailed', 'paymentNoConfirmation', 'paymentPending', 'paymentReceipt', 'paymentRefund', 'privacyLegal', 'problemSupport', 'sayMore']);
   for (const { key } of pendingKiswahili()) assert.ok(KNOWLEDGE_COPY[key].sw.startsWith(SW_PENDING));
 });
 

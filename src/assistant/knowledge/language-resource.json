@@ -1,0 +1,1435 @@
+{
+ "version": 1,
+ "about": "Flexi language resource (AI-2E). The words Flexi uses to RECOGNISE what a question is about. Nothing here is ever shown to a customer and nothing here is an answer. 'baseline' is English written by engineering and is in use. 'entries' are individual words or phrases supplied by people (Support, Operations, a native speaker) or proposed by engineering; an entry is used only when its status is 'approved' AND it names who supplied it and a different person who reviewed it. An entry with status 'synthetic_proposed' was written by engineering, is NOT native-reviewed, is NOT customer language, and is not used.",
+ "statuses": {
+  "engineering_baseline": "English, written by engineering, in use",
+  "synthetic_proposed": "written by engineering as a proposal; not reviewed; NOT in use",
+  "human_supplied": "supplied by a named person; awaiting a different reviewer; NOT in use",
+  "approved": "supplied by one named person and reviewed by a different named person; in use",
+  "rejected": "reviewed and declined; NOT in use"
+ },
+ "baseline": {
+  "phrases": {
+   "check in": "checkin",
+   "check ins": "checkin",
+   "checked in": "checkin",
+   "checking in": "checkin",
+   "checkins": "checkin",
+   "check me in": "checkin",
+   "sign up": "signup",
+   "signed up": "signup",
+   "signing up": "signup",
+   "signup": "signup",
+   "log in": "signin",
+   "sign in": "signin",
+   "login": "signin",
+   "play store": "appstore",
+   "google play": "appstore",
+   "app store": "appstore",
+   "money back": "refund",
+   "personal trainer": "trainer",
+   "personal trainers": "trainer",
+   "how much": "price",
+   "how many": "count",
+   "opening hours": "hours",
+   "qr code": "qr",
+   "customer care": "support",
+   "customer service": "support",
+   "customer support": "support",
+   "help team": "support",
+   "help desk": "support",
+   "get in touch": "contact",
+   "reach out": "contact",
+   "not working": "notworking",
+   "stopped working": "notworking",
+   "doesnt work": "notworking",
+   "does not work": "notworking",
+   "isnt working": "notworking",
+   "wont work": "notworking",
+   "not active": "inactive",
+   "not activated": "inactive",
+   "not yet active": "inactive",
+   "did not go through": "failed",
+   "didnt go through": "failed",
+   "not go through": "failed",
+   "not going through": "failed",
+   "timed out": "failed",
+   "did not work": "failed",
+   "didnt work": "failed",
+   "ran out": "expired",
+   "run out": "expired",
+   "runs out": "expired",
+   "end date": "expiry",
+   "carry over": "carryover",
+   "roll over": "carryover",
+   "on hold": "pause",
+   "do not want": "cancel",
+   "dont want": "cancel",
+   "no longer want": "cancel",
+   "end my": "cancel my",
+   "stop my": "cancel my",
+   "move up": "upgrade",
+   "go to a higher": "upgrade higher",
+   "on its own": "automatically",
+   "by itself": "automatically",
+   "another month": "renew month",
+   "next month": "renew month",
+   "one more month": "renew month",
+   "pay again": "renew",
+   "take part": "join",
+   "sign me up": "signup",
+   "show me": "find",
+   "look for": "find",
+   "looking for": "find",
+   "search for": "find",
+   "near me": "nearby",
+   "around me": "nearby",
+   "in my area": "nearby",
+   "someone else": "transfer",
+   "in my place": "transfer",
+   "take my place": "transfer",
+   "use my ticket": "transfer ticket",
+   "give my place": "transfer place",
+   "bad experience": "complaint",
+   "training plan": "trainingplan",
+   "training plans": "trainingplan",
+   "workout plan": "trainingplan",
+   "trainer plan": "trainingplan",
+   "phone number": "phonenumber",
+   "mobile number": "phonenumber",
+   "legal advice": "legaladvice",
+   "who do i tell": "report",
+   "who do i contact": "contact",
+   "put a new": "add new",
+   "put the app in": "change language",
+   "sent me": "received",
+   "by mistake": "mistake",
+   "used my account": "unauthorised",
+   "did not make": "unauthorised",
+   "didnt make": "unauthorised",
+   "who came": "who checkin",
+   "came to my gym": "checkin gym"
+  },
+  "synonyms": {
+   "membership": "pass",
+   "package": "pass",
+   "subscription": "pass",
+   "employer": "company",
+   "employers": "company",
+   "workplace": "company",
+   "organisation": "company",
+   "organization": "company",
+   "corporate": "company",
+   "business": "company",
+   "employee": "company",
+   "employees": "company",
+   "coach": "trainer",
+   "coaches": "trainer",
+   "pt": "trainer",
+   "store": "shop",
+   "item": "product",
+   "items": "product",
+   "picture": "photo",
+   "pictures": "photo",
+   "image": "photo",
+   "images": "photo",
+   "logo": "photo",
+   "receptionist": "staff",
+   "papers": "document",
+   "paperwork": "document",
+   "certificate": "document",
+   "certificates": "document",
+   "docs": "document",
+   "kyc": "document",
+   "otp": "code",
+   "profile": "account",
+   "application": "app",
+   "race": "event",
+   "marathon": "event",
+   "ticket": "event",
+   "runner": "event",
+   "jog": "activity",
+   "run": "activity",
+   "workout": "activity",
+   "walk": "activity",
+   "ride": "activity",
+   "rating": "review",
+   "rate": "review",
+   "stars": "review",
+   "tick": "badge",
+   "label": "badge",
+   "verified": "badge",
+   "badges": "badge",
+   "swahili": "language",
+   "kiswahili": "language",
+   "english": "language",
+   "issue": "problem",
+   "complaint": "problem",
+   "complain": "problem",
+   "rude": "problem",
+   "transaction": "payment",
+   "paid": "payment",
+   "charged": "payment",
+   "deducted": "payment",
+   "debited": "payment",
+   "money": "payment",
+   "dispatched": "delivered",
+   "shipped": "delivered",
+   "sent": "delivered",
+   "dispatch": "delivered",
+   "purchase": "buy",
+   "buying": "buy",
+   "bought": "buy",
+   "rejected": "declined",
+   "refused": "declined",
+   "nearest": "nearby",
+   "closest": "nearby",
+   "near": "nearby",
+   "around": "nearby",
+   "area": "nearby",
+   "install": "download",
+   "android": "appstore",
+   "iphone": "appstore",
+   "ios": "appstore",
+   "reserve": "book",
+   "hire": "book",
+   "slot": "session",
+   "visited": "checkin",
+   "attended": "checkin"
+  },
+  "objects": {
+   "fitflex": [
+    "fitflex"
+   ],
+   "app": [
+    "app",
+    "appstore"
+   ],
+   "account": [
+    "account"
+   ],
+   "code": [
+    "code"
+   ],
+   "language": [
+    "language"
+   ],
+   "pass": [
+    "pass"
+   ],
+   "gym": [
+    "gym"
+   ],
+   "review": [
+    "review"
+   ],
+   "badge": [
+    "badge"
+   ],
+   "checkin": [
+    "checkin",
+    "qr",
+    "scanner"
+   ],
+   "payment": [
+    "payment"
+   ],
+   "refund": [
+    "refund"
+   ],
+   "receipt": [
+    "receipt",
+    "invoice"
+   ],
+   "staff": [
+    "staff"
+   ],
+   "photo": [
+    "photo"
+   ],
+   "trainer": [
+    "trainer"
+   ],
+   "session": [
+    "session"
+   ],
+   "trainingplan": [
+    "trainingplan"
+   ],
+   "shop": [
+    "shop",
+    "vendor"
+   ],
+   "product": [
+    "product"
+   ],
+   "order": [
+    "order"
+   ],
+   "activity": [
+    "activity"
+   ],
+   "challenge": [
+    "challenge"
+   ],
+   "event": [
+    "event",
+    "place"
+   ],
+   "result": [
+    "result"
+   ],
+   "company": [
+    "company"
+   ],
+   "benefit": [
+    "benefit"
+   ],
+   "support": [
+    "support"
+   ],
+   "problem": [
+    "problem"
+   ],
+   "document": [
+    "document"
+   ]
+  },
+  "actions": {
+   "explain": {
+    "patterns": [
+     "^(can you |could you |please )*(what is|what are|whats|what s|tell me about|explain|describe)\\b",
+     "^what (does|do) .*\\b(mean|do)$",
+     "^how (does|do) .*\\bwork$",
+     "\\bmeaning of\\b",
+     "\\ball about$",
+     "\\bis about$"
+    ],
+    "words": [
+     "explain",
+     "describe",
+     "meaning",
+     "mean"
+    ]
+   },
+   "compare": {
+    "words": [
+     "difference",
+     "different",
+     "versus",
+     "instead",
+     "compare"
+    ]
+   },
+   "buy": {
+    "words": [
+     "buy"
+    ],
+    "patterns": [
+     "\\bget (a|the|my first) (fitflex )?pass\\b"
+    ],
+    "onlyWith": [
+     "pass",
+     "product"
+    ]
+   },
+   "renew": {
+    "words": [
+     "renew",
+     "renewal",
+     "extend",
+     "rebuy",
+     "automatic",
+     "automatically"
+    ],
+    "implies": "pass",
+    "patterns": [
+     "\\b(buy|get|pay|purchase)\\b.*\\bagain\\b"
+    ]
+   },
+   "upgrade": {
+    "words": [
+     "upgrade",
+     "higher",
+     "bigger",
+     "downgrade"
+    ],
+    "implies": "pass"
+   },
+   "upgrade ": {
+    "as": "upgrade",
+    "words": [
+     "change",
+     "switch",
+     "move"
+    ],
+    "onlyWith": [
+     "pass"
+    ],
+    "needsWord": [
+     "higher",
+     "bigger",
+     "better",
+     "upgrade"
+    ]
+   },
+   "cancel": {
+    "words": [
+     "cancel",
+     "terminate",
+     "unsubscribe",
+     "quit"
+    ],
+    "restricted": true
+   },
+   "pause": {
+    "words": [
+     "pause",
+     "freeze"
+    ],
+    "restricted": true
+   },
+   "delete": {
+    "words": [
+     "delete",
+     "remove",
+     "erase",
+     "deactivate"
+    ],
+    "onlyWith": [
+     "account"
+    ],
+    "restricted": true
+   },
+   "refund": {
+    "words": [
+     "refund",
+     "reverse",
+     "reversal",
+     "reversed",
+     "reimburse",
+     "mistake"
+    ],
+    "restricted": true
+   },
+   "unauthorised": {
+    "words": [
+     "unauthorised",
+     "unauthorized",
+     "fraud",
+     "stolen",
+     "hacked"
+    ],
+    "restricted": true
+   },
+   "price": {
+    "words": [
+     "price",
+     "cost",
+     "fee",
+     "cheap",
+     "cheaper",
+     "expensive",
+     "discount",
+     "promo",
+     "commission",
+     "amount"
+    ],
+    "restricted": true
+   },
+   "partnermoney": {
+    "words": [
+     "settlement",
+     "payout",
+     "commission",
+     "insurance"
+    ],
+    "restricted": true
+   },
+   "confirm": {
+    "patterns": [
+     "\\b(is|did|has|was) my payment .*\\b(confirmed|succeed|succeeded|successful|received|go through|gone through)\\b"
+    ],
+    "restricted": true
+   },
+   "find": {
+    "words": [
+     "find",
+     "search",
+     "locate",
+     "nearby",
+     "browse"
+    ],
+    "onlyWith": [
+     "gym",
+     "trainer",
+     "challenge"
+    ]
+   },
+   "access": {
+    "words": [
+     "accept",
+     "include",
+     "included",
+     "cover",
+     "every",
+     "any"
+    ],
+    "onlyWith": [
+     "gym"
+    ]
+   },
+   "access ": {
+    "as": "access",
+    "words": [
+     "use",
+     "enter",
+     "train",
+     "go"
+    ],
+    "onlyWith": [
+     "pass"
+    ],
+    "notWith": [
+     "company",
+     "benefit"
+    ],
+    "needsObject": [
+     "gym"
+    ],
+    "orPattern": "\\b(where|which) .*\\b(pass)\\b"
+   },
+   "expiry": {
+    "words": [
+     "expire",
+     "expired",
+     "expiry",
+     "end",
+     "ended",
+     "finish",
+     "finished",
+     "carryover",
+     "unused",
+     "valid",
+     "validity"
+    ],
+    "onlyWith": [
+     "pass"
+    ]
+   },
+   "pending": {
+    "words": [
+     "pending",
+     "waiting",
+     "awaiting",
+     "inactive",
+     "processing",
+     "processed",
+     "approval"
+    ],
+    "onlyWith": [
+     "pass",
+     "payment"
+    ]
+   },
+   "notworking": {
+    "words": [
+     "notworking"
+    ],
+    "broad": [
+     "pending",
+     "expiry",
+     "failed"
+    ]
+   },
+   "failed": {
+    "words": [
+     "failed",
+     "fail",
+     "declined",
+     "unsuccessful",
+     "error"
+    ]
+   },
+   "checkin": {
+    "words": [
+     "checkin",
+     "scan",
+     "entrance",
+     "reception"
+    ],
+    "patterns": [
+     "\\benter (a|the|my) gym\\b"
+    ],
+    "implies": "checkin"
+   },
+   "register": {
+    "words": [
+     "register",
+     "join",
+     "become",
+     "apply",
+     "signup"
+    ],
+    "patterns": [
+     "\\b(create|open|make) (a |an |my |new |the )*(account|shop)\\b"
+    ]
+   },
+   "list": {
+    "patterns": [
+     "\\blist (my|a|the) (gym|product)\\b"
+    ]
+   },
+   "notreceived": {
+    "words": [
+     "resend",
+     "missing"
+    ],
+    "patterns": [
+     "\\b(not|never|no|didnt|havent|hasnt)\\b.{0,24}\\b(receive|received|get|got|arrive|arrived|come|came|reached)\\b",
+     "\\bno (code|link)\\b"
+    ]
+   },
+   "change": {
+    "words": [
+     "change",
+     "switch",
+     "edit",
+     "update",
+     "replace"
+    ],
+    "notWith": [
+     "pass"
+    ]
+   },
+   "add": {
+    "words": [
+     "add",
+     "upload",
+     "new"
+    ],
+    "onlyWith": [
+     "staff",
+     "photo",
+     "product",
+     "activity"
+    ]
+   },
+   "view": {
+    "words": [
+     "see",
+     "view",
+     "count",
+     "who",
+     "published"
+    ],
+    "patterns": [
+     "\\bwhere (is|are) my (checkin|event|result)\\b",
+     "\\bwhen (are|will) .*\\b(result|published|out)\\b"
+    ],
+    "onlyWith": [
+     "checkin",
+     "result",
+     "event"
+    ]
+   },
+   "track": {
+    "words": [
+     "track",
+     "delivered",
+     "delivery",
+     "progress"
+    ],
+    "patterns": [
+     "\\bwhere (is|are) my order\\b",
+     "\\border status\\b"
+    ],
+    "onlyWith": [
+     "order"
+    ]
+   },
+   "manage": {
+    "words": [
+     "manage",
+     "mark",
+     "update"
+    ],
+    "onlyWith": [
+     "order",
+     "staff"
+    ]
+   },
+   "book": {
+    "words": [
+     "book",
+     "booking",
+     "schedule",
+     "appointment"
+    ],
+    "onlyWith": [
+     "trainer",
+     "session"
+    ]
+   },
+   "accept": {
+    "words": [
+     "accept",
+     "received",
+     "set"
+    ],
+    "onlyWith": [
+     "trainingplan"
+    ]
+   },
+   "sell": {
+    "words": [
+     "sell",
+     "selling"
+    ]
+   },
+   "record": {
+    "words": [
+     "record",
+     "log",
+     "save",
+     "add"
+    ],
+    "onlyWith": [
+     "activity"
+    ]
+   },
+   "transfer": {
+    "words": [
+     "transfer",
+     "give"
+    ],
+    "onlyWith": [
+     "event"
+    ]
+   },
+   "contact": {
+    "words": [
+     "contact",
+     "reach",
+     "call",
+     "email",
+     "talk",
+     "speak"
+    ],
+    "onlyWith": [
+     "support",
+     "problem",
+     "fitflex"
+    ]
+   },
+   "report": {
+    "words": [
+     "report",
+     "complaint"
+    ],
+    "patterns": [
+     "\\bgym (declined|refused|says)\\b"
+    ],
+    "onlyWith": [
+     "gym",
+     "problem"
+    ]
+   },
+   "rate": {
+    "words": [
+     "review",
+     "write"
+    ],
+    "onlyWith": [
+     "review"
+    ]
+   },
+   "use": {
+    "words": [
+     "use",
+     "apply",
+     "automatically"
+    ],
+    "onlyWith": [
+     "benefit",
+     "company"
+    ]
+   },
+   "download": {
+    "words": [
+     "download",
+     "appstore"
+    ],
+    "patterns": [
+     "\\bget (the |fitflex )*(app)\\b",
+     "\\b(is there|on) .*\\b(app)\\b"
+    ],
+    "implies": "app"
+   },
+   "where": {
+    "words": [
+     "country",
+     "countries",
+     "city",
+     "tanzania",
+     "kenya",
+     "uganda",
+     "available",
+     "operate"
+    ],
+    "onlyWith": [
+     "fitflex"
+    ],
+    "head": "fitflex"
+   },
+   "audience": {
+    "patterns": [
+     "^who (is|can)\\b",
+     "^is fitflex (only |just )?for\\b",
+     "\\b(can|do) .*\\b(use|be on) fitflex\\b"
+    ],
+    "onlyWith": [
+     "fitflex"
+    ],
+    "head": "fitflex",
+    "notWith": [
+     "pass"
+    ]
+   },
+   "expiry ": {
+    "as": "expiry",
+    "words": [
+     "carryover",
+     "unused",
+     "expiry"
+    ],
+    "implies": "pass"
+   },
+   "provide": {
+    "words": [
+     "provide",
+     "submit",
+     "send",
+     "need",
+     "needed",
+     "required",
+     "must"
+    ],
+    "onlyWith": [
+     "document"
+    ]
+   },
+   "notworking ": {
+    "as": "notworking",
+    "words": [
+     "problem"
+    ],
+    "onlyWith": [
+     "pass",
+     "payment"
+    ],
+    "broad": [
+     "pending",
+     "expiry",
+     "failed"
+    ]
+   },
+   "signup": {
+    "words": [
+     "signup",
+     "register"
+    ],
+    "patterns": [
+     "\\b(create|open|make) (a |an |my |new |the )*(account)\\b"
+    ]
+   },
+   "eligibility": {
+    "words": [
+     "eligible",
+     "eligibility",
+     "qualify",
+     "anyone",
+     "allowed"
+    ],
+    "patterns": [
+     "^who (can|may)\\b"
+    ]
+   }
+  },
+  "negators": [
+   "not",
+   "no",
+   "never",
+   "cannot",
+   "cant",
+   "couldnt",
+   "didnt",
+   "doesnt",
+   "dont",
+   "unable",
+   "wasnt",
+   "isnt",
+   "wont",
+   "without",
+   "refused"
+  ],
+  "prepositions": [
+   "at",
+   "in",
+   "with",
+   "for",
+   "from",
+   "on",
+   "of",
+   "about",
+   "through",
+   "via"
+  ],
+  "functionWords": [
+   "ku",
+   "je",
+   "jinsi",
+   "bado",
+   "iko",
+   "ime",
+   "yame",
+   "nifanyeje",
+   "ninawezaje",
+   "nawezaje",
+   "naweza",
+   "nitapataje",
+   "ninapataje",
+   "vipi",
+   "iwe",
+   "nami",
+   "mimi",
+   "ni"
+  ],
+  "related": {
+   "checkin": [
+    "gym"
+   ]
+  },
+  "fillers": [
+   "yesterday",
+   "now",
+   "already",
+   "just",
+   "really",
+   "ever",
+   "then",
+   "also",
+   "too",
+   "still",
+   "yet",
+   "soon",
+   "later",
+   "currently"
+  ],
+  "spellings": [
+   "receive",
+   "received",
+   "verification",
+   "arrive",
+   "arrived",
+   "payment",
+   "account",
+   "upgrade",
+   "renew",
+   "cancel",
+   "refund",
+   "order",
+   "trainer",
+   "challenge",
+   "download",
+   "register",
+   "support",
+   "contact",
+   "failed",
+   "pending",
+   "expired"
+  ]
+ },
+ "entries": [
+  {
+   "id": "sw-p-001",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "boresha",
+   "means": "upgrade",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-002",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kuboresha",
+   "means": "upgrade",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-003",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "huisha",
+   "means": "renew",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-004",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kuhuisha",
+   "means": "renew",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-005",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "pakua",
+   "means": "download",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-006",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kupakua",
+   "means": "download",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-007",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "programu",
+   "means": "app",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-008",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "akaunti",
+   "means": "account",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-009",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kufungua",
+   "means": "create",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-010",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kujisajili",
+   "means": "register",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-011",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kusajili",
+   "means": "register",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-012",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kujiunga",
+   "means": "join",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-013",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "najiunga",
+   "means": "join",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-014",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "lugha",
+   "means": "language",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-015",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kubadilisha",
+   "means": "change",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-016",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "karibu",
+   "means": "nearby",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-017",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "mkufunzi",
+   "means": "trainer",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-018",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "msimbo",
+   "means": "code",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-019",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "uthibitisho",
+   "means": "verification",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-020",
+   "language": "sw",
+   "kind": "phrase",
+   "text": "sijapokea",
+   "means": "not received",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-021",
+   "language": "sw",
+   "kind": "phrase",
+   "text": "sijapata",
+   "means": "not received",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-022",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "changamoto",
+   "means": "challenge",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-023",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kuuza",
+   "means": "sell",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-024",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "bidhaa",
+   "means": "product",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-025",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kuwasiliana",
+   "means": "contact",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-026",
+   "language": "sw",
+   "kind": "phrase",
+   "text": "huduma kwa wateja",
+   "means": "support",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-027",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "msaada",
+   "means": "help",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-028",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "bei",
+   "means": "price",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-029",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "inagharimu",
+   "means": "cost",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-030",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "pesa",
+   "means": "payment",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-031",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kurekodi",
+   "means": "record",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-032",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kuingia",
+   "means": "checkin",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-033",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "yameshindikana",
+   "means": "failed",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-034",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "inaisha",
+   "means": "expire",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-035",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "inasubiri",
+   "means": "pending",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-036",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kampuni",
+   "means": "company",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-037",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "natafuta",
+   "means": "find",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-038",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "zinakubali",
+   "means": "accept",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-039",
+   "language": "sw",
+   "kind": "synonym",
+   "text": "kughairi",
+   "means": "cancel",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  },
+  {
+   "id": "sw-p-040",
+   "language": "sw",
+   "kind": "phrase",
+   "text": "mara mbili",
+   "means": "twice",
+   "status": "synthetic_proposed",
+   "origin": "engineering",
+   "suppliedBy": null,
+   "reviewedBy": null,
+   "version": 1
+  }
+ ]
+}
