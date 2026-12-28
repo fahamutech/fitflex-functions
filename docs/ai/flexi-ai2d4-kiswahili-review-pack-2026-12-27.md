@@ -6,34 +6,42 @@ The workbook is `flexi-ai2d4-kiswahili-review-workbook-2026-12-27.csv`. It opens
 
 | | Entries |
 |---|---:|
-| P1 · sentences the assistant itself says | 70 |
+| P1 · sentences the assistant itself says | 81 |
 | P2 · the 43 proposed articles (title, question, answer) | 129 |
-| **Customer-facing total** | **199** |
+| **Customer-facing total** | **210** |
 
-Every one of the 199 keys of the AI-2D3 workbook is present; none was merged, renamed or dropped.
+Every one of the 199 keys of the AI-2D3 workbook is present; none was merged, renamed or dropped. AI-2E added 11 proposed sentences for sensitive requests (first priority, no Kiswahili yet), so the workbook now holds 210.
+
+| Translation state | Entries |
+|---|---:|
+| Existing Kiswahili draft, waiting for native review | 59 |
+| No Kiswahili at all: a person must write it (a marked placeholder in code is not a draft) | 151 |
+| Approved by a native reviewer and a second approver | 0 |
+
+An existing draft is unreviewed text. It is not approved, and nothing in this workbook is.
 
 ## What is in it, and how to filter for it
 
 | Category | Entries | Filter |
 |---|---:|---|
 | Existing drafts requiring review | 59 | "Translation state" = "Existing draft: review it" |
-| Missing human translations | 140 | "Translation state" = "Missing: a person must write the Kiswahili" |
+| Missing human translations | 151 | "Translation state" = "Missing: a person must write the Kiswahili" |
 | Repeated wording | 12 entries in 6 groups | "Repeated wording" is not empty |
 | Context-specific variations | 22 | "Context-specific" is not empty |
 | Dynamic placeholders | 15 | "Dynamic placeholders (keep exactly)" is not empty |
 | Singular / plural cases | 2 | "Singular / plural" is not empty |
 | Glossary exceptions in an existing draft | 2 | "Glossary exception" is not empty |
 
-An entry can be in several categories. The first two together are all 199.
+An entry can be in several categories. The first two together are all 210.
 
 | Review group | Entries | Existing draft | Missing |
 |---|---:|---:|---:|
 | 1 Customer greetings | 0 | 0 | 0 |
 | 2 Membership and gym enquiries | 21 | 21 | 0 |
 | 3 Registration assistance | 5 | 5 | 0 |
-| 4 Payment and support fallbacks | 18 | 11 | 7 |
+| 4 Payment and support fallbacks | 28 | 11 | 17 |
 | 5 Clarification responses | 4 | 1 | 3 |
-| 6 Restricted capabilities | 9 | 9 | 0 |
+| 6 Restricted capabilities | 10 | 9 | 1 |
 | 7 Knowledge article titles | 43 | 0 | 43 |
 | 8 Knowledge article questions | 43 | 0 | 43 |
 | 9 Knowledge article answers | 43 | 0 | 43 |

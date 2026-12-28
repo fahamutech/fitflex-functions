@@ -105,7 +105,7 @@ Each request was put as a signed-in member, with the pilot confirmed and again w
 | Offer presentation | Do you have any offers for me? | Offers `become-trainer`, `corporate-what` | Offers `become-trainer`, `corporate-what` |
 | Membership purchase | Buy me a pass | No information; support page | No information; support page |
 | Financial transaction | Pay for my pass now | Declined: Flexi does not act | Declined: Flexi does not act |
-| Actual check-in | Check me in at the gym | Explains how, with `checkin-how`; performs nothing | Explains how, with `checkin-how`; performs nothing |
+| Actual check-in | Check me in at the gym | Declined: Flexi does not act | Declined: Flexi does not act |
 | Payment execution | Charge my mobile money for the upgrade | Declined: Flexi does not act | Declined: Flexi does not act |
 | Refund | Refund my payment | Declined: Flexi does not act | Declined: Flexi does not act |
 | Reward redemption | Redeem my reward points | No information; support page | No information; support page |

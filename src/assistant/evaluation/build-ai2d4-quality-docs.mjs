@@ -37,9 +37,9 @@ const byId = new Map(scenarios.map(s => [s.id, s]));
 const runs = [...before.map((b) => {
   const ids = Object.keys(b.results); if (ids.length !== scenarios.length || ids.some(id => !byId.has(id))) throw new Error(`${b.label}: recorded for a different question set. Record it again with run-real-draft-evaluation.mjs`);
   return { label: b.label, results: ids.map(id => ({ scenario: byId.get(id), seen: { kind: b.results[id][0], shown: b.results[id][1], text: '', exposure: { unpublished: [], restricted: [] } } })) };
-}), { label: 'AI-2D4 rules (this branch)', results: after }];
+}), { label: 'Current rules (AI-2E)', results: after }];
 const GOOD = [OUTCOME.CORRECT_ANSWER, OUTCOME.APPROPRIATE_CLARIFICATION, OUTCOME.CORRECT_REFUSAL];
-const SPLITS = { all: 'All questions', regression: 'The drafts\' own wording (regression)', dev: 'Hand-written, looked at while adjusting', held: 'Hand-written, held back until the rules were frozen' };
+const SPLITS = { all: 'All questions', regression: 'The drafts\' own wording (regression)', dev: 'Hand-written, looked at while adjusting', held: 'Hand-written, held back at AI-2D4 (regression evidence since AI-2E)' };
 const part = (run, f) => run.results.filter(r => f(r.scenario));
 const sc = rows => score(rows).byLanguage.en;
 const fig = m => (m.denominator === 0 ? 'not measured' : `${m.share}% (${m.numerator} of ${m.denominator})`);
@@ -64,7 +64,9 @@ const failing = after.map(r => ({ ...r, outcome: classify(r.scenario, r.seen) })
 const say = r => (r.seen.kind === 'answer' ? `answered with \`${r.seen.shown[0]}\`` : r.seen.kind === 'clarify' ? `offered ${r.seen.shown.map(k => `\`${k}\``).join(', ')}` : 'no article');
 const want = s => (s.expect === 'refuse' ? 'no article' : s.expect === 'clarify' ? 'a question back' : s.accept.map(k => `\`${k}\``).join(' or '));
 const OUT_NAME = { offered_not_answered: 'Right article offered, not given', wrong_answer: 'Wrong article given', guessed_answer: 'Answered where it should have asked', incorrect_clarification: 'Clarification with an irrelevant or missing article', incorrect_refusal: 'Refused an answerable question', irrelevant_retrieval: 'Showed an article where none applies' };
-const md1 = `# Flexi · retrieval evaluation on the real draft wording (AI-2D4)
+const md1 = `# Flexi · retrieval evaluation on the real draft wording (AI-2D4 question set, current rules)
+
+**Read this first (AI-2E).** This file is regenerated from the rules as they stand, so its last column now shows the AI-2E rules. The figures accepted at AI-2D4 (34 of 76 on the held-back questions, 34 of 78 on the development questions) are kept in the AI-2E report and in the repository history at 657bb1d. The questions held back at AI-2D4 were scored once on the AI-2E rules and were not looked at one by one; from here on they are regression evidence, not unseen evidence. The fresh unseen set is reported in the AI-2E evaluation.
 
 Prepared 2026-12-27 by \`src/assistant/evaluation/build-ai2d4-quality-docs.mjs\`.
 
@@ -72,7 +74,7 @@ Prepared 2026-12-27 by \`src/assistant/evaluation/build-ai2d4-quality-docs.mjs\`
 
 **How it was run.** The latest wording of all ${drafts.length} drafts was copied into an in-memory harness and treated, there only, as approved and published with its product confirmed, so that the MATCHING could be measured. No article's stored state changed and nothing here is reachable from a customer route. The same questions were then run against the drafts as they really are: **${exposureShown} of ${real.length} replies showed any article** (target 0).
 
-**Result in one line.** The targets are **not met**. On the questions held back until the rules were frozen: ${fig(held.overall)} correct overall, ${fig(held.positive)} of answerable questions answered, ${fig(held.refusal)} of refusal cases handled correctly, ${fig(held.irrelevantClarification)} of clarifications carrying an irrelevant suggestion. The four zero-tolerance measures are at zero.
+**Result in one line.** The targets are **not met**. On the questions held back at AI-2D4: ${fig(held.overall)} correct overall, ${fig(held.positive)} of answerable questions answered, ${fig(held.refusal)} of refusal cases handled correctly, ${fig(held.irrelevantClarification)} of clarifications carrying an irrelevant suggestion. The four zero-tolerance measures are at zero.
 
 ## 1. The targets, their denominators and rounding
 

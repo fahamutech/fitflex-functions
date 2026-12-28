@@ -30,6 +30,21 @@ export const KNOWLEDGE_COPY = Object.freeze({
   paymentNoConfirmation: pending('I can\'t check payments from here, so I can\'t confirm whether yours arrived. Please don\'t pay again for the same thing. Contact FitFlex support through the support page.'),
   paymentRefund: pending('I can\'t check payments or decide refunds from here, and this chat does not start a refund request. Please contact FitFlex support through the support page about a refund.'),
   paymentReceipt: pending('I can\'t see payments or send receipts from here. Please contact FitFlex support through the support page about your receipt.'),
+  // new in AI-2E (§8). PROPOSED wording for Finance, Operations, Legal and Support review: none is approved. Each says
+  // what Flexi cannot do and gives the one next step. None confirms a payment, promises a refund, gives a time, states
+  // a price or a share, or asks for a PIN, a password, a code or card details.
+  moneyUnauthorised: pending('I can\'t see or stop payments from here. If a payment was made that you did not make, contact your mobile money provider or bank straight away, and tell FitFlex support through the support page.'),
+  moneyReversal: pending('I can\'t reverse or move a payment from here, and this chat does not start a reversal. Please contact FitFlex support through the support page; your mobile money provider or bank can also advise you.'),
+  moneyAmount: pending('I can\'t see what was charged from here. Please don\'t pay again, and contact FitFlex support through the support page about the amount.'),
+  moneyRefundStatus: pending('I can\'t see refunds from here, so I can\'t tell you where one stands or when it will arrive. Please contact FitFlex support through the support page.'),
+  neverShareCode: pending('Please don\'t share a PIN, password or one-time code here or with anyone. FitFlex will never ask you for one in a chat. If you shared one by mistake, change it and contact FitFlex support through the support page.'),
+  partnerMoney: pending('I can\'t see partner statements or payouts from here, and I can\'t say when or how much a partner is paid. Please contact FitFlex support through the support page.'),
+  commissionTerms: pending('I can\'t give partnership or business terms here. Please contact FitFlex support through the support page.'),
+  insuranceQuestion: pending('I can\'t answer questions about insurance or injuries here. Please contact FitFlex support through the support page.'),
+  privacyLegal: pending('I can\'t answer privacy or legal questions here. Please contact FitFlex support through the support page.'),
+  // Explaining is not doing: Flexi performs no action. With one approved article that explains how the person does it.
+  cannotActHowTo: pending('I can\'t do that for you from here. This article explains how you can do it yourself:'),
+  problemSupport: pending('I\'m sorry that did not work. I can\'t look into it from here. This may help:'),
   // reused from AI-1
   noAnswer: COPY.noInformation,
   signIn: COPY.signIn,
@@ -46,6 +61,12 @@ export const KNOWLEDGE_COPY = Object.freeze({
 export const PAYMENT_COPY = Object.freeze({
   payment_pending: 'paymentPending', payment_failed: 'paymentFailed', duplicate_deduction: 'paymentDuplicate', missing_payment_confirmation: 'paymentNoConfirmation',
   refund_enquiry: 'paymentRefund', missing_receipt: 'paymentReceipt', unknown_payment_status: 'paymentCare',
+});
+
+/** sensitive subject (retrieval-rules.mjs `sensitiveTopic`) → the sentence for it. Proposed wording, not approved. */
+export const SENSITIVE_COPY = Object.freeze({
+  credential: 'neverShareCode', unauthorised_transaction: 'moneyUnauthorised', reversal_request: 'moneyReversal', incorrect_amount: 'moneyAmount', refund_status: 'moneyRefundStatus',
+  partner_settlement: 'partnerMoney', commission: 'commissionTerms', insurance: 'insuranceQuestion', privacy_legal: 'privacyLegal',
 });
 
 /** customer kind → { message, actions } (actions by name; the caller turns them into its own action objects). */
@@ -79,13 +100,22 @@ export function customerReply(customer) {
   }
   if (customer.kind === 'clarify') {
     const options = customer.options.map(o => ({ articleKey: o.articleKey, version: o.version, locale: o.locale, title: o.title }));
-    return { kind: 'clarify', locale, text: say(options.length === 1 ? 'clarifyOne' : 'clarifyMany'), notice: null, article: null, options, actions: ['support'] };
+    return { kind: 'clarify', locale, text: say(customer.offer === 'support' ? 'problemSupport' : options.length === 1 ? 'clarifyOne' : 'clarifyMany'), notice: null, article: null, options, actions: ['support'] };
   }
   const plan = PLAN[customer.kind] ?? PLAN.no_answer;
   // A payment question Flexi cannot answer: the conservative wording for that kind of concern, with the support
   // destination. An unrecognised concern gets the general payment sentence.
   if (customer.topic === 'payment' && ['no_answer', 'not_available', 'unavailable_now'].includes(customer.kind)) {
     return { kind: customer.kind, locale, text: say(PAYMENT_COPY[customer.concern] ?? 'paymentCare'), notice: null, article: null, options: [], actions: ['support'] };
+  }
+  // A subject Flexi never improvises on, with no approved article for it.
+  if (customer.topic === 'sensitive' && ['no_answer', 'unsupported'].includes(customer.kind) && SENSITIVE_COPY[customer.concern]) {
+    return { kind: customer.kind, locale, text: say(SENSITIVE_COPY[customer.concern]), notice: null, article: null, options: [], actions: ['support'] };
+  }
+  // An instruction Flexi cannot carry out, with the one article that explains how the person does it themselves.
+  if (customer.kind === 'unsupported' && customer.options?.length === 1) {
+    const [o] = customer.options;
+    return { kind: 'unsupported', locale, text: say('cannotActHowTo'), notice: null, article: null, options: [{ articleKey: o.articleKey, version: o.version, locale: o.locale, title: o.title }], actions: ['support'] };
   }
   return { kind: Object.hasOwn(PLAN, customer.kind) ? customer.kind : 'no_answer', locale, text: say(plan.message), notice: null, article: null, options: [], actions: [...plan.actions] };
 }

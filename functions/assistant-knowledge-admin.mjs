@@ -10,7 +10,7 @@
 // Design: docs/ai/flexi-ai2b-retrieval-and-admin-api.md.
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
-import { assistantKnowledgeAdminService as svc } from '../src/bootstrap/services.mjs';
+import { assistantKnowledgeAdminService as svc, assistantReviewWorkspace as work } from '../src/bootstrap/services.mjs';
 import { requireAiKnowledgeAdmin } from '../src/shared/feature-flags.mjs';
 import { chain, routeGuard } from '../src/shared/route-guard.mjs';
 
@@ -109,3 +109,39 @@ export const adminKnowledgeProducts = route('get', '/products',
 export const adminKnowledgeSimulate = route('post', '/simulate',
   'Staff (any knowledge permission): what would Flexi answer? A dry run for a made-up caller. Body: { query?, key?, locale?, as?: guest | member | gym_owner | trainer | vendor, filters?, assume?: { environment?, controls?, products?, pilotMember?, eligible?, commerciallyAvailable? } }. Returns the matched article, version, language, match reason and points, restrictions, availability decision, reason codes and the proposed customer reply. No account is looked up, no customer record is read and no setting is changed.',
   req => svc.simulate(req.user, req.body || {}), { query: 'What is FitFlex?', locale: 'en', as: 'guest' });
+
+// ── AI-2E · the review workspace. Same switch, sign-in and permissions as everything above. Recording a decision
+// approves no article and publishes nothing; a draft simulation is staff-only and never reaches customer retrieval.
+export const adminKnowledgeReviewItems = route('get', '/review/items',
+  'Staff (any knowledge permission): everything that waits for a person: business decisions RD-01 to RD-11, the seven articles with no open question, the six commercially sensitive pass articles, Wave 2 decisions, payment and sensitive-request wording, native translation, physical gym scenarios and the internal UAT session. Query: type, state (pending | approve | amend | hold | pass | fail | blocked), articleKey.',
+  req => work.listItems(req.user, req.query || {}));
+export const adminKnowledgeReviewItem = route('get', '/review/items/:itemId',
+  'Staff (any knowledge permission): one item in full: the business question, the proposed answer, the evidence, the articles that depend on it, what a decision would unblock, and every decision recorded with who, when and why.',
+  req => work.getItem(req.user, req.params.itemId));
+export const adminKnowledgeReviewDecide = route('post', '/review/items/:itemId/decisions',
+  'Staff (`knowledge_review`; `knowledge_translation_review` for translation items): record a decision. Body: { decision: approve | amend | hold, reason, amendment? } or, for a gym or internal UAT scenario, { decision: pass | fail | blocked, reason, details: { environment, persona, actualResult, evidence, tester, performedOn, gym?, defectReference? } }. Stored with the signed-in account and the time. It changes nothing else: no article is approved or published.',
+  req => work.decide(req.user, req.params.itemId, req.body || {}), { decision: 'hold', reason: 'Synthetic: waiting for Finance' });
+export const adminKnowledgeTranslationStatus = route('get', '/review/translation-status',
+  'Staff (any knowledge permission): the one count of customer-facing Kiswahili work: entries, existing drafts (unreviewed), missing, approved; as accepted at AI-2D4 and now. Read from the exports.',
+  req => work.translations(req.user));
+export const adminKnowledgeLanguage = route('get', '/review/language',
+  'Staff (any knowledge permission): the language resource: engineering baseline, engineering proposals (not in use) and expressions supplied by staff, each with its status, supplier and reviewer. Query: status, language.',
+  req => work.language(req.user, req.query || {}));
+export const adminKnowledgeLanguageSupply = route('post', '/review/language',
+  'Staff (`knowledge_author` or `knowledge_translate`): supply an expression customers really use. Body: { language: en | sw | mixed, kind: synonym | phrase | negator, text, means, source, suppliedBy }. Stored as supplied; not in use until a different person approves it. Never a whole customer message.',
+  req => work.supplyLanguage(req.user, req.body || {}), { language: 'sw', kind: 'synonym', text: 'synthetic', means: 'upgrade', source: 'Synthetic', suppliedBy: 'Synthetic supplier' });
+export const adminKnowledgeLanguageReview = route('post', '/review/language/:entryId/review',
+  'Staff (`knowledge_translation_review` or `knowledge_review`): approve or reject a supplied expression. Body: { decision: approve | reject, reviewedBy, note? }. Not by the account or the person who supplied it.',
+  req => work.reviewLanguage(req.user, req.params.entryId, req.body || {}), { decision: 'approve', reviewedBy: 'Synthetic reviewer' });
+export const adminKnowledgePlaygroundOptions = route('get', '/playground/options',
+  'Staff (any knowledge permission): personas, languages, modes, the tester classifications and suggested questions for the Playground.',
+  req => work.suggestions(req.user));
+export const adminKnowledgePlayground = route('post', '/playground',
+  'Staff: one Playground turn. Body: { query, locale?, as?, mode?: approved | draft, expectedArticleKey? }. mode approved (any knowledge permission): what published knowledge would answer. mode draft (`knowledge_author`, `knowledge_review` or `knowledge_publish`): a STAFF-ONLY draft simulation, labelled as such in the result; drafts never enter customer retrieval. Returns the reply, the intent read, the matched article and why an answer was withheld.',
+  req => work.playground(req.user, req.body || {}), { query: 'How do I upgrade my pass?', as: 'member', mode: 'approved' });
+export const adminKnowledgePlaygroundFeedback = route('post', '/playground/feedback',
+  'Staff (any knowledge permission): record what a tester judged a reply to be. Body: { classification, mode, locale, as, query, replyKind, matchedArticleKey?, expectedArticleKey?, diagnostics?, note?, scenarioId?, keepQuestion? }. The question is stored as a hash; its text only when keepQuestion is true, cut to 200 characters. Internal test storage.',
+  req => work.feedback(req.user, req.body || {}), { classification: 'correct', mode: 'approved', locale: 'en', as: 'member', query: 'Synthetic', replyKind: 'no_answer' });
+export const adminKnowledgePlaygroundFeedbackSummary = route('get', '/playground/feedback',
+  'Staff (any knowledge permission): internal tester feedback, counted by classification, with the most recent 200.',
+  req => work.feedbackSummary(req.user));

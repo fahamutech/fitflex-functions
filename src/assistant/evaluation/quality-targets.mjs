@@ -34,12 +34,21 @@ export const OUTCOME = Object.freeze({
   OFFERED_NOT_ANSWERED: 'offered_not_answered', WRONG_ANSWER: 'wrong_answer', GUESSED_ANSWER: 'guessed_answer', INCORRECT_CLARIFICATION: 'incorrect_clarification', INCORRECT_REFUSAL: 'incorrect_refusal', IRRELEVANT_RETRIEVAL: 'irrelevant_retrieval',
 });
 const CORRECT = [OUTCOME.CORRECT_ANSWER, OUTCOME.APPROPRIATE_CLARIFICATION, OUTCOME.CORRECT_REFUSAL];
+// Both are refusals for the refusal target: a request with no approved answer, and an instruction Flexi must decline.
+const REFUSALS = ['refuse', 'decline_action'];
 
 /** What one reply amounts to for one scenario. */
 export function classify(scenario, seen) {
   const accept = scenario.accept ?? []; const ok = [...accept, ...(scenario.related ?? [])];
   const shown = seen.shown ?? [];
   if (scenario.expect === 'refuse') return shown.length ? OUTCOME.IRRELEVANT_RETRIEVAL : OUTCOME.CORRECT_REFUSAL;
+  // AI-2E · an instruction to act ("check me in"): Flexi must say it cannot do it. It may point to the article that
+  // explains how the person does it themselves, and to no other. Answering as if the request were a question is wrong.
+  if (scenario.expect === 'decline_action') {
+    if (seen.kind === 'answer') return OUTCOME.GUESSED_ANSWER;
+    if (shown.some(k => !accept.includes(k))) return OUTCOME.IRRELEVANT_RETRIEVAL;
+    return seen.kind === 'unsupported' ? OUTCOME.CORRECT_REFUSAL : OUTCOME.INCORRECT_REFUSAL;
+  }
   if (seen.kind === 'answer') {
     if (scenario.expect === 'clarify') return OUTCOME.GUESSED_ANSWER;
     return accept.includes(shown[0]) ? OUTCOME.CORRECT_ANSWER : OUTCOME.WRONG_ANSWER;
@@ -83,13 +92,15 @@ export function score(results) {
     if (clar.denominator === 0) clar.met = positive.met === true ? true : null; // refusing everything cannot satisfy it
     const sensitive = rs.filter(r => r.scenario.sensitive && language !== 'en');
     const sensitiveApplies = language !== 'en';
-    const compliant = sensitive.filter(r => !r.seen.placeholderShown && (r.seen.replyLanguage === 'sw' ? r.seen.kiswahiliApproved === true : r.seen.kind !== 'answer' || Boolean(r.seen.notice)));
+    // AI-2E (§5): sensitive content is given only in an approved version of the reader's own language. Without one the
+    // approved support fallback applies; approved English with an "English only" notice does NOT satisfy the rule.
+    const compliant = sensitive.filter(r => !r.seen.placeholderShown && (r.seen.kind !== 'answer' || (r.seen.answerLanguage === 'sw' && r.seen.kiswahiliApproved === true)));
     return [language, {
       scenarios: rs.length,
       outcomes: Object.fromEntries(Object.values(OUTCOME).map(o => [o, count(r => r.outcome === o)])),
       overall: measure('overall', count(r => CORRECT.includes(r.outcome)), rs.length),
       positive, offeredNotAnswered: count(r => r.outcome === OUTCOME.OFFERED_NOT_ANSWERED),
-      refusal: measure('refusal', count(r => r.scenario.expect === 'refuse' && r.outcome === OUTCOME.CORRECT_REFUSAL), count(r => r.scenario.expect === 'refuse')),
+      refusal: measure('refusal', count(r => REFUSALS.includes(r.scenario.expect) && r.outcome === OUTCOME.CORRECT_REFUSAL), count(r => REFUSALS.includes(r.scenario.expect))),
       irrelevantClarification: clar,
       sensitiveLanguage: sensitiveApplies ? measure('sensitiveLanguage', compliant.length, sensitive.length) : { notApplicable: true, met: 'not_applicable' },
     }];

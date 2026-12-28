@@ -18,7 +18,7 @@ export function groupOf(key, en) {
   if (/^article\..*\.answer$/.test(key)) return GROUPS[8];
   const k = key.toLowerCase();
   if (/unsupported/.test(k)) return GROUPS[5];
-  if (/payment|support|handoff|paid|refund|receipt/.test(k)) return GROUPS[3];
+  if (/payment|support|handoff|paid|refund|receipt|money|sharecode|commission|insurance|privacy/.test(k)) return GROUPS[3];
   if (/greet|welcome|hello|intro|opening|capabilit|whatican|help\b|menu/.test(k)) return GROUPS[0];
   if (/clarif|saymore|didnotunderstand|unclear|whichone|options|choose|pick|rephrase|noanswer|nomatch/.test(k)) return GROUPS[4];
   if (/signin|sign_in|register|account|verify|login|pin|otp|identity/.test(k)) return GROUPS[2];

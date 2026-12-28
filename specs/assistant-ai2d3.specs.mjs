@@ -62,11 +62,12 @@ test('membership intent regression: measured on a development set and a held-out
   assert.deepEqual([dev.unavailable.leaked, held.unavailable.leaked], [0, 0]);
   // Held-out set (not used for tuning): nothing irrelevant is suggested, with or without the right article, and nothing
   // that has an approved article is refused.
-  assert.deepEqual(held.available, { answered: 10, offered: 20, irrelevant: 0, refused: 0 });
+  // AI-2E (reading of action and subject): 28 of 30 are now answered directly, where AI-2D3 answered 10 and offered 20.
+  assert.deepEqual(held.available, { answered: 28, offered: 2, irrelevant: 0, refused: 0 });
   assert.deepEqual(held.unavailable, { neutral: 30, irrelevant: 0, leaked: 0 });
   // Development set: one known imperfect case is counted, not hidden ("My pass finished, how do I get it again?" is
   // offered the expiry article beside the renewal one).
-  assert.deepEqual(dev.available, { answered: 10, offered: 9, irrelevant: 1, refused: 0 });
+  assert.deepEqual(dev.available, { answered: 14, offered: 5, irrelevant: 1, refused: 0 });
   assert.deepEqual(dev.unavailable, { neutral: 19, irrelevant: 1, leaked: 0 });
   assert.deepEqual(dev.rows.filter(r => r.available === 'irrelevant' || r.unavailable === 'irrelevant').map(r => r.id), ['dev.14']);
   if (process.env.FLEXI_INTENT_OUT) require('node:fs').writeFileSync(process.env.FLEXI_INTENT_OUT, JSON.stringify({ dev, held }, null, 1));
