@@ -430,13 +430,16 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     // Always later than the version before it, so two saves in one millisecond still differ.
     updatedAt: new Date(Math.max(now().getTime(), +new Date(g.updatedAt) + 1)),
   });
-  /** The same check for many new records at once (bulk import): the gyms are read once, then looked up by name, phone and address. */
+  /**
+   * The same check for many new records at once (bulk import): the gyms are read once, then looked up by name,
+   * phone and address. Stricter in one way: the same name counts too when either gym has no region, since a file is not read line by line. */
   async function duplicateFinder({ excluding = [] } = {}) {
     const skip = new Set(excluding); const place = await placer(db); const index = new Map();
     const keys = g => [textKey(g.name) && `n:${textKey(g.name)}`, g.publicPhone && `p:${g.publicPhone}`, textKey(g.location).length >= 8 && `a:${textKey(g.location)}`].filter(Boolean);
+    const nameAlone = (a, b) => (textKey(a.name) && textKey(a.name) === textKey(b.name) && !(a.adminRegionId && b.adminRegionId) && !(hasPin(a) && hasPin(b)) ? { reasons: ['same_name_place_unknown'], metres: null } : null);
     const add = (g) => { for (const k of keys(g)) index.set(k, [...(index.get(k) ?? []), g]); };
     for (const g of await db('Gym').select(LIGHT).whereNull('mergedIntoGymId')) if (!skip.has(g.id)) add(place(g));
-    return { add, find: g => [...new Set(keys(g).flatMap(k => index.get(k) ?? []))].map(gym => ({ gym, why: duplicateReason(g, gym) })).filter(m => m.why) };
+    return { add, find: g => [...new Set(keys(g).flatMap(k => index.get(k) ?? []))].map(gym => ({ gym, why: duplicateReason(g, gym) ?? nameAlone(g, gym) })).filter(m => m.why) };
   }
   /** Likely duplicates the person has not yet answered "not a duplicate" to → 409; answered ones are recorded. */
   async function checkDuplicates(q, g, body, actorId, excluding = []) {

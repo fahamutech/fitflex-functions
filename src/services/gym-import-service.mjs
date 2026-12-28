@@ -115,7 +115,7 @@ export function createGymImportService({ db, gyms = null, directory, enabled = (
     }
     if (!mine) {
       const b = await load(key);
-      return !b ? fail('import_not_found', 404) : ['added', 'undone'].includes(b.status) ? fail('import_closed', 409, { status: b.status }) : fail('import_busy', 409);
+      return !b ? fail('import_not_found', 404) : ['added', 'undone'].includes(b.status) ? fail('import_closed', 409, { importStatus: b.status }) : fail('import_busy', 409);
     }
     const actorId = actor.sub;
     try {
@@ -151,7 +151,7 @@ export function createGymImportService({ db, gyms = null, directory, enabled = (
       const b = await q('GymImport').where({ id: key }).forUpdate().first();
       if (!b) return fail('import_not_found', 404);
       if (b.busyUntil && new Date(b.busyUntil) > at) return fail('import_busy', 409);
-      if (!['adding', 'added'].includes(b.status)) return fail('import_closed', 409, { status: b.status });
+      if (!['adding', 'added'].includes(b.status)) return fail('import_closed', 409, { importStatus: b.status });
       const rows = await q('GymImportRow').where({ importId: key, outcome: 'added' }).whereNotNull('gymId').pluck('gymId');
       // Untouched since: every change to a listing moves updatedAt.
       const gone = await q('Gym').whereIn('id', rows).where({ commercialStatus: COMMERCIAL.NONE, listingVisibility: LISTING.DRAFT, ownershipStatus: OWNERSHIP.UNCLAIMED })

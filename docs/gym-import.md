@@ -10,7 +10,7 @@ A directory supervisor adds many listings from a CSV file. Plan: `docs/gym-direc
 2. **Add.** The ready lines become **drafts**, 25 at a time. They go through the same create as a gym typed by hand, so the same rules hold. Nothing is published, and no owner's permission is recorded: both stay one gym at a time.
 3. **Undo.** Archives the drafts this file made that nobody has touched since. A gym that was edited, checked, given a photo or an owner's answer, published or claimed stays, and is counted as kept.
 
-- A line that may be a gym FitFlex already has is never added. It shows the gym it looks like (or the earlier line of the same file), to be settled by hand.
+- A line that may be a gym FitFlex already has is never added. It shows the gym it looks like (or the earlier line of the same file), to be settled by hand. The same name counts as well when either gym has no region.
 - The same file is not added twice (`409 already_imported`), unless it was undone. A changed file with the same gyms finds them as duplicates, so it adds nothing new either.
 - A cut-off run can be called again: a line that already made its draft answers with that draft.
 
