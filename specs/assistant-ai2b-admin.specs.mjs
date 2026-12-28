@@ -58,7 +58,7 @@ async function published(over = {}) {
 test('the routes: all under /admin/assistant/knowledge, off by default, behind the admin sign-in when on, and separate from the customer assistant', async () => {
   const saved = { ...process.env };
   const routes = Object.entries(await import('../functions/assistant-knowledge-admin.mjs'));
-  assert.equal(routes.length, 28);   // 23 from AI-2B + overview, readiness, me, activity (AI-2C) + draft preview (AI-2D1)
+  assert.equal(routes.length, 39);   // 23 from AI-2B + overview, readiness, me, activity (AI-2C) + draft preview (AI-2D1) + 11 review-workspace routes (AI-2E)
   const runGuards = async (ep) => {
     const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
     const req = { method: String(ep.method).toUpperCase(), headers: {}, params: {}, query: {}, body: {} };
@@ -104,6 +104,9 @@ test('the routes: all under /admin/assistant/knowledge, off by default, behind t
     'POST /versions/:versionId/submit', 'POST /versions/:versionId/suspend', 'POST /versions/:versionId/translations/:locale/approve',
     'POST /versions/:versionId/unschedule', 'POST /versions/:versionId/withdraw',
     'PUT /versions/:versionId', 'PUT /versions/:versionId/translations/:locale',
+    // AI-2E: the review workspace (decisions, language resource, Playground). All staff-only, same switch and guard.
+    'GET /review/items', 'GET /review/items/:itemId', 'POST /review/items/:itemId/decisions', 'GET /review/translation-status', 'GET /review/language', 'POST /review/language',
+    'POST /review/language/:entryId/review', 'GET /playground/options', 'POST /playground', 'POST /playground/feedback', 'GET /playground/feedback',
   ].sort());
 });
 

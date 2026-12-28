@@ -10,6 +10,7 @@ import { buildWorkbook, applyReturnedWorkbook, reconcile, REVIEW, STATE, variabl
 import { FILES, parseCsv, toCsv, targets, articleRecords } from '../src/assistant/planning/build-kiswahili-ai2d4-pack.mjs';
 import { WORKING_TERMS, RULED_OUT, glossaryExceptions } from '../src/assistant/planning/kiswahili-terminology.mjs';
 import { textHash } from '../src/assistant/knowledge/knowledge-rules.mjs';
+import { translationStatus } from '../src/assistant/planning/translation-status.mjs';
 
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const json = f => JSON.parse(read(f));
@@ -78,7 +79,16 @@ test('the AI-2D3 fault is detected: a workbook built from the first-batch file f
 });
 
 test('the corrected workbook keeps all 199 keys, every existing draft, every placeholder and both plural entries', () => {
-  const rows = workbook();
+  // AI-2E added 11 proposed sentences for money and sensitive requests (P1, no Kiswahili). The 199 keys accepted at
+  // AI-2D4 are checked exactly as before; the 11 are named, not absorbed into the count.
+  const added = new Set(translationStatus().addedInAi2e);
+  assert.equal(added.size, 11);
+  const everything = workbook();
+  assert.equal(everything.length, 210);
+  const extra = everything.filter(r => added.has(r['Unique key']));
+  assert.equal(extra.length, 11);
+  assert.ok(extra.every(r => r.Priority === 'P1' && r['Existing Kiswahili draft'] === '' && r['Translation state'] === STATE.MISSING), 'the added sentences have no Kiswahili and say so');
+  const rows = everything.filter(r => !added.has(r['Unique key']));
   assert.equal(rows.length, 199);
   assert.equal(rows.filter(r => r.Priority === 'P1').length, 70);
   assert.equal(rows.filter(r => r.Priority === 'P2').length, 129);
