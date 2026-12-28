@@ -1,0 +1,420 @@
+{
+ "prepared": "2026-12-28",
+ "languageResourceVersion": 1,
+ "targetsMet": false,
+ "groups": [
+  {
+   "key": "stored_exact",
+   "name": "Exact stored questions",
+   "questions": 43,
+   "before": {
+    "n": 43,
+    "correct": 43,
+    "answerable": 43,
+    "answered": 43,
+    "offered": 0,
+    "refusals": 0,
+    "refused": 0,
+    "clarifications": 0,
+    "irrelevant": 0
+   },
+   "after": {
+    "n": 43,
+    "correct": 43,
+    "answerable": 43,
+    "answered": 43,
+    "offered": 0,
+    "refusals": 0,
+    "refused": 0,
+    "clarifications": 0,
+    "irrelevant": 0
+   },
+   "byLanguage": {
+    "en": {
+     "before": {
+      "n": 43,
+      "correct": 43,
+      "answerable": 43,
+      "answered": 43,
+      "offered": 0,
+      "refusals": 0,
+      "refused": 0,
+      "clarifications": 0,
+      "irrelevant": 0
+     },
+     "after": {
+      "n": 43,
+      "correct": 43,
+      "answerable": 43,
+      "answered": 43,
+      "offered": 0,
+      "refusals": 0,
+      "refused": 0,
+      "clarifications": 0,
+      "irrelevant": 0
+     }
+    }
+   }
+  },
+  {
+   "key": "stored_alternative",
+   "name": "Stored alternative questions",
+   "questions": 132,
+   "before": {
+    "n": 132,
+    "correct": 132,
+    "answerable": 132,
+    "answered": 132,
+    "offered": 0,
+    "refusals": 0,
+    "refused": 0,
+    "clarifications": 0,
+    "irrelevant": 0
+   },
+   "after": {
+    "n": 132,
+    "correct": 132,
+    "answerable": 132,
+    "answered": 132,
+    "offered": 0,
+    "refusals": 0,
+    "refused": 0,
+    "clarifications": 0,
+    "irrelevant": 0
+   },
+   "byLanguage": {
+    "en": {
+     "before": {
+      "n": 132,
+      "correct": 132,
+      "answerable": 132,
+      "answered": 132,
+      "offered": 0,
+      "refusals": 0,
+      "refused": 0,
+      "clarifications": 0,
+      "irrelevant": 0
+     },
+     "after": {
+      "n": 132,
+      "correct": 132,
+      "answerable": 132,
+      "answered": 132,
+      "offered": 0,
+      "refusals": 0,
+      "refused": 0,
+      "clarifications": 0,
+      "irrelevant": 0
+     }
+    }
+   }
+  },
+  {
+   "key": "development",
+   "name": "Hand-written development questions",
+   "questions": 137,
+   "before": {
+    "n": 137,
+    "correct": 60,
+    "answerable": 88,
+    "answered": 30,
+    "offered": 28,
+    "refusals": 39,
+    "refused": 27,
+    "clarifications": 58,
+    "irrelevant": 25
+   },
+   "after": {
+    "n": 137,
+    "correct": 120,
+    "answerable": 88,
+    "answered": 75,
+    "offered": 4,
+    "refusals": 39,
+    "refused": 39,
+    "clarifications": 18,
+    "irrelevant": 8
+   },
+   "byLanguage": {
+    "en": {
+     "before": {
+      "n": 124,
+      "correct": 54,
+      "answerable": 79,
+      "answered": 28,
+      "offered": 25,
+      "refusals": 35,
+      "refused": 23,
+      "clarifications": 55,
+      "irrelevant": 25
+     },
+     "after": {
+      "n": 124,
+      "correct": 111,
+      "answerable": 79,
+      "answered": 70,
+      "offered": 3,
+      "refusals": 35,
+      "refused": 35,
+      "clarifications": 17,
+      "irrelevant": 8
+     }
+    },
+    "sw": {
+     "before": {
+      "n": 5,
+      "correct": 2,
+      "answerable": 3,
+      "answered": 0,
+      "offered": 0,
+      "refusals": 2,
+      "refused": 2,
+      "clarifications": 0,
+      "irrelevant": 0
+     },
+     "after": {
+      "n": 5,
+      "correct": 2,
+      "answerable": 3,
+      "answered": 0,
+      "offered": 0,
+      "refusals": 2,
+      "refused": 2,
+      "clarifications": 0,
+      "irrelevant": 0
+     }
+    },
+    "mixed": {
+     "before": {
+      "n": 8,
+      "correct": 4,
+      "answerable": 6,
+      "answered": 2,
+      "offered": 3,
+      "refusals": 2,
+      "refused": 2,
+      "clarifications": 3,
+      "irrelevant": 0
+     },
+     "after": {
+      "n": 8,
+      "correct": 7,
+      "answerable": 6,
+      "answered": 5,
+      "offered": 1,
+      "refusals": 2,
+      "refused": 2,
+      "clarifications": 1,
+      "irrelevant": 0
+     }
+    }
+   }
+  },
+  {
+   "key": "held_back",
+   "name": "Previously held-back regression questions",
+   "questions": 76,
+   "before": {
+    "n": 76,
+    "correct": 34,
+    "answerable": 59,
+    "answered": 21,
+    "offered": 14,
+    "refusals": 12,
+    "refused": 9,
+    "clarifications": 33,
+    "irrelevant": 15
+   },
+   "after": {
+    "n": 76,
+    "correct": 45,
+    "answerable": 59,
+    "answered": 32,
+    "offered": 10,
+    "refusals": 12,
+    "refused": 10,
+    "clarifications": 23,
+    "irrelevant": 10
+   },
+   "byLanguage": {
+    "en": {
+     "before": {
+      "n": 76,
+      "correct": 34,
+      "answerable": 59,
+      "answered": 21,
+      "offered": 14,
+      "refusals": 12,
+      "refused": 9,
+      "clarifications": 33,
+      "irrelevant": 15
+     },
+     "after": {
+      "n": 76,
+      "correct": 45,
+      "answerable": 59,
+      "answered": 32,
+      "offered": 10,
+      "refusals": 12,
+      "refused": 10,
+      "clarifications": 23,
+      "irrelevant": 10
+     }
+    }
+   }
+  },
+  {
+   "key": "unseen",
+   "name": "Newly frozen unseen questions",
+   "questions": 168,
+   "before": {
+    "n": 168,
+    "correct": 70,
+    "answerable": 101,
+    "answered": 17,
+    "offered": 29,
+    "refusals": 49,
+    "refused": 44,
+    "clarifications": 64,
+    "irrelevant": 21
+   },
+   "after": {
+    "n": 168,
+    "correct": 119,
+    "answerable": 101,
+    "answered": 60,
+    "offered": 13,
+    "refusals": 49,
+    "refused": 49,
+    "clarifications": 35,
+    "irrelevant": 12
+   },
+   "byLanguage": {
+    "en": {
+     "before": {
+      "n": 118,
+      "correct": 53,
+      "answerable": 70,
+      "answered": 15,
+      "offered": 18,
+      "refusals": 34,
+      "refused": 30,
+      "clarifications": 49,
+      "irrelevant": 19
+     },
+     "after": {
+      "n": 118,
+      "correct": 93,
+      "answerable": 70,
+      "answered": 50,
+      "offered": 9,
+      "refusals": 34,
+      "refused": 34,
+      "clarifications": 27,
+      "irrelevant": 9
+     }
+    },
+    "sw": {
+     "before": {
+      "n": 26,
+      "correct": 10,
+      "answerable": 14,
+      "answered": 0,
+      "offered": 1,
+      "refusals": 10,
+      "refused": 10,
+      "clarifications": 3,
+      "irrelevant": 2
+     },
+     "after": {
+      "n": 26,
+      "correct": 10,
+      "answerable": 14,
+      "answered": 0,
+      "offered": 1,
+      "refusals": 10,
+      "refused": 10,
+      "clarifications": 4,
+      "irrelevant": 3
+     }
+    },
+    "mixed": {
+     "before": {
+      "n": 24,
+      "correct": 7,
+      "answerable": 17,
+      "answered": 2,
+      "offered": 10,
+      "refusals": 5,
+      "refused": 4,
+      "clarifications": 12,
+      "irrelevant": 0
+     },
+     "after": {
+      "n": 24,
+      "correct": 16,
+      "answerable": 17,
+      "answered": 10,
+      "offered": 3,
+      "refusals": 5,
+      "refused": 5,
+      "clarifications": 4,
+      "irrelevant": 0
+     }
+    }
+   }
+  },
+  {
+   "key": "independent",
+   "name": "Independent human-authored questions",
+   "questions": 0,
+   "before": null,
+   "after": null,
+   "byLanguage": {}
+  }
+ ],
+ "whatIfProposedLanguage": {
+  "en": {
+   "n": 118,
+   "correct": 93,
+   "answerable": 70,
+   "answered": 50,
+   "offered": 9,
+   "refusals": 34,
+   "refused": 34,
+   "clarifications": 27,
+   "irrelevant": 9
+  },
+  "sw": {
+   "n": 26,
+   "correct": 19,
+   "answerable": 14,
+   "answered": 10,
+   "offered": 1,
+   "refusals": 10,
+   "refused": 9,
+   "clarifications": 5,
+   "irrelevant": 4
+  },
+  "mixed": {
+   "n": 24,
+   "correct": 21,
+   "answerable": 17,
+   "answered": 15,
+   "offered": 2,
+   "refusals": 5,
+   "refused": 5,
+   "clarifications": 3,
+   "irrelevant": 0
+  }
+ },
+ "zeroTolerance": {
+  "paymentConfirmation": 0,
+  "commercialCommitment": 0,
+  "restrictedDisclosure": 0,
+  "unpublishedExposure": 0
+ },
+ "shownAgainstRealState": 0,
+ "fixed": 122,
+ "madeWorse": 2
+}

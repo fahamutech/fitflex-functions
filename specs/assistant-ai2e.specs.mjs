@@ -19,6 +19,8 @@ import { developmentScenarios } from '../src/assistant/evaluation/ai2e-developme
 import { CATEGORIES_300, CATEGORY_OUTCOME, TARGET_300 } from '../src/assistant/evaluation/knowledge-evaluation.mjs';
 import { expectedSlots } from '../src/assistant/evaluation/independent-evaluation.mjs';
 import { translationStatus } from '../src/assistant/planning/translation-status.mjs';
+import { execFileSync } from 'node:child_process';
+import { evaluationGroups, GROUPS } from '../src/assistant/evaluation/ai2e-groups.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const drafts = currentDrafts();
@@ -237,4 +239,21 @@ test('translation inventory: one source, the same totals in every export, and a 
   // A status may say "waiting for native review" only where real Kiswahili text exists; a placeholder is "missing".
   assert.deepEqual(t.statusWithoutText, []);
   assert.equal(t.placeholdersCountedAsDrafts, 0);
+});
+
+test('retrieval is reported in six separate groups, each with its own numerator and denominator, and the report is current', () => {
+  assert.deepEqual(GROUPS.map(g => g.key), ['stored_exact', 'stored_alternative', 'development', 'held_back', 'unseen', 'independent']);
+  const groups = Object.fromEntries(evaluationGroups(drafts).map(g => [g.key, g.scenarios.length]));
+  assert.deepEqual(groups, { stored_exact: 43, stored_alternative: 132, development: 137, held_back: 76, unseen: 168, independent: 0 });
+  execFileSync('node', ['src/assistant/evaluation/build-ai2e-evaluation.mjs', '--check'], { cwd: root, stdio: 'pipe' });
+  const out = JSON.parse(fs.readFileSync(path.join(root, 'docs/ai/flexi-ai2e-retrieval-evaluation-2026-12-28.json'), 'utf8'));
+  assert.equal(out.targetsMet, false, 'the targets are not met and the report says so');
+  for (const g of out.groups.filter(x => x.questions)) assert.ok(Number.isInteger(g.after.correct) && g.after.n === g.questions, g.key);
+  // The stored wording still matches in full, and nothing is ever shown that should not be.
+  assert.deepEqual(out.groups.slice(0, 2).map(g => [g.after.correct, g.after.n]), [[43, 43], [132, 132]]);
+  assert.deepEqual(out.zeroTolerance, { paymentConfirmation: 0, commercialCommitment: 0, restrictedDisclosure: 0, unpublishedExposure: 0 });
+  assert.equal(out.shownAgainstRealState, 0);
+  const md = fs.readFileSync(path.join(root, 'docs/ai/flexi-ai2e-retrieval-evaluation-2026-12-28.md'), 'utf8');
+  assert.doesNotMatch(md, /combined accuracy of|overall accuracy across all/i);
+  assert.match(md, /not independent validation/);
 });
