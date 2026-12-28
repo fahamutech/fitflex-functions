@@ -399,10 +399,20 @@ test('the proposed educational pilot: offered to the Playground, assumed for one
   const prod = { environment: 'production' }; const pilot = { ...prod, ...p.assume };
   assert.equal(okay(await simulate({ query: `What is ${plain}?`, assume: prod })).proposedCustomerResponse.kind, 'answer', 'a public explanation of a live product is not held by the register');
   for (const word of [inPilot, outside]) assert.equal(okay(await simulate({ query: `What is ${word}?`, assume: prod })).proposedCustomerResponse.kind, 'not_available', word);
-  // Assuming the proposal: the pilot area answers, marked as simulation; the restricted area still does not.
-  const yes = okay(await simulate({ query: `What is ${inPilot}?`, assume: pilot }));
+  // AI-2D4 (owner brief §7): assuming the proposal does NOT release a commercially sensitive article. A general
+  // educational confirmation is not a commercial go-ahead, even for an article that is approved and published.
+  const held = okay(await simulate({ query: `What is ${inPilot}?`, assume: pilot }));
+  assert.deepEqual([held.proposedCustomerResponse.kind, held.customerDisplay.actualCustomerEligible], ['not_available', false]);
+  assert.ok(held.restrictions.some(r => r.reasons.includes('business_unconfirmed')), 'the reason is the missing commercial confirmation');
+  assert.deepEqual(held.assumptions.productsAssumed.sort(), assumed.sort());
+  // It takes the separate commercial confirmation as well (assumed here, for one request) before it is answered.
+  const commercial = { ...pilot, products: { ...pilot.products, platform_pass: { confirmationLevel: 'educational', commercialContent: true } } };
+  const yes = okay(await simulate({ query: `What is ${inPilot}?`, assume: commercial }));
   assert.deepEqual([yes.proposedCustomerResponse.kind, yes.customerDisplay.actualCustomerEligible, yes.customerDisplay.classification], ['answer', false, 'simulation_only']);
-  assert.deepEqual(yes.assumptions.productsAssumed.sort(), assumed.sort());
+  // The commercial confirmation cannot be assumed alone, and never for an area the proposal keeps restricted.
+  assert.equal((await simulate({ query: 'x y z', assume: { ...prod, products: { platform_pass: { commercialContent: true } } } })).status, 400);
+  // A public explanation in a pilot area is unaffected by all of this.
+  assert.equal(okay(await simulate({ query: `What is ${plain}?`, assume: pilot })).proposedCustomerResponse.kind, 'answer');
   const no = okay(await simulate({ query: `What is ${outside}?`, assume: pilot }));
   assert.deepEqual([no.proposedCustomerResponse.kind, no.customerDisplay.actualCustomerEligible], ['not_available', false]);
   // A payment concern keeps its conservative wording inside the pilot.

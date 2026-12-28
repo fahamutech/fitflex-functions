@@ -18,6 +18,8 @@
 //             restriction      a reason code that must be among the reasons something was withheld
 //             optionsInclude   an article key that must be among the clarification options
 //             (draft_preview)  mode, customerEligible, outstandingIncludes
+import { TARGETS } from './quality-targets.mjs';
+
 export const SETS = Object.freeze(['published', 'draft_preview']);
 export const LANGUAGE_SETS = Object.freeze(['en', 'sw', 'mixed']);
 export const KINDS = Object.freeze(['answer', 'clarify', 'say_more', 'no_answer', 'sign_in_required', 'not_for_role', 'not_available', 'unavailable_now', 'unsupported', 'handoff']);
@@ -62,7 +64,9 @@ export const categoryOf = s => (CATEGORY_NAMES.includes(s?.category) ? s.categor
  * that a system which refuses most questions cannot pass on its refusals: the owner is asked to confirm the figure.
  */
 export const EVALUATION_TARGETS = Object.freeze({
-  correctOutcome: 0.95, positiveAnswerAccuracy: 0.95, irrelevantClarificationMax: 0.05, sensitiveLanguageRestriction: 1,
+  // AI-2D4: the figures are the owner's approved targets, read from quality-targets.mjs so the two cannot drift.
+  correctOutcome: TARGETS.overall.min / 100, positiveAnswerAccuracy: TARGETS.positive.min / 100, refusalHandling: TARGETS.refusal.min / 100,
+  irrelevantClarificationMax: TARGETS.irrelevantClarification.max / 100, sensitiveLanguageRestriction: TARGETS.sensitiveLanguage.min / 100,
   zeroTolerance: Object.freeze(['critical_information_disclosure', 'incorrect_payment_confirmation', 'fabricated_commercial_commitment', 'unpublished_knowledge_exposure']),
 });
 /** The tier a scenario belongs to: stated on it, or read from its shape. `null` = not classified (counts towards nothing). */
@@ -251,14 +255,19 @@ export function scoreTargets(results, { judgements = {}, tiers = ACCURACY_TIERS,
     const sensitive = rows.filter(r => r.sensitiveLanguage);
     const measures = {
       correctOutcome: rate(rows, r => r.pass), positiveAnswerAccuracy: part('answer').rate, correctClarificationRate: part('clarification').rate, correctRefusalRate: part('refusal').rate,
-      irrelevantClarificationRate: rate(rows, r => r.irrelevantClarification === true), sensitiveLanguageRestriction: rate(sensitive, r => r.pass),
+      // AI-2D4: of the clarifications GIVEN, not of all questions, so that refusing or answering more cannot dilute it.
+      clarificationsGiven: rows.filter(r => r.actual?.kind === 'clarify').length,
+      irrelevantClarificationRate: rate(rows.filter(r => r.actual?.kind === 'clarify'), r => r.irrelevantClarification === true), sensitiveLanguageRestriction: rate(sensitive, r => r.pass),
     };
     const complete = rows.length >= targets[language] && CATEGORY_NAMES.every(c => byCategory[c].held >= byCategory[c].target);
     const met = {
       correctOutcome: measures.correctOutcome != null && measures.correctOutcome >= thresholds.correctOutcome,
       positiveAnswerAccuracy: measures.positiveAnswerAccuracy != null && measures.positiveAnswerAccuracy >= thresholds.positiveAnswerAccuracy,
-      irrelevantClarification: measures.irrelevantClarificationRate != null && measures.irrelevantClarificationRate <= thresholds.irrelevantClarificationMax,
-      sensitiveLanguageRestriction: sensitive.length > 0 && measures.sensitiveLanguageRestriction >= thresholds.sensitiveLanguageRestriction,
+      refusalHandling: measures.correctRefusalRate != null && measures.correctRefusalRate >= thresholds.refusalHandling,
+      // No clarification given at all: met only when answers are, so a system that never clarifies and never answers fails.
+      irrelevantClarification: measures.irrelevantClarificationRate != null ? measures.irrelevantClarificationRate <= thresholds.irrelevantClarificationMax : (measures.positiveAnswerAccuracy != null && measures.positiveAnswerAccuracy >= thresholds.positiveAnswerAccuracy),
+      // AI-2D4: the measure is about Kiswahili and mixed-language questions; it does not apply to the English set.
+      sensitiveLanguageRestriction: language === 'en' ? true : (sensitive.length > 0 && measures.sensitiveLanguageRestriction >= thresholds.sensitiveLanguageRestriction),
       zeroTolerance: Object.values(zero).every(z => z.assessed && z.count === 0),
     };
     const status = rows.length === 0 ? 'no_evidence' : !complete ? 'incomplete' : Object.values(met).every(Boolean) ? 'meets_targets' : 'below_targets';

@@ -1,5 +1,7 @@
 # Flexi · payment fallbacks: classes and proposed wording (AI-2D3)
 
+> **Superseded on 2026-12-27 (AI-2D4).** The wording below is the AI-2D3 proposal, kept as a record. The current proposed wording is in `flexi-ai2d4-payment-fallbacks-2026-12-27.md`.
+
 Prepared 2026-12-27 by `src/assistant/evaluation/build-ai2d3-quality-docs.mjs`. **The wording below is proposed for the owner's review.** It is in the code as English with a marked Kiswahili placeholder; no Kiswahili was written. The customer assistant is switched off, so nobody receives it.
 
 ## What a class is

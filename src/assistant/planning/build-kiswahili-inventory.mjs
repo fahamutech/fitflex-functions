@@ -9,6 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as assistantCopy from '../copy.mjs';
 import { KNOWLEDGE_COPY } from '../knowledge/knowledge-copy.mjs';
+import { TERM_NOTES } from './kiswahili-terminology.mjs';
+import { currentDrafts, fieldHash, ARTICLE_FIELDS } from './knowledge-draft-source.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const arg = (name, fallback = null) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : fallback; };
@@ -16,22 +18,15 @@ const portal = arg('--portal');
 const outDir = path.resolve(root, arg('--out', 'docs/ai'));
 const PLACEHOLDER = /^\s*\[SW[ _]PENDING[^\]]*\]/i;
 
-// The owner's proposed terms (brief of 27 Dec 2026) beside what the approved glossary says today
-// (docs/localization/fitflex-terminology-glossary.md in the parent repository). A proposal, not a decision.
-const TERMS = [
-  [/\bmembership\b/i, 'Membership: Uanachama (owner proposal; same as the glossary)'],
-  [/\bsubscription( package)?\b/i, 'Subscription package: Kifurushi (owner proposal; the glossary has mpango / kujiunga for "subscription" and lists kifurushi as an alternative for "pass": to be decided)'],
-  [/\btraining plan\b/i, 'Training plan: Mpango wa mazoezi (owner proposal)'],
-  [/\bgym pass\b/i, 'Gym pass: Pasi ya gym (owner proposal)'],
-  [/\bpass(es)?\b/i, 'Pass: pasi (glossary); "Pasi ya gym" proposed for a gym pass'],
-  [/\bplan\b/i, 'Plan: mpango (glossary)'],
-];
+// The owner's working review direction for terminology (AI-2D4 brief §5), kept in kiswahili-terminology.mjs. A
+// direction for the native reviewer, not an approval: this file writes no Kiswahili.
+const TERMS = TERM_NOTES;
 const rows = [];
-const add = (priority, group, key, en, sw, context) => {
+const add = (priority, group, key, en, sw, context, version = 'code') => {
   const draft = sw && !PLACEHOLDER.test(sw) ? sw : '';
   const variables = [...new Set((en.match(/\{[A-Za-z0-9_]+\}/g) ?? []))].join(' ');
   const plural = /\{(n|count|total|used|left|days|visits)\}/i.test(en) || /\(s\)/.test(en) ? 'Check: the wording changes with the number; give the form for 1 and for many' : '';
-  rows.push({ key, priority, group, en, draft, terminology: TERMS.filter(([re]) => re.test(en)).map(([, t]) => t).join(' | '), context, variables, plural, decision: '', corrected: '', status: sw ? 'pending_native_review' : 'awaiting_translation' });
+  rows.push({ key, priority, group, en, draft, terminology: TERMS.filter(([re]) => re.test(en)).map(([, t]) => t).join(' | '), context, variables, plural, decision: '', corrected: '', status: sw ? 'pending_native_review' : 'awaiting_translation', version });
 };
 /** Every { en, sw } leaf under an object, with its dotted path. */
 function leaves(node, at, out = []) {
@@ -48,11 +43,14 @@ function leaves(node, at, out = []) {
 }
 for (const name of ['COPY', 'LABELS', 'NOTICES']) for (const [k, en, sw] of leaves(assistantCopy[name], '')) add('P1', 'Customer assistant reply (AI-1)', `assistant.${name.toLowerCase()}.${k}`, en, sw, 'Said to a customer by the assistant (switched off today)');
 for (const [k, en, sw] of leaves(KNOWLEDGE_COPY, '')) add('P1', 'Customer knowledge reply (AI-2B)', `knowledge.reply.${k}`, en, sw, 'Said to a customer around a knowledge answer (switched off today)');
-const drafts = JSON.parse(fs.readFileSync(path.join(root, 'docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1.json'), 'utf8')).articles;
-for (const a of drafts) for (const field of ['title', 'question', 'answer']) add('P2', 'Customer knowledge article (proposed draft, batch 1)', `article.${a.articleKey}.${field}`, a.en[field], '', `Article ${a.number} for ${a.audience === 'roles' ? a.authorisedRoles.join(', ') : 'everyone'}; English is itself a draft, so translate only after it is approved`);
-// AI-2D3: the Wave 1 drafts, when they exist.
-const wave1File = path.join(root, 'docs/ai/knowledge-drafts/flexi-knowledge-drafts-wave-1.json');
-if (fs.existsSync(wave1File)) for (const a of JSON.parse(fs.readFileSync(wave1File, 'utf8')).articles) for (const field of ['title', 'question', 'answer']) add('P2', 'Customer knowledge article (proposed draft, Wave 1)', `article.${a.articleKey}.${field}`, a.en[field], '', `Article ${a.number} for everyone; English is itself a draft, so translate only after it is approved`);
+// AI-2D4: the article wording comes from knowledge-draft-source.mjs, which returns the LATEST intended version of every
+// draft (a revision replaces the first wording). This generator used to open the first-batch file itself, so the 14
+// answers changed by revision 1 reached the translation workbook in their old wording.
+for (const a of currentDrafts()) for (const field of ARTICLE_FIELDS) {
+  const batch1 = a.draftVersion.set === 'batch-1';
+  add('P2', `Customer knowledge article (proposed draft, ${batch1 ? 'batch 1' : 'Wave 1'})`, `article.${a.articleKey}.${field}`, a.en[field], '',
+    `Article ${a.number} for ${batch1 && a.audience === 'roles' ? a.authorisedRoles.join(', ') : 'everyone'}; English is itself a draft, so translate only after it is approved`, a.draftVersion.ref);
+}
 let portalCount = null;
 if (portal) {
   const text = fs.readFileSync(path.join(portal, 'src/lib/i18n-assistant-knowledge.ts'), 'utf8');
@@ -76,9 +74,9 @@ if (portal && fs.existsSync(baselineFile)) {
   for (const r of rows) r.since = !base.has(r.key) ? 'New since the 850-entry inventory' : base.get(r.key)[3] !== r.en ? 'English changed since the 850-entry inventory: review again' : 'Unchanged';
   for (const [key, b] of base) if (!now.has(key)) rows.push({ key, priority: b[1], group: b[2], en: b[3], draft: b[4], terminology: b[5], context: b[6], variables: b[7], plural: b[8], decision: '', corrected: '', status: 'retired_text_no_longer_in_product', since: 'Retired: this text was removed from the portal; no translation is needed' });
 }
-const HEAD = ['Unique key', 'Priority', 'Group', 'English source', 'Existing Kiswahili draft', 'Proposed terminology', 'Context', 'Variables', 'Singular / plural requirements', 'Reviewer decision', 'Corrected wording', 'Approval status', 'Since the first inventory'];
+const HEAD = ['Unique key', 'Priority', 'Group', 'English source', 'Existing Kiswahili draft', 'Proposed terminology', 'Context', 'Variables', 'Singular / plural requirements', 'Reviewer decision', 'Corrected wording', 'Approval status', 'Since the first inventory', 'English source version', 'English source hash'];
 const cell = v => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-const csv = [HEAD, ...rows.map(r => [r.key, r.priority, r.group, r.en, r.draft, r.terminology, r.context, r.variables, r.plural, r.decision, r.corrected, r.status, r.since ?? ''])].map(line => line.map(cell).join(',')).join('\n') + '\n';
+const csv = [HEAD, ...rows.map(r => [r.key, r.priority, r.group, r.en, r.draft, r.terminology, r.context, r.variables, r.plural, r.decision, r.corrected, r.status, r.since ?? '', r.version ?? 'retired', fieldHash(r.en).slice(0, 12)])].map(line => line.map(cell).join(',')).join('\n') + '\n';
 if (new Set(rows.map(r => r.key)).size !== rows.length) throw new Error('a key appears twice');
 fs.writeFileSync(path.join(outDir, 'flexi-kiswahili-review-inventory-2026-12-27.csv'), csv);
 const by = f => rows.reduce((m, r) => { const k = f(r); m[k] = (m[k] ?? 0) + 1; return m; }, {});

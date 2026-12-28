@@ -1,5 +1,7 @@
 # Flexi · retrieval quality correction (AI-2D3)
 
+> **Record of AI-2D3, not regenerated.** The figures below were produced by the AI-2D3 rules on synthetic records. The evaluation on the real draft wording, with before-and-after figures, is in `flexi-ai2d4-retrieval-evaluation-2026-12-27.md`.
+
 Prepared 2026-12-27 by `src/assistant/evaluation/build-ai2d3-quality-docs.mjs` from real runs of the rules on synthetic approved records. No customer question was used and no real knowledge is approved, so this is evidence about the rules, not customer-answer accuracy.
 
 ## The fault

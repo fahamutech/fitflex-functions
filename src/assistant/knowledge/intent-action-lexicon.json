@@ -1,0 +1,5 @@
+{
+ "note": "Kiswahili and mixed-language ACTION words for intent recognition (AI-2D4 brief, section 12). Product nouns are already read from the approved terminology glossary (GLOSSARY_EQUIVALENTS in retrieval-rules.mjs). What a person is asking ABOUT the product (upgrade, renew, expire, find...) needs Kiswahili words that only a native speaker may supply. This file is where they go. It is EMPTY: none has been supplied, and none was written by engineering. An entry is used only when its status is 'approved' and it names who supplied it and who reviewed it. Nothing here is ever shown to a customer; it only helps find an approved article.",
+ "entryShape": { "intent": "one of INTENT_NAMES", "word": "one lower-case word", "language": "sw", "suppliedBy": "name of the native speaker", "reviewedBy": "name of the second reviewer", "status": "proposed | approved", "addedOn": "yyyy-mm-dd" },
+ "entries": []
+}
