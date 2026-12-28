@@ -188,7 +188,8 @@ review has no `flag` state).
     record (the `social_report.*` audit rows point at it); only the free text goes.
 
 Thread reports whose thread no longer exists, and trainer-review reports whose review no longer exists, are treated
-the same way whenever any account is deleted (the deleted rows cannot be told apart afterwards). Not covered: reports
+the same way whenever any account is deleted (the deleted rows cannot be told apart afterwards; a trainer review
+its author deleted is caught as well). Not covered: reports
 on a deleted person's **activity**, **comment** or **group** (the four original types): the target goes with the
 account, the report row and its `reason` stay.
 

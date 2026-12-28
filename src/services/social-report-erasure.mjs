@@ -6,7 +6,8 @@
 //   - the account itself was reported (targetType 'user');
 //   - a review the person wrote was reported (the review row stays, without its words: detachReviews);
 //   - a thread the person was a party to was reported. Their threads are deleted with the account, so these are the
-//     thread reports whose thread no longer exists (nothing else deletes a thread); plus shop threads still held
+//     thread reports whose thread no longer exists (apart from the e2e test-user cleanup in functions/auth.mjs,
+//     nothing else deletes a thread); plus shop threads still held
 //     under a deleted vendor's id;
 //   - a review OF a deleted trainer was reported: those reviews are deleted with the trainer profile, so these are
 //     the trainer-review reports whose review no longer exists. (A review its author deleted is caught as well: a
