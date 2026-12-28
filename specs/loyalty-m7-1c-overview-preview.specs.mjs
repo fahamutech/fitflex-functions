@@ -148,7 +148,7 @@ test('G1 overview: one request gives every campaign with reconciled inventory an
 test('G1 overview: a rejected campaign shows changes_requested; FitFlex hold and inventory warnings are flagged', async () => {
   const w = await world();
   const c = await submitted(w.owner, w.g);
-  await hit('POST', `${A}/${c.id}/reject`, W.admin, { version: c.version, reason: 'Please change the reward', requiredChanges: [{ field: 'rewardName', message: 'Name the towel size' }] });
+  await hit('POST', `${A}/${c.id}/reject`, W.admin, { version: c.version, reasonCategory: 'reward_details', reason: 'Please change the reward', requiredChanges: [{ field: 'rewardName', message: 'Name the towel size' }] });
   const o = (await hit('GET', G(w.g, '/campaign-overview'), w.owner)).body.overview;
   assert.deepEqual(o.campaigns.find(x => x.id === c.id).attention, ['changes_requested']);
   const w2 = await world();
