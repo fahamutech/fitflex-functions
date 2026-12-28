@@ -41,13 +41,14 @@ export function compileLexicon(resource = RESOURCE, { includeProposed = false } 
   for (const [object, words] of Object.entries(b.objects)) for (const w of words) objectOf.set(w, object);
   const actions = Object.entries(b.actions).map(([key, d]) => ({ name: d.as ?? key.trim(), words: d.words ?? [], patterns: (d.patterns ?? []).map(p => new RegExp(p)),
     onlyWith: d.onlyWith ?? null, notWith: d.notWith ?? null, needsWord: d.needsWord ?? null, needsObject: d.needsObject ?? null, orPattern: d.orPattern ? new RegExp(d.orPattern) : null,
-    implies: d.implies ?? null, broad: d.broad ?? null, restricted: d.restricted === true, head: d.head ?? null }));
+    implies: d.implies ?? null, broad: d.broad ?? null, restricted: d.restricted === true, head: d.head ?? null, open: d.open === true }));
   const phraseList = Object.entries(phrases).sort((x, y) => y[0].length - x[0].length).map(([p, to]) => [new RegExp(`\\b${p}s?\\b`, 'g'), to]);
   // Words a misspelling may be read as BEFORE phrases are looked for ("chek in" is "check in").
   const spellable = [...new Set([...Object.keys(phrases).flatMap(p => p.split(' ')), ...(b.spellings ?? [])])].filter(w => w.length >= 5);
   const vocabulary = [...new Set([...Object.keys(synonyms), ...objectOf.keys(), ...actions.flatMap(a => a.words)])].filter(w => w.length >= 5);
-  return Object.freeze({ phraseList, synonyms, objectOf, actions, negators, prepositions: new Set(b.prepositions), functionWords: new Set([...b.functionWords, ...(b.fillers ?? [])]), vocabulary,
-    restricted: new Set(actions.filter(a => a.restricted).map(a => a.name)), includeProposed, spellable, known: new Set([...Object.keys(synonyms), ...objectOf.keys(), ...actions.flatMap(a => a.words), ...Object.keys(phrases).flatMap(p => p.split(' '))]), related: b.related ?? {} });
+  const speakers = Object.entries(b.speakers ?? {}).map(([role, ps]) => ({ role, patterns: ps.map(p => new RegExp(p)) }));
+  return Object.freeze({ speakers, contractions: b.contractions ?? {}, determiners: new Set(b.determiners ?? ['a', 'an', 'the', 'my', 'your', 'this']), weak: new Set(b.weakObjects ?? ['fitflex']), phraseList, synonyms, objectOf, actions, negators, prepositions: new Set(b.prepositions), functionWords: new Set([...b.functionWords, ...(b.fillers ?? [])]), vocabulary,
+    restricted: new Set(actions.filter(a => a.restricted).map(a => a.name)), open: new Set(actions.filter(a => a.open).map(a => a.name)), includeProposed, spellable, known: new Set([...Object.keys(synonyms), ...objectOf.keys(), ...actions.flatMap(a => a.words), ...Object.keys(phrases).flatMap(p => p.split(' '))]), related: b.related ?? {} });
 }
 export const ACTIVE_LEXICON = compileLexicon();
 
@@ -68,7 +69,9 @@ function slipOf(a, b) {
   if (a[0] !== b[0] || Math.min(a.length, b.length) < 4) return false;
   if (a.length === b.length) {
     let i = 0; while (i < a.length && a[i] === b[i]) i += 1;
-    return i < a.length - 1 && a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
+    if (i < a.length - 1 && a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2)) return true;
+    // AI-3A: one changed letter, in a word of seven letters or more only ("verifacation"; never "start" for "stars").
+    return a.length >= 7 && i > 0 && a.slice(i + 1) === b.slice(i + 1);
   }
   const [s, l] = a.length < b.length ? [a, b] : [b, a];
   if (l.length - s.length !== 1) return false;
@@ -90,7 +93,8 @@ export function understand(text, lexicon = ACTIVE_LEXICON) {
   const key = String(text ?? '');
   let perLexicon = cache.get(lexicon); if (!perLexicon) { perLexicon = new Map(); cache.set(lexicon, perLexicon); }
   const hit = perLexicon.get(key); if (hit) return hit;
-  let s = flat(key).split(' ').map(w => (w.length < 4 || lexicon.known.has(w) ? w : lexicon.spellable.find(x => slipOf(w, x)) ?? w)).join(' ');
+  // AI-3A: "what's" is "what is", "I'm" is "I am"; then a misspelt word is read as the word it is a slip of.
+  let s = flat(key).split(' ').map(w => lexicon.contractions[w] ?? w).join(' ').split(' ').map(w => (w.length < 4 || lexicon.known.has(w) ? w : lexicon.spellable.find(x => slipOf(w, x)) ?? w)).join(' ');
   for (const [re, to] of lexicon.phraseList) s = s.replace(re, to);
   const raw = s.split(' ').filter(Boolean);
   const read = (w) => {
@@ -107,7 +111,7 @@ export function understand(text, lexicon = ACTIVE_LEXICON) {
   words.forEach((w, i) => {
     let object = null;
     for (const f of forms(w)) if (lexicon.objectOf.has(f)) { object = lexicon.objectOf.get(f); break; }
-    const add = (o) => { if (!objects.includes(o)) { objects.push(o); if (i > 0 && (lexicon.prepositions.has(words[i - 1]) || (i > 1 && lexicon.prepositions.has(words[i - 2]) && ['a', 'an', 'the', 'my', 'your', 'this'].includes(words[i - 1])))) modifiers.add(o); } };
+    const add = (o) => { if (!objects.includes(o)) { objects.push(o); if (i > 0 && (lexicon.prepositions.has(words[i - 1]) || (i > 1 && lexicon.prepositions.has(words[i - 2]) && lexicon.determiners.has(words[i - 1])))) modifiers.add(o); } };
     if (stemOf(w) === 'plan') {
       if (has('trainer') || has('activity') || has('trainingplan')) add('trainingplan');
       else { add('pass'); if (!['higher', 'bigger', 'upgrade', 'gym', 'pass', 'renew'].some(has)) add('trainingplan'); }
@@ -116,7 +120,8 @@ export function understand(text, lexicon = ACTIVE_LEXICON) {
     if ((object || stemOf(w) === 'plan') && i > 0) { const q = words[i - 1]; if (q.length > 2 && !plain.has(q) && !lexicon.prepositions.has(q) && !lexicon.functionWords.has(q) && !lexicon.negators.has(q) && !isKnownWord(q, lexicon)) qualifiers.push(stemOf(q)); }
   });
   // The brand alone is a thing ("What is FitFlex?"); beside another thing it is only a label ("the FitFlex pass").
-  const things = objects.filter(o => o !== 'fitflex');
+  // AI-3A: "problem" and "support" are like the brand: beside another thing they say how, not what ("problem with payment").
+  const things = objects.filter(o => !lexicon.weak.has(o));
   const named = things.length ? things : objects;
   const actions = []; const broad = {}; const implied = []; let about = null; const joined = words.join(' ');
   const tryAction = (a, withObjects) => {
@@ -141,10 +146,34 @@ export function understand(text, lexicon = ACTIVE_LEXICON) {
   for (const a of lexicon.actions) if (!a.implies) tryAction(a, [...new Set([...withImplied, ...objects])]);
   // "What is the difference between …" asks for a comparison; "what is" is only how the sentence starts.
   if (actions.length > 1 && actions.includes('explain')) actions.splice(actions.indexOf('explain'), 1);
-  const allObjects = withImplied;
-  const head = about ?? allObjects.find(o => !modifiers.has(o)) ?? allObjects[0] ?? null;
+  let allObjects = withImplied;
+  // ── AI-3A · who is speaking, and which journey the sentence belongs to ─────────────────────────────────────────
+  // "I own a gym", "I am a trainer", "I sell supplements" say who is asking. Getting a gym, a trainer or a shop ONTO
+  // FitFlex is a different thing from a member joining, finding a trainer or buying, whatever words they share.
+  const speaker = lexicon.speakers.find(sp => sp.patterns.some(re => re.test(s) || re.test(joined)))?.role ?? null;
+  const onto = actions.includes('register') || actions.includes('list');
+  const set = (name, object) => { actions.splice(0, actions.length, name); about = object; if (!allObjects.includes(object)) allObjects = [object, ...allObjects]; for (const k of Object.keys(broad)) delete broad[k]; };
+  let journey = null;
+  if (!actions.some(a => a.startsWith('not_')) && !actions.some(a => lexicon.restricted.has(a))) {
+    // Someone speaking of themselves ("I", "we", "my"): "Can vendors be on FitFlex?" asks who FitFlex is for.
+    const self = /\b(i|we|my|our|me|us)\b/.test(joined);
+    if (self && (actions.includes('sell') || (onto && (objects.includes('shop') || speaker === 'vendor')))) { journey = 'vendor'; set('register', 'shop'); }
+    else if (self && onto && objects.includes('gym') && (speaker === 'gym_owner' || /\b(register|list|join|add|put|get|become)\b.{0,12}\b(my |our |a |the |own )*gym\b/.test(joined) || /\bgym\b.{0,24}\b(join|register|become|be on|listed|partner)\b/.test(joined)) && !/\b(at|in|with) (a|an|one|any|the|my|another|local) gym\b/.test(joined)) { journey = 'gym_owner'; set('register', 'gym'); }
+    else if (self && onto && objects.includes('trainer') && (speaker === 'trainer' || /\b(become|as|register as|join as|work as) (a |an )?trainer\b/.test(joined))) { journey = 'trainer'; set('register', 'trainer'); }
+    // A comparison WITH FitFlex ("why FitFlex over one gym") asks about FitFlex; what is said of the alternative is not a request.
+    else if (actions.includes('compare') && objects.includes('fitflex')) { set('compare', 'fitflex'); }
+  }
+  journey ??= speaker === 'corporate' || allObjects.includes('company') ? 'corporate' : speaker === 'hotel' ? 'hotel' : speaker === 'insurance' ? 'insurance' : speaker;
+  // The sentence that asks: "I paid, why is my pass not active?" is about the pass. A later clause with its own
+  // thing says what the question is about; a clause with none ("how can it be on FitFlex?") keeps the earlier thing.
+  if (!about) {
+    const clauses = key.split(/[.,;!?]+/).map(c => c.trim()).filter(Boolean);
+    if (clauses.length > 1) { const last = understand(clauses.at(-1), lexicon); if (last.head && !lexicon.weak.has(last.head) && allObjects.includes(last.head)) about = last.head; }
+  }
+  const strong = allObjects.filter(o => !lexicon.weak.has(o) || allObjects.every(x => lexicon.weak.has(x)));
+  const head = about ?? strong.find(o => !modifiers.has(o)) ?? strong[0] ?? allObjects[0] ?? null;
   const problem = actions.some(a => a.startsWith('not_') || a === 'failed' || a === 'notworking');
-  const out = Object.freeze({ text: s, surface: raw, words, objects: about && !allObjects.includes(about) ? [about, ...allObjects] : allObjects, head, actions, broad, qualifiers, restricted: actions.filter(a => lexicon.restricted.has(a)), problem });
+  const out = Object.freeze({ text: s, surface: raw, words, objects: about && !allObjects.includes(about) ? [about, ...allObjects] : allObjects, head, actions, broad, qualifiers, restricted: actions.filter(a => lexicon.restricted.has(a)), problem, speaker, journey, open: actions.filter(a => lexicon.open.has(a)) });
   if (perLexicon.size > 20000) perLexicon.clear();
   perLexicon.set(key, out);
   return out;
@@ -169,6 +198,9 @@ export function compareFrames(q, a) {
   if (q.problem !== a.problem) return { agree: 0, broad: false, conflict: true };
   const shared = q.actions.filter(x => a.actions.includes(x));
   // Neither names a thing and both ask the same ("How do I sign up?"): that is agreement, not a vague fit.
+  // AI-3A: "register", "join", "apply" name no thing. With no thing said and nobody saying who they are, the
+  // question is open: every way of joining may be offered, none may be given as the answer.
+  if (shared.length && subjectless && shared.every(x => (q.open ?? []).includes(x))) return { agree: 0.5, broad: true, subjectless: true, open: true, conflict: false, shared };
   if (shared.length && subjectless && !a.objects.length) return { agree: +(0.6 * (shared.length / new Set([...q.actions, ...a.actions]).size) + 0.4).toFixed(3), broad: false, subjectless: true, conflict: false, shared };
   if (shared.length && subjectless) return { agree: 0.5, broad: true, subjectless: true, conflict: false, shared };
   if (shared.length && sameSubject) {

@@ -1,6 +1,6 @@
 {
- "version": 1,
- "about": "Flexi language resource (AI-2E). The words Flexi uses to RECOGNISE what a question is about. Nothing here is ever shown to a customer and nothing here is an answer. 'baseline' is English written by engineering and is in use. 'entries' are individual words or phrases supplied by people (Support, Operations, a native speaker) or proposed by engineering; an entry is used only when its status is 'approved' AND it names who supplied it and a different person who reviewed it. An entry with status 'synthetic_proposed' was written by engineering, is NOT native-reviewed, is NOT customer language, and is not used.",
+ "version": 2,
+ "about": "Flexi language resource (AI-2E, extended at AI-3A). The words Flexi uses to RECOGNISE what a question is about. Nothing here is ever shown to a customer and nothing here is an answer. 'baseline' is English written by engineering and is in use. 'entries' are individual words or phrases supplied by people (Support, Operations, a native speaker) or proposed by engineering; an entry is used only when its status is 'approved' AND it names who supplied it and a different person who reviewed it. An entry with status 'synthetic_proposed' was written by engineering, is NOT native-reviewed, is NOT customer language, and is not used.",
  "statuses": {
   "engineering_baseline": "English, written by engineering, in use",
   "synthetic_proposed": "written by engineering as a proposal; not reviewed; NOT in use",
@@ -108,7 +108,26 @@
    "did not make": "unauthorised",
    "didnt make": "unauthorised",
    "who came": "who checkin",
-   "came to my gym": "checkin gym"
+   "came to my gym": "checkin gym",
+   "fitness centre": "gym",
+   "fitness center": "gym",
+   "fitness studio": "gym",
+   "fitness club": "gym",
+   "front desk": "staff",
+   "searching for": "find",
+   "get into": "enter",
+   "turned me away": "declined me",
+   "turned away": "declined",
+   "one more": "another",
+   "keep going": "renew",
+   "sign my": "register my",
+   "become active": "pending",
+   "not started": "pending",
+   "has not started": "pending",
+   "hasnt started": "pending",
+   "not successful": "failed",
+   "wasnt successful": "failed",
+   "was not successful": "failed"
   },
   "synonyms": {
    "membership": "pass",
@@ -165,7 +184,6 @@
    "english": "language",
    "issue": "problem",
    "complaint": "problem",
-   "complain": "problem",
    "rude": "problem",
    "transaction": "payment",
    "paid": "payment",
@@ -195,7 +213,20 @@
    "hire": "book",
    "slot": "session",
    "visited": "checkin",
-   "attended": "checkin"
+   "attended": "checkin",
+   "seller": "vendor",
+   "supplier": "vendor",
+   "instructor": "trainer",
+   "gyms": "gym",
+   "login": "signin",
+   "clients": "client",
+   "customers": "client",
+   "customer": "client",
+   "guests": "guest",
+   "hostel": "hotel",
+   "lodge": "hotel",
+   "resort": "hotel",
+   "insurer": "insurance"
   },
   "objects": {
    "fitflex": [
@@ -293,6 +324,10 @@
    ],
    "document": [
     "document"
+   ],
+   "hotel": [
+    "hotel",
+    "guest"
    ]
   },
   "actions": {
@@ -303,7 +338,9 @@
      "^how (does|do) .*\\bwork$",
      "\\bmeaning of\\b",
      "\\ball about$",
-     "\\bis about$"
+     "\\bis about$",
+     "\\b(is there|do you have|does fitflex have|have you got) (something|anything|a plan|plans|a package|packages|an offer)\\b",
+     "\\bwhat (exactly )?do i get\\b"
     ],
     "words": [
      "explain",
@@ -315,10 +352,17 @@
    "compare": {
     "words": [
      "difference",
-     "different",
      "versus",
-     "instead",
-     "compare"
+     "compare",
+     "vs"
+    ],
+    "patterns": [
+     "\\bdifferent (from|than|to)\\b",
+     "\\binstead of\\b",
+     "\\brather than\\b",
+     "\\bbetter than\\b",
+     "\\b(the )?same as\\b",
+     "\\b(pick|choose|use|prefer|go with) \\w+ over\\b"
     ]
    },
    "buy": {
@@ -549,6 +593,9 @@
      "declined",
      "unsuccessful",
      "error"
+    ],
+    "patterns": [
+     "\\b(not|didnt|doesnt|wont|cant|cannot|never|unable|couldnt|wouldnt)\\b.{0,24}\\b(accept|accepted|scan|scanned|read|let|open|opened|recognise|recognised|recognize|recognized)\\b"
     ]
    },
    "checkin": {
@@ -572,8 +619,17 @@
      "signup"
     ],
     "patterns": [
-     "\\b(create|open|make) (a |an |my |new |the )*(account|shop)\\b"
-    ]
+     "\\b(create|open|make) (a |an |my |new |the |fitflex )*(account|shop)\\b",
+     "\\boffer (my|our) service",
+     "\\b(get|find|want|need) (more |new |my |some )?client",
+     "\\b(be|get|put|have|list|listed|appear) (it |listed |them |us )?(on|onto|into) fitflex\\b",
+     "\\bpartner with\\b",
+     "\\bbecome a partner\\b",
+     "\\bwork as\\b",
+     "\\b(earn|make) (money|income|a living)\\b",
+     "\\bsell on fitflex\\b"
+    ],
+    "open": true
    },
    "list": {
     "patterns": [
@@ -606,13 +662,18 @@
     "words": [
      "add",
      "upload",
-     "new"
+     "new",
+     "put"
     ],
     "onlyWith": [
      "staff",
      "photo",
      "product",
      "activity"
+    ],
+    "patterns": [
+     "\\bgive (my |our |the |a )?staff\\b",
+     "\\bstaff\\b.*\\b(signin|access)\\b"
     ]
    },
    "view": {
@@ -725,10 +786,12 @@
    "report": {
     "words": [
      "report",
-     "complaint"
+     "complaint",
+     "complain"
     ],
     "patterns": [
-     "\\bgym (declined|refused|says)\\b"
+     "\\bgym (declined|refused|says)\\b",
+     "\\bwhere (do|can) i (complain|report)\\b"
     ],
     "onlyWith": [
      "gym",
@@ -780,7 +843,10 @@
     "onlyWith": [
      "fitflex"
     ],
-    "head": "fitflex"
+    "head": "fitflex",
+    "patterns": [
+     "\\b(work|works|operate|operates|available|present) in\\b"
+    ]
    },
    "audience": {
     "patterns": [
@@ -836,11 +902,18 @@
    },
    "signup": {
     "words": [
-     "signup",
-     "register"
+     "signup"
     ],
     "patterns": [
-     "\\b(create|open|make) (a |an |my |new |the )*(account)\\b"
+     "\\b(create|open|make) (a |an |my |new |the |fitflex )*(account)\\b"
+    ],
+    "notWith": [
+     "company",
+     "gym",
+     "trainer",
+     "shop",
+     "challenge",
+     "event"
     ]
    },
    "eligibility": {
@@ -853,6 +926,15 @@
     ],
     "patterns": [
      "^who (can|may)\\b"
+    ]
+   },
+   "explain ": {
+    "as": "explain",
+    "patterns": [
+     "\\b(company|employer)\\b.*\\b(pay|pays|give|gives|offer|offers|provide|provides|cover|covers|buy|buys|sponsor)\\b"
+    ],
+    "onlyWith": [
+     "company"
     ]
    }
   },
@@ -924,7 +1006,12 @@
    "yet",
    "soon",
    "later",
-   "currently"
+   "currently",
+   "all",
+   "exactly",
+   "actually",
+   "basically",
+   "here"
   ],
   "spellings": [
    "receive",
@@ -947,7 +1034,84 @@
    "contact",
    "failed",
    "pending",
-   "expired"
+   "expired",
+   "create",
+   "become",
+   "check",
+   "where",
+   "activity",
+   "company",
+   "product",
+   "language",
+   "change",
+   "delete",
+   "booking",
+   "session",
+   "result",
+   "document",
+   "report",
+   "review",
+   "badge",
+   "listed",
+   "partner"
+  ],
+  "contractions": {
+   "whats": "what is",
+   "wheres": "where is",
+   "hows": "how is",
+   "whos": "who is",
+   "thats": "that is",
+   "theres": "there is",
+   "im": "i am",
+   "ive": "i have",
+   "youre": "you are",
+   "theyre": "they are",
+   "weve": "we have"
+  },
+  "speakers": {
+   "gym_owner": [
+    "\\b(i|we) (own|run|manage|have|operate) (a |an |my |our |the |my own )?(small |new |local )?gym\\b",
+    "\\bgym owner\\b"
+   ],
+   "trainer": [
+    "\\b(i am|we are|as) (a |an )?(personal |fitness |certified |freelance )?trainer\\b"
+   ],
+   "vendor": [
+    "\\b(i|we) sell\\b",
+    "\\b(i am|we are|as) (a |an )?vendor\\b"
+   ],
+   "corporate": [
+    "\\b(my|our) (company|team)\\b",
+    "\\bcompany\\b.*\\b(staff|team)\\b",
+    "\\b(hr|human resources)\\b"
+   ],
+   "hotel": [
+    "\\bhotel\\b"
+   ],
+   "insurance": [
+    "\\b(i work for|we are|i am from|i represent) (a |an )?insurance\\b",
+    "\\binsurance (company|firm|provider)\\b"
+   ]
+  },
+  "determiners": [
+   "a",
+   "an",
+   "the",
+   "my",
+   "your",
+   "this",
+   "one",
+   "any",
+   "another",
+   "other",
+   "our",
+   "some",
+   "that"
+  ],
+  "weakObjects": [
+   "fitflex",
+   "problem",
+   "support"
   ]
  },
  "entries": [
