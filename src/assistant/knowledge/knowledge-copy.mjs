@@ -57,6 +57,30 @@ export const KNOWLEDGE_COPY = Object.freeze({
   handoff: COPY.support,
 });
 
+// AI-3B · the sentences and choice names added for registration journeys and partnership enquiries. Kept apart
+// from KNOWLEDGE_COPY so the AI-2D4 Kiswahili inventory (210 entries, the reconciled baseline) is not silently changed:
+// these are listed, drafted and reviewed as their own AI-3B additions (src/assistant/planning/ai3b-customer-wording.mjs).
+export const KNOWLEDGE_COPY_AI3B = Object.freeze({
+  // Owner decisions §3 and §4. PROPOSED wording, approved by nobody yet. The journey names are the owner's
+  // own, from the brief. Nothing here states a price, a term, a discount, a commission, cover or acceptance.
+  clarifyJoining: pending('Happy to help you get started. Which of these describes you?'),
+  clarifyBusiness: pending('Which of these best describes your business?'),
+  journey_joining_member: pending('Gym member'),
+  journey_joining_gym_owner: pending('Gym owner'),
+  journey_joining_trainer: pending('Personal trainer'),
+  journey_joining_vendor: pending('Fitness vendor'),
+  journey_joining_organisation: pending('Organisation or business enquiry'),
+  journey_business_gym: pending('Gym or fitness centre'),
+  journey_business_vendor: pending('Fitness products or equipment vendor'),
+  journey_business_trainer_business: pending('Personal training business'),
+  journey_business_corporate: pending('Corporate organisation'),
+  journey_business_hospitality: pending('Hotel or hospitality partnership'),
+  journey_business_other_partnership: pending('Other partnership enquiry'),
+  partnershipNoInfo: pending('I don\'t have approved information about this kind of partnership yet. Please contact FitFlex through the support page and tell us what you have in mind.'),
+  partnershipTerms: pending('I can\'t give prices, fees or terms here, or say whether an application will be accepted. Please contact FitFlex through the support page.'),
+  partnershipContact: pending('The way to reach FitFlex about a partnership is the support page. I don\'t have another contact to give you.'),
+});
+
 /** payment concern (retrieval-rules.mjs `paymentConcern`) → the sentence set for it. */
 export const PAYMENT_COPY = Object.freeze({
   payment_pending: 'paymentPending', payment_failed: 'paymentFailed', duplicate_deduction: 'paymentDuplicate', missing_payment_confirmation: 'paymentNoConfirmation',
@@ -88,7 +112,7 @@ const PLAN = Object.freeze({
  */
 export function customerReply(customer) {
   const locale = customer.locale === 'sw' ? 'sw' : 'en';
-  const say = key => KNOWLEDGE_COPY[key][locale];
+  const say = key => (KNOWLEDGE_COPY[key] ?? KNOWLEDGE_COPY_AI3B[key])[locale];
   if (customer.kind === 'answer') {
     const a = customer.article;
     const notice = customer.notice === 'english_only' ? say('englishOnly') : null;
@@ -97,6 +121,13 @@ export function customerReply(customer) {
       article: { articleKey: a.articleKey, version: a.version, locale: a.locale, title: a.title, question: a.question },
       options: [], actions: [],
     };
+  }
+  // AI-3B · which journey is meant. Every choice is named by the owner's wording; a choice with no approved article
+  // still appears, and choosing it leads to the support page, never to a guess.
+  if (customer.kind === 'clarify' && Array.isArray(customer.journeys) && ['joining', 'business'].includes(customer.about)) {
+    const options = customer.options.map(o => ({ articleKey: o.articleKey, version: o.version, locale: o.locale, title: o.title }));
+    const journeys = customer.journeys.map(j => ({ code: j.code, label: say(`journey_${customer.about}_${j.code}`), articleKey: j.articleKey ?? null }));
+    return { kind: 'clarify', locale, about: customer.about, text: say(customer.about === 'business' ? 'clarifyBusiness' : 'clarifyJoining'), notice: null, article: null, options, journeys, actions: ['support'] };
   }
   if (customer.kind === 'clarify') {
     const options = customer.options.map(o => ({ articleKey: o.articleKey, version: o.version, locale: o.locale, title: o.title }));
@@ -107,6 +138,10 @@ export function customerReply(customer) {
   // destination. An unrecognised concern gets the general payment sentence.
   if (customer.topic === 'payment' && ['no_answer', 'not_available', 'unavailable_now'].includes(customer.kind)) {
     return { kind: customer.kind, locale, text: say(PAYMENT_COPY[customer.concern] ?? 'paymentCare'), notice: null, article: null, options: [], actions: ['support'] };
+  }
+  // AI-3B · a partnership or commercial enquiry with no approved information, a request for terms, or for a contact.
+  if (customer.topic === 'partnership' && customer.kind === 'no_answer') {
+    return { kind: 'no_answer', locale, text: say(customer.concern === 'terms' ? 'partnershipTerms' : customer.concern === 'contact' ? 'partnershipContact' : 'partnershipNoInfo'), notice: null, article: null, options: [], actions: ['support'] };
   }
   // A subject Flexi never improvises on, with no approved article for it.
   if (customer.topic === 'sensitive' && ['no_answer', 'unsupported'].includes(customer.kind) && SENSITIVE_COPY[customer.concern]) {

@@ -1,0 +1,15 @@
+{
+ "note": "The configuration AI-3A v2 (corrections) was scored on. A spec holds these files to these hashes; changing one needs a new evaluation version.",
+ "version": "ai3a-v2",
+ "frozenOn": "2026-12-28",
+ "supersedes": "ai3a-v1",
+ "files": {
+  "src/assistant/knowledge/retrieval-rules.mjs": "a6788d3b8bccfcda36267e7dea3af70e415d147e6e13d98c4c050c7781efa577",
+  "src/assistant/knowledge/query-understanding.mjs": "ab6aca06d9d7bac113d97758778fde59218858b0937b2f94a64a162ddaa5906a",
+  "src/assistant/knowledge/language-resource.json": "0d663c692fe83426c06d21fc0150a2876ac11ba8572ed1a5d049f18ba44d3ec0",
+  "src/assistant/knowledge/conversation-turn.mjs": "d93f530bd8d8b695081a534bf4ecbe017825c1cb4f7473c4dd7ca39f5f9511f6",
+  "src/assistant/intent/intent-reader.mjs": "cc659badcc5e1e913c45d58d2a80f6507134d4281b90cc7cf92ae600d0a07a6c",
+  "src/assistant/intent/local-retriever.mjs": "29e536e9b0807501a09a4630a84578d885dfd44b721ce18a0dec173ad5c80c70",
+  "src/assistant/knowledge/knowledge-copy.mjs": "b5fbe4ca2eab1725257579e5e1ea7855eb063d776c0e2759e7a65d855773c915"
+ }
+}

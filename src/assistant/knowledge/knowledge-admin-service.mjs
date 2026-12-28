@@ -450,7 +450,7 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
     const used = { environment: assume.environment ?? realEnvironment, runtime: { ...realRuntime, ...(internal?.runtime ?? {}), ...controls }, register };
     const role = SIMULATED_CALLERS[who];
     const result = await retrieval.retrieve({
-      query: b.query ?? '', key: b.key ?? null, locale, filters: b.filters ?? {},
+      query: b.query ?? '', key: b.key ?? null, journey: typeof internal?.journey === 'string' ? internal.journey : null, locale, filters: b.filters ?? {},
       session: role ? { sub: 'simulated', userType: role } : null,
       pilot: typeof assume.pilotMember === 'boolean' ? { member: assume.pilotMember } : null,
       eligibility: typeof assume.eligible === 'boolean' ? { allowed: assume.eligible } : null,
@@ -500,6 +500,8 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
       // AI-2E: why a single matching article was or was not given as a direct answer (staff diagnostics only).
       direct: d.direct ?? null, notOffered: d.notOffered ?? [],
       candidates: d.candidates ?? [],
+      // AI-3A (staff diagnostics): the articles this made-up caller may be shown at all, by key.
+      eligible: d.eligible ?? [],
       query: d.query ?? null, thresholds: d.thresholds ?? null, considered: d.considered ?? 0, showable: d.showable ?? 0,
       proposedCustomerResponse: reply,
       // `eligible` is the knowledge rules' verdict for THIS request (made-up caller, any assumptions included). It is not

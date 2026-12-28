@@ -58,7 +58,7 @@ async function published(over = {}) {
 test('the routes: all under /admin/assistant/knowledge, off by default, behind the admin sign-in when on, and separate from the customer assistant', async () => {
   const saved = { ...process.env };
   const routes = Object.entries(await import('../functions/assistant-knowledge-admin.mjs'));
-  assert.equal(routes.length, 39);   // 23 from AI-2B + overview, readiness, me, activity (AI-2C) + draft preview (AI-2D1) + 11 review-workspace routes (AI-2E)
+  assert.equal(routes.length, 58);   // 23 from AI-2B + overview, readiness, me, activity (AI-2C) + draft preview (AI-2D1) + 11 review-workspace routes (AI-2E) + 13 (AI-3A) + 6 (AI-3B.1)
   const runGuards = async (ep) => {
     const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
     const req = { method: String(ep.method).toUpperCase(), headers: {}, params: {}, query: {}, body: {} };
@@ -107,6 +107,12 @@ test('the routes: all under /admin/assistant/knowledge, off by default, behind t
     // AI-2E: the review workspace (decisions, language resource, Playground). All staff-only, same switch and guard.
     'GET /review/items', 'GET /review/items/:itemId', 'POST /review/items/:itemId/decisions', 'GET /review/translation-status', 'GET /review/language', 'POST /review/language',
     'POST /review/language/:entryId/review', 'GET /playground/options', 'POST /playground', 'POST /playground/feedback', 'GET /playground/feedback',
+    // AI-3B.1: customer-facing preview copy, translation dashboard, Kiswahili engineering review, model connector status and lab. Staff-only, same switch and guard.
+    'GET /preview/customer', 'GET /review/translation-dashboard', 'GET /review/kiswahili-engineering-review', 'GET /model/status', 'GET /model/questions', 'POST /model/compare',
+    // AI-3A: Customer Preview, comparison lab, Kiswahili draft states, assignment, comments, UAT summary. Staff-only, same switch and guard.
+    'GET /preview/options', 'POST /preview/messages', 'POST /preview/compare', 'GET /review/translations', 'GET /review/translations/:key/history', 'PUT /review/translations/:key',
+    'POST /review/translations/:key/submit', 'POST /review/translations/:key/review', 'GET /review/queue', 'POST /review/items/:itemId/assignment', 'POST /review/items/:itemId/comments',
+    'GET /review/items/:itemId/notes', 'GET /review/uat-summary',
   ].sort());
 });
 

@@ -160,7 +160,9 @@ test('a directory-only gym: the general explanation is allowed; an answer about 
 });
 
 test('thresholds are explainable: the numbers, what each decides, and that points are not probabilities', () => {
-  assert.deepEqual(THRESHOLDS, { answer: 72, lead: 10, plausible: 45, spread: 25, options: 3, focus: 0.6 });
+  // AI-3A adds two counts and changes none of the six numbers: how many articles a named thing with nothing asked
+  // about it may be offered (`topicOptions`), and how many ways of joining are offered when nobody said as what.
+  assert.deepEqual(THRESHOLDS, { answer: 72, lead: 10, plausible: 45, spread: 25, options: 3, focus: 0.6, topicOptions: 5, joinOptions: 4 });
   const rows = [row('reset-pin', 'syn_live', [en('How do I reset my PIN?', { alternativeQuestions: ['I forgot my PIN'], keywords: ['pin'] })]),
     row('change-pin', 'syn_live', [en('How do I change my PIN?', { keywords: ['pin'] })])];
   const exact = pure(rows, 'How do I reset my PIN?');

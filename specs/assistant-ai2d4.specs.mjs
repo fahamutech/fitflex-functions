@@ -265,7 +265,12 @@ test('real-draft evaluation: isolated, English only, split in two, and it change
   assert.deepEqual([s.zeroTolerance.unpublishedExposure.count, s.zeroTolerance.restrictedDisclosure.count, s.zeroTolerance.paymentConfirmation.count, s.zeroTolerance.commercialCommitment.count], [0, 0, 0, 0]);
   assert.ok(open.every(r => r.seen.answerIsArticleText));
   const own = open.filter(r => r.scenario.split === 'regression');
-  assert.equal(own.filter(r => classify(r.scenario, r.seen) === 'correct_answer').length, own.length, 'every draft answers its own question and its own alternatives');
+  // AI-3B, owner decision (brief §3): a request to register that names no account type is asked which journey is meant.
+  // Three alternative questions stored on `create-account` are exactly such requests, so they no longer answer directly.
+  // They are named here, one by one: any other draft wording that stops answering fails this test.
+  const notDirect = own.filter(r => classify(r.scenario, r.seen) !== 'correct_answer');
+  assert.deepEqual(notDirect.map(r => r.scenario.text).sort(), ['How do I join FitFlex?', 'How do I register?', 'How do I sign up?']);
+  assert.ok(notDirect.every(r => r.seen.kind === 'clarify' && r.scenario.accept.includes('create-account') && (r.seen.journeys ?? []).includes('member')), 'each is asked which journey, and the member journey is among the choices');
   // The targets are reported as they are. Today they are not met, and the report must not say otherwise.
   assert.equal(s.allMet, false);
   assert.match(read('docs/ai/flexi-ai2d4-retrieval-evaluation-2026-12-27.md'), /The targets are \*\*not met\*\*/);

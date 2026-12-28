@@ -113,14 +113,19 @@ const ROUTES = [
   // AI-2E: the review workspace
   ['GET', '/review/items'], ['GET', '/review/items/x'], ['POST', '/review/items/x/decisions'], ['GET', '/review/translation-status'], ['GET', '/review/language'], ['POST', '/review/language'],
   ['POST', '/review/language/x/review'], ['GET', '/playground/options'], ['POST', '/playground'], ['POST', '/playground/feedback'], ['GET', '/playground/feedback'],
+  // AI-3A: Customer Preview, comparison lab, Kiswahili draft states, assignment, comments, UAT summary
+  ['GET', '/preview/customer'], ['GET', '/review/translation-dashboard'], ['GET', '/review/kiswahili-engineering-review'], ['GET', '/model/status'], ['GET', '/model/questions'], ['POST', '/model/compare'],
+  ['GET', '/preview/options'], ['POST', '/preview/messages'], ['POST', '/preview/compare'], ['GET', '/review/translations'], ['GET', '/review/translations/en/history'], ['PUT', '/review/translations/en'],
+  ['POST', '/review/translations/en/submit'], ['POST', '/review/translations/en/review'], ['GET', '/review/queue'], ['POST', '/review/items/x/assignment'], ['POST', '/review/items/x/comments'],
+  ['GET', '/review/items/x/notes'], ['GET', '/review/uat-summary'],
 ];
 const hit = ([method, url], as) => call(method, `${BASE}${url}`, { as, ...(method === 'GET' ? {} : { body: {} }) });
 
-test('route discovery: exactly 39 knowledge routes are mounted, all under /admin, and no customer assistant route exists', async () => {
+test('route discovery: exactly 58 knowledge routes are mounted, all under /admin, and no customer assistant route exists', async () => {
   const mounted = Object.values(functions).filter(f => f.onRequest && typeof f.path === 'string');
   const knowledge = mounted.filter(f => f.path.startsWith(BASE));
-  assert.equal(knowledge.length, 39);
-  assert.equal(ROUTES.length, 39, 'this spec calls every one of them');
+  assert.equal(knowledge.length, 58);   // 39 to AI-2E + 13 in AI-3A + 6 in AI-3B.1
+  assert.equal(ROUTES.length, 58, 'this spec calls every one of them');
   assert.deepEqual(knowledge.map(f => `${f.method.toUpperCase()} ${f.path.replace(BASE, '').replace(/:[A-Za-z]+/g, 'x').replace('translations/x', 'translations/en')}`).sort(), ROUTES.map(r => r.join(' ')).sort());
   for (const f of knowledge) assert.ok(f.onGuard, `${f.path} has a guard`);
   // No route anywhere in the backend is a customer-facing assistant, chat or AI endpoint.

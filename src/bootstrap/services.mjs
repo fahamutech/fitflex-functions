@@ -270,6 +270,9 @@ import { createKnowledgeStore } from '../assistant/knowledge/knowledge-store.mjs
 import { createKnowledgeRetrieval } from '../assistant/knowledge/knowledge-retrieval.mjs';
 import { createKnowledgeAdminService } from '../assistant/knowledge/knowledge-admin-service.mjs';
 import { createReviewWorkspace } from '../assistant/knowledge/review-workspace-service.mjs';
+import { createReviewWorkspaceAi3a } from '../assistant/knowledge/review-workspace-ai3a.mjs';
+import { createReviewWorkspaceAi3b } from '../assistant/knowledge/review-workspace-ai3b.mjs';
+import { ai3bWordingEntries } from '../assistant/planning/ai3b-customer-wording.mjs';
 import { PRODUCT_REGISTER } from '../assistant/product-availability.mjs';
 import { RUNTIME_CONTROL_NAMES, wireRuntimeProbes } from '../assistant/runtime-controls.mjs';
 import knexFactory from 'knex';
@@ -2160,4 +2163,16 @@ export const assistantKnowledgeAdminService = createKnowledgeAdminService({
 // permissions; it calls the admin service's simulator and never the article lifecycle.
 export const assistantReviewWorkspace = createReviewWorkspace({
   db, admin: assistantKnowledgeAdminService, readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
+});
+// AI-3A: the Customer Preview conversation, the proposed-language simulation, the comparison lab, Kiswahili draft
+// states, reviewer assignment and the UAT summary. Staff only, same switch and permissions; no model is called.
+export const assistantReviewWorkspaceAi3a = createReviewWorkspaceAi3a({
+  db, admin: assistantKnowledgeAdminService, base: assistantReviewWorkspace, readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
+  extraEntries: ai3bWordingEntries,
+});
+// AI-3B.1: the customer-facing copy of the preview, the reconciled translation dashboard, the Kiswahili engineering
+// review, and the model connector's status and comparison lab. Staff only, same switch and permissions. The model
+// connector is shut unless every one of its own switches is set in an approved non-production trial environment.
+export const assistantReviewWorkspaceAi3b = createReviewWorkspaceAi3b({
+  db, admin: assistantKnowledgeAdminService, lab: assistantReviewWorkspaceAi3a, readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
 });

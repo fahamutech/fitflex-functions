@@ -48,7 +48,8 @@ test('the review register is current and holds every item the owner named', asyn
   execFileSync('node', ['src/assistant/planning/build-ai2e-review-pack.mjs', '--check'], { cwd: root, stdio: 'pipe' });
   const list = ok(await work.listItems(viewer));
   const n = Object.fromEntries(list.types.map(t => [t.key, t.items]));
-  assert.deepEqual(n, { business_decision: 11, no_open_article: 7, commercial_pass_article: 6, wave2_decision: 5, customer_wording: 18, translation_approval: 2, gym_verification: 13, internal_uat: 30 });
+  // The 92 items of AI-2E are unchanged; AI-3A adds 22 extended UAT scenarios, counted apart.
+  assert.deepEqual(n, { business_decision: 11, no_open_article: 7, commercial_pass_article: 6, wave2_decision: 5, customer_wording: 18, translation_approval: 2, gym_verification: 13, internal_uat: 30, extended_uat: 22 });
   assert.equal(list.articles.drafts, 43);
   assert.deepEqual(list.items.filter(i => i.type === 'business_decision').map(i => i.id), ['RD-01', 'RD-02', 'RD-03', 'RD-04', 'RD-05', 'RD-06', 'RD-07', 'RD-08', 'RD-09', 'RD-10', 'RD-11']);
   assert.deepEqual(list.items.filter(i => i.type === 'wave2_decision').map(i => i.id).sort(), ['KD-04', 'KD-08', 'KD-09', 'KD-10', 'KD-11']);
@@ -74,7 +75,7 @@ test('an item shows the business question, the proposed answer, the evidence, th
   assert.ok(!/(TSh|TZS|\d\s?%)/.test(JSON.stringify(kd.item)), 'no figure is proposed for a commercial decision');
   const gv = ok(await work.getItem(viewer, 'GV-04'));
   assert.ok(gv.item.preconditions && gv.item.steps && gv.item.expected && gv.item.evidenceRequired);
-  assert.deepEqual(gv.item.decisions, ['pass', 'fail', 'blocked']);
+  assert.deepEqual(gv.item.decisions, ['pass', 'fail', 'blocked', 'retest_required']);   // AI-3A adds "retest required"
   assert.equal((await work.getItem(viewer, 'RD-99')).status, 404);
 });
 
