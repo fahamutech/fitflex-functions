@@ -153,7 +153,8 @@ test('language resource: proposals are stored for people to review and are not i
   assert.ok(proposed.length >= 40);
   for (const e of resource.entries) {
     assert.equal(entryInUse(e), false, `${e.id}: nothing engineering wrote is in use`);
-    if (e.status === 'synthetic_proposed') assert.deepEqual([e.origin, e.suppliedBy, e.reviewedBy], ['engineering', null, null], e.id);
+    // AI-3A: a proposal is either engineering's or AI-generated, and says which. Neither has a supplier or a reviewer.
+    if (e.status === 'synthetic_proposed') { assert.ok(['engineering', 'ai_generated'].includes(e.origin), e.id); assert.deepEqual([e.suppliedBy, e.reviewedBy], [null, null], e.id); }
   }
   const one = proposed.find(e => e.language === 'sw');
   const promoted = over => ({ ...one, status: 'approved', suppliedBy: 'Support lead (synthetic)', reviewedBy: 'Native reviewer (synthetic)', ...over });

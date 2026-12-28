@@ -651,7 +651,7 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
       return done(OUTCOMES.MULTIPLE_PLAUSIBLE, { kind: 'clarify', about: 'joining', options: options.map(option) }, { reasonCodes: ['joining_as_what_is_not_said'], conflict: false });
     }
   }
-  if (!exact && !asksSomething && !frame.actions.length && frame.head && frame.objects.filter(o => !lexicon.weak.has(o)).length <= 1 && asked.asked.length <= 3 && !asked.unexplained.length && !concern && !topic) {
+  if (!exact && !asksSomething && !frame.actions.length && !asked.intents.length && frame.head && frame.objects.filter(o => !lexicon.weak.has(o)).length <= 1 && asked.asked.length <= 3 && !asked.unexplained.length && !concern && !topic) {
     const aboutIt = showable.map(a => ({ a, f: understand(a.words.question, lexicon) })).filter(x => x.f.head === frame.head).map(x => x.a);
     if (aboutIt.length) {
       const order = new Map(ranked.map((c, i) => [c.articleKey, i]));

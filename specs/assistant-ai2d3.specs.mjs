@@ -62,8 +62,9 @@ test('membership intent regression: measured on a development set and a held-out
   assert.deepEqual([dev.unavailable.leaked, held.unavailable.leaked], [0, 0]);
   // Held-out set (not used for tuning): nothing irrelevant is suggested, with or without the right article, and nothing
   // that has an approved article is refused.
-  // AI-2E (reading of action and subject): 28 of 30 are now answered directly, where AI-2D3 answered 10 and offered 20.
-  assert.deepEqual(held.available, { answered: 28, offered: 2, irrelevant: 0, refused: 0 });
+  // AI-2E (reading of action and subject): 28 of 30 answered directly, where AI-2D3 answered 10 and offered 20.
+  // AI-3A: 29 of 30 ("Can I use my pass at other gyms too?" style questions read by their last clause).
+  assert.deepEqual(held.available, { answered: 29, offered: 1, irrelevant: 0, refused: 0 });
   assert.deepEqual(held.unavailable, { neutral: 30, irrelevant: 0, leaked: 0 });
   // Development set: one known imperfect case is counted, not hidden ("My pass finished, how do I get it again?" is
   // offered the expiry article beside the renewal one).

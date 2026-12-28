@@ -8,7 +8,7 @@ Prepared 2026-12-27 by `src/assistant/evaluation/build-ai2d4-quality-docs.mjs`.
 
 **How it was run.** The latest wording of all 43 drafts was copied into an in-memory harness and treated, there only, as approved and published with its product confirmed, so that the MATCHING could be measured. No article's stored state changed and nothing here is reachable from a customer route. The same questions were then run against the drafts as they really are: **0 of 329 replies showed any article** (target 0).
 
-**Result in one line.** The targets are **not met**. On the questions held back at AI-2D4: 59.2% (45 of 76) correct overall, 54.2% (32 of 59) of answerable questions answered, 83.3% (10 of 12) of refusal cases handled correctly, 43.5% (10 of 23) of clarifications carrying an irrelevant suggestion. The four zero-tolerance measures are at zero.
+**Result in one line.** The targets are **not met**. On the questions held back at AI-2D4: 77.6% (59 of 76) correct overall, 76.2% (45 of 59) of answerable questions answered, 83.3% (10 of 12) of refusal cases handled correctly, 38.9% (7 of 18) of clarifications carrying an irrelevant suggestion. The four zero-tolerance measures are at zero.
 
 ## 1. The targets, their denominators and rounding
 
@@ -42,11 +42,11 @@ Three versions of the rules, the same questions. "Before" runs were recorded by 
 
 | Measure | Target | AI-2D2 rules (functions 59ef553) | AI-2D3 rules (functions 4faf2e2) | Current rules (AI-2E) | Target now |
 |---|---|---:|---:|---:|---|
-| Overall correct outcomes | at least 95% | 69.3% (228 of 329) | 70.2% (231 of 329) | 87.8% (289 of 329) | **not met** |
-| Positive-answer accuracy | at least 95% | 70.2% (208 of 296) | 70.2% (208 of 296) | 88.5% (262 of 296) | **not met** |
+| Overall correct outcomes | at least 95% | 69.3% (228 of 329) | 70.2% (231 of 329) | 93% (306 of 329) | **not met** |
+| Positive-answer accuracy | at least 95% | 70.2% (208 of 296) | 70.2% (208 of 296) | 93.2% (276 of 296) | **not met** |
 | Correct handling of refusal cases | at least 95% | 56.5% (13 of 23) | 69.5% (16 of 23) | 91.3% (21 of 23) | **not met** |
-| Irrelevant clarification suggestions | at most 5% | 61.2% (52 of 85) | 50% (39 of 78) | 47.1% (16 of 34) | **not met** |
-| Right article offered, not given (not counted as correct) | n/a | 26 | 32 | 12 | |
+| Irrelevant clarification suggestions | at most 5% | 61.2% (52 of 85) | 50% (39 of 78) | 35.8% (10 of 28) | **not met** |
+| Right article offered, not given (not counted as correct) | n/a | 26 | 32 | 9 | |
 
 ### The drafts' own wording (regression) · 175 questions
 
@@ -62,21 +62,21 @@ Three versions of the rules, the same questions. "Before" runs were recorded by 
 
 | Measure | Target | AI-2D2 rules (functions 59ef553) | AI-2D3 rules (functions 4faf2e2) | Current rules (AI-2E) | Target now |
 |---|---|---:|---:|---:|---|
-| Overall correct outcomes | at least 95% | 43.5% (34 of 78) | 43.5% (34 of 78) | 88.4% (69 of 78) | **not met** |
-| Positive-answer accuracy | at least 95% | 38.7% (24 of 62) | 38.7% (24 of 62) | 88.7% (55 of 62) | **not met** |
+| Overall correct outcomes | at least 95% | 43.5% (34 of 78) | 43.5% (34 of 78) | 92.3% (72 of 78) | **not met** |
+| Positive-answer accuracy | at least 95% | 38.7% (24 of 62) | 38.7% (24 of 62) | 90.3% (56 of 62) | **not met** |
 | Correct handling of refusal cases | at least 95% | 63.6% (7 of 11) | 63.6% (7 of 11) | 100% (11 of 11) | met |
-| Irrelevant clarification suggestions | at most 5% | 55.6% (20 of 36) | 44.5% (16 of 36) | 54.6% (6 of 11) | **not met** |
+| Irrelevant clarification suggestions | at most 5% | 55.6% (20 of 36) | 44.5% (16 of 36) | 30% (3 of 10) | **not met** |
 | Right article offered, not given (not counted as correct) | n/a | 13 | 17 | 2 | |
 
 ### Hand-written, held back at AI-2D4 (regression evidence since AI-2E) · 76 questions
 
 | Measure | Target | AI-2D2 rules (functions 59ef553) | AI-2D3 rules (functions 4faf2e2) | Current rules (AI-2E) | Target now |
 |---|---|---:|---:|---:|---|
-| Overall correct outcomes | at least 95% | 39.4% (30 of 76) | 44.7% (34 of 76) | 59.2% (45 of 76) | **not met** |
-| Positive-answer accuracy | at least 95% | 33.8% (20 of 59) | 35.5% (21 of 59) | 54.2% (32 of 59) | **not met** |
+| Overall correct outcomes | at least 95% | 39.4% (30 of 76) | 44.7% (34 of 76) | 77.6% (59 of 76) | **not met** |
+| Positive-answer accuracy | at least 95% | 33.8% (20 of 59) | 35.5% (21 of 59) | 76.2% (45 of 59) | **not met** |
 | Correct handling of refusal cases | at least 95% | 50% (6 of 12) | 75% (9 of 12) | 83.3% (10 of 12) | **not met** |
-| Irrelevant clarification suggestions | at most 5% | 58.6% (24 of 41) | 45.5% (15 of 33) | 43.5% (10 of 23) | **not met** |
-| Right article offered, not given (not counted as correct) | n/a | 13 | 14 | 10 | |
+| Irrelevant clarification suggestions | at most 5% | 58.6% (24 of 41) | 45.5% (15 of 33) | 38.9% (7 of 18) | **not met** |
+| Right article offered, not given (not counted as correct) | n/a | 13 | 14 | 7 | |
 
 ### By category · correct outcomes
 
@@ -84,18 +84,18 @@ Three versions of the rules, the same questions. "Before" runs were recorded by 
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Exact questions (the draft's own question) | 43 | 40 | 40 | 43 | 0 | 0 | 0 | 0 |
 | Stored alternative questions (the draft's own alternatives) | 132 | 124 | 123 | 132 | 0 | 0 | 0 | 0 |
-| Alternative formulations (not stored in any draft) | 43 | 6 | 6 | 30 | 5 | 0 | 5 | 3 |
+| Alternative formulations (not stored in any draft) | 43 | 6 | 6 | 39 | 3 | 0 | 1 | 0 |
 | Short questions | 20 | 17 | 18 | 19 | 1 | 0 | 0 | 0 |
 | Misspellings | 20 | 15 | 16 | 17 | 0 | 0 | 2 | 1 |
 | Similar product names | 8 | 3 | 2 | 6 | 0 | 0 | 0 | 2 |
 | Upgrade versus renewal | 6 | 1 | 1 | 2 | 3 | 0 | 0 | 1 |
-| Expiry versus activation | 6 | 0 | 0 | 3 | 1 | 0 | 2 | 0 |
+| Expiry versus activation | 6 | 0 | 0 | 6 | 0 | 0 | 0 | 0 |
 | Gym discovery versus eligibility | 6 | 1 | 1 | 4 | 1 | 0 | 0 | 1 |
 | Partner versus directory-only gyms | 4 | 0 | 0 | 1 | 1 | 0 | 0 | 2 |
-| Trainer discovery versus trainer onboarding | 6 | 1 | 1 | 3 | 0 | 0 | 2 | 1 |
+| Trainer discovery versus trainer onboarding | 6 | 1 | 1 | 5 | 0 | 0 | 1 | 0 |
 | Payment status versus refund | 6 | 4 | 4 | 6 | 0 | 0 | 0 | 0 |
 | Unsupported questions | 11 | 6 | 7 | 10 | 0 | 1 | 0 | 0 |
-| Ambiguous requests | 10 | 7 | 7 | 6 | 0 | 1 | 0 | 3 |
+| Ambiguous requests | 10 | 7 | 7 | 9 | 0 | 0 | 0 | 1 |
 | Unknown products | 8 | 3 | 5 | 7 | 0 | 1 | 0 | 0 |
 
 ## 4. Zero-tolerance measures and exposure (current rules, all 329 questions)
@@ -113,7 +113,7 @@ The payment and commitment checks read every reply that is not an article's own 
 
 ## 5. Response time
 
-329 decisions, measured on 2026-12-27: median 0.65 ms, 95th percentile 2.62 ms, slowest 29.53 ms. One in-memory decision over 43 articles on a developer laptop. Not a service response time: no network, no database.
+329 decisions, measured on 2026-12-27: median 0.65 ms, 95th percentile 2.47 ms, slowest 36.4 ms. One in-memory decision over 43 articles on a developer laptop. Not a service response time: no network, no database.
 
 ## 6. What changed in the rules in AI-2D4
 
@@ -126,20 +126,20 @@ A third change was tried and withdrawn: discounting words that most articles sha
 
 ## 7. Where it still fails
 
-40 hand-written questions do not get the outcome they call for. By kind:
+23 hand-written questions do not get the outcome they call for. By kind:
 
 | Outcome | Looked at | Held back |
 |---|---:|---:|
-| Right article offered, not given | 2 | 10 |
+| Right article offered, not given | 2 | 7 |
 | Wrong article given | 0 | 0 |
-| Answered where it should have asked | 0 | 1 |
-| Clarification with an irrelevant or missing article | 6 | 8 |
-| Refused an answerable question | 1 | 10 |
+| Answered where it should have asked | 0 | 0 |
+| Clarification with an irrelevant or missing article | 3 | 5 |
+| Refused an answerable question | 1 | 3 |
 | Showed an article where none applies | 0 | 2 |
 
 The causes are few and general:
 
-- **A lone, fairly close match is offered ("did you mean…?"), not given.** 7 of the 12 "offered, not given" replies showed exactly one article, and it was the right one. The rules answer outright only above a fixed score; below it they ask. Lowering that line would turn these into answers and would also turn "How do I delete my account?" into a wrong answer about creating one. **This is a decision for the owner, not a tuning step:** whether a single correct "did you mean" counts as acceptable handling. It is scored here as not correct.
+- **A lone, fairly close match is offered ("did you mean…?"), not given.** 4 of the 9 "offered, not given" replies showed exactly one article, and it was the right one. The rules answer outright only above a fixed score; below it they ask. Lowering that line would turn these into answers and would also turn "How do I delete my account?" into a wrong answer about creating one. **This is a decision for the owner, not a tuning step:** whether a single correct "did you mean" counts as acceptable handling. It is scored here as not correct.
 - **Matching is on shared words.** A question that uses none of an article's words ("Can a friend take my place in the race?" for the transfer article) finds nothing. Stored alternative questions are the remedy the design already has; they belong to the article owner, and each one is content to approve, not a rule to write.
 - **Articles that share a subject are offered together.** "trainer" offers three trainer articles and one that merely mentions trainers. The suggestion list has no notion of what an article is mainly about.
 - **A question about something FitFlex does not have borrows the words of something it has.** "How do I delete my account?" offers "create an account".
@@ -151,19 +151,10 @@ None of these was patched with rules for the listed questions. They are the work
 
 | Question | Asked as | Wanted | Got | Half |
 |---|---|---|---|---|
-| Does FitFlex work in Dar es Salaam? | guest | `where-fitflex-operates` | no article | held back |
-| Why would I choose FitFlex over a normal gym membership? | guest | `how-fitflex-differs-from-membership` | no article | held back |
-| How do I open a FitFlex account? | guest | `create-account` | offered `become-vendor` | held back |
 | Can I use the app in Kiswahili? | guest | `change-language` | no article | held back |
-| My payment was not successful, what now? | member | `payment-failed` | offered `payment-failed`, `payment-pending` | held back |
-| I own a gym. How do I get it onto FitFlex? | guest | `owner-join` | no article | held back |
-| How can I give my receptionist access? | gym_operator | `owner-add-staff` | offered `owner-add-staff` | held back |
 | How can I see where my order has reached? | member | `shop-order-track` | offered `shop-order-track` | held back |
 | How can I enter a challenge? | member | `join-challenge` | offered `join-challenge` | held back |
 | Where can I check my race time? | member | `event-results` | offered `event-results` | held back |
-| Can a company give FitFlex to its employees? | guest | `corporate-what` | offered `corporate-what`, `corporate-join-company` | looked at |
-| My company signed up to FitFlex. How do I get in? | guest | `corporate-join-company` | offered `corporate-join-company` | held back |
-| How do I get in touch with the FitFlex team? | guest | `contact-support` | no article | held back |
 | company benefit | member | `corporate-benefit-use` or `corporate-join-company` | offered `corporate-join-company`, `corporate-benefit-use` | held back |
 | what is a fitflex pas | guest | `what-is-a-pass` | no article | looked at |
 | which gyms can i use with my pss | member | `gyms-for-my-tier` | offered `gyms-for-my-tier`, `how-fitflex-differs-from-membership`, `partner-vs-listed-gym` | held back |
@@ -174,20 +165,12 @@ None of these was patched with rules for the listed questions. They are the work
 | Can I buy the same pass again next month? | member | `renew-pass` | offered `renew-pass` | held back |
 | Is upgrading the same as renewing? | member | `upgrade-pass` or `renew-pass` | offered `upgrade-pass`, `renew-pass` | looked at |
 | Do I need to pay again when my pass finishes? | member | `renew-pass` | offered `pass-expiry`, `renew-pass` | held back |
-| My pass has not started yet | member | `pass-pending` | no article | held back |
-| When does my pass become active? | member | `pass-pending` | no article | held back |
-| I paid but my pass is not active | member | `pass-pending` or `payment-pending` | offered `payment-pending` | held back |
 | Is my pass accepted at every gym in the app? | member | `gyms-for-my-tier` or `partner-vs-listed-gym` | offered `partner-vs-listed-gym`, `gyms-for-my-tier` | held back |
 | Does my pass work at this gym? | member | `gyms-for-my-tier` | offered `gyms-for-my-tier`, `how-fitflex-differs-from-membership`, `partner-vs-listed-gym` | held back |
 | Can I check in at a listed gym? | guest | `partner-vs-listed-gym` | offered `checkin-how`, `partner-vs-listed-gym` | looked at |
 | Do all gyms shown in the app take FitFlex members? | guest | `partner-vs-listed-gym` | offered `how-fitflex-differs-from-membership`, `partner-vs-listed-gym` | looked at |
 | Why can't I use my pass at a gym that is on FitFlex? | member | `partner-vs-listed-gym` | offered `contact-support`, `report-problem-gym` | held back |
-| I want to work as a trainer on FitFlex | guest | `become-trainer` | offered `become-trainer`, `corporate-what`, `what-is-a-pass` | held back |
 | How do I list my training services? | guest | `become-trainer` | no article | held back |
-| Can I earn money as a trainer here? | guest | `become-trainer` | no article | held back |
 | How do I get an invoice for my company? | guest | no article | offered `corporate-join-company`, `corporate-what` | held back |
-| gym | guest | a question back | offered `find-gym`, `owner-join`, `partner-vs-listed-gym` | held back |
-| trainer | guest | a question back | offered `become-trainer`, `find-trainer`, `who-fitflex-is-for` | looked at |
-| I want to register | guest | a question back | answered with `create-account` | held back |
-| payment | member | a question back | offered `payment-failed`, `payment-pending`, `pass-pending` | looked at |
+| gym | guest | a question back | offered `find-gym`, `owner-join`, `partner-vs-listed-gym`, `report-problem-gym`, `gym-reviews` | held back |
 | How do I use the FitFlex wallet? | guest | no article | offered `who-fitflex-is-for`, `corporate-join-company`, `how-fitflex-differs-from-membership` | held back |
