@@ -1010,6 +1010,11 @@ export const gymActivationOn = () => gymDirectoryOn() && on('GYM_ACTIVATION');
  * and GYM_DIRECTORY_PUBLIC too: there is nothing to ask for while nobody can see the listings. Off: 404 feature_disabled.
  */
 export const gymDemandOn = () => gymDirectoryOn() && on('GYM_DIRECTORY_PUBLIC') && on('GYM_DEMAND');
+/**
+ * Gym directory Phase 8 · a supervisor adds many draft listings from one file (GYM_IMPORT; docs/gym-import.md). Needs
+ * GYM_DIRECTORY too. Off: 404 feature_disabled.
+ */
+export const gymImportOn = () => gymDirectoryOn() && on('GYM_IMPORT');
 
 /**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
