@@ -571,6 +571,9 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
   }
   const showable = checked.filter(a => a.showable);
   diagnostics.considered = checked.length; diagnostics.showable = showable.length;
+  // AI-3A (staff diagnostics, and the bounded hybrid): the articles this caller may be shown at all, and who is asking.
+  diagnostics.eligible = showable.map(a => a.articleKey);
+  diagnostics.query.journey = frame.journey; diagnostics.query.speaker = frame.speaker;
 
   // 2 · only what may be shown is matched.
   const ranked = rank(showable, asked, a => a.searchable, diagnostics.notOffered).filter(c => c.score >= T.plausible);
