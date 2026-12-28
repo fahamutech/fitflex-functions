@@ -48,7 +48,7 @@ export function createGymClaimService({
   const claimable = q => q('Gym as g').where({ 'g.commercialStatus': COMMERCIAL.NONE, 'g.listingVisibility': LISTING.PUBLISHED })
     .whereNot('g.ownershipStatus', OWNERSHIP.CLAIMED).whereNull('g.mergedIntoGymId').whereNull('g.archivedAt').whereRaw(`gym_effective_permission(g.id) = 'granted'`);
   const withArea = q => q.leftJoin('AdminArea as r', 'r.id', 'g.adminRegionId').leftJoin('AdminArea as d', 'd.id', 'g.adminDistrictId')
-    .select('g.id', 'g.name', 'g.location', 'g.neighbourhood', 'r.name as region', 'd.name as district');
+    .select('g.id', 'g.name', 'g.location', 'g.neighbourhood', 'r.name as region', 'd.name as district', 'g.commercialStatus');
   const placeOf = g => ({ id: g.id, name: g.name, address: g.location || null, area: { region: g.region ?? null, district: g.district ?? null, neighbourhood: g.neighbourhood ?? null } });
 
   async function search({ query = {}, actor }) {
@@ -74,6 +74,8 @@ export function createGymClaimService({
     id: c.id, status: c.status, role: c.role, contactPhone: c.contactPhone, contactEmail: c.contactEmail, message: c.message,
     reasonCode: c.reasonCode ?? null, note: c.claimantNote ?? null, createdAt: iso(c.createdAt), updatedAt: iso(c.updatedAt), decidedAt: iso(c.decidedAt),
     gym: gym ? placeOf(gym) : { id: c.gymId, name: null, address: null, area: {} },
+    // Once approved: linked (FitFlex has not started) → setup → live, or paused (Phase 5).
+    stage: c.status === 'approved' && gym ? { none: 'linked', onboarding: 'setup', active: 'live', suspended: 'paused' }[gym.commercialStatus] ?? null : null,
     evidence: evidence.map(e => evidenceView(e)), can: { addEvidence: OPEN_CLAIM.includes(c.status) && evidence.length < MAX_EVIDENCE, withdraw: OPEN_CLAIM.includes(c.status), reply: c.status === 'info_requested' },
   });
   async function ownClaims(q, where) {

@@ -114,7 +114,7 @@ import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-s
 import { createLoyaltyRedemptionCaseService } from '../services/loyalty-redemption-case-service.mjs';
 import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
-import { directoryPublicationBases, directoryReverifyMonths, gymClaimsOn, gymDirectoryOn } from '../shared/feature-flags.mjs';
+import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymClaimsOn, gymDirectoryOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -276,6 +276,7 @@ import { createGymCommerceGate } from '../services/gym-commerce-gate.mjs';
 import { createGymStateService } from '../services/gym-state-service.mjs';
 import { createGymDirectoryService } from '../services/gym-directory-service.mjs';
 import { createGymClaimService } from '../services/gym-claim-service.mjs';
+import { activatesHere, createGymActivationService } from '../services/gym-activation-service.mjs';
 import { createPgTrainerOutcomeStore } from '../infra/trainer-outcome-store-pg.mjs';
 import { createPgTrainerSlotStore } from '../infra/trainer-slot-store-pg.mjs';
 import { createPersonalDetailsService } from '../services/personal-details-service.mjs';
@@ -393,6 +394,8 @@ export const gymGate = createGymCommerceGate({
 export const gymStateService = createGymStateService({
   gyms, auditLog, gymService, enabled: gymDirectoryOn,
   ownerKycApproved: gymOwnerKycApproved, publicationCheckOf: (...a) => gymDirectoryService.publicationCheckOf(...a),
+  // gymActivationService is defined later in this file; it's only called later.
+  activationProblemsOf: gym => gymActivationService.problemsOf(gym),
 });
 // Gym directory Phase 2: the admin's tools for listings (permissions `directory` and `directory_manage`).
 export const gymDirectoryService = createGymDirectoryService({ db, gyms, gymService, enabled: gymDirectoryOn, imageGate: createJobGate(), bases: directoryPublicationBases, months: directoryReverifyMonths });
@@ -1555,11 +1558,20 @@ export const partnerKycService = createPartnerKycService({
   // derived from the case (eventsOrganizerService is declared below; only called later).
   eventOrganizerOf: userId => eventCatalogueStore.organizerOfOwner(userId),
   onCaseStatusChanged: (kycCase, change) => eventsOrganizerService.syncOrganizerStatus(kycCase, { reasonNote: change?.reasonNote ?? null }),
+  opensOnApproval: gym => !(gymActivationOn() && activatesHere(gym)),
 });
 // Gym directory Phase 4: a gym owner claims the listing of their gym (GYM_CLAIMS, off by default). Papers are stored as KYC's are.
 export const gymClaimService = createGymClaimService({
   db, gyms, enabled: gymClaimsOn, documentStore: createZebraDocumentStore(), verifiedContactsOf: userId => verifiedContacts.contactsFor(userId),
   notify: (userId, message) => notificationService.notify(userId, message), afterLink: userId => orgMembershipService.syncUser(userId),
+});
+// Gym directory Phase 5: a claimed listing becomes a partner gym (GYM_ACTIVATION, off by default).
+export const gymActivationService = createGymActivationService({
+  db, gyms, enabled: gymActivationOn, notify: (userId, message) => notificationService.notify(userId, message),
+  kycOf: async (userId) => {
+    const partner = await partnerKycService.resolvePartner('gym_owner', userId);
+    return partner.error ? null : partnerKycService.overview(partner, { audience: 'admin' });
+  },
 });
 // Phase B · B4a: one partner progress tracker on GET /me/kyc (flag PARTNER_PROGRESS; read-only).
 export const partnerProgressService = createPartnerProgressService({ gyms, trainers, partnerGate, payoutEligibility });

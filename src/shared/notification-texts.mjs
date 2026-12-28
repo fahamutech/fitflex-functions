@@ -243,6 +243,15 @@ export const NOTIFICATION_TEXTS = Object.freeze({
     en: ({ gym, note }) => ({ title: 'More information needed for your gym', body: note || `FitFlex needs more information about ${gym ?? 'your gym'}. Open the claim to see what to send.` }),
     sw: ({ gym, note }) => ({ title: 'Taarifa zaidi zinahitajika kuhusu gym yako', body: note || `FitFlex inahitaji taarifa zaidi kuhusu ${gym ?? 'gym yako'}. Fungua ombi uone cha kutuma.` }),
   },
+  // ── Gym directory: a claimed gym becomes a partner (GYM_ACTIVATION). SW: needs native review ──
+  gym_setup_started: {
+    en: ({ gym }) => ({ title: 'Let’s set up your gym', body: `FitFlex has started setting up ${gym ?? 'your gym'}. Complete the gym’s profile and your verification so it can open.` }),
+    sw: ({ gym }) => ({ title: 'Tuandae gym yako', body: `FitFlex imeanza kuandaa ${gym ?? 'gym yako'}. Kamilisha taarifa za gym na uthibitisho wako ili ifunguliwe.` }),
+  },
+  gym_now_partner: {
+    en: ({ gym }) => ({ title: 'Your gym is now a FitFlex partner', body: `${gym ?? 'Your gym'} is open to FitFlex members.` }),
+    sw: ({ gym }) => ({ title: 'Gym yako sasa ni mshirika wa FitFlex', body: `${gym ?? 'Gym yako'} iko wazi kwa wanachama wa FitFlex.` }),
+  },
 
   // ── Social ───────────────────────────────────────────────────────────────
   social_friends: {
