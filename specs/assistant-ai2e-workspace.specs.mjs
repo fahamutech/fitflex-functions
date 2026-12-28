@@ -45,6 +45,7 @@ after(async () => {
 
 test('the review register is current and holds every item the owner named', async () => {
   execFileSync('node', ['src/assistant/planning/build-review-register.mjs', '--check'], { cwd: root, stdio: 'pipe' });
+  execFileSync('node', ['src/assistant/planning/build-ai2e-review-pack.mjs', '--check'], { cwd: root, stdio: 'pipe' });
   const list = ok(await work.listItems(viewer));
   const n = Object.fromEntries(list.types.map(t => [t.key, t.items]));
   assert.deepEqual(n, { business_decision: 11, no_open_article: 7, commercial_pass_article: 6, wave2_decision: 5, customer_wording: 18, translation_approval: 2, gym_verification: 13, internal_uat: 30 });

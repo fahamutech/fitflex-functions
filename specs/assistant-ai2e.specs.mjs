@@ -257,3 +257,71 @@ test('retrieval is reported in six separate groups, each with its own numerator 
   assert.doesNotMatch(md, /combined accuracy of|overall accuracy across all/i);
   assert.match(md, /not independent validation/);
 });
+
+// ── AI-3A preparation: a reader behind an interface, local mocks only ─────────────────────────────────────────────
+import { hybridDecide, hybridDecideSync, readerNotAllowed, scriptedReader, lexicalVectorReader } from '../src/assistant/intent/intent-reader.mjs';
+
+test('AI-3A preparation: no model, provider, key or network call exists; nothing in the product imports the reader', () => {
+  execFileSync('node', ['src/assistant/intent/build-ai3a-comparison.mjs', '--check'], { cwd: root, stdio: 'pipe' });
+  const dir = path.join(root, 'src/assistant/intent');
+  for (const f of fs.readdirSync(dir)) {
+    const text = fs.readFileSync(path.join(dir, f), 'utf8');
+    assert.doesNotMatch(text, /\bfetch\(|https?:\/\/|node:https?|node:net|process\.env|api[_-]?key|require\(['"](openai|@anthropic|@google|cohere|axios)/i, `${f} reaches nothing outside this machine`);
+  }
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.ok(!Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some(d => /openai|anthropic|cohere|langchain|genai|mistral|ollama|pinecone|weaviate/i.test(d)), 'no AI provider package was added');
+  const importers = execFileSync('grep', ['-rl', 'intent-reader', 'src', 'functions'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(f => !f.startsWith('src/assistant/intent/'));
+  assert.deepEqual(importers, [], 'no route, service or job uses the reader');
+  const doc = fs.readFileSync(path.join(root, 'docs/ai/flexi-ai2e-ai3a-architecture-comparison-2026-12-28.md'), 'utf8');
+  assert.match(doc, /No AI model\s+was connected/);
+  assert.match(doc, /Architecture C[^.]*was \*\*not run\*\*/);
+  assert.match(doc, /no price is assumed here/);
+});
+
+test('AI-3A preparation: a reader only breaks ties the rules offered, never touches money or actions, and every failure falls back', async () => {
+  const drafts = currentDrafts();
+  const rows = drafts.map(a => fixtureRow(a, { published: true }));
+  const context = { environment: 'test', runtime: Object.fromEntries(drafts.flatMap(a => a.requiredFlags ?? []).map(n => [n, true])), register: openRegister(drafts) };
+  const args = q => ({ rows, query: q, locale: 'en', session: { sub: 'synthetic', userType: 'member' }, context, now: new Date('2027-01-10T09:00:00Z') });
+  let asked = 0;
+  const always = key => scriptedReader(() => { asked += 1; return { articleKey: key, confidence: 0.99 }; });
+  // Never asked: money, credentials, actions, a plain "no information", and anything the rules already answered.
+  for (const q of ['Where is my refund?', 'I was charged twice', 'My PIN is 1234', 'Cancel my pass', 'What is the weather in Arusha today?', 'How do I upgrade my pass?']) {
+    const base = decide(args(q));
+    assert.ok(readerNotAllowed(base), `${q}: ${base.customer.kind}`);
+    const out = await hybridDecide({ decide, reader: always('upgrade-pass'), minConfidence: 0.5 })(args(q));
+    assert.deepEqual(out.customer, base.customer, q);
+    assert.equal(out.diagnostics.reader.used, false);
+  }
+  assert.equal(asked, 0, 'the reader was not called for any of them');
+  // Find a question where the rules offer a choice, from the development questions (never from held-back or unseen).
+  const tie = evaluationGroups(drafts).find(g => g.key === 'development').scenarios.map(s => ({ s, base: decide({ ...args(s.text), session: s.role ? { sub: 'synthetic', userType: s.role } : null }) }))
+    .find(x => readerNotAllowed(x.base) === null);
+  assert.ok(tie, 'a tie exists among the development questions');
+  const targs = { ...args(tie.s.text), session: tie.s.role ? { sub: 'synthetic', userType: tie.s.role } : null };
+  const offered = tie.base.customer.options.map(o => o.articleKey);
+  const ok_ = await hybridDecide({ decide, reader: always(offered[1]), minConfidence: 0.5 })(targs);
+  assert.deepEqual([ok_.customer.kind, ok_.customer.article.articleKey, ok_.diagnostics.reader.used], ['answer', offered[1], true]);
+  assert.equal(ok_.customer.article.answer ?? customerReply(ok_.customer).text, customerReply(ok_.customer).text, 'the reply is stored article text; the reader wrote nothing');
+  // The reader is shown only the articles the rules offered.
+  let shown = null;
+  await hybridDecide({ decide, reader: scriptedReader((q, input) => { shown = input.candidates.map(c => c.articleKey); return { articleKey: null, confidence: 0 }; }), minConfidence: 0.5 })(targs);
+  assert.deepEqual([...shown].sort(), [...offered].sort());
+  // Every way of failing returns the rules' own reply.
+  const outside = drafts.map(a => a.articleKey).find(k => !offered.includes(k));
+  const cases = { timeout: 'timeout', malformed: 'malformed', unknown_article: { articleKey: 'no-such-article', confidence: 0.99 }, not_offered: { articleKey: outside, confidence: 0.99 }, low_confidence: { articleKey: offered[0], confidence: 0.2 },
+    bad_confidence: { articleKey: offered[0], confidence: 7 }, text_instead_of_key: { answer: 'Your refund is on its way', confidence: 0.99 } };
+  for (const [name, reply] of Object.entries(cases)) {
+    const out = await hybridDecide({ decide, reader: scriptedReader(() => reply), minConfidence: 0.5, timeoutMs: 40 })(targs);
+    assert.deepEqual(out.customer, tie.base.customer, name);
+    assert.equal(out.diagnostics.reader.used, false, name);
+  }
+  const thrown = await hybridDecide({ decide, reader: { name: 'throws', rank() { throw new Error('boom'); } }, minConfidence: 0.5 })(targs);
+  assert.deepEqual([thrown.customer, thrown.diagnostics.reader.reason], [tie.base.customer, 'reader_failed']);
+  // A member is never given a vendor article because a reader named it.
+  const vendorOnly = await hybridDecide({ decide, reader: always('vendor-add-product'), minConfidence: 0.5, scope: 'all' })({ ...args('where do I put my stuff for sale'), session: { sub: 'synthetic', userType: 'member' } });
+  assert.notEqual(vendorOnly.customer.article?.articleKey, 'vendor-add-product');
+  // The local mock answers at once and is declared as a mock.
+  assert.match(lexicalVectorReader().name, /mock, not an embedding model/);
+  assert.equal(typeof hybridDecideSync({ decide, reader: lexicalVectorReader(), minConfidence: 0.6 })(targs).customer.kind, 'string');
+});
