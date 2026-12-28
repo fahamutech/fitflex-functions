@@ -1010,7 +1010,8 @@ export function directoryReverifyMonths() {
  *   LOYALTY_CAMPAIGNS          M2: partner campaign management and FitFlex approval routes (/owner/loyalty/…/campaigns,
  *                              /admin/loyalty/campaigns…). Needs LOYALTY. Off: those routes answer 404 feature_disabled.
  *   LOYALTY_LIFECYCLE          M2: the campaign lifecycle processor (activation, end → closing, restriction watch,
- *                              finalisation). Needs LOYALTY. Runs only when called; no schedule is registered.
+ *                              finalisation). Needs LOYALTY. Runs when called, and every hour only while
+ *                              LOYALTY_LIFECYCLE_JOB is also true (functions/loyalty-jobs.mjs, docs/loyalty-rollout.md).
  *   LOYALTY_ENROLMENT          M3: member discovery, joining, withdrawal and stamp-card routes (/me/loyalty…), and the
  *                              admin availability and enrolment-removal routes. Needs LOYALTY. Off: those routes answer
  *                              404 feature_disabled; existing enrolments, stamps and reservations are untouched.
@@ -1182,3 +1183,11 @@ export function aiAssistantFlags(env = process.env) {
 }
 /** True when the named assistant switch (and the umbrella) is on. Unknown names are off. */
 export const aiAssistantFlagOn = (name, env = process.env) => aiAssistantFlags(env)[name] === true;
+/**
+ * AI_KNOWLEDGE_ADMIN (AI-2B): the staff API for writing, reviewing and publishing what Flexi may say, and its
+ * retrieval simulator (functions/assistant-knowledge-admin.mjs). Off by default: every route answers 404
+ * feature_disabled. Deliberately NOT under AI_ASSISTANT, so the knowledge base can be prepared and reviewed while
+ * every customer-facing assistant switch stays off; turning it on shows nothing to any customer.
+ */
+export const aiKnowledgeAdminOn = () => on('AI_KNOWLEDGE_ADMIN');
+export const requireAiKnowledgeAdmin = gate(aiKnowledgeAdminOn);

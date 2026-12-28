@@ -253,10 +253,30 @@ export const REWARDS_UAT_FLAGS = Object.freeze(['LOYALTY', 'LOYALTY_CAMPAIGNS', 
  * (UAT_LOYALTY_CODE_HMAC_KEYS="uat1:<64 hex>"). Without UAT_REWARDS nothing is added; a missing or malformed key refuses.
  */
 export function rewardsEnv(uat) {
-  if (uat?.UAT_REWARDS !== 'true') return {};
+  if (uat?.UAT_REWARDS !== 'true') { rewardsCampaignsEnv(uat); return {}; }
   const key = String(uat.UAT_LOYALTY_CODE_HMAC_KEYS || '');
   if (!/^uat[a-z0-9]*:[0-9a-f]{64}$/.test(key)) throw new Error('UAT_REWARDS=true needs UAT_LOYALTY_CODE_HMAC_KEYS="uat1:<64 hex characters>" in uat.env (a UAT-only key).');
-  return { ...Object.fromEntries(REWARDS_UAT_FLAGS.map(f => [f, 'true'])), LOYALTY_CODE_HMAC_KEYS: key };
+  return { ...Object.fromEntries(REWARDS_UAT_FLAGS.map(f => [f, 'true'])), ...rewardsCampaignsEnv(uat), LOYALTY_CODE_HMAC_KEYS: key };
+}
+
+/**
+ * D-R122: the optional campaign-management UAT profile (M7), beside the M6f baseline. Only with UAT_REWARDS=true AND
+ * UAT_REWARDS_CAMPAIGNS=true in uat.env. It adds the one extra server switch partner campaign management needs in UAT
+ * (the lifecycle job that starts and ends campaigns on their dates) and nothing else: the same isolated database, the
+ * same fake providers, no payment or messaging integration. Without it the M6f baseline is exactly as before.
+ */
+export const REWARDS_CAMPAIGNS_UAT_FLAGS = Object.freeze(['LOYALTY_LIFECYCLE']);
+export const rewardsCampaignsOn = (uat) => uat?.UAT_REWARDS === 'true' && uat?.UAT_REWARDS_CAMPAIGNS === 'true';
+export function rewardsCampaignsEnv(uat) {
+  if (uat?.UAT_REWARDS_CAMPAIGNS === 'true' && uat?.UAT_REWARDS !== 'true') {
+    throw new Error('UAT_REWARDS_CAMPAIGNS=true needs UAT_REWARDS=true in uat.env (campaign management builds on the Rewards UAT baseline).');
+  }
+  return rewardsCampaignsOn(uat) ? Object.fromEntries(REWARDS_CAMPAIGNS_UAT_FLAGS.map(f => [f, 'true'])) : {};
+}
+/** Portal build switches for a Rewards UAT build: the M6f baseline, plus the campaign screens only in the D-R122 profile. */
+export function rewardsPortalEnv(uat) {
+  if (uat?.UAT_REWARDS !== 'true') return {};
+  return { NEXT_PUBLIC_LOYALTY_PARTNER_REDEMPTION: 'true', ...(rewardsCampaignsOn(uat) ? { NEXT_PUBLIC_LOYALTY_CAMPAIGNS: 'true' } : {}) };
 }
 
 /**

@@ -356,7 +356,7 @@ test('register: every product is well formed, and every control it names is eith
     assert.ok(!product.permissions.includes('initiate_action'), `${key}: no action is authorised in AI-2A`);
     for (const c of product.controls) if (!RUNTIME_CONTROL_NAMES.includes(c)) unwired.push(`${key}:${c}`);
   }
-  assert.deepEqual(unwired, ['rewards:REWARDS_PROGRAMME'], 'see the note in product-availability.mjs');
+  assert.deepEqual(unwired, [], 'every control a product names is answered; REWARDS_PROGRAMME is the injected read-only probe (owner approval 2026-12-24)');
   assert.equal(PRODUCT_REGISTER.insurance.classification, 'PLANNED', 'owner decision 2.5: planned and commercially unconfirmed');
   assert.deepEqual(PRODUCT_REGISTER.insurance.permissions, [], 'nothing may be said about insurance');
   assert.equal(Object.keys(PRODUCT_REGISTER).length, 25);
@@ -639,9 +639,10 @@ test('dormant: no route, job or start-up code reaches the AI-2A modules; they ca
     }
   };
   walk('src'); walk('functions');
-  assert.deepEqual(users, []);
-  assert.ok(!fs.existsSync(path.join(root, 'functions', 'assistant.mjs')), 'no endpoint file');
-  assert.ok(fs.readdirSync(path.join(root, 'functions')).every(f => !/assistant|flexi|knowledge/i.test(f)));
+  // AI-2B adds the staff knowledge API (default off) and its start-up wiring; nothing else reaches these modules.
+  assert.deepEqual(users.sort(), ['functions/assistant-knowledge-admin.mjs', 'src/bootstrap/services.mjs']);
+  assert.ok(!fs.existsSync(path.join(root, 'functions', 'assistant.mjs')), 'no customer endpoint file');
+  assert.deepEqual(fs.readdirSync(path.join(root, 'functions')).filter(f => /assistant|flexi|knowledge/i.test(f)), ['assistant-knowledge-admin.mjs']);
   for (const f of mine) {
     const src = fs.readFileSync(path.join(root, f), 'utf8');
     assert.doesNotMatch(src, /\bfetch\(|https?:\/\/|node:(http|https|net|child_process)|process\.env\.[A-Z_]*(KEY|SECRET|TOKEN)/, f);

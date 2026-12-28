@@ -44,6 +44,18 @@ export const KB_CAPABILITIES = Object.freeze(['explain', 'recommend', 'direct'])
 /** Categories whose content always needs the enhanced approval (owner decision 2.2). */
 export const SENSITIVE_CATEGORIES = Object.freeze(['KB-06', 'KB-15', 'KB-16', 'KB-19', 'KB-20']);
 /** standard: author + a different reviewer. enhanced: also a publisher who is neither, and a verified source. */
+/**
+ * Products whose articles are sensitive whatever category they were filed under (owner decision AI-2C 2.2):
+ * payments, refunds, commissions and charging, insurance, privacy, terms and contractual commitments.
+ */
+export const SENSITIVE_PRODUCTS = Object.freeze(['payments', 'refunds', 'insurance', 'privacy', 'terms', 'partner_plans']);
+/**
+ * Must this article be shown only in an approved version of the reader's own language? True for sensitive
+ * knowledge: there, approved English is NOT offered in place of a missing Kiswahili text; the reader is sent to
+ * support instead. Low-risk knowledge may be shown in approved English with a notice.
+ */
+export const needsOwnLanguage = ({ categoryKey, productKey, sensitivity = 'public' } = {}) =>
+  SENSITIVE_CATEGORIES.includes(categoryKey) || SENSITIVE_PRODUCTS.includes(productKey) || sensitivity !== 'public';
 export const approvalPolicyFor = ({ categoryKey, sensitivity = 'public' } = {}) =>
   (SENSITIVE_CATEGORIES.includes(categoryKey) || sensitivity !== 'public' ? 'enhanced' : 'standard');
 
@@ -189,6 +201,7 @@ export const NOT_SERVABLE = Object.freeze({
   NOT_FOUND: 'article_not_found', NOT_PUBLISHED: 'article_not_published', SCHEDULED: 'article_not_yet_effective',
   EXPIRED: 'article_expired', SUSPENDED: 'article_suspended', TRANSLATION_MISSING: 'translation_missing',
   TRANSLATION_UNAPPROVED: 'translation_not_approved', TRANSLATION_OUTDATED: 'translation_out_of_date',
+  OWN_LANGUAGE_REQUIRED: 'approved_language_version_required',
   SIGN_IN_REQUIRED: 'sign_in_required', ROLE_NOT_ALLOWED: 'role_not_allowed', LOCALE_UNKNOWN: 'locale_unknown',
   CONFIDENTIAL: 'confidential_content',
 });
@@ -292,4 +305,33 @@ export function validateTranslation(input) {
   if (!list(input.alternativeQuestions ?? [], 20, q => text(q, 3, 400))) problems.push('alternativeQuestions');
   if (!list(input.keywords ?? [], 40, k => text(k, 2, 60))) problems.push('keywords');
   return problems;
+}
+
+/**
+ * The customer assistant channel (AI-2D2 §4.1). There is none: no customer route, screen or job exists. Until a later,
+ * separately authorised phase builds one and changes this on purpose, NOTHING is customer-eligible, whatever an
+ * article's own state. A simulation can therefore never report "customer eligible" today.
+ */
+export const CUSTOMER_CHANNEL = Object.freeze({ available: false, reason: 'no_customer_channel' });
+
+/** How a simulated or previewed reply is classified for staff. Exactly one applies. */
+export const ELIGIBILITY_CLASSES = Object.freeze(['not_an_answer', 'simulation_only', 'draft_preview_only', 'approved_but_restricted', 'eligible_under_simulated_conditions', 'customer_eligible']);
+
+/**
+ * @param {{ answered: boolean, hasSubject: boolean, synthetic: boolean, assumed: boolean, channelAvailable: boolean }} f
+ * `answered` means retrieval served the article: approved, language approved, published, inside its dates, runtime
+ * controls on, product confirmed at the needed level, audience and resource eligibility satisfied, FOR THIS REQUEST.
+ */
+export function classifyEligibility(f) {
+  const checks = Object.freeze({
+    servedByKnowledgeRules: f.answered === true, actualRecord: f.synthetic !== true, realConditions: f.assumed !== true, customerChannel: f.channelAvailable === true,
+  });
+  let classification;
+  if (!f.hasSubject && !f.answered) classification = 'not_an_answer';
+  else if (f.synthetic) classification = 'simulation_only';
+  else if (!f.answered) classification = 'approved_but_restricted';
+  else if (f.assumed) classification = 'eligible_under_simulated_conditions';
+  else if (!f.channelAvailable) classification = 'approved_but_restricted';
+  else classification = 'customer_eligible';
+  return { classification, checks, actualCustomerEligible: classification === 'customer_eligible' };
 }

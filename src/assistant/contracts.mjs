@@ -36,6 +36,7 @@ export const FALLBACK_REASONS = Object.freeze({
   UNSUPPORTED_ACTION: 'unsupported_action',
   UNKNOWN_INTENT: 'unknown_intent',
   NO_INFORMATION: 'no_information',
+  CLARIFICATION_NEEDED: 'clarification_needed',
   PROVIDER_UNAVAILABLE: 'provider_unavailable',
   PROVIDER_TIMEOUT: 'provider_timeout',
   INVALID_MODEL_OUTPUT: 'invalid_model_output',
