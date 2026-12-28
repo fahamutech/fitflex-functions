@@ -1,0 +1,37 @@
+{
+ "note": "A PROPOSAL for an educational pilot (AI-2D3 brief, section 8). It is planning data. Nothing reads it to decide what a customer may be told: the product register is unchanged, no product is confirmed by it, and no customer channel exists. The Playground can ASSUME it for one simulated request at a time. To withdraw the proposal, delete this file's areas.",
+ "status": "proposed",
+ "level": "educational",
+ "levelMeans": "Flexi may explain and point to the right place. It may not recommend, show a person's own records, or start any action.",
+ "effect": "Under the existing capability model a general, public explanation of a live product does not need the product confirmed; a commercially sensitive article does, and so do recommending and showing. Confirming these areas at the educational level therefore does two things: commercially sensitive EDUCATION articles in these areas (for example about the pass) may be served once approved and published, and Flexi is held to explaining and pointing, with no recommendation, personal record or action.",
+ "areas": [
+  { "area": "Company information", "productKey": "company_info", "assume": true },
+  { "area": "Customer support", "productKey": "support", "assume": false, "why": "Already confirmed in the register; the pilot changes nothing here." },
+  { "area": "Registration", "productKey": "registration", "assume": true },
+  { "area": "Membership education", "productKey": "platform_pass", "assume": true, "why": "Explanation only. Prices, upgrades and anything about a person's own pass stay out; pass articles are commercially sensitive and need enhanced approval." },
+  { "area": "Gym discovery education", "productKey": "gym_discovery", "assume": true, "why": "How to find a gym. Flexi does not search or recommend gyms at this level." },
+  { "area": "Gym eligibility education", "productKey": "gym_access", "assume": true, "why": "How pass and gym eligibility works in general. Flexi does not check a person's own eligibility." },
+  { "area": "Check-in guidance", "productKey": "check_in", "assume": true },
+  { "area": "Trainer discovery education", "productKey": "trainers", "assume": true },
+  { "area": "Trainer onboarding", "productKey": "trainers", "assume": true },
+  { "area": "Gym owner onboarding", "productKey": "gym_owner_tools", "assume": true },
+  { "area": "Vendor onboarding", "productKey": "vendor_tools", "assume": true },
+  { "area": "Activity education", "productKey": "activities", "assume": true },
+  { "area": "Corporate wellness enquiries", "productKey": "corporate_wellness", "assume": true, "why": "Explains the proposition and points to support. No price or package." }
+ ],
+ "keptRestricted": [
+  { "productKey": "payments", "why": "Commercially sensitive; no payment status is ever stated." },
+  { "productKey": "refunds", "why": "Commercially sensitive; policy pending counsel." },
+  { "productKey": "marketplace", "why": "Orders and sales are transactional." },
+  { "productKey": "events", "why": "Tickets and payments are transactional." },
+  { "productKey": "gym_custom_passes", "why": "Owner-specific commercial terms (KD-08, KD-16)." },
+  { "productKey": "privacy", "why": "Legal text is draft pending Tanzanian counsel." },
+  { "productKey": "terms", "why": "Legal text is draft pending Tanzanian counsel." },
+  { "productKey": "rewards", "why": "Switched off; not activated." },
+  { "productKey": "gym_directory", "why": "Switched off in production." },
+  { "productKey": "partner_plans", "why": "Switched off; commercial." },
+  { "productKey": "programmes", "why": "Switched off." },
+  { "productKey": "insurance", "why": "Planned, not built." },
+  { "productKey": "partner_insights", "why": "Planned, not built." }
+ ]
+}

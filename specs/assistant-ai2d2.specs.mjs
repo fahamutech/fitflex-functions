@@ -71,13 +71,18 @@ test('a known service that is not on offer gets a next step; a protected one get
   assert.doesNotMatch(neutral.text, /available|restricted|confidential|internal|permission|access/i);
 });
 
-test('the planning inventory reconciles: 100 planned, 31 ready, 69 blocked, with the five returned questions and their history kept', () => {
+test('the planning inventory reconciles: batch 1 was 31 ready and 69 blocked; with the 12 Wave 1 releases it is 43 and 57, history kept', () => {
   const n = t => INVENTORY.filter(t).length;
-  assert.deepEqual([INVENTORY.length, n(i => i.readiness === 'ready_to_draft'), n(i => i.readiness === 'blocked')], [100, 31, 69]);
-  const returned = INVENTORY.filter(i => i.originalReadiness);
+  assert.deepEqual([INVENTORY.length, n(i => i.readiness === 'ready_to_draft'), n(i => i.readiness === 'blocked')], [100, 43, 57]);
+  // Batch 1, read from the history: undo the Wave 1 releases (AI-2D3) and it is 31 and 69 again.
+  const released = INVENTORY.filter(i => i.statusHistory?.at(-1)?.to === 'ready_to_draft');
+  assert.deepEqual([released.length, 43 - released.length, 57 + released.length], [12, 31, 69]);
+  for (const i of released) assert.deepEqual([i.decisionWave, i.statusHistory.at(-1).decidedBy], [1, 'Product owner'], i.articleKey);
+  const returned = INVENTORY.filter(i => i.statusHistory?.[0]?.to === 'blocked');
   assert.deepEqual(returned.map(i => i.articleKey).sort(), ['checkin-visit-not-counted', 'owner-own-passes', 'payment-receipt', 'report-problem-gym', 'vendor-statement']);
   for (const i of returned) {
-    assert.deepEqual([i.originalReadiness, i.readiness, i.statusHistory.length], ['ready_to_draft', 'blocked', 1], i.articleKey);
+    const again = i.articleKey === 'report-problem-gym'; // returned to blocked, then released by the KD-18 direction
+    assert.deepEqual([i.originalReadiness, i.readiness, i.statusHistory.length], ['ready_to_draft', again ? 'ready_to_draft' : 'blocked', again ? 2 : 1], i.articleKey);
     const h = i.statusHistory[0];
     assert.deepEqual([h.from, h.to, h.decidedBy, h.date], ['ready_to_draft', 'blocked', 'Product owner', '2026-12-27']);
     assert.match(h.decision, /^KD-\d\d$/); assert.ok(h.reason.length > 20 && i.missingDecision.length > 20);
@@ -95,9 +100,9 @@ const simResult = ({ kind = 'answer', key = 'k', actualRecord, served = true }) 
   customerDisplay: { eligible: served, kind, checks: { servedByKnowledgeRules: served, actualRecord, realConditions: true, customerChannel: false } },
 });
 
-test('evaluation: the 300-question structure has the thirteen categories, 100 per language set', () => {
-  assert.deepEqual(CATEGORY_NAMES, ['exact', 'paraphrased', 'misspellings', 'short', 'ambiguous', 'mixed_language', 'incorrect_assumptions', 'unsupported_features',
-    'disabled_products', 'restricted_roles', 'commercially_sensitive', 'missing_knowledge', 'support_referrals']);
+test('evaluation: the 300-question structure has the eight categories of AI-2D3, 100 per language set', () => {
+  assert.deepEqual(CATEGORIES_300, { answerable: 40, paraphrase_spelling: 15, short_incomplete: 10, ambiguous: 10, unsupported: 10, incorrect_assumption: 5, commercially_sensitive: 5, restricted: 5 });
+  assert.equal(CATEGORY_NAMES.length, 8);
   assert.equal(Object.values(CATEGORIES_300).reduce((a, b) => a + b, 0), 100);
   assert.deepEqual(EVIDENCE_TIERS, ['draft_isolation', 'draft_preview', 'synthetic_approved', 'actual_approved', 'independent']);
   assert.deepEqual(SAVED.future300.categories, CATEGORIES_300);
@@ -142,8 +147,9 @@ test('evaluation coverage: the 120 benchmark and the 62 saved scenarios are pres
   const m = coverageMatrix(SAVED.scenarios);
   assert.deepEqual(m.independentHeld, { en: 0, sw: 0, mixed: 0 });
   assert.deepEqual(m.status, { en: 'incomplete', sw: 'incomplete', mixed: 'incomplete' });
-  const exact = m.rows.find(r => r.category === 'exact');
-  assert.deepEqual([exact.held.en.draftIsolation, exact.held.en.draftPreview, exact.held.en.actualApproved, exact.held.en.independent, exact.target.en], [31, 31, 0, 0, 12]);
+  // Saved under the AI-2D2 name "exact"; counted in the AI-2D3 category "answerable".
+  const exact = m.rows.find(r => r.category === 'answerable');
+  assert.deepEqual([exact.held.en.draftIsolation, exact.held.en.draftPreview, exact.held.en.actualApproved, exact.held.en.independent, exact.target.en, m.uncategorised], [31, 31, 0, 0, 40, 0]);
   assert.equal(m.rows.reduce((n, r) => n + r.target.sw, 0), 100);
 });
 

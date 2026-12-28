@@ -43,8 +43,8 @@ export const TIER = Object.freeze({ key: 100, question: 96, alternative: 92, phr
 const STOP = new Set(('a an the is are was were be been am do does did can could will would should shall may might i you we they he she it '
   + 'my your our their me us this that these those what where when why how which who whom to of in on at and or for with about from by as '
   + 'please hi hello hey thanks thank there here any some have has had get got if so but not no yes its im '
-  + 'need want like know tell one '
-  + 'nataka naomba nahitaji naweza kuona kupata kujua nisaidie '
+  + 'need want like know tell one between '
+  + 'nataka naomba nahitaji naweza kuona kupata kujua nisaidie kuhusu '
   + 'na ni ya wa za la kwa cha vya katika hii hiyo hizi huyu je tafadhali habari mimi wewe sisi yangu yako zangu changu langu wangu '
   + 'nini gani vipi wapi lini nani kama au pia tu sana kwamba ili hapana ndiyo sawa asante').split(' '));
 
@@ -72,9 +72,16 @@ export const GLOSSARY_EQUIVALENTS = Object.freeze({
   skani: 'scan', mazoezi: 'workout', zoezi: 'exercise', ankara: 'invoice', risiti: 'receipt', darasa: 'class', madarasa: 'class',
   lengo: 'goal', malengo: 'goal', maendeleo: 'progress', kalori: 'calorie', vifaa: 'equipment', msimamo: 'leaderboard',
 });
+/**
+ * AI-2D3 · English words customers use for the same FitFlex thing, read as one word when FINDING an article:
+ * "membership", "package" and "subscription" are what the application calls a pass. Nothing here is shown. "Plan"
+ * is left out on purpose: a training plan is a different thing.
+ */
+export const SAME_THING = Object.freeze({ membership: 'pass', package: 'pass', subscription: 'pass' });
+const subjectWord = w => { const g = GLOSSARY_EQUIVALENTS[w] ?? stem(w); return SAME_THING[g] ?? g; };
 /** The subject words of a text: normalised, stop words dropped, glossary terms read as their English word, stemmed, each once. */
 export function contentTokens(text) {
-  return [...new Set(normalise(text).split(' ').filter(w => w && !STOP.has(w)).map(w => GLOSSARY_EQUIVALENTS[w] ?? stem(w)))];
+  return [...new Set(normalise(text).split(' ').filter(w => w && !STOP.has(w)).map(subjectWord))];
 }
 // Greetings and politeness around a question do not change the question.
 const POLITE = new Set('hi hello hey please thanks thank habari tafadhali naomba nataka nahitaji nisaidie kujua asante shikamoo mambo'.split(' '));
@@ -129,6 +136,97 @@ function coverage(asked, written) {
     if (best > 0) { sum += best; hits += 1; used.add(which); }
   }
   return { asked: sum / asked.length, written: used.size / written.length, hits };
+}
+
+// ── AI-2D3 · what a question is ABOUT, beyond the product noun it mentions ────────────────────────────────────────
+// "How do I upgrade my pass?" and "Which gyms can I use with my pass?" share the noun "pass" and nothing else. An
+// intent is a product noun plus what is being asked about it. It is read from words alone, the same way for a
+// question and for an article's own question, other phrasings, keywords and title; nothing is hand-assigned to an
+// article and no question is special-cased.
+/** Product nouns. On their own they say which product, never what is being asked. */
+export const PRODUCT_NOUNS = Object.freeze(['pass', 'gym', 'fitflex', 'app']);
+const ACTION_WORDS = Object.freeze({
+  membership_upgrade: 'upgrade higher bigger better change switch move downgrade',
+  membership_renewal: 'renew renewal extend again rebuy',
+  membership_expiry: 'expire expiry end finish valid validity last long left remaining',
+  membership_pricing: 'price cost much fee cheap cheaper expensive difference compare',
+  membership_eligibility: 'eligible eligibility qualify anyone allowed who',
+  membership_pending: 'pending waiting activate activation active inactive approval approve',
+  // "list" is not here: "a listed gym" is a kind of gym, not a request to list gyms.
+  gym_discovery: 'find near nearby nearest closest search locate around where',
+  // "enter" is here only beside a pass (below): "how do I enter a gym" is about checking in.
+  gym_access: 'use include accept access every any all',
+  // Getting the application itself. "get" counts only beside the word "app"; download and install speak for themselves.
+  app_download: 'download install get android iphone ios',
+});
+export const INTENT_NAMES = Object.freeze(Object.keys(ACTION_WORDS));
+const ACTIONS = Object.fromEntries(Object.entries(ACTION_WORDS).map(([k, v]) => [k, v.split(' ')]));
+// Said of a pass alone, these already mean "where may I use it"; and these two verbs mean a pass even with no noun.
+const ACCESS_WITH_PASS_ONLY = ['use', 'include', 'accept', 'enter'];
+const MEANS_A_PASS = ['upgrade', 'renew', 'renewal'];
+const MEANS_THE_APP = ['download', 'install'];
+/** The forms a word may be read as: itself, and without -ing / -ed ("upgrading" → "upgrade", "activated" → "activate"). */
+function wordForms(w) {
+  const out = [w];
+  if (w.length > 5 && w.endsWith('ing')) out.push(w.slice(0, -3), `${w.slice(0, -3)}e`);
+  if (w.length > 4 && w.endsWith('ed')) out.push(w.slice(0, -2), w.slice(0, -1));
+  return out;
+}
+const says = (words, triggers) => words.some(w => wordForms(w).some(f => triggers.some(t => wordMatch(f, t) > 0)));
+/**
+ * The intents a text carries → e.g. ['membership_upgrade']. Empty when it only names a product, or names none.
+ * @param {string} text
+ */
+export function intentsOf(text) {
+  const words = normalise(text).split(' ').filter(Boolean).map(subjectWord);
+  const pass = words.includes('pass') || says(words, MEANS_A_PASS);
+  const gym = words.includes('gym');
+  const out = [];
+  for (const name of INTENT_NAMES) {
+    if (name.startsWith('membership_') && pass && says(words, ACTIONS[name])) out.push(name);
+  }
+  if (says(words, MEANS_THE_APP) || (words.includes('app') && says(words, ACTIONS.app_download))) out.push('app_download');
+  if (gym && !pass && says(words, ACTIONS.gym_discovery)) out.push('gym_discovery');
+  // "Does my pass work at every gym?": "work" counts only when both a pass and a gym are named.
+  if ((gym && says(words, ACTIONS.gym_access)) || (pass && says(words, ACCESS_WITH_PASS_ONLY)) || (gym && pass && says(words, ['work']))) out.push('gym_access');
+  return out;
+}
+const PAYMENT_PRODUCTS = Object.freeze(['payments', 'refunds']);
+/** Points an agreeing intent is worth. Enough to OFFER an article ("did you mean"), never enough alone to answer with it. */
+export const INTENT_POINTS = Object.freeze({ offer: 58, agree: 8 });
+const EXACT_REASONS = new Set(['stable_key', 'exact_question', 'alternative_question']);
+/**
+ * Whether an article may be put to the person for THIS question, and what an agreeing intent adds.
+ * → { score, reason, relevance: { sharedIntents, articleIntents, distinctCovered }, dropped: null | reason }
+ *   dropped 'shared_product_noun_only'  the question said more than a product noun, and the noun is all they share
+ *   dropped 'different_intent'          both are about something specific, and not the same thing
+ *   dropped 'intent_not_covered'        the question has an intent the article does not, and most of its words are elsewhere
+ */
+export function judgeRelevance(scored, words, asked) {
+  if (EXACT_REASONS.has(scored.reason)) return { ...scored, dropped: null };
+  const all = [words.question, ...(Array.isArray(words.alternativeQuestions) ? words.alternativeQuestions : []), ...(Array.isArray(words.keywords) ? words.keywords : []), words.title].filter(Boolean).join(' . ');
+  // Read phrase by phrase: "gym" in one of an article's questions and "use" in another do not make it about gym access.
+  const phrases = [words.question, ...(Array.isArray(words.alternativeQuestions) ? words.alternativeQuestions : []), words.title, (Array.isArray(words.keywords) ? words.keywords : []).join(' ')].filter(Boolean);
+  const articleIntents = [...new Set(phrases.flatMap(intentsOf))];
+  const sharedIntents = asked.intents.filter(i => articleIntents.includes(i));
+  const written = contentTokens(all);
+  const distinctCovered = asked.distinct.length ? asked.distinct.filter(a => written.some(w => wordMatch(a, w) > 0)).length / asked.distinct.length : null;
+  const relevance = { sharedIntents, articleIntents, distinctCovered: distinctCovered === null ? null : +distinctCovered.toFixed(2) };
+  if (sharedIntents.length) {
+    const lifted = Math.max(scored.score, INTENT_POINTS.offer) + (scored.score >= THRESHOLDS.plausible ? INTENT_POINTS.agree : 0);
+    const score = Math.min(TIER.phraseMax, lifted);
+    return { ...scored, score, reason: scored.score >= THRESHOLDS.plausible ? scored.reason : 'intent', detail: { ...scored.detail, intent: sharedIntents }, relevance, dropped: null };
+  }
+  // Every word of the question is in the article's own question: plainly relevant. (Not when the question's only
+  // subject word is a product noun; that is the very case this rule exists for.)
+  const fullyAsked = asked.distinct.length > 0 && (scored.detail?.askedCovered ?? 0) === 1 && ['question_words', 'alternative_words'].includes(scored.reason);
+  let dropped = null;
+  if (!fullyAsked) {
+    if ((asked.distinct.length || asked.intents.length) && !distinctCovered) dropped = 'shared_product_noun_only';
+    else if (asked.intents.length && articleIntents.length) dropped = 'different_intent';
+    else if (asked.intents.length && (distinctCovered ?? 0) < THRESHOLDS.focus) dropped = 'intent_not_covered';
+  }
+  return { ...scored, relevance, dropped };
 }
 
 /**
@@ -190,8 +288,35 @@ const C = NOT_SERVABLE;
  * Payment questions get the conservative payment wording whenever Flexi has no answer to give (AI-2D2 §4.3): it never
  * states a payment's status and never suggests paying again. Matching words only; nothing here is shown to a customer.
  */
-const PAYMENT_WORDS = /\b(pay|pays|paid|paying|payment|payments|refund|refunds|refunded|deducted|charged|debited|malipo|lipa|nimelipa|kulipa|rejesho|imekatwa)\b/;
+const PAYMENT_WORDS = /\b(pay|pays|paid|paying|payment|payments|refund|refunds|refunded|deducted|deduction|charged|debited|receipt|receipts|transaction|billed|money back|my money|card (was |is |got )?(declined|rejected)|malipo|lipa|nimelipa|kulipa|rejesho|marejesho|risiti|imekatwa)\b/;
 export const isPaymentQuestion = text => PAYMENT_WORDS.test(core(text ?? ''));
+/**
+ * AI-2D3 · the KIND OF CONCERN a payment question raises, read from its words alone. It classifies the enquiry, not a
+ * transaction: nothing is looked up, and no status is established or implied. Most specific first. Kiswahili words
+ * are only those already in this file or in the approved glossary (marejesho, risiti, malipo).
+ * → null (not a payment question) | one of PAYMENT_CONCERNS
+ */
+export const PAYMENT_CONCERNS = Object.freeze(['duplicate_deduction', 'refund_enquiry', 'missing_receipt', 'payment_pending', 'payment_failed', 'missing_payment_confirmation', 'unknown_payment_status']);
+const CONCERN_RULES = [
+  ['duplicate_deduction', /\b(twice|two times|2 times|double|doubled|duplicate|more than once|charged again|deducted again|paid again|second time)\b/],
+  ['refund_enquiry', /\b(refund|refunds|refunded|money back|my money|reimburse|reimbursed|reimbursement|rejesho|marejesho)\b/],
+  ['missing_receipt', /\b(receipt|receipts|risiti|proof of payment)\b/],
+  ['payment_pending', /\b(pending|processing|in progress|still waiting|on hold)\b/],
+  ['payment_failed', /\b(card (was |is |got )?(declined|rejected)|fail|fails|failed|failing|failure|declined|rejected|unsuccessful|error|not go through|didnt go through|did not go through|not going through|wont go through|cannot pay|cant pay|unable to pay)\b/],
+  // Money has left (or the person says they paid) and something expected has not appeared.
+  ['missing_payment_confirmation', /\b(paid|deducted|charged|debited|money (has )?left|nimelipa|imekatwa)\b.*\b(no|not|never|nothing|didnt|havent|hasnt|without|still)\b|\b(no|not|never|didnt|havent|hasnt|without)\b.*\b(confirmation|confirmed|confirm)\b/],
+];
+const OWN_PAYMENT = /\b(my (payment|payments|money|transaction|deduction)|i (have |already |just )?paid|paid|deducted|charged|debited|billed|status|went through|gone through|nimelipa|imekatwa)\b/;
+export function paymentConcern(text) {
+  const flat = core(text ?? '');
+  if (!PAYMENT_WORDS.test(flat)) return null;
+  for (const [name, re] of CONCERN_RULES) if (re.test(flat)) return name;
+  // About the person's own payment, with nothing more specific said. A general question ("how can I pay?") is not a
+  // concern about a payment and gets the ordinary reply.
+  return OWN_PAYMENT.test(flat) ? 'unknown_payment_status' : null;
+}
+/** The payment fields of a customer result that has no approved answer to give. */
+const paymentFallback = (query) => { const concern = paymentConcern(query); return concern ? { topic: 'payment', concern } : {}; };
 const PAYMENT_CARE_KINDS = new Set(['no_answer', 'not_available', 'unavailable_now']);
 /** Why a blocked article is blocked, reduced to the one safe thing a customer may be told. Most specific first. */
 function customerKindFor(reasons) {
@@ -262,15 +387,17 @@ export function checkArticle(row, { locale, session, context, now, missingTransl
 }
 
 const byScore = (a, b) => b.score - a.score || (a.articleKey < b.articleKey ? -1 : a.articleKey > b.articleKey ? 1 : 0);
-function rank(articles, asked, textsOf) {
+function rank(articles, asked, textsOf, dropped = null) {
   const out = [];
   for (const article of articles) {
     let best = { score: 0, reason: 'none', detail: {}, matchedLocale: null };
     for (const words of textsOf(article)) {
-      const s = scoreText({ articleKey: article.articleKey, words }, asked);
+      const s = judgeRelevance(scoreText({ articleKey: article.articleKey, words }, asked), words, asked);
+      if (s.dropped) { if (!best.dropped && best.score === 0) best = { ...best, dropped: s.dropped, droppedScore: s.score }; continue; }
       if (s.score > best.score) best = { ...s, matchedLocale: words.locale };
     }
-    if (best.score > 0) out.push({ ...article, score: best.score, matchReason: best.reason, matchDetail: best.detail, matchedLocale: best.matchedLocale });
+    if (best.score > 0) out.push({ ...article, score: best.score, matchReason: best.reason, matchDetail: best.detail, matchedLocale: best.matchedLocale, relevance: best.relevance ?? null });
+    else if (best.dropped && best.droppedScore >= THRESHOLDS.plausible && dropped) dropped.push({ articleKey: article.articleKey, reason: best.dropped, score: best.droppedScore });
   }
   return out.sort(byScore);
 }
@@ -291,8 +418,11 @@ function rank(articles, asked, textsOf) {
 export function decide({ rows = [], query = '', key = null, filters = {}, locale = 'en', session = null, context = {}, now = new Date(), missingTranslation = 'english_with_notice' } = {}) {
   const T = THRESHOLDS;
   const flat = core(query);
-  const asked = { flat, asked: contentTokens(query), key: typeof key === 'string' && key ? key : (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(String(query).trim()) ? String(query).trim() : null) };
-  const diagnostics = { query: { normalised: flat, words: asked.asked, key: asked.key }, locale, thresholds: T, considered: 0, showable: 0, candidates: [], blocked: [], reasonCodes: [] };
+  const subjectWords = contentTokens(query);
+  const asked = { flat, asked: subjectWords, key: typeof key === 'string' && key ? key : (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(String(query).trim()) ? String(query).trim() : null),
+    intents: intentsOf(query), distinct: subjectWords.filter(w => !PRODUCT_NOUNS.includes(w)) };
+  // `notOffered` (staff diagnostics only): articles that scored on a shared product noun and were not put to the person.
+  const diagnostics = { query: { normalised: flat, words: asked.asked, key: asked.key, intents: asked.intents }, locale, thresholds: T, considered: 0, showable: 0, candidates: [], blocked: [], notOffered: [], reasonCodes: [] };
   const done = (outcome, customer, extra = {}) => ({ outcome, customer: Object.freeze({ locale, ...customer }), diagnostics: { ...diagnostics, ...extra } });
   if (!KB_LOCALES.includes(locale)) return done(OUTCOMES.NO_MATCH, { kind: 'no_answer', locale: 'en' }, { reasonCodes: [C.LOCALE_UNKNOWN] });
 
@@ -316,7 +446,7 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
   diagnostics.considered = checked.length; diagnostics.showable = showable.length;
 
   // 2 · only what may be shown is matched.
-  const ranked = rank(showable, asked, a => a.searchable).filter(c => c.score >= T.plausible);
+  const ranked = rank(showable, asked, a => a.searchable, diagnostics.notOffered).filter(c => c.score >= T.plausible);
   const brief = c => ({ articleKey: c.articleKey, version: c.version, productKey: c.productKey, score: c.score, matchReason: c.matchReason, matchDetail: c.matchDetail, matchedLocale: c.matchedLocale, servedLocale: c.servedLocale, notice: c.notice });
   diagnostics.candidates = ranked.slice(0, 10).map(brief);
   const pick = c => ({ articleKey: c.articleKey, version: c.version, locale: c.servedLocale, title: c.words.title, question: c.words.question, answer: c.words.answer });
@@ -343,7 +473,16 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
     // say the safe sentence for it, and do not offer the loose match as if it were what was asked.
     const hiddenTop = blockedMatches()[0];
     if (!hiddenTop || hiddenTop.score - top.score < T.lead) {
-      const options = ranked.filter(c => top.score - c.score <= T.spread).slice(0, T.options);
+      // A concern about a person's own payment is never met with suggestions from another subject: only payment
+      // articles may be offered, and with none the conservative payment wording is given.
+      const concern = paymentConcern(query);
+      const pool = concern ? ranked.filter(c => PAYMENT_PRODUCTS.includes(c.productKey)) : ranked;
+      if (concern && !pool.length) {
+        for (const c of ranked) diagnostics.notOffered.push({ articleKey: c.articleKey, reason: 'not_about_the_payment_concern' });
+        return done(OUTCOMES.NO_MATCH, { kind: 'no_answer', ...paymentFallback(query) }, { reasonCodes: ['payment_concern_without_payment_article'] });
+      }
+      const lead = pool[0];
+      const options = pool.filter(c => lead.score - c.score <= T.spread).slice(0, T.options);
       // Two approved articles answering the very same question is a content fault to fix, not a choice to guess.
       const conflict = Boolean(tied) && top.score >= TIER.alternative;
       return done(OUTCOMES.MULTIPLE_PLAUSIBLE, { kind: 'clarify', options: options.map(c => ({ articleKey: c.articleKey, version: c.version, locale: c.servedLocale, title: c.words.title })) }, {
@@ -360,11 +499,11 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
     const customerKind = customerKindFor(top.reasons);
     const outcome = customerKind === 'no_answer' ? OUTCOMES.NO_MATCH : customerKind === 'unavailable_now' ? OUTCOMES.UNAVAILABLE : OUTCOMES.RESTRICTED;
     const payment = PAYMENT_CARE_KINDS.has(customerKind) && (top.productKey === 'payments' || isPaymentQuestion(query));
-    return done(outcome, { kind: customerKind, ...(payment ? { topic: 'payment' } : {}) }, { reasonCodes: [...top.reasons], availability: top.availability });
+    return done(outcome, { kind: customerKind, ...(payment ? paymentFallback(query) : {}) }, { reasonCodes: [...top.reasons], availability: top.availability });
   }
   // Staff diagnostics only: say when the question matched something hidden outright. The customer reply is the same
   // "no information" either way.
   const hidden = blockedAll()[0];
   if (hidden) diagnostics.blocked = [{ articleKey: hidden.articleKey, version: hidden.version, productKey: hidden.productKey, score: hidden.score, matchReason: hidden.matchReason, reasons: hidden.reasons, classification: hidden.availability?.classification ?? null }];
-  return done(OUTCOMES.NO_MATCH, { kind: 'no_answer', ...(isPaymentQuestion(query) ? { topic: 'payment' } : {}) }, { reasonCodes: hidden ? [...hidden.reasons] : ['no_approved_match'] });
+  return done(OUTCOMES.NO_MATCH, { kind: 'no_answer', ...(isPaymentQuestion(query) ? paymentFallback(query) : {}) }, { reasonCodes: hidden ? [...hidden.reasons] : ['no_approved_match'] });
 }

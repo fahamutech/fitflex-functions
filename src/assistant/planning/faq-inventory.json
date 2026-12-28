@@ -26,11 +26,24 @@
    "sourceRef": "No approved source",
    "hasSource": false,
    "verification": "Not verified",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "Approved list of cities",
    "businessOwner": "Founder / Marketing",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-14 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Founder / Marketing sign-off of the sentence."
+    }
+   ],
+   "decisionId": "KD-14",
+   "decisionWave": 1
   },
   {
    "number": 3,
@@ -56,11 +69,24 @@
    "sourceRef": "canon/04-marketing/value-proposition.md (internal)",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "Approved public wording",
    "businessOwner": "Founder / Marketing",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-14 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Enhanced approval: commercial approver as well as the business owner."
+    }
+   ],
+   "decisionId": "KD-14",
+   "decisionWave": 1
   },
   {
    "number": 5,
@@ -71,11 +97,24 @@
    "sourceRef": "Store listings (Play live 1.0.5; iOS on TestFlight only)",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "iOS public release date",
    "businessOwner": "Founder / Marketing",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-14 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Founder / Marketing sign-off. Re-check both stores on the day of approval."
+    }
+   ],
+   "decisionId": "KD-14",
+   "decisionWave": 1
   },
   {
    "number": 6,
@@ -105,7 +144,9 @@
    "missingDecision": "Which recovery flow is live",
    "businessOwner": "Product",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-15",
+   "decisionWave": 1
   },
   {
    "number": 8,
@@ -120,7 +161,9 @@
    "missingDecision": "Approved process",
    "businessOwner": "Product",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-15",
+   "decisionWave": 1
   },
   {
    "number": 9,
@@ -135,7 +178,9 @@
    "missingDecision": "Approved process",
    "businessOwner": "Product",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-15",
+   "decisionWave": 1
   },
   {
    "number": 10,
@@ -165,7 +210,9 @@
    "missingDecision": "Privacy policy text (counsel)",
    "businessOwner": "Product",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-01",
+   "decisionWave": 3
   },
   {
    "number": 12,
@@ -210,7 +257,9 @@
    "missingDecision": "Tiers confirmed as final",
    "businessOwner": "Founder / Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-08",
+   "decisionWave": 2
   },
   {
    "number": 15,
@@ -225,7 +274,9 @@
    "missingDecision": "Prices confirmed; AI-3 tool",
    "businessOwner": "Founder / Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-08",
+   "decisionWave": 2
   },
   {
    "number": 16,
@@ -240,7 +291,9 @@
    "missingDecision": "Visit caps confirmed",
    "businessOwner": "Founder / Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-08",
+   "decisionWave": 2
   },
   {
    "number": 17,
@@ -285,7 +338,9 @@
    "missingDecision": "Approved cancellation policy",
    "businessOwner": "Founder / Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-04",
+   "decisionWave": 2
   },
   {
    "number": 20,
@@ -315,7 +370,9 @@
    "missingDecision": "Approved wording",
    "businessOwner": "Founder / Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-08",
+   "decisionWave": 2
   },
   {
    "number": 22,
@@ -371,11 +428,24 @@
    "sourceRef": "gym-directory (switch off)",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "Directory business UAT",
    "businessOwner": "Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-16 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Partnerships sign-off; the gym directory confirmed in the product register."
+    }
+   ],
+   "decisionId": "KD-16",
+   "decisionWave": 1
   },
   {
    "number": 26,
@@ -390,7 +460,9 @@
    "missingDecision": "Approved process",
    "businessOwner": "Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-16",
+   "decisionWave": 1
   },
   {
    "number": 27,
@@ -401,11 +473,24 @@
    "sourceRef": "Partner KYC badge",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "Approved wording",
    "businessOwner": "Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-16 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Partnerships sign-off."
+    }
+   ],
+   "decisionId": "KD-16",
+   "decisionWave": 1
   },
   {
    "number": 28,
@@ -450,7 +535,9 @@
    "missingDecision": "Real gym QR run",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-17",
+   "decisionWave": 1
   },
   {
    "number": 31,
@@ -465,7 +552,9 @@
    "missingDecision": "Confirm behaviour",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-17",
+   "decisionWave": 1
   },
   {
    "number": 32,
@@ -480,7 +569,9 @@
    "missingDecision": "Real gym run",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-17",
+   "decisionWave": 1
   },
   {
    "number": 33,
@@ -506,7 +597,9 @@
      "reason": "No verified remedy. The 48-hour window in the app is for logging what you did during a visit that WAS recorded; nothing lets a member add a missing check-in.",
      "decision": "KD-17"
     }
-   ]
+   ],
+   "decisionId": "KD-17",
+   "decisionWave": 1
   },
   {
    "number": 34,
@@ -521,7 +614,9 @@
    "missingDecision": "Approved customer wording per reason",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-17",
+   "decisionWave": 1
   },
   {
    "number": 35,
@@ -536,7 +631,9 @@
    "missingDecision": "Enabled production channels",
    "businessOwner": "Founder / Finance",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-09",
+   "decisionWave": 2
   },
   {
    "number": 36,
@@ -581,7 +678,9 @@
    "missingDecision": "Approved process",
    "businessOwner": "Founder / Finance",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-04",
+   "decisionWave": 2
   },
   {
    "number": 39,
@@ -607,7 +706,9 @@
      "reason": "Only a shop-order receipt (copy or download) was verified. For passes and sessions the app shows the payment, not a receipt.",
      "decision": "KD-09"
     }
-   ]
+   ],
+   "decisionId": "KD-09",
+   "decisionWave": 2
   },
   {
    "number": 40,
@@ -622,7 +723,9 @@
    "missingDecision": "Refund policy (counsel)",
    "businessOwner": "Founder / Finance",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-04",
+   "decisionWave": 2
   },
   {
    "number": 41,
@@ -637,7 +740,9 @@
    "missingDecision": "Refund timeline",
    "businessOwner": "Founder / Finance",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-04",
+   "decisionWave": 2
   },
   {
    "number": 42,
@@ -652,7 +757,9 @@
    "missingDecision": "Refund policy (counsel)",
    "businessOwner": "Founder / Finance",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-04",
+   "decisionWave": 2
   },
   {
    "number": 43,
@@ -667,7 +774,9 @@
    "missingDecision": "Approved security wording",
    "businessOwner": "Founder / Finance",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-09",
+   "decisionWave": 2
   },
   {
    "number": 44,
@@ -678,11 +787,24 @@
    "sourceRef": "Partner registration; KYC module",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "Partner terms (counsel)",
    "businessOwner": "Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-03 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Partnerships sign-off, and legal review of the partner terms before approval."
+    }
+   ],
+   "decisionId": "KD-03",
+   "decisionWave": 1
   },
   {
    "number": 45,
@@ -693,11 +815,24 @@
    "sourceRef": "Partner KYC module",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "KYC text (counsel)",
    "businessOwner": "Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-03 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Partnerships sign-off, and legal review of the verification wording."
+    }
+   ],
+   "decisionId": "KD-03",
+   "decisionWave": 1
   },
   {
    "number": 46,
@@ -742,7 +877,9 @@
    "missingDecision": "Settlement go-live",
    "businessOwner": "Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "partner-facing"
+   "sensitivity": "partner-facing",
+   "decisionId": "KD-10",
+   "decisionWave": 2
   },
   {
    "number": 49,
@@ -757,7 +894,9 @@
    "missingDecision": "Payout schedule",
    "businessOwner": "Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "partner-facing"
+   "sensitivity": "partner-facing",
+   "decisionId": "KD-10",
+   "decisionWave": 2
   },
   {
    "number": 50,
@@ -783,7 +922,9 @@
      "reason": "The member side (buying a gym's own pass) was verified in the app wording; the owner's steps for creating one were not verified in this round.",
      "decision": "KD-16"
     }
-   ]
+   ],
+   "decisionId": "KD-16",
+   "decisionWave": 1
   },
   {
    "number": 51,
@@ -843,7 +984,9 @@
    "missingDecision": "Confirm the 24-hour rule",
    "businessOwner": "Product / Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-05",
+   "decisionWave": 3
   },
   {
    "number": 55,
@@ -858,7 +1001,9 @@
    "missingDecision": "Trainer no-show policy",
    "businessOwner": "Product / Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-05",
+   "decisionWave": 3
   },
   {
    "number": 56,
@@ -869,11 +1014,24 @@
    "sourceRef": "Trainer registration (live 6 Dec 2026)",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "Trainer terms (counsel)",
    "businessOwner": "Product / Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-03 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Product / Partnerships sign-off, and legal review of the trainer terms."
+    }
+   ],
+   "decisionId": "KD-03",
+   "decisionWave": 1
   },
   {
    "number": 57,
@@ -888,7 +1046,9 @@
    "missingDecision": "Payout schedule",
    "businessOwner": "Product / Partnerships",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-10",
+   "decisionWave": 2
   },
   {
    "number": 58,
@@ -914,11 +1074,24 @@
    "sourceRef": "Vendor registration",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "Vendor terms (counsel)",
    "businessOwner": "Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-03 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Commercial sign-off, and legal review of the vendor terms."
+    }
+   ],
+   "decisionId": "KD-03",
+   "decisionWave": 1
   },
   {
    "number": 60,
@@ -974,7 +1147,9 @@
      "reason": "The app says FitFlex pays vendors each week after its commission. That is a payout-timing and commission promise, and payouts are made by hand today.",
      "decision": "KD-10"
     }
-   ]
+   ],
+   "decisionId": "KD-10",
+   "decisionWave": 2
   },
   {
    "number": 63,
@@ -989,7 +1164,9 @@
    "missingDecision": "Payout schedule",
    "businessOwner": "Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "partner-facing"
+   "sensitivity": "partner-facing",
+   "decisionId": "KD-10",
+   "decisionWave": 2
   },
   {
    "number": 64,
@@ -1004,7 +1181,9 @@
    "missingDecision": "Marketplace confirmed open",
    "businessOwner": "Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-06",
+   "decisionWave": 3
   },
   {
    "number": 65,
@@ -1034,7 +1213,9 @@
    "missingDecision": "Delivery policy",
    "businessOwner": "Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-06",
+   "decisionWave": 3
   },
   {
    "number": 67,
@@ -1049,7 +1230,9 @@
    "missingDecision": "Returns policy (counsel)",
    "businessOwner": "Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-06",
+   "decisionWave": 3
   },
   {
    "number": 68,
@@ -1064,7 +1247,9 @@
    "missingDecision": "Cancellation policy",
    "businessOwner": "Commercial",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-06",
+   "decisionWave": 3
   },
   {
    "number": 69,
@@ -1079,7 +1264,9 @@
    "missingDecision": "Rewards launch decision",
    "businessOwner": "Product",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-12",
+   "decisionWave": 3
   },
   {
    "number": 70,
@@ -1094,7 +1281,9 @@
    "missingDecision": "Rewards launch decision",
    "businessOwner": "Product",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-12",
+   "decisionWave": 3
   },
   {
    "number": 71,
@@ -1109,7 +1298,9 @@
    "missingDecision": "Rewards launch decision",
    "businessOwner": "Product",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-12",
+   "decisionWave": 3
   },
   {
    "number": 72,
@@ -1124,7 +1315,9 @@
    "missingDecision": "Rewards launch decision",
    "businessOwner": "Product",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-12",
+   "decisionWave": 3
   },
   {
    "number": 73,
@@ -1154,7 +1347,9 @@
    "missingDecision": "Real-device check",
    "businessOwner": "Product",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-19",
+   "decisionWave": 3
   },
   {
    "number": 75,
@@ -1184,7 +1379,9 @@
    "missingDecision": "Privacy text (counsel)",
    "businessOwner": "Product",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-01",
+   "decisionWave": 3
   },
   {
    "number": 77,
@@ -1199,7 +1396,9 @@
    "missingDecision": "Events confirmed open",
    "businessOwner": "Events lead",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-07",
+   "decisionWave": 3
   },
   {
    "number": 78,
@@ -1214,7 +1413,9 @@
    "missingDecision": "Event refund policy",
    "businessOwner": "Events lead",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-07",
+   "decisionWave": 3
   },
   {
    "number": 79,
@@ -1255,11 +1456,24 @@
    "sourceRef": "B2B modules; pitch brief pricing \"to confirm\"",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "Approved public wording",
    "businessOwner": "Founder / B2B",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-14 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Founder / B2B sign-off."
+    }
+   ],
+   "decisionId": "KD-14",
+   "decisionWave": 1
   },
   {
    "number": 82,
@@ -1304,7 +1518,9 @@
    "missingDecision": "A-02 ruling; counsel",
    "businessOwner": "Founder / B2B",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-01",
+   "decisionWave": 3
   },
   {
    "number": 85,
@@ -1319,7 +1535,9 @@
    "missingDecision": "Whether insurance is planned",
    "businessOwner": "Founder",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-13",
+   "decisionWave": 3
   },
   {
    "number": 86,
@@ -1334,7 +1552,9 @@
    "missingDecision": "As above",
    "businessOwner": "Founder",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-13",
+   "decisionWave": 3
   },
   {
    "number": 87,
@@ -1349,7 +1569,9 @@
    "missingDecision": "Public pricing confirmed",
    "businessOwner": "Founder / Finance",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-08",
+   "decisionWave": 2
   },
   {
    "number": 88,
@@ -1364,7 +1586,9 @@
    "missingDecision": "Approved public statement",
    "businessOwner": "Founder / Finance",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "commercial"
+   "sensitivity": "commercial",
+   "decisionId": "KD-11",
+   "decisionWave": 2
   },
   {
    "number": 89,
@@ -1379,7 +1603,9 @@
    "missingDecision": "Whether Flexi ever answers this",
    "businessOwner": "Founder / Finance",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "confidential"
+   "sensitivity": "confidential",
+   "decisionId": "KD-11",
+   "decisionWave": 2
   },
   {
    "number": 90,
@@ -1394,7 +1620,9 @@
    "missingDecision": null,
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-18",
+   "decisionWave": 1
   },
   {
    "number": 91,
@@ -1409,7 +1637,9 @@
    "missingDecision": "iOS push status",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-19",
+   "decisionWave": 3
   },
   {
    "number": 92,
@@ -1424,7 +1654,9 @@
    "missingDecision": "Privacy text (counsel)",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-01",
+   "decisionWave": 3
   },
   {
    "number": 93,
@@ -1435,11 +1667,24 @@
    "sourceRef": "App support entry",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "Support hours and channels",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "originalReadiness": "blocked",
+   "statusHistory": [
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-18 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Operations sign-off."
+    }
+   ],
+   "decisionId": "KD-18",
+   "decisionWave": 1
   },
   {
    "number": 94,
@@ -1454,7 +1699,9 @@
    "missingDecision": "Support hours",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "public"
+   "sensitivity": "public",
+   "decisionId": "KD-18",
+   "decisionWave": 1
   },
   {
    "number": 95,
@@ -1465,7 +1712,7 @@
    "sourceRef": "Reports / moderation module",
    "hasSource": true,
    "verification": "Behaviour exists in code; wording not approved",
-   "readiness": "blocked",
+   "readiness": "ready_to_draft",
    "missingDecision": "The approved way to report a gym, the support destination and hours, and what the member is told happens next.",
    "businessOwner": "Operations",
    "translation": "English not written; Kiswahili not started",
@@ -1479,8 +1726,18 @@
      "decidedBy": "Product owner",
      "reason": "No member flow for reporting a gym was found in the released app (reporting exists for posts and for a check-in that was not yours).",
      "decision": "KD-18"
+    },
+    {
+     "date": "2026-12-27",
+     "from": "blocked",
+     "to": "ready_to_draft",
+     "decidedBy": "Product owner",
+     "reason": "Drafting direction for KD-18 in the authorisation \"AI-2D1 Final Closure, AI-2D2 Conditional Acceptance and AI-2D3\", §5. A direction to draft, not an approval.",
+     "decision": "Operations sign-off."
     }
-   ]
+   ],
+   "decisionId": "KD-18",
+   "decisionWave": 1
   },
   {
    "number": 96,
@@ -1495,7 +1752,9 @@
    "missingDecision": "Counsel sign-off",
    "businessOwner": "Legal",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "legal"
+   "sensitivity": "legal",
+   "decisionId": "KD-01",
+   "decisionWave": 3
   },
   {
    "number": 97,
@@ -1510,7 +1769,9 @@
    "missingDecision": "Counsel sign-off",
    "businessOwner": "Legal",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "legal"
+   "sensitivity": "legal",
+   "decisionId": "KD-01",
+   "decisionWave": 3
   },
   {
    "number": 98,
@@ -1525,7 +1786,9 @@
    "missingDecision": "Counsel sign-off",
    "businessOwner": "Legal",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "legal"
+   "sensitivity": "legal",
+   "decisionId": "KD-01",
+   "decisionWave": 3
   },
   {
    "number": 99,
@@ -1540,7 +1803,9 @@
    "missingDecision": "Counsel sign-off",
    "businessOwner": "Legal",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "legal"
+   "sensitivity": "legal",
+   "decisionId": "KD-02",
+   "decisionWave": 3
   },
   {
    "number": 100,
@@ -1555,7 +1820,9 @@
    "missingDecision": "Counsel sign-off",
    "businessOwner": "Legal",
    "translation": "English not written; Kiswahili not started",
-   "sensitivity": "legal"
+   "sensitivity": "legal",
+   "decisionId": "KD-02",
+   "decisionWave": 3
   }
  ]
 }

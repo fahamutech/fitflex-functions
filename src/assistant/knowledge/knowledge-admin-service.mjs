@@ -21,6 +21,20 @@ import { RUNTIME_CONTROL_NAMES, readRuntimeControls, resolveEnvironment } from '
 // Planning data (AI-2C): generated from the planning documents by src/assistant/planning/build-planning-data.mjs. Not knowledge.
 const planning = createRequire(import.meta.url);
 const FAQ_INVENTORY = Object.freeze(planning('../planning/faq-inventory.json').items);
+const KNOWLEDGE_DECISIONS = Object.freeze(planning('../planning/knowledge-decisions.json').decisions);
+// AI-2D3: a PROPOSED educational pilot. Planning data only: it is offered to the Playground as a set of conditions to
+// assume for one simulated request. Nothing else reads it, and it confirms no product.
+const PILOT_PROPOSAL = Object.freeze(planning('../planning/educational-pilot-proposal.json'));
+const pilotProposal = () => {
+  const assumed = [...new Set(PILOT_PROPOSAL.areas.filter(a => a.assume).map(a => a.productKey))];
+  return {
+    status: PILOT_PROPOSAL.status, level: PILOT_PROPOSAL.level, levelMeans: PILOT_PROPOSAL.levelMeans, effect: PILOT_PROPOSAL.effect, simulationOnly: true,
+    areas: PILOT_PROPOSAL.areas.map(a => ({ area: a.area, productKey: a.productKey, name: PRODUCT_NOTES[a.productKey]?.name ?? a.productKey, assumed: a.assume, note: a.why ?? null })),
+    keptRestricted: PILOT_PROPOSAL.keptRestricted.map(r => ({ productKey: r.productKey, name: PRODUCT_NOTES[r.productKey]?.name ?? r.productKey, reason: r.why })),
+    // What the Playground sends as `assume.products` when the proposal is ticked.
+    assume: { products: Object.fromEntries(assumed.map(key => [key, { confirmationLevel: PILOT_PROPOSAL.level }])) },
+  };
+};
 const PRODUCT_NOTES = Object.freeze(Object.fromEntries(planning('../planning/product-register-notes.json').products.map(n => [n.productKey, n])));
 /** How one language of a version stands, for staff: missing | draft | pending_native_review | approved | outdated. */
 export const TRANSLATION_VIEWS = Object.freeze(['missing', 'draft', 'pending_native_review', 'approved', 'outdated']);
@@ -76,6 +90,7 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
     translationViews: TRANSLATION_VIEWS, requiredFlags: RUNTIME_CONTROL_NAMES, confirmationLevels: CONFIRMATION_LEVEL_NAMES,
     products: Object.keys(PRODUCT_REGISTER).map(key => ({ key, name: PRODUCT_NOTES[key]?.name ?? key })),
     simulatedCallers: Object.keys(SIMULATED_CALLERS), environments: ENVIRONMENTS, classifications: CLASSIFICATIONS,
+    pilotProposal: pilotProposal(),
   }));
 
   const languageView = (translations, locale) => {
@@ -253,7 +268,9 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
     return {
       planned: FAQ_INVENTORY.length, drafted, awaitingDrafting, blocked: n(i => planningStateOf(i, keys) === 'blocked'),
       // The planning record itself: what the first plan called ready, and what the owner has since returned to blocked.
-      originallyReady: n(i => (i.originalReadiness ?? i.readiness) === 'ready_to_draft'), returnedToBlocked: n(i => i.originalReadiness === 'ready_to_draft' && i.readiness === 'blocked'),
+      originallyReady: n(i => (i.originalReadiness ?? i.readiness) === 'ready_to_draft'), returnedToBlocked: n(i => (i.statusHistory ?? []).some(h => h.to === 'blocked')),
+      // AI-2D3: questions the owner has since released for drafting by a drafting direction. Their decision still governs approval.
+      releasedForDrafting: n(i => (i.statusHistory ?? []).some(h => h.to === 'ready_to_draft')),
       // Earlier names, kept for callers written against AI-2C: `written` is `drafted`, `readyToDraft` is `awaitingDrafting`.
       written: drafted, readyToDraft: awaitingDrafting,
       inForce: n(i => inForce.has(i.articleKey)),
@@ -307,6 +324,14 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
         needsEnglish: items.filter(i => !i.article).length, needsKiswahili: items.length - items.filter(i => i.article && written[i.articleKey].versions[0]?.languageStatus.sw === 'approved').length,
       },
       bySensitivity: tally(i => i.sensitivity), byOwner: tally(i => i.businessOwner), byCategory: tally(i => i.categoryKey), byAudience: tally(i => i.audience),
+      // AI-2D3: the open business decisions, each with the questions it holds, most blocking first. `owners` are the
+      // PROPOSED owners from the planning document; nobody is assigned by this list.
+      decisions: KNOWLEDGE_DECISIONS.map((d) => {
+        const held = items.filter(i => i.decisionId === d.id);
+        return { id: d.id, wave: d.wave, question: d.question, owners: [...new Set(held.map(i => i.businessOwner).filter(Boolean))].sort(),
+          questions: held.length, blocked: held.filter(i => i.planningState === 'blocked').length, drafted: held.filter(i => i.planningState === 'drafted').length,
+          articleKeys: held.map(i => i.articleKey) };
+      }).sort((x, y) => y.blocked - x.blocked || (x.id < y.id ? -1 : 1)),
       items,
     };
   });

@@ -40,6 +40,17 @@ export function build() {
     item.readiness = to;
     if (to === 'blocked') item.missingDecision = none(missing) ?? item.missingDecision;
   }
+  // AI-2D3: the open business decision behind each question, and its wave. A question released for drafting keeps its
+  // decision: the decision still governs approval.
+  const { decisions } = JSON.parse(fs.readFileSync(path.join(root, 'src/assistant/planning/knowledge-decisions.json'), 'utf8'));
+  for (const d of decisions) for (const n of d.questions) {
+    const item = inventory.find(i => i.number === n);
+    if (!item) throw new Error(`${d.id} names question #${n}, which is not planned`);
+    if (item.decisionId) throw new Error(`question #${n} is held by both ${item.decisionId} and ${d.id}`);
+    item.decisionId = d.id; item.decisionWave = d.wave;
+  }
+  const unheld = inventory.filter(i => i.readiness === 'blocked' && !i.decisionId).map(i => i.number);
+  if (unheld.length) throw new Error(`blocked questions with no decision: ${unheld.join(', ')}`);
   const products = rows('docs/ai/flexi-product-confirmation-register.md').map(c => {
     const [n, name, productKey, classification, confirmation, service, controls, audience, restrictions, behaviour, evidence, owner, decision] = c.map(plain);
     return { number: Number(n), productKey, name, proposedClassification: classification, documentedConfirmation: confirmation.toLowerCase(), authoritativeService: service,
