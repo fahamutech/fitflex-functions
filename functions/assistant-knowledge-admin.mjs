@@ -10,7 +10,7 @@
 // Design: docs/ai/flexi-ai2b-retrieval-and-admin-api.md.
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
-import { assistantKnowledgeAdminService as svc, assistantReviewWorkspace as work, assistantReviewWorkspaceAi3a as lab } from '../src/bootstrap/services.mjs';
+import { assistantKnowledgeAdminService as svc, assistantReviewWorkspace as work, assistantReviewWorkspaceAi3a as lab, assistantReviewWorkspaceAi3b as ai3b } from '../src/bootstrap/services.mjs';
 import { requireAiKnowledgeAdmin } from '../src/shared/feature-flags.mjs';
 import { chain, routeGuard } from '../src/shared/route-guard.mjs';
 
@@ -153,7 +153,7 @@ export const adminKnowledgePreviewOptions = route('get', '/preview/options',
   'Staff (any knowledge permission): what the Customer Preview needs: modes and their staff-only labels, personas, languages, starter questions and the comparison designs.',
   req => lab.previewOptions(req.user));
 export const adminKnowledgePreviewMessage = route('post', '/preview/messages',
-  'Staff: one message of a Customer Preview conversation. Body: { query?, select?, context?, reset?, locale?, as?, mode?: approved | draft | proposed_language }. `context` is what the previous reply returned; the server stores no conversation and decides every message again in full. mode approved: any knowledge permission. draft and proposed_language (`knowledge_author`, `knowledge_review` or `knowledge_publish`): staff-only simulations that no customer route can reach.',
+  'Staff: one message of a Customer Preview conversation. Body: { query?, select?, journey? (AI-3B: one of the registration journeys the previous reply offered), context?, reset?, locale?, as?, mode?: approved | draft | proposed_language }. `context` is what the previous reply returned; the server stores no conversation and decides every message again in full. mode approved: any knowledge permission. draft and proposed_language (`knowledge_author`, `knowledge_review` or `knowledge_publish`): staff-only simulations that no customer route can reach.',
   req => lab.converse(req.user, req.body || {}), { query: 'How do I upgrade my pass?', as: 'member', mode: 'draft' });
 export const adminKnowledgePreviewCompare = route('post', '/preview/compare',
   'Staff (`knowledge_author`, `knowledge_review` or `knowledge_publish`): the same question through each retrieval design on draft knowledge: deterministic rules, the local offline component alone, hybrid tie-breaking, hybrid eligible discovery. The LLM design is listed as not run: no model is connected. Body: { query, locale?, as?, proposedLanguage?, expectedArticleKey? }.',
@@ -188,3 +188,27 @@ export const adminKnowledgeReviewNotes = route('get', '/review/items/:itemId/not
 export const adminKnowledgeUatSummary = route('get', '/review/uat-summary',
   'Staff (any knowledge permission): UAT execution counted from recorded results: not tested, passed, failed, blocked, retest required, evidence provided and defect references, for the gym scenarios, the internal session and the extended session.',
   req => lab.uatSummary(req.user));
+
+// ── AI-3B.1 · the customer-facing preview copy, the reconciled translation dashboard, the Kiswahili engineering review
+// and the model connector. Same switch, sign-in and permissions. Staff only: none is a customer route. NO REQUEST IS
+// SENT TO ANY PROVIDER unless every switch of the connector is set in an approved non-production trial environment
+// (all off or unset by default), and then only questions and candidates of the owner-approved synthetic collection.
+export const adminKnowledgePreviewCustomer = route('get', '/preview/customer',
+  'Staff (any knowledge permission): what the full-screen Customer Preview needs: the AI-3A options, the customer-facing controls in English and as unreviewed AI-generated Kiswahili drafts, starter questions by role (including an organisation enquiry), the journey choices and the support handover.',
+  req => ai3b.previewCustomer(req.user));
+export const adminKnowledgeTranslationDashboard = route('get', '/review/translation-dashboard',
+  'Staff (any knowledge permission): the translation figures kept apart: historical inventory, entries added in AI-3B, current draft coverage, awaiting native review, human-approved, published customer wording, synthetic demonstrations, and the language expressions by separately-approved category. Counted now; nothing is estimated.',
+  req => ai3b.translationDashboard(req.user));
+export const adminKnowledgeKiswahiliReview = route('get', '/review/kiswahili-engineering-review',
+  'Staff (any knowledge permission): the generated engineering review of the Kiswahili drafts: mechanical findings, terms used in more than one way and suggested alternatives. Query: check, q. Not a native review; it changes no draft and approves nothing.',
+  req => ai3b.kiswahiliReview(req.user, req.query || {}));
+export const adminKnowledgeModelStatus = route('get', '/model/status',
+  'Staff (any knowledge permission): the model connector: whether it is open, the first switch that shuts it, the configured limits, the providers and their published prices, the synthetic collection and its hash, and usage counted from the usage table. Returns no credential.',
+  req => ai3b.modelStatus(req.user));
+export const adminKnowledgeModelQuestions = route('get', '/model/questions',
+  'Staff (any knowledge permission): the frozen synthetic engineering questions the comparison lab may run. Query: language, q.',
+  req => ai3b.modelQuestions(req.user, req.query || {}));
+export const adminKnowledgeModelCompare = route('post', '/model/compare',
+  'Staff (`knowledge_author`, `knowledge_review` or `knowledge_publish`): one frozen engineering question through the four configurations: A deterministic rules, B rules with proposed language (simulation), C design D2 with OpenAI, D design D2 with Anthropic. Body: { questionId }. A typed question is refused: only the synthetic collection can be sent. C and D do not run while the connector is shut and say why.',
+  req => ai3b.modelCompare(req.user, req.body || {}), { questionId: 'ai3b.en.registration.01' });
+

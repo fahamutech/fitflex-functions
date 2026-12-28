@@ -52,7 +52,7 @@ export function createKnowledgeRetrieval({
    * `assume` (simulation only) replaces the environment, the switches, the register, pilot membership and business
    * answers for this one call. It changes nothing outside it.
    */
-  async function retrieve({ query = '', key = null, filters = {}, locale = 'en', session = null, pilot = null, eligibility = null, commercial = null, assume = null, rows = null, lexicon = undefined } = {}) {
+  async function retrieve({ query = '', key = null, journey = null, filters = {}, locale = 'en', session = null, pilot = null, eligibility = null, commercial = null, assume = null, rows = null, lexicon = undefined } = {}) {
     const started = Date.now();
     let loaded;
     try { loaded = rows ?? await load(); } catch {
@@ -65,7 +65,8 @@ export function createKnowledgeRetrieval({
       pilot, eligibility, commercial,
     };
     // `lexicon` (staff Playground only): the language resource with entries a second person has approved.
-    const result = decide({ rows: loaded, query, key, filters, locale, session, context, now: now(), missingTranslation, ...(lexicon ? { lexicon } : {}) });
+    // `journey` (AI-3B): the code of a registration journey the person picked from the ones just offered. The rules decide what it leads to.
+    const result = decide({ rows: loaded, query, key, journey, filters, locale, session, context, now: now(), missingTranslation, ...(lexicon ? { lexicon } : {}) });
     result.diagnostics.latencyMs = Date.now() - started;
     result.diagnostics.environment = context.environment;
     return result;
