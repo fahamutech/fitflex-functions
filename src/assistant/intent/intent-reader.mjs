@@ -139,3 +139,57 @@ export function readerOnlyDecideSync({ decide, reader, minConfidence }) {
     return out;
   };
 }
+
+// ── AI-3A (§7) · the two bounded hybrid designs ─────────────────────────────────────────────────────────────────────
+// D1 tie-breaking          hybridDecideSync / hybridDecide with scope 'options' (above): the component may only choose
+//                          among articles the rules already offered this caller.
+// D2 eligible discovery    below: when the rules found NOTHING for want of evidence, the component may look through the
+//                          articles this caller is already eligible for and propose one, or two to choose from.
+/**
+ * Why D2 may not run for this result, or null when it may. Every condition of the AI-3A brief is one line here:
+ * the request is a permitted one; no sensitive intent is open; no commercial restriction applies; nothing that needs
+ * signing in or another role is being reached for; and the rules' own failure is want of evidence, nothing else.
+ */
+export function discoveryNotAllowed(base) {
+  const c = base.customer; const d = base.diagnostics ?? {}; const q = d.query ?? {};
+  if (c.kind !== 'no_answer') return c.kind === 'answer' ? 'rules_already_answered' : `rules_returned_${c.kind}`; // clarify, unsupported, sign-in, role, availability, hand-off
+  if (c.concern || c.topic) return 'money_or_sensitive_request';
+  if ((q.unsupportedIntents ?? []).length || (d.unsupportedIntents ?? []).length) return 'unsupported_or_commercially_restricted_intent';
+  if (q.instruction) return 'instruction_to_act';
+  if (['hotel', 'insurance'].includes(q.journey)) return 'commercially_unconfirmed_journey';
+  if ((d.blocked ?? []).length) return 'matches_content_this_caller_may_not_see';
+  const reasons = d.reasonCodes ?? [];
+  if (!(reasons.length === 1 && reasons[0] === 'no_approved_match')) return `rules_refused_for_${reasons[0] ?? 'another_reason'}`;
+  if (!(d.eligible ?? []).length) return 'nothing_eligible';
+  return null;
+}
+/**
+ * D2. `answerAt`/`leadBy`: at or above this score AND this far ahead of the next, the article is given (through the
+ * rules, unchanged wording). `offerAt`: at or above it, up to two articles are OFFERED as a clarification. Below it,
+ * the rules' "no information" stands. The component never sees or proposes an article outside `diagnostics.eligible`.
+ */
+export function discoveryDecideSync({ decide, reader, answerAt, leadBy, offerAt, tieBreakAt = null }) {
+  const d1 = tieBreakAt == null ? null : hybridDecideSync({ decide, reader, minConfidence: tieBreakAt, scope: 'options' });
+  return (args) => {
+    const base = d1 ? d1(args) : decide(args);
+    const stop = discoveryNotAllowed(base);
+    if (stop) return base.diagnostics?.reader?.used ? base : note(base, { ...(base.diagnostics?.reader ?? {}), name: reader.name, design: 'D2', used: false, reason: stop });
+    const eligible = new Set(base.diagnostics.eligible);
+    const candidates = allCandidates(args.rows.filter(r => eligible.has(r.articleKey)));
+    let choice;
+    try { choice = reader.rank({ query: args.query, locale: args.locale, candidates }); } catch { return note(base, { name: reader.name, design: 'D2', used: false, reason: 'reader_failed' }); }
+    if (!valid(choice, eligible)) return note(base, { name: reader.name, design: 'D2', used: false, reason: choice?.articleKey === null ? 'no_proposal' : 'invalid_reply' });
+    const served = key => { const r = decide({ ...args, query: undefined, key }); return r.customer.kind === 'answer' ? r : null; };
+    if (choice.confidence >= answerAt && (choice.margin ?? 0) >= leadBy) {
+      const picked = served(choice.articleKey);
+      if (picked) return note(picked, { name: reader.name, design: 'D2', used: true, how: 'answered', articleKey: choice.articleKey, confidence: choice.confidence, margin: choice.margin });
+    }
+    if (choice.confidence >= offerAt) {
+      const options = (choice.ranked ?? [{ articleKey: choice.articleKey, score: choice.confidence }]).filter(r => r.score >= offerAt && eligible.has(r.articleKey)).slice(0, 2).map(r => served(r.articleKey)).filter(Boolean)
+        .map(r => ({ articleKey: r.customer.article.articleKey, version: r.customer.article.version, locale: r.customer.article.locale, title: r.customer.article.title }));
+      if (options.length) return note({ ...base, outcome: 'multiple_plausible', customer: Object.freeze({ locale: base.customer.locale, kind: 'clarify', options }) }, { name: reader.name, design: 'D2', used: true, how: 'offered', confidence: choice.confidence });
+    }
+    return note(base, { name: reader.name, design: 'D2', used: false, reason: 'low_confidence', confidence: choice.confidence });
+  };
+}
+

@@ -42,7 +42,7 @@ export const DIRECT_ANSWER_CHECKS = Object.freeze(['article_eligible', 'intent_c
  *   focus     when matched on the words of a question: the share of that question's own subject words that were
  *             asked about. Below it the article is about more than was asked, so it is offered, not asserted
  */
-export const THRESHOLDS = Object.freeze({ answer: 72, lead: 10, plausible: 45, spread: 25, options: 3, focus: 0.6 });
+export const THRESHOLDS = Object.freeze({ answer: 72, lead: 10, plausible: 45, spread: 25, options: 3, focus: 0.6, topicOptions: 5, joinOptions: 4 });
 /** Points for the exact tiers. An exact stable key beats an exact question, which beats an alternative question. */
 export const TIER = Object.freeze({ key: 100, question: 96, alternative: 92, phraseMax: 88, keywordMax: 70, titleMax: 60 });
 
@@ -253,6 +253,9 @@ export function judgeRelevance(scored, words, asked) {
       // An article is about its own question first; another phrasing or the title counts for three quarters.
       const level = text === words.question ? 'question' : 'other';
       if (c.agree && level === 'other' && !c.broad) c.agree = +(c.agree * FRAME_POINTS.otherPhrasing).toFixed(3);
+      // AI-3A: a vague fit ("my pass is not working") counts only against what the article itself asks, not against
+      // one of its other phrasings: otherwise every article that mentions the word in passing is offered.
+      if (c.broad && !c.subjectless && level === 'other') continue;
       if (c.agree > (best?.agree ?? 0)) best = { ...c, phrase: text, level };
       if (c.conflict) conflict = true;
     }
@@ -384,7 +387,7 @@ const CONCERN_RULES = [
   ['payment_pending', /\b(pending|processing|in progress|still waiting|on hold)\b/],
   ['payment_failed', /\b(card (was |is |got )?(declined|rejected)|fail|fails|failed|failing|failure|declined|rejected|unsuccessful|error|not go through|didnt go through|did not go through|not going through|wont go through|cannot pay|cant pay|unable to pay)\b/],
   // Money has left (or the person says they paid) and something expected has not appeared.
-  ['missing_payment_confirmation', /\b(paid|deducted|charged|debited|money (has )?left|nimelipa|imekatwa)\b.*\b(no|not|never|nothing|didnt|havent|hasnt|without|still)\b|\b(no|not|never|didnt|havent|hasnt|without)\b.*\b(confirmation|confirmed|confirm)\b/],
+  ['missing_payment_confirmation', /\b(paid|deducted|charged|debited|money (has )?left|nimelipa|imekatwa)\b.*\b(no|not|never|nothing|didnt|havent|hasnt|without|still|inactive|missing)\b|\b(no|not|never|didnt|havent|hasnt|without)\b.*\b(confirmation|confirmed|confirm)\b/],
 ];
 const OWN_PAYMENT = /\b(my (payment|payments|money|transaction|deduction)|i (have |already |just )?paid|paid|deducted|charged|debited|billed|status|went through|gone through|nimelipa|imekatwa)\b/;
 export function paymentConcern(text) {
@@ -511,7 +514,14 @@ function rank(articles, asked, textsOf, dropped = null) {
     if (best.score > 0) out.push({ ...article, score: best.score, matchReason: best.reason, matchDetail: best.detail, matchedLocale: best.matchedLocale, relevance: best.relevance ?? null, frame: best.frame ?? null });
     else if (best.dropped && best.droppedScore >= THRESHOLDS.plausible && dropped) dropped.push({ articleKey: article.articleKey, reason: best.dropped, score: best.droppedScore });
   }
-  return out.sort(byScore);
+  out.sort(byScore);
+  // AI-3A: an article whose OWN question asks exactly this goes before one that agrees only through another phrasing,
+  // when the two are within the lead of each other. Exact stored wording is never displaced.
+  if (out.length > 1 && !EXACT_REASONS.has(out[0].matchReason) && !ownQuestion(out[0])) {
+    const i = out.findIndex((c, n) => n > 0 && ownQuestion(c) && out[0].score - c.score < THRESHOLDS.lead);
+    if (i > 0) out.unshift(...out.splice(i, 1));
+  }
+  return out;
 }
 
 /**
@@ -527,23 +537,41 @@ function rank(articles, asked, textsOf, dropped = null) {
  *   missingTranslation  'english_with_notice' (default) | 'refuse'
  * @returns {{ outcome, customer, diagnostics }}  `customer` is the only part a customer-facing caller may use.
  */
-export function decide({ rows = [], query = '', key = null, filters = {}, locale = 'en', session = null, context = {}, now = new Date(), missingTranslation = 'english_with_notice', lexicon = LANGUAGE } = {}) {
+/** Words that make a Kiswahili sentence a question. They carry no subject and map to nothing: they only say "this asks". */
+const KISWAHILI_QUESTION_WORDS = new Set('nini gani vipi je lini wapi nani kwanini mbona ngapi namna jinsi'.split(' '));
+export function decide(args = {}) {
+  const first = decideOnce(args);
+  // AI-3A v2 · the request alone found nothing, and the sentence also reported a circumstance ("my pass expired
+  // yesterday, how do I buy a new one?"). Read it again with the circumstance weighed. That fuller reading may only
+  // ASK which is meant; it never answers, because answering the circumstance where something else was asked is a guess.
+  if (first.customer.kind !== 'no_answer' || !first.diagnostics.reasonCodes.includes('no_approved_match')) return first;
+  const lexicon = args.lexicon ?? LANGUAGE;
+  if (!understand(args.query ?? '', lexicon).circumstances.length) return first;
+  const second = decideOnce({ ...args, reading: understand(args.query ?? '', lexicon, { weighCircumstances: true }) });
+  return second.customer.kind === 'clarify' ? { ...second, diagnostics: { ...second.diagnostics, reasonCodes: [...second.diagnostics.reasonCodes, 'circumstance_considered'] } } : first;
+}
+function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 'en', session = null, context = {}, now = new Date(), missingTranslation = 'english_with_notice', lexicon = LANGUAGE, reading = null } = {}) {
   const T = THRESHOLDS;
   const flat = core(query);
   const subjectWords = contentTokens(query, lexicon);
-  const frame = understand(query, lexicon);
+  const frame = reading ?? understand(query, lexicon);
   const asked = { flat, asked: subjectWords, key: typeof key === 'string' && key ? key : (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(String(query).trim()) ? String(query).trim() : null),
     intents: intentsOf(query), distinct: subjectWords.filter(w => !PRODUCT_NOUNS.includes(w)), frame, lexicon };
   // Words of the question the language resource does not read at all (a name, a place, or something Flexi knows nothing of).
-  asked.unexplained = asked.distinct.filter(w => !isKnownWord(w, lexicon));
+  asked.unexplained = asked.distinct.filter(w => !isKnownWord(w, lexicon) && !frame.rootRead.includes(w));
   // `notOffered` (staff diagnostics only): articles that scored on a shared product noun and were not put to the person.
   const diagnostics = { query: { normalised: flat, words: asked.asked, key: asked.key, intents: asked.intents, actions: frame.actions, subject: frame.head, subjects: frame.objects, unsupportedIntents: frame.restricted, instruction: false },
     locale, thresholds: T, considered: 0, showable: 0, candidates: [], blocked: [], notOffered: [], reasonCodes: [], direct: null };
   const done = (outcome, customer, extra = {}) => ({ outcome, customer: Object.freeze({ locale, ...customer }), diagnostics: { ...diagnostics, ...extra } });
   if (!KB_LOCALES.includes(locale)) return done(OUTCOMES.NO_MATCH, { kind: 'no_answer', locale: 'en' }, { reasonCodes: [C.LOCALE_UNKNOWN] });
 
-  const kind = key ? null : requestKind(query);
-  const instruction = !key && isInstruction(query);
+  // AI-3A: where the lexicon read the question from another language (staff simulation of proposals, or words a
+  // person approved), the safeguards read BOTH the words as typed and the words as understood, so a money or
+  // sensitive request is stopped in Kiswahili exactly as it is in English.
+  const understood = lexicon.extended && frame.words.length ? frame.words.join(' ') : null;
+  const either = (fn) => fn(query) || (understood ? fn(understood) : null);
+  const kind = key ? null : either(requestKind);
+  const instruction = !key && Boolean(either(isInstruction));
   diagnostics.query.instruction = instruction;
   if (kind === 'human') return done(OUTCOMES.HUMAN_REQUESTED, { kind: 'handoff' }, { reasonCodes: ['human_requested'] });
   if (!key && !asked.asked.length) return done(OUTCOMES.INSUFFICIENT, { kind: 'say_more' }, { reasonCodes: ['no_subject_words'] });
@@ -561,6 +589,9 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
   }
   const showable = checked.filter(a => a.showable);
   diagnostics.considered = checked.length; diagnostics.showable = showable.length;
+  // AI-3A (staff diagnostics, and the bounded hybrid): the articles this caller may be shown at all, and who is asking.
+  diagnostics.eligible = showable.map(a => a.articleKey);
+  diagnostics.query.journey = frame.journey; diagnostics.query.speaker = frame.speaker;
 
   // 2 · only what may be shown is matched.
   const ranked = rank(showable, asked, a => a.searchable, diagnostics.notOffered).filter(c => c.score >= T.plausible);
@@ -569,8 +600,8 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
   const option = c => ({ articleKey: c.articleKey, version: c.version, locale: c.servedLocale, title: c.words.title });
   diagnostics.candidates = ranked.slice(0, 10).map(brief);
   const exact = verbatim(ranked[0]);
-  const concern = key ? null : paymentConcern(query);
-  const topic = key ? null : sensitiveTopic(query);
+  const concern = key ? null : either(paymentConcern);
+  const topic = key ? null : either(sensitiveTopic);
   // What is said when there is no approved answer: the conservative wording for a payment concern or a sensitive
   // subject where there is one, otherwise "no information" with the way to support.
   const nothing = (reason, extra = {}) => done(OUTCOMES.NO_MATCH, { kind: 'no_answer', ...(topic && !STRICT_CONCERNS.has(concern) ? { topic: 'sensitive', concern: topic } : isPaymentQuestion(query) ? paymentFallback(query) : {}) }, { reasonCodes: [reason], ...extra });
@@ -624,6 +655,32 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
     const about = new Set([...frame.objects, ...frame.objects.flatMap(o => lexicon.related[o] ?? []), 'support', 'problem', 'fitflex']);
     return showable.filter(a => a.productKey === 'support' && understand(a.words.question, lexicon).objects.every(o => about.has(o)));
   };
+  // AI-3A · a thing named with nothing asked about it ("trainer", "my payment", "pass question"): offer the articles
+  // that are ABOUT that thing, by what each article itself asks, never the ones that merely mention the word.
+  // AI-3A v2: a Kiswahili question word anywhere in the message ("… ni nini?", "… vipi?") is a question too. Without
+  // this, a Kiswahili question whose other words are not yet reviewed language looked like a bare mention of a thing.
+  const asksSomething = /^(is|are|was|does|do|did|can|could|will|would|should|how|why|what|where|when|which|who)\b/.test(frame.text) || flat.split(' ').some(w => KISWAHILI_QUESTION_WORDS.has(w));
+  // AI-3A · "I want to register", "How do I join?": nothing says as what. The ways of joining are offered, the
+  // member account first, then a gym, a trainer and a shop. Exact approved wording is still answered as written.
+  if (!exact && frame.actions.length && frame.actions.every(a => lexicon.open.has(a)) && !frame.objects.length && !frame.speaker && !concern && !topic) {
+    const ways = showable.map(a => ({ a, f: understand(a.words.question, lexicon) })).filter(x => x.f.actions.some(a => lexicon.open.has(a)));
+    const place = f => (f.head === 'account' ? 0 : f.journey === 'gym_owner' ? 1 : f.journey === 'trainer' ? 2 : f.journey === 'vendor' ? 3 : 4);
+    const options = ways.sort((x, y) => place(x.f) - place(y.f) || (x.a.articleKey < y.a.articleKey ? -1 : 1)).slice(0, T.joinOptions).map(x => x.a);
+    if (options.length > 1) {
+      diagnostics.direct = { article: options[0].articleKey, answered: false, checks: null, failed: ['intent_clear'], openAction: frame.actions };
+      return done(OUTCOMES.MULTIPLE_PLAUSIBLE, { kind: 'clarify', about: 'joining', options: options.map(option) }, { reasonCodes: ['joining_as_what_is_not_said'], conflict: false });
+    }
+  }
+  if (!exact && !asksSomething && !frame.actions.length && !asked.intents.length && frame.head && frame.objects.filter(o => !lexicon.weak.has(o)).length <= 1 && asked.asked.length <= 3 && !asked.unexplained.length && !concern && !topic) {
+    const aboutIt = showable.map(a => ({ a, f: understand(a.words.question, lexicon) })).filter(x => x.f.head === frame.head).map(x => x.a);
+    if (aboutIt.length) {
+      const order = new Map(ranked.map((c, i) => [c.articleKey, i]));
+      const options = aboutIt.sort((x, y) => (order.get(x.articleKey) ?? 99) - (order.get(y.articleKey) ?? 99) || (x.articleKey < y.articleKey ? -1 : 1)).slice(0, T.topicOptions);
+      for (const c of ranked) if (!options.some(o => o.articleKey === c.articleKey)) diagnostics.notOffered.push({ articleKey: c.articleKey, reason: 'mentions_the_word_but_is_about_something_else' });
+      diagnostics.direct = { article: options[0].articleKey, answered: false, checks: null, failed: ['intent_clear'], topical: frame.head };
+      return done(OUTCOMES.MULTIPLE_PLAUSIBLE, { kind: 'clarify', about: frame.head, options: options.map(option) }, { reasonCodes: ['thing_named_nothing_asked'], conflict: false });
+    }
+  }
   if (ranked.length) {
     const [top, second] = ranked;
     const tied = second && second.score === top.score && !(ownQuestion(top) && !ownQuestion(second));
@@ -672,7 +729,7 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
     const hiddenTop = blockedMatches()[0];
     if (!hiddenTop || hiddenTop.score - top.score < T.lead) {
       if (topic) return nothing('sensitive_topic');
-      if (frame.problem && !fitting.length && !concern) {
+      if (frame.problem && !fitting.some(c => c.frame.broad || c.frame.agree >= FRAME_POINTS.offer) && !concern) {
         const support = supportFor().slice(0, T.options);
         for (const c of ranked) diagnostics.notOffered.push({ articleKey: c.articleKey, reason: 'explains_how_not_the_reported_failure' });
         if (support.length) return done(OUTCOMES.MULTIPLE_PLAUSIBLE, { kind: 'clarify', offer: 'support', options: support.map(option) }, { reasonCodes: ['support_offered_for_problem'], conflict: false });
