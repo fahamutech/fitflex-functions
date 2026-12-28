@@ -9,7 +9,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { cleanReason } from '../shared/admin-reason.mjs';
 import { whereMemberPayment } from '../shared/payment-product.mjs';
 import {
-  CONFIG_ID, CONFIG_AUDIT_TARGET, CONFIG_AUDIT_ACTION, CONFIG_EDITABLE, DISABLED_DISTRIBUTION, STORE_CLICK_EVENTS,
+  CONFIG_ID, DEFAULT_ANDROID_URL, CONFIG_AUDIT_TARGET, CONFIG_AUDIT_ACTION, CONFIG_EDITABLE, DISABLED_DISTRIBUTION, STORE_CLICK_EVENTS,
   EXPIRY_EXCEPTION_TYPE, PLATFORMS, EVENT_GLOBAL_PER_MINUTE, EVENT_RETENTION_DAYS, ATTRIBUTION_TRUST, SMALL_GROUP_MIN,
   validateConfigPatch, availabilityProblem, publicDistribution, expiryState, expiryAlert,
   validateAcquisitionEvent, validateUserSource, reportRange, eatDay,
@@ -52,12 +52,12 @@ export function createAcquisitionService({ db, now = () => new Date(), env = pro
   let cached = null;   // { until, body, etag }
   let minute = { startedAt: 0, count: 0 };   // events this server has taken in the current minute (in memory)
 
-  /** The single row; created empty (everything unavailable, no addresses) if the migration's row is missing. */
+  /** The single row; created as the migration seeds it (Android on Google Play, iPhone not available) if it is missing. */
   async function configRow(q = db, { forUpdate = false } = {}) {
     const read = () => { const s = q(CONFIG).where({ id: CONFIG_ID }); return (forUpdate ? s.forUpdate() : s).first(); };
     let row = await read();
     if (!row) {
-      await q.raw(`INSERT INTO "${CONFIG}" ("id") VALUES (?) ON CONFLICT ("id") DO NOTHING`, [CONFIG_ID]);
+      await q.raw(`INSERT INTO "${CONFIG}" ("id", "androidUrl", "androidAvailable") VALUES (?, ?, true) ON CONFLICT ("id") DO NOTHING`, [CONFIG_ID, DEFAULT_ANDROID_URL]);
       row = await read();
     }
     return row;

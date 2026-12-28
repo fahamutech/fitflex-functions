@@ -25,6 +25,11 @@ Rules: `src/shared/acquisition.mjs`. Service: `src/services/acquisition-service.
 | `ANDROID_APP_ID` | The Android package the Google Play address must name. Default `com.fitflexafrica.mobile`. |
 | `IOS_APP_STORE_ID` | The App Store app id the App Store address must name (6 to 12 digits). Default `6828055385`, FitFlex's App Store Connect app id (`fitflex-mobile/docs/ios-testflight-ci.md`). A value that is not an app id is ignored and the default is used. |
 
+**The website pins both app ids as literals** (`com.fitflexafrica.mobile` and `6828055385`, in `fitflex-website`
+`store-links.mjs` and `src/assets/js/join.js`) and checks every address again before sending anyone to it. So
+`ANDROID_APP_ID` and `IOS_APP_STORE_ID` must not be set to other values without changing the website too: this
+backend would then accept and serve an address the `/join` page refuses, and that platform would show as not available.
+
 Already existing and used here: `NODE_ENV` (a request with no `Origin` header is counted only when it is not
 `production`), `PUBLIC_DOCS_TRUSTED_PROXY_HOPS` (how the client address is read for the rate limit), `OPS_ALERT_EMAILS`
 (who is emailed about a high-severity operations exception).
@@ -52,10 +57,13 @@ The `/join` page sends people wherever this backend says, so an address is accep
 
 - `androidUrl`: `https://play.google.com/store/apps/details?id=<ANDROID_APP_ID>` (also allowed: `hl`, `gl`, `referrer`);
 - `iosTestflightUrl`: `https://testflight.apple.com/join/<6 to 16 letters or digits>`, nothing after it;
-- `iosAppStoreUrl`: `https://apps.apple.com/[cc/]app/[name/]id<IOS_APP_STORE_ID>` — **the FitFlex app's page only**: the
-  id must equal `IOS_APP_STORE_ID`. No query string at all and no fragment. The optional `name` part may hold letters,
-  digits, `. _ ~ -` and percent-escapes of other letters (a name in another script); an `@`, and an escape of a
-  control character or of `/ ? # % @ \` space `" < >` or a backtick, is refused.
+- `iosAppStoreUrl`: exactly `https://apps.apple.com`, then an optional `/<cc>` (two lower-case letters), then `/app/`,
+  then an optional `<name>/` (lower-case letters, digits and hyphens only: `[a-z0-9-]+`), then
+  `id<IOS_APP_STORE_ID>` — **the FitFlex app's page only**: the id must equal `IOS_APP_STORE_ID`. No query string at
+  all and no fragment. Examples: `https://apps.apple.com/app/id6828055385`,
+  `https://apps.apple.com/tz/app/fitflex-africa/id6828055385`. Upper case, `. _ ~`, percent-escapes and any other
+  character in the name are refused. This is the same rule the website applies (`store-links.mjs`, `join.js`), so an
+  address saved here is never one the `/join` page would refuse; `specs/acquisition-rules.specs.mjs` compares the two.
 
 **TestFlight is not pinned to the app, and cannot be.** A public TestFlight link is
 `https://testflight.apple.com/join/<code>`, where the code is made up by Apple and says nothing about which app it
@@ -174,8 +182,11 @@ backend when a build expires: an admin records `testflightBuildLabel` and `testf
 
 ## Data
 
-- `AppDistributionConfig`: one row (`id = 'default'`). The migration creates it **empty**: no addresses, both
-  platforms unavailable. `version` goes up by one on every change.
+- `AppDistributionConfig`: one row (`id = 'default'`). The migration creates it with **Android available** at
+  `https://play.google.com/store/apps/details?id=com.fitflexafrica.mobile` (the FitFlex page on Google Play, the link
+  the website already uses) and **iPhone not available**: `iosChannel = 'none'`, no TestFlight or App Store address.
+  No Apple address is ever seeded. `version` starts at 1 and goes up by one on every change. If the row is ever
+  missing, the service recreates it the same way.
 - `AcquisitionEvent`: `id, at, day (EAT date), event, platform, lang, page, source, medium, campaign, content,
   partner, ref, visitId`. Indexes on `(day)`, `(day, campaign)`, `(day, partner)`; unique `(visitId, event)`.
 - `UserAcquisition`: `userId` (primary key, `ON DELETE CASCADE` to `User`), `method`, `heardVia`, `source`, `medium`,
@@ -197,15 +208,21 @@ Migration: `db/migrations/20270505090000-acquisition-gateway.cjs` (additive; `do
   `specs/account-deletion-anonymise.specs.mjs`).
 - No Apple ID, password or one-time code is collected anywhere.
 
-## Turning it on (each step on the owner's go-ahead)
+## Switching on (each step on the owner's go-ahead)
 
-1. Deploy with `ACQUISITION_GATEWAY` unset; the migration adds the three tables and the empty row. Nothing changes.
-2. Set `ACQUISITION_ORIGINS` if the website has preview addresses; confirm `ANDROID_APP_ID` if the package differs.
+1. Deploy with `ACQUISITION_GATEWAY` unset; the migration adds the three tables and the starting row. Nothing changes.
+2. Set `ACQUISITION_ORIGINS` if the website has preview addresses. Leave `ANDROID_APP_ID` and `IOS_APP_STORE_ID`
+   unset (see Settings: the website pins both ids).
 3. Set `ACQUISITION_GATEWAY=true` and restart. Give `growth` to the staff who manage it.
-4. In the portal, enter the real Google Play and TestFlight addresses, the build label and its expiry date, then
-   switch each platform on. Until then the public config reports both platforms as not available.
+4. **Check the Android link is served** before the website is pointed here: `GET <API>/public/app-distribution` must
+   answer `enabled: true`, `android: { available: true, url: "https://play.google.com/store/apps/details?id=com.fitflexafrica.mobile" }`
+   and `ios: { available: false, channel: "none", url: null, beta: false }`. That is the starting row: the `/join`
+   page keeps a working Google Play link from the first moment, with no admin save needed.
 5. Point the website's `/join` page at `GET <API>/public/app-distribution` and `POST <API>/public/acquisition/events`.
-6. When the App Store listing is approved: save `iosAppStoreUrl`, set `iosChannel` to `app_store`. The link people
+6. **When an iPhone link exists**, an admin with `growth` enters it in the portal: the TestFlight public link with the
+   build label and its expiry date (`iosChannel` `testflight`), or the App Store address (`iosChannel` `app_store`),
+   then switches iPhone on. Until then the public config reports iPhone as not available.
+7. When the App Store listing is approved: save `iosAppStoreUrl`, set `iosChannel` to `app_store`. The link people
    already have keeps working.
 
 To switch off: unset `ACQUISITION_GATEWAY` and restart. The public config answers `{ enabled: false }` again and the

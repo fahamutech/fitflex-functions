@@ -2,12 +2,16 @@
 // writes until ACQUISITION_GATEWAY is on.
 //
 //   AppDistributionConfig  one row (id 'default'): where the permanent /join link sends Android and iPhone visitors.
-//                          Seeded EMPTY: no addresses, both platforms unavailable. An admin enters the real links.
+//                          Seeded with Android available at the FitFlex page on Google Play, so the /join page keeps
+//                          a working Android link from the moment the flag goes on. iPhone starts unavailable:
+//                          channel 'none', no TestFlight or App Store address (an admin enters it when one exists).
 //   AcquisitionEvent       one row per (visit, event) from the /join page. Campaign keys only: NO address, NO user
 //                          agent, NO hash of either, no account. `event` is plain text checked in code
 //                          (src/shared/acquisition.mjs), so a new event needs no migration.
 //   UserAcquisition        what a signed-in person said about how they heard of FitFlex. One row per account,
 //                          first write wins, and it goes with the account (ON DELETE CASCADE).
+
+const SEED_ANDROID_URL = 'https://play.google.com/store/apps/details?id=com.fitflexafrica.mobile';
 
 /** @param {import('knex').Knex} knex */
 exports.up = async function up(knex) {
@@ -47,8 +51,14 @@ exports.up = async function up(knex) {
       AND (NOT "iosAvailable" OR ("iosChannel" = 'testflight' AND "iosTestflightUrl" IS NOT NULL)
                               OR ("iosChannel" = 'app_store' AND "iosAppStoreUrl" IS NOT NULL)))`);
   }
-  // The empty starting row: everything unavailable, no addresses.
-  await knex.raw(`INSERT INTO "AppDistributionConfig" ("id") VALUES ('default') ON CONFLICT ("id") DO NOTHING`);
+  // The starting row. Android is available at the FitFlex page on Google Play: com.fitflexafrica.mobile is the app's
+  // applicationId and this is the link the website already uses. A literal, not an import of DEFAULT_ANDROID_URL
+  // (src/shared/acquisition.mjs): a migration must keep meaning the same thing whatever the code later becomes;
+  // specs/acquisition-gateway-db.specs.mjs checks the two are equal. iPhone: nothing, never seed an Apple address.
+  await knex.raw(
+    `INSERT INTO "AppDistributionConfig" ("id", "androidUrl", "androidAvailable") VALUES ('default', ?, true) ON CONFLICT ("id") DO NOTHING`,
+    [SEED_ANDROID_URL],
+  );
 
   if (!(await knex.schema.hasTable('AcquisitionEvent'))) {
     await knex.schema.createTable('AcquisitionEvent', (t) => {

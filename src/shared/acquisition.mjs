@@ -10,6 +10,11 @@ import { originAllowed } from './website-intake.mjs';
 
 export const DEFAULT_ANDROID_APP_ID = 'com.fitflexafrica.mobile';
 export const androidAppId = (env = process.env) => String(env.ANDROID_APP_ID ?? '').trim() || DEFAULT_ANDROID_APP_ID;
+/**
+ * The FitFlex page on Google Play: the address the single config row starts with (Android available from the moment
+ * the gateway is switched on). The migration writes the same address as a literal; a spec keeps the two equal.
+ */
+export const DEFAULT_ANDROID_URL = `https://play.google.com/store/apps/details?id=${DEFAULT_ANDROID_APP_ID}`;
 
 /**
  * FitFlex's App Store Connect app id (fitflex-mobile/docs/ios-testflight-ci.md). An App Store address is accepted only
@@ -27,12 +32,11 @@ export const URL_MAX_LENGTH = 300;
 /** Play query keys allowed next to `id` (language, country and the Play install referrer). */
 const PLAY_QUERY_KEYS = Object.freeze(['id', 'hl', 'gl', 'referrer']);
 const TESTFLIGHT_PATH = /^\/join\/[A-Za-z0-9]{6,16}$/;
-// [/cc]/app/[name/]id<digits>. The name is display only (Apple ignores it), so it is kept to plain URL characters:
-// letters, digits, . _ ~ - and percent-escapes (a name in another script), except escapes of control characters
-// (%00-%1F, %7F), of / ? # % @ \ (%2F %3F %23 %25 %40 %5C) and of space " < > ` (%20 %22 %3C %3E %60), which is also
-// how a pasted space or angle bracket arrives here. A literal @ is not in the set at all.
-const APP_STORE_NAME = String.raw`(?:[A-Za-z0-9._~-]|%(?![01][0-9A-Fa-f]|7[Ff]|2[0235Ff]|3[CcEeFf]|40|5[Cc]|60)[0-9A-Fa-f]{2})+`;
-const APP_STORE_PATH = new RegExp(String.raw`^(?:/[a-z]{2})?/app/(?:${APP_STORE_NAME}/)?id(\d{6,12})$`);
+// [/cc]/app/[name/]id<digits>. EXACTLY the rule the website applies before it sends anyone to the address
+// (fitflex-website store-links.mjs and src/assets/js/join.js): the optional name is lower-case letters, digits and
+// hyphens, the form Apple itself writes (fitflex-africa). Anything wider would be saved here and then silently
+// refused by the page. No upper case, no . _ ~, no percent-escapes.
+const APP_STORE_PATH = /^(?:\/[a-z]{2})?\/app\/(?:[a-z0-9-]+\/)?id(\d{6,12})$/;
 
 /** https, the exact host, no sign-in part, no port, nothing a browser would quietly rewrite. → URL or null. */
 function strictHttps(raw, host) {
@@ -66,6 +70,8 @@ const CHECKS = {
     const u = strictHttps(raw, 'apps.apple.com');
     // Nothing after the path: no query string at all (none is needed), no fragment.
     if (!u || u.search || u.hash || raw.includes('?') || raw.includes('#')) return null;
+    // The path as it was typed must already be in that shape (no /./ or other form a parser would tidy into it).
+    if (raw.slice('https://apps.apple.com'.length) !== u.pathname) return null;
     const m = APP_STORE_PATH.exec(u.pathname);
     return m && m[1] === iosAppStoreId(env) ? u : null;
   },

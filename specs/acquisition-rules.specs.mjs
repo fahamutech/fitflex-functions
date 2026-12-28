@@ -138,11 +138,10 @@ test('B4: an App Store address is accepted only for the FitFlex app (IOS_APP_STO
   assert.equal(safeStoreUrl('iosAppStoreUrl', STORE, env), null, 'a stored address for another app is not served');
   // No query string of any kind, no fragment.
   for (const tail of ['?pt=1&ct=join', '?mt=8', '?', '?id=1234567890', '?url=https://evil.com', '#x', '#', '?a#b']) refused('iosAppStoreUrl', `${STORE}${tail}`);
-  // The name part: plain characters and harmless escapes only.
-  ok('iosAppStoreUrl', 'https://apps.apple.com/tz/app/fitflex_africa.gym~1/id6828055385');
-  ok('iosAppStoreUrl', 'https://apps.apple.com/tz/app/caf%C3%A9-fit/id6828055385');
-  assert.deepEqual(validateStoreUrl('iosAppStoreUrl', 'https://apps.apple.com/tz/app/café/id6828055385'), { value: 'https://apps.apple.com/tz/app/caf%C3%A9/id6828055385' });
+  // The name part: lower-case letters, digits and hyphens only, the same rule as the website (see the next test).
+  for (const name of ['fitflex-africa', 'fitflex', 'a', '0', '-', 'fit-flex-2', 'id1234567890']) ok('iosAppStoreUrl', `https://apps.apple.com/tz/app/${name}/id6828055385`);
   for (const name of [
+    'FitFlex', 'fitflex-Africa', 'fitflex_africa', 'fitflex.africa', 'fitflex~1', 'fitflex_africa.gym~1', 'caf%C3%A9-fit', 'café', 'a%41b', 'a%2Db', '.', '%2E',
     'a@evil.com', 'a%40evil.com', 'a%00b', 'a%0Ab', 'a%0ab', 'a%0Db', 'a%09b', 'a%1Fb', 'a%7Fb', 'a%7fb', 'a%2Fb', 'a%2fb', 'a%5Cb', 'a%3Fb', 'a%23b', 'a%25b',
     'a%', 'a%4', 'a%zz', 'a b', 'a;b', 'a:b', 'a,b', 'a=b', 'a&b', 'a+b', 'a!b', "a'b", 'a(b)', 'a*b', 'a$b', '<script>', 'a%3Cb', 'a%3eb', 'a%20b', 'a%22b', 'a%60b', 'a"b', 'a`b', '..', '.%2E',
   ]) {
@@ -150,12 +149,45 @@ test('B4: an App Store address is accepted only for the FitFlex app (IOS_APP_STO
     refused('iosAppStoreUrl', `https://apps.apple.com/tz/app/${name}/id6828055385`);
   }
   refused('iosAppStoreUrl', 'https://apps.apple.com/tz/app/../id6828055385');
+  // A path a parser would tidy into the right shape is refused as typed.
+  for (const path of ['/tz/app/./id6828055385', '/tz/app/x/../id6828055385', '/./app/id6828055385', '//app/id6828055385', '/tz//app/id6828055385', '/tz/app//id6828055385']) {
+    refused('iosAppStoreUrl', `https://apps.apple.com${path}`);
+  }
+});
+
+// The website checks an address again before it sends anyone there (fitflex-website store-links.mjs for the build,
+// src/assets/js/join.js in the browser). The pattern below is copied from those two files: if this backend accepted
+// anything the page refuses, an admin could save an address that silently never shows.
+test('an App Store address is accepted exactly when the website would accept it', () => {
+  const websiteAccepts = (value) => {
+    let u;
+    try { u = new URL(String(value)); } catch { return false; }
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) return false;
+    return u.hostname === 'apps.apple.com' && /^(\/[a-z]{2})?\/app\/([a-z0-9-]+\/)?id6828055385$/.test(u.pathname) && !u.search && !u.hash;
+  };
+  const names = ['', 'fitflex-africa/', 'fitflex/', 'a-1/', 'FitFlex/', 'fit_flex/', 'fit.flex/', 'fit~flex/', 'caf%C3%A9/', 'café/', 'a%2Db/', 'a b/', 'a@b/', 'a/b/', '-/', '%2D/'];
+  const countries = ['', '/tz', '/us', '/TZ', '/t', '/tza', '/t1'];
+  const tails = ['', '/', '?mt=8', '#x'];
+  const ids = ['id6828055385', 'id1234567890', 'ID6828055385', '6828055385'];
+  let accepted = 0;
+  for (const cc of countries) for (const name of names) for (const id of ids) for (const tail of tails) {
+    const raw = `https://apps.apple.com${cc}/app/${name}${id}${tail}`;
+    const res = validateStoreUrl('iosAppStoreUrl', raw);
+    if (res.value) {
+      accepted += 1;
+      assert.equal(res.value, raw, 'an accepted address is saved exactly as typed');
+      assert.ok(websiteAccepts(res.value), `the website would refuse what the backend saved: ${raw}`);
+    }
+    assert.equal(Boolean(res.value), websiteAccepts(raw), `backend and website disagree on ${raw}`);
+  }
+  // 3 country forms (none, tz, us) x 5 name forms (none, fitflex-africa, fitflex, a-1, -), the right id, no tail.
+  assert.equal(accepted, 3 * 5);
 });
 
 test('B4: the address as it would be saved must fit the column, not only the address as typed', () => {
   const tail = '/id6828055385';
   const head = 'https://apps.apple.com/tz/app/';
-  // Typed under the limit, but each "é" is saved as six characters.
+  // Typed under the limit, but each "é" would be saved as six characters (and such a name is refused in any case).
   const typed = `${head}${'é'.repeat(60)}${tail}`;
   assert.ok(typed.length <= URL_MAX_LENGTH && new URL(typed).href.length > URL_MAX_LENGTH);
   refused('iosAppStoreUrl', typed);

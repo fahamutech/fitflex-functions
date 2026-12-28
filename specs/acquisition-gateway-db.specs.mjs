@@ -12,10 +12,13 @@ import { createAcquisitionService } from '../src/services/acquisition-service.mj
 import { createOpsService } from '../src/services/ops-service.mjs';
 import { PORTAL_ACL_SCOPES } from '../src/services/portal-user-service.mjs';
 import { acquisitionGatewayOn } from '../src/shared/feature-flags.mjs';
-import { CONFIG_AUDIT_TARGET, CONFIG_AUDIT_ACTION } from '../src/shared/acquisition.mjs';
+import { createRequire } from 'node:module';
+import { CONFIG_AUDIT_TARGET, CONFIG_AUDIT_ACTION, DEFAULT_ANDROID_URL, publicDistribution } from '../src/shared/acquisition.mjs';
 import { opsService } from '../src/bootstrap/services.mjs';
 import * as routes from '../functions/acquisition.mjs';
 import * as jobs from '../functions/jobs.mjs';
+
+const migration = createRequire(import.meta.url)('../db/migrations/20270505090000-acquisition-gateway.cjs');
 
 const PLAY = 'https://play.google.com/store/apps/details?id=com.fitflexafrica.mobile';
 const TF = 'https://testflight.apple.com/join/AbCd1234';
@@ -200,6 +203,59 @@ test('the public answer is kept briefly and dropped when an admin saves', async 
     assert.equal(saved.androidAvailable, false);
     assert.equal((await svc.publicConfig()).body.android.available, false, 'a save drops the kept answer');
   } finally { await resetConfig(); }
+});
+
+// ── The starting row ──────────────────────────────────────────────────────────────────────────────────────────────
+
+const ROLLBACK = new Error('rollback');
+/** Runs `fn` in a transaction that is always rolled back, so the tables and their rows are left as they were. */
+const rolledBack = async (fn) => {
+  await db.transaction(async (trx) => { await fn(trx); throw ROLLBACK; }).catch((e) => { if (e !== ROLLBACK) throw e; });
+};
+const SEEDED = {
+  id: 'default', androidUrl: PLAY, androidAvailable: true, iosTestflightUrl: null, iosAppStoreUrl: null, iosChannel: 'none', iosAvailable: false,
+  maintenanceEn: null, maintenanceSw: null, iosInstructionsEn: null, iosInstructionsSw: null, lastVerifiedAt: null,
+  testflightBuildLabel: null, testflightBuildExpiresAt: null, version: 1, updatedBy: null,
+};
+const withoutTime = ({ updatedAt, ...row }) => row;
+
+test('the migration seeds Android available on Google Play and no Apple address; down and up both work', async () => {
+  assert.equal(DEFAULT_ANDROID_URL, PLAY, 'the address the code starts from is the FitFlex page on Google Play');
+  await rolledBack(async (trx) => {
+    await migration.down(trx);
+    for (const table of ['AppDistributionConfig', 'AcquisitionEvent', 'UserAcquisition']) assert.equal(await trx.schema.hasTable(table), false, `down drops ${table}`);
+    await migration.up(trx);
+    const rows = await trx('AppDistributionConfig');
+    assert.equal(rows.length, 1);
+    assert.deepEqual(withoutTime(rows[0]), SEEDED);
+    assert.equal(rows[0].androidUrl, DEFAULT_ANDROID_URL, 'the literal in the migration and the constant in the code are the same address');
+    // What the /join page is told the moment the flag goes on, before any admin has saved anything.
+    const served = publicDistribution(rows[0], {});
+    assert.deepEqual(served.android, { available: true, url: PLAY });
+    assert.deepEqual(served.ios, { available: false, channel: 'none', url: null, beta: false });
+    assert.doesNotMatch(JSON.stringify(rows[0]), /apple\.com/, 'no TestFlight or App Store address is ever seeded');
+    // Running it again changes nothing, and never overwrites what an admin saved.
+    await trx('AppDistributionConfig').where({ id: 'default' }).update({ androidUrl: null, androidAvailable: false, version: 5 });
+    await migration.up(trx);
+    const again = await trx('AppDistributionConfig');
+    assert.deepEqual([again.length, again[0].androidUrl, again[0].androidAvailable, again[0].version], [1, null, false, 5]);
+  });
+  assert.equal(await db.schema.hasTable('AppDistributionConfig'), true, 'the real tables are untouched');
+});
+
+test('flag on, nothing saved yet: the public route serves the Play link; a missing row is recreated the same way', async () => {
+  flag(true);
+  await rolledBack(async (trx) => {
+    await trx('AppDistributionConfig').del();
+    const svc = service({ db: trx });
+    const { body } = await svc.publicConfig();
+    assert.deepEqual([body.enabled, body.version, body.android, body.ios], [true, 1, { available: true, url: PLAY }, { available: false, channel: 'none', url: null, beta: false }]);
+    assert.deepEqual(withoutTime(await trx('AppDistributionConfig').where({ id: 'default' }).first()), SEEDED);
+    // The first admin change is made against that row: version 1, and the history shows Android was already on.
+    const saved = await svc.adminUpdate({ actorId: ACTOR, body: { maintenanceEn: 'x', reason: 'spec', expectedVersion: 1 } });
+    assert.deepEqual([saved.version, saved.androidUrl, saved.androidAvailable, saved.iosAvailable], [2, PLAY, true, false]);
+  });
+  await clearAudit();
 });
 
 // ── Admin config ──────────────────────────────────────────────────────────────────────────────────────────────────
