@@ -269,6 +269,7 @@ import { db } from '../infra/knex-store.mjs';
 import { createKnowledgeStore } from '../assistant/knowledge/knowledge-store.mjs';
 import { createKnowledgeRetrieval } from '../assistant/knowledge/knowledge-retrieval.mjs';
 import { createKnowledgeAdminService } from '../assistant/knowledge/knowledge-admin-service.mjs';
+import { createReviewWorkspace } from '../assistant/knowledge/review-workspace-service.mjs';
 import { PRODUCT_REGISTER } from '../assistant/product-availability.mjs';
 import { RUNTIME_CONTROL_NAMES, wireRuntimeProbes } from '../assistant/runtime-controls.mjs';
 import knexFactory from 'knex';
@@ -2154,4 +2155,9 @@ const assistantKnowledgeStore = createKnowledgeStore({ db, knownProducts: Object
 export const assistantKnowledgeAdminService = createKnowledgeAdminService({
   store: assistantKnowledgeStore, retrieval: createKnowledgeRetrieval({ db }), db,
   readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
+});
+// AI-2E: the staff review workspace (decisions, Playground feedback, supplied customer phrasing). Same switch, same
+// permissions; it calls the admin service's simulator and never the article lifecycle.
+export const assistantReviewWorkspace = createReviewWorkspace({
+  db, admin: assistantKnowledgeAdminService, readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
 });

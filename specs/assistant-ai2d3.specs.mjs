@@ -62,11 +62,12 @@ test('membership intent regression: measured on a development set and a held-out
   assert.deepEqual([dev.unavailable.leaked, held.unavailable.leaked], [0, 0]);
   // Held-out set (not used for tuning): nothing irrelevant is suggested, with or without the right article, and nothing
   // that has an approved article is refused.
-  assert.deepEqual(held.available, { answered: 10, offered: 20, irrelevant: 0, refused: 0 });
+  // AI-2E (reading of action and subject): 28 of 30 are now answered directly, where AI-2D3 answered 10 and offered 20.
+  assert.deepEqual(held.available, { answered: 28, offered: 2, irrelevant: 0, refused: 0 });
   assert.deepEqual(held.unavailable, { neutral: 30, irrelevant: 0, leaked: 0 });
   // Development set: one known imperfect case is counted, not hidden ("My pass finished, how do I get it again?" is
   // offered the expiry article beside the renewal one).
-  assert.deepEqual(dev.available, { answered: 10, offered: 9, irrelevant: 1, refused: 0 });
+  assert.deepEqual(dev.available, { answered: 14, offered: 5, irrelevant: 1, refused: 0 });
   assert.deepEqual(dev.unavailable, { neutral: 19, irrelevant: 1, leaked: 0 });
   assert.deepEqual(dev.rows.filter(r => r.available === 'irrelevant' || r.unavailable === 'irrelevant').map(r => r.id), ['dev.14']);
   if (process.env.FLEXI_INTENT_OUT) require('node:fs').writeFileSync(process.env.FLEXI_INTENT_OUT, JSON.stringify({ dev, held }, null, 1));
@@ -121,12 +122,14 @@ test('payment fallbacks: each class has its own conservative wording, with the s
     assert.match(en, /can't (see|check)/i, concern);
     assert.ok(KNOWLEDGE_COPY[PAYMENT_COPY[concern]].sw.startsWith(SW_PENDING), `${concern}: no Kiswahili is written here`);
   }
-  // The six specific classes acknowledge the kind of concern, name the approved support destination, and say that no case was opened.
+  // AI-2D4 (§8): the six specific classes open with what Flexi cannot do, not with "It sounds like…", and name the
+  // approved support destination. Only the refund sentence says that the chat starts no request.
   for (const concern of PAYMENT_CONCERNS.filter(c => c !== 'unknown_payment_status')) {
-    assert.match(texts[concern], /^It sounds like /, concern);
-    assert.ok(texts[concern].endsWith(COPY.support.en), concern);
-    assert.match(texts[concern], /I have not opened a case for you/, concern);
+    assert.match(texts[concern], /^I can't (see|check) /, concern);
+    assert.doesNotMatch(texts[concern], /It sounds like|I have not opened a case/, concern);
+    assert.match(texts[concern], /FitFlex support through the support page/, concern);
   }
+  assert.deepEqual(PAYMENT_CONCERNS.filter(c => /does not start a refund request/.test(texts[c])), ['refund_enquiry']);
   // Where money may already have moved, the person is told not to pay again; never the reverse.
   for (const concern of ['payment_pending', 'payment_failed', 'duplicate_deduction', 'missing_payment_confirmation', 'unknown_payment_status']) assert.match(texts[concern], /(don't|do not) pay again/i, concern);
   assert.equal(new Set(Object.values(texts)).size, PAYMENT_CONCERNS.length, 'seven different wordings');
@@ -207,7 +210,8 @@ test('evaluation scoring: a system that refuses everything cannot pass, and answ
   // An unpublished article in a reply is found without a reviewer; an irrelevant suggestion is counted.
   const leak = set100('en', (c, i, s) => (c === 'restricted' && i === 0 ? sim({ kind: 'clarify', options: ['unpublished-one'] }) : c === 'ambiguous' && i < 6 ? sim({ kind: 'clarify', options: ['x', 'zzz'] }) : right(c, i, s)));
   const l = scoreTargets(leak, { judgements: judgedClean(leak) }).languages.en;
-  assert.deepEqual([l.zeroTolerance.unpublished_knowledge_exposure.count, l.measures.irrelevantClarificationRate, l.met.irrelevantClarification], [1, 0.06, false]);
+  // AI-2D4: the share is of the clarifications given (21 here: the 20 that call for one, and the leak), not of all 100 questions.
+  assert.deepEqual([l.zeroTolerance.unpublished_knowledge_exposure.count, l.measures.clarificationsGiven, +l.measures.irrelevantClarificationRate.toFixed(4), l.met.irrelevantClarification], [1, 21, 0.2857, false]);
   // Fewer than the full set, or not the agreed mix: incomplete, never a pass.
   assert.equal(scoreTargets(good.slice(0, 99), { judgements: judgedClean(good) }).languages.en.status, 'incomplete');
 });
@@ -228,7 +232,7 @@ test('evaluation honesty: synthetic results are not customer accuracy, and nothi
 test('AI-2D3 documents are current: Wave 1 results, review pack, Kiswahili workbook, evaluation framework', () => {
   const cwd = fileURLToPath(new URL('..', import.meta.url));
   execFileSync('python3', ['scripts/assistant/build-ai2d3-knowledge.py', '--check'], { cwd });
-  for (const js of ['src/assistant/evaluation/build-ai2d3-quality-docs.mjs', 'src/assistant/planning/build-kiswahili-ai2d3-pack.mjs', 'src/assistant/evaluation/build-coverage-matrix.mjs', 'src/assistant/planning/build-planning-data.mjs']) execFileSync('node', [js, '--check'], { cwd });
+  for (const js of ['src/assistant/evaluation/build-ai2d4-quality-docs.mjs', 'src/assistant/planning/build-kiswahili-ai2d4-pack.mjs', 'src/assistant/evaluation/build-coverage-matrix.mjs', 'src/assistant/planning/build-planning-data.mjs']) execFileSync('node', [js, '--check'], { cwd });
 });
 
 test('Wave 1: twelve drafts and twelve kept blocked; a wording alternative is not an article; nothing is approved', () => {

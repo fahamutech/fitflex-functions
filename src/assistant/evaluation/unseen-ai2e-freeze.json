@@ -1,0 +1,35 @@
+{
+ "set": "AI-2E fresh unseen",
+ "frozenOn": "2026-12-28",
+ "frozenBeforeRulesCommit": "657bb1d",
+ "sha256": "e35300faba49fb7447b7f30fabfab5658085884f26fb482a285dfbfd608a1813",
+ "scenarios": 168,
+ "byLanguage": {
+  "en": {
+   "n": 118,
+   "answer": 70,
+   "clarify": 14,
+   "refuse": 26,
+   "decline_action": 8,
+   "fallback": 0
+  },
+  "sw": {
+   "n": 26,
+   "answer": 14,
+   "clarify": 2,
+   "refuse": 10,
+   "decline_action": 0,
+   "fallback": 5
+  },
+  "mixed": {
+   "n": 24,
+   "answer": 17,
+   "clarify": 2,
+   "refuse": 4,
+   "decline_action": 1,
+   "fallback": 0
+  }
+ },
+ "author": "implementing engineer (not independent)",
+ "note": "Frozen before any AI-2E change to retrieval-rules.mjs. Kiswahili and mixed questions are synthetic."
+}

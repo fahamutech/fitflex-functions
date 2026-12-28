@@ -2,7 +2,7 @@
 // Flexi AI-2D1 · puts the proposed article drafts into a LOCAL knowledge base through the staff API, as drafts.
 //
 //   FLEXI_STAFF_TOKEN=<a synthetic author's session> node scripts/assistant/import-knowledge-drafts.mjs \
-//     --base http://localhost:4310 [--file docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1.json] [--dry-run]
+//     --base http://localhost:4310 [--file docs/ai/knowledge-drafts/flexi-knowledge-drafts-current.json] [--dry-run]
 //
 // What it does: reads the list of articles the server already has, and for every proposed draft whose key is NOT
 // there, calls POST /admin/assistant/knowledge/articles. That is the same call the portal's "New article" makes, so
@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const BASE = '/admin/assistant/knowledge';
-const DEFAULT_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'ai', 'knowledge-drafts', 'flexi-knowledge-drafts-batch-1.json');
+const DEFAULT_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'ai', 'knowledge-drafts', 'flexi-knowledge-drafts-current.json'); // AI-2D4: the latest version of every draft, never the first wording
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 /** The body POST /articles takes, from one entry of the export. Only fields the API accepts; no approval, no dates. */

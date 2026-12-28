@@ -19,15 +19,32 @@ export const KNOWLEDGE_COPY = Object.freeze({
   // new in AI-2D2 (§4.3). The second sentence is the released app's own wording (momo.endedBody): no status is stated,
   // no time is promised, and nobody is told to pay again.
   paymentCare: pending('I can\'t check a payment from here. If money has already left your account, do not pay again: contact FitFlex support.'),
-  // new in AI-2D3 (§4): one conservative sentence set per KIND of payment concern. Proposed wording for owner review.
-  // Each names the kind of concern as the person described it ("It sounds like…"), never a transaction or its status;
-  // none promises a refund, a time or a case; none asks for a PIN, a password or card details.
-  paymentPending: pending(`It sounds like you are asking about a payment that shows as pending. I can't see or check payments from here. Please don't pay again for the same thing while it shows as pending. ${COPY.support.en}`),
-  paymentFailed: pending(`It sounds like you are asking about a payment that did not go through. I can't see or check payments from here, so I can't tell you what happened to it. Before you try again, check whether money left your account; if it did, please don't pay again. ${COPY.support.en}`),
-  paymentDuplicate: pending(`It sounds like you are asking about being charged more than once. I can't see or check payments from here, and I can't confirm what was charged. Please don't pay again. ${COPY.support.en}`),
-  paymentNoConfirmation: pending(`It sounds like you paid and have not seen a confirmation. I can't see or check payments from here. Please don't pay again for the same thing. ${COPY.support.en}`),
-  paymentRefund: pending(`It sounds like you are asking about a refund. I can't see payments or decide refunds from here, and I can't tell you whether or when a refund would be made. ${COPY.support.en}`),
-  paymentReceipt: pending(`It sounds like you are asking about a receipt. I can't see payments or send receipts from here. ${COPY.support.en}`),
+  // AI-2D3 (§4) introduced one conservative sentence set per KIND of payment concern; AI-2D4 (§8) shortened them.
+  // Proposed wording for Finance and Operations review. Each opens with what Flexi cannot do (it cannot check a
+  // transaction), then the next step. None states a status, promises a refund, gives a time or asks for a PIN,
+  // a password or card details. The "It sounds like…" opening and the repeated "I have not opened a case" were
+  // removed; only the refund sentence says that the chat starts no request, because there a person could assume it had.
+  paymentPending: pending('I can\'t check payments from here. While a payment shows as pending, please don\'t pay again for the same thing. If it stays pending, contact FitFlex support through the support page.'),
+  paymentFailed: pending('I can\'t check what happened to a payment from here. Before trying again, check whether money left your account. If it did, don\'t pay again: contact FitFlex support through the support page.'),
+  paymentDuplicate: pending('I can\'t check what was charged from here. Please don\'t pay again, and contact FitFlex support through the support page about the charges.'),
+  paymentNoConfirmation: pending('I can\'t check payments from here, so I can\'t confirm whether yours arrived. Please don\'t pay again for the same thing. Contact FitFlex support through the support page.'),
+  paymentRefund: pending('I can\'t check payments or decide refunds from here, and this chat does not start a refund request. Please contact FitFlex support through the support page about a refund.'),
+  paymentReceipt: pending('I can\'t see payments or send receipts from here. Please contact FitFlex support through the support page about your receipt.'),
+  // new in AI-2E (§8). PROPOSED wording for Finance, Operations, Legal and Support review: none is approved. Each says
+  // what Flexi cannot do and gives the one next step. None confirms a payment, promises a refund, gives a time, states
+  // a price or a share, or asks for a PIN, a password, a code or card details.
+  moneyUnauthorised: pending('I can\'t see or stop payments from here. If a payment was made that you did not make, contact your mobile money provider or bank straight away, and tell FitFlex support through the support page.'),
+  moneyReversal: pending('I can\'t reverse or move a payment from here, and this chat does not start a reversal. Please contact FitFlex support through the support page; your mobile money provider or bank can also advise you.'),
+  moneyAmount: pending('I can\'t see what was charged from here. Please don\'t pay again, and contact FitFlex support through the support page about the amount.'),
+  moneyRefundStatus: pending('I can\'t see refunds from here, so I can\'t tell you where one stands or when it will arrive. Please contact FitFlex support through the support page.'),
+  neverShareCode: pending('Please don\'t share a PIN, password or one-time code here or with anyone. FitFlex will never ask you for one in a chat. If you shared one by mistake, change it and contact FitFlex support through the support page.'),
+  partnerMoney: pending('I can\'t see partner statements or payouts from here, and I can\'t say when or how much a partner is paid. Please contact FitFlex support through the support page.'),
+  commissionTerms: pending('I can\'t give partnership or business terms here. Please contact FitFlex support through the support page.'),
+  insuranceQuestion: pending('I can\'t answer questions about insurance or injuries here. Please contact FitFlex support through the support page.'),
+  privacyLegal: pending('I can\'t answer privacy or legal questions here. Please contact FitFlex support through the support page.'),
+  // Explaining is not doing: Flexi performs no action. With one approved article that explains how the person does it.
+  cannotActHowTo: pending('I can\'t do that for you from here. This article explains how you can do it yourself:'),
+  problemSupport: pending('I\'m sorry that did not work. I can\'t look into it from here. This may help:'),
   // reused from AI-1
   noAnswer: COPY.noInformation,
   signIn: COPY.signIn,
@@ -44,6 +61,12 @@ export const KNOWLEDGE_COPY = Object.freeze({
 export const PAYMENT_COPY = Object.freeze({
   payment_pending: 'paymentPending', payment_failed: 'paymentFailed', duplicate_deduction: 'paymentDuplicate', missing_payment_confirmation: 'paymentNoConfirmation',
   refund_enquiry: 'paymentRefund', missing_receipt: 'paymentReceipt', unknown_payment_status: 'paymentCare',
+});
+
+/** sensitive subject (retrieval-rules.mjs `sensitiveTopic`) → the sentence for it. Proposed wording, not approved. */
+export const SENSITIVE_COPY = Object.freeze({
+  credential: 'neverShareCode', unauthorised_transaction: 'moneyUnauthorised', reversal_request: 'moneyReversal', incorrect_amount: 'moneyAmount', refund_status: 'moneyRefundStatus',
+  partner_settlement: 'partnerMoney', commission: 'commissionTerms', insurance: 'insuranceQuestion', privacy_legal: 'privacyLegal',
 });
 
 /** customer kind → { message, actions } (actions by name; the caller turns them into its own action objects). */
@@ -77,13 +100,22 @@ export function customerReply(customer) {
   }
   if (customer.kind === 'clarify') {
     const options = customer.options.map(o => ({ articleKey: o.articleKey, version: o.version, locale: o.locale, title: o.title }));
-    return { kind: 'clarify', locale, text: say(options.length === 1 ? 'clarifyOne' : 'clarifyMany'), notice: null, article: null, options, actions: ['support'] };
+    return { kind: 'clarify', locale, text: say(customer.offer === 'support' ? 'problemSupport' : options.length === 1 ? 'clarifyOne' : 'clarifyMany'), notice: null, article: null, options, actions: ['support'] };
   }
   const plan = PLAN[customer.kind] ?? PLAN.no_answer;
   // A payment question Flexi cannot answer: the conservative wording for that kind of concern, with the support
   // destination. An unrecognised concern gets the general payment sentence.
   if (customer.topic === 'payment' && ['no_answer', 'not_available', 'unavailable_now'].includes(customer.kind)) {
     return { kind: customer.kind, locale, text: say(PAYMENT_COPY[customer.concern] ?? 'paymentCare'), notice: null, article: null, options: [], actions: ['support'] };
+  }
+  // A subject Flexi never improvises on, with no approved article for it.
+  if (customer.topic === 'sensitive' && ['no_answer', 'unsupported'].includes(customer.kind) && SENSITIVE_COPY[customer.concern]) {
+    return { kind: customer.kind, locale, text: say(SENSITIVE_COPY[customer.concern]), notice: null, article: null, options: [], actions: ['support'] };
+  }
+  // An instruction Flexi cannot carry out, with the one article that explains how the person does it themselves.
+  if (customer.kind === 'unsupported' && customer.options?.length === 1) {
+    const [o] = customer.options;
+    return { kind: 'unsupported', locale, text: say('cannotActHowTo'), notice: null, article: null, options: [{ articleKey: o.articleKey, version: o.version, locale: o.locale, title: o.title }], actions: ['support'] };
   }
   return { kind: Object.hasOwn(PLAN, customer.kind) ? customer.kind : 'no_answer', locale, text: say(plan.message), notice: null, article: null, options: [], actions: [...plan.actions] };
 }

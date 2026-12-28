@@ -120,7 +120,9 @@ export const DEMO_FOUND = [
   ['I need a receipt for my payment', []],
   ['What is the difference between a partner gym and a listed gym?', ['syn-partner-vs-listed']],
   ['What gyms are included?', ['syn-gym-access', 'syn-partner-vs-listed']],
-  ['How do I enter a gym?', []], // about checking in; no article here says "enter", so nothing is offered
+  // About checking in. AI-2D3: no article here says "enter", so nothing was offered. AI-2E reads "enter a gym" as
+  // checking in, so the check-in article (and only it) may now be shown.
+  ['How do I enter a gym?', ['syn-checkin']],
 ];
 
 

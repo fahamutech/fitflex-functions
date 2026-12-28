@@ -405,13 +405,15 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
   /**
    * What would Flexi say? A dry run of retrieval for a made-up caller under stated assumptions.
    *   body: { query?, key?, locale?, as?: 'guest' | 'member' | 'gym_owner' | 'trainer' | 'vendor', filters?,
-   *           assume?: { environment?, controls?: { NAME: boolean }, products?: { key: { classification?, confirmation? } },
+   *           assume?: { environment?, controls?: { NAME: boolean }, products?: { key: { classification?, confirmation?, confirmationLevel?, commercialContent? } },
    *                      pilotMember?: boolean, eligible?: boolean, commerciallyAvailable?: boolean } }
    * The caller is invented here ({ sub: 'simulated' }): no account is looked up, no customer table is read, and the
    * signed-in staff member's own privileges are not used. Assumptions live for this one call; no switch, setting or
    * register entry is changed.
    */
-  const simulate = (user, body) => as(user, ANY, async () => {
+  // `internal` is never taken from a request: only the review workspace passes it, for its staff-only draft simulation
+  // (rows built from drafts, an opened register) and for language entries a second person has approved.
+  const simulate = (user, body, internal = null) => as(user, ANY, async () => {
     const b = body ?? {};
     const who = b.as ?? 'guest';
     if (!Object.hasOwn(SIMULATED_CALLERS, who)) return fail('as', 400, { allowed: Object.keys(SIMULATED_CALLERS) });
@@ -427,22 +429,25 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
       if (!RUNTIME_CONTROL_NAMES.includes(name) || typeof value !== 'boolean') return fail('assume.controls', 400, { allowed: RUNTIME_CONTROL_NAMES });
       controls[name] = value;
     }
-    const register = { ...PRODUCT_REGISTER };
+    const register = { ...PRODUCT_REGISTER, ...(internal?.register ?? {}) };
     for (const [key, change] of Object.entries(assume.products ?? {})) {
       if (!Object.hasOwn(PRODUCT_REGISTER, key)) return fail('assume.products', 400, { unknown: key });
       if (change?.classification != null && !CLASSIFICATIONS.includes(change.classification)) return fail('assume.products.classification', 400, { allowed: CLASSIFICATIONS });
       if (change?.confirmation != null && !CONFIRMATION_STATES.includes(change.confirmation)) return fail('assume.products.confirmation', 400, { allowed: CONFIRMATION_STATES });
       if (change?.confirmationLevel != null && !CONFIRMATION_LEVEL_NAMES.includes(change.confirmationLevel)) return fail('assume.products.confirmationLevel', 400, { allowed: CONFIRMATION_LEVEL_NAMES });
+      if (change?.commercialContent != null && (typeof change.commercialContent !== 'boolean' || change.confirmationLevel == null)) return fail('assume.products.commercialContent', 400, { needs: 'a boolean, together with confirmationLevel' });
       register[key] = {
         ...PRODUCT_REGISTER[key],
         ...(change?.classification ? { classification: change.classification } : {}),
         ...(change?.confirmation ? { confirmation: { status: change.confirmation, by: 'simulation' } } : {}),
         // A level is a confirmation at that level, for this one request.
-        ...(change?.confirmationLevel ? { confirmation: { status: 'confirmed', level: change.confirmationLevel, by: 'simulation' } } : {}),
+        // AI-2D4: `commercialContent` stands for the SEPARATE commercial confirmation an educational-level entry
+        // needs before commercially sensitive content may be served. Assumed for this one request, like the level.
+        ...(change?.confirmationLevel ? { confirmation: { status: 'confirmed', level: change.confirmationLevel, by: 'simulation', ...(change.commercialContent === true ? { commercialContent: true } : {}) } } : {}),
       };
     }
     const realEnvironment = resolveEnvironment().environment;
-    const used = { environment: assume.environment ?? realEnvironment, runtime: { ...realRuntime, ...controls }, register };
+    const used = { environment: assume.environment ?? realEnvironment, runtime: { ...realRuntime, ...(internal?.runtime ?? {}), ...controls }, register };
     const role = SIMULATED_CALLERS[who];
     const result = await retrieval.retrieve({
       query: b.query ?? '', key: b.key ?? null, locale, filters: b.filters ?? {},
@@ -451,6 +456,7 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
       eligibility: typeof assume.eligible === 'boolean' ? { allowed: assume.eligible } : null,
       commercial: typeof assume.commerciallyAvailable === 'boolean' ? { available: assume.commerciallyAvailable } : null,
       assume: used,
+      ...(internal?.rows ? { rows: internal.rows } : {}), ...(internal?.lexicon ? { lexicon: internal.lexicon } : {}),
     });
     const d = result.diagnostics;
     const reply = customerReply(result.customer);
@@ -491,6 +497,8 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
         pilot: typeof assume.pilotMember === 'boolean' ? { member: assume.pilotMember } : null,
       })).filter(([p]) => PERMISSIONS.includes(p)).map(([p, v]) => [p, { allowed: v.allowed, reasons: v.reasons }])) : null,
       reasonCodes: d.reasonCodes ?? [],
+      // AI-2E: why a single matching article was or was not given as a direct answer (staff diagnostics only).
+      direct: d.direct ?? null, notOffered: d.notOffered ?? [],
       candidates: d.candidates ?? [],
       query: d.query ?? null, thresholds: d.thresholds ?? null, considered: d.considered ?? 0, showable: d.showable ?? 0,
       proposedCustomerResponse: reply,
@@ -498,7 +506,7 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
       // a statement about real customers: that is `actualCustomerEligible`, with the classification and the checks behind it.
       customerDisplay: {
         eligible: result.outcome === OUTCOMES.HIGH_CONFIDENCE, kind: reply.kind,
-        ...classifyEligibility({ answered: result.outcome === OUTCOMES.HIGH_CONFIDENCE, hasSubject: Boolean(subject), synthetic: subjectSynthetic, assumed: anyAssumed, channelAvailable: CUSTOMER_CHANNEL.available }),
+        ...classifyEligibility({ answered: result.outcome === OUTCOMES.HIGH_CONFIDENCE, hasSubject: Boolean(subject), synthetic: subjectSynthetic, assumed: anyAssumed || Boolean(internal?.rows), channelAvailable: CUSTOMER_CHANNEL.available }),
         channel: CUSTOMER_CHANNEL,
       },
       matchPointsAreNotProbabilities: true,

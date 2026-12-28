@@ -1,0 +1,5 @@
+{
+ "note": "Human-supplied Kiswahili and mixed-language example questions for intent recognition (AI-2D4 brief, section 12). EMPTY: none has been supplied. Engineering does not write these. Each example, once supplied, is run by specs/assistant-ai2d4.specs.mjs against the rules; with none, the test reports that no evidence is held and asserts nothing about accuracy.",
+ "exampleShape": { "language": "sw | mixed", "text": "the question as a person would type it", "intent": "one of INTENT_NAMES, or null when it carries none", "suppliedBy": "name", "suppliedOn": "yyyy-mm-dd" },
+ "examples": []
+}
