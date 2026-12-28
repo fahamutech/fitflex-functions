@@ -252,6 +252,11 @@ export const NOTIFICATION_TEXTS = Object.freeze({
     en: ({ gym }) => ({ title: 'Your gym is now a FitFlex partner', body: `${gym ?? 'Your gym'} is open to FitFlex members.` }),
     sw: ({ gym }) => ({ title: 'Gym yako sasa ni mshirika wa FitFlex', body: `${gym ?? 'Gym yako'} iko wazi kwa wanachama wa FitFlex.` }),
   },
+  // ── Gym directory: a gym a member asked for is open (GYM_DEMAND; only to those who asked to know). SW: needs native review ──
+  gym_opened: {
+    en: ({ gym }) => ({ title: 'A gym you asked for is on FitFlex', body: `${gym ?? 'It'} is now open to FitFlex members. Have a look in the app.` }),
+    sw: ({ gym }) => ({ title: 'Gym uliyoiomba iko FitFlex', body: `${gym ?? 'Gym hiyo'} sasa iko wazi kwa wanachama wa FitFlex. Iangalie kwenye app.` }),
+  },
 
   // ── Social ───────────────────────────────────────────────────────────────
   social_friends: {
