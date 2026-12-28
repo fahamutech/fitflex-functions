@@ -4,7 +4,6 @@ import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { gymImportService as svc } from '../src/bootstrap/services.mjs';
 import { parseMultipartRequest } from '../src/infra/storage-client.mjs';
-import { DIRECTORY_MANAGE } from '../src/shared/directory-access.mjs';
 import { gymImportOn } from '../src/shared/feature-flags.mjs';
 import { COLUMNS, IMPORT_LIMITS } from '../src/shared/gym-import-rules.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
@@ -13,7 +12,7 @@ import { createVendorLimiter, limitOrNull } from '../src/shared/vendor-rate-limi
 const created = new Date().toISOString();
 const BASE = '/admin/gym-imports';
 const on = (_req, res, next) => (gymImportOn() ? next() : res.status(404).json({ error: 'feature_disabled' }));
-const guards = [on, requireAuth('admin'), requireAcl(DIRECTORY_MANAGE)];
+const guards = [on, requireAuth('admin'), requireAcl('directory_manage')];
 // Checked before the file is read.
 const uploads = createVendorLimiter({ perMinute: 10 });
 export const resetGymImportLimits = () => uploads.reset();
