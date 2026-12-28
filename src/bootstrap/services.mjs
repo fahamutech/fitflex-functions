@@ -114,7 +114,7 @@ import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-s
 import { createLoyaltyRedemptionCaseService } from '../services/loyalty-redemption-case-service.mjs';
 import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
-import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
+import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn, gymDirectoryPublicOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -394,7 +394,7 @@ export const gymStateService = createGymStateService({
   ownerKycApproved: gymOwnerKycApproved, publicationCheckOf: (...a) => gymDirectoryService.publicationCheckOf(...a),
 });
 // Gym directory Phase 2: the admin's tools for listings (permissions `directory` and `directory_manage`).
-export const gymDirectoryService = createGymDirectoryService({ db, gyms, gymService, enabled: gymDirectoryOn, imageGate: createJobGate(), bases: directoryPublicationBases, months: directoryReverifyMonths });
+export const gymDirectoryService = createGymDirectoryService({ db, gyms, gymService, enabled: gymDirectoryOn, publicEnabled: gymDirectoryPublicOn, publicGate: moderationGate, imageGate: createJobGate(), bases: directoryPublicationBases, months: directoryReverifyMonths });
 // R-04: who may open a gym by id when it is not on the public list.
 export const gymVisibility = createGymVisibility({ users, db, isPubliclyListed: g => gymService.isPubliclyListed(g) });
 // Who is paid for a gym shared by several owners (GYM_PAYOUT_OWNER, dormant by default).
