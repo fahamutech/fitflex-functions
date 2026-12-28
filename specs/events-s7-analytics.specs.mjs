@@ -284,7 +284,8 @@ test('api_error: a 5xx or 429 answer is counted by group and class; a 404 is not
   noteApiError('kit', 429);
   noteApiError('kit', 404);
   noteApiError('payment', 503);
-  await new Promise(r => setTimeout(r, 200));
+  // The counter writes in the background. Wait until the three writes have landed (a busy CI machine needs more than a fixed pause).
+  for (let i = 0; i < 100 && (await rows({ name: 'api_error' })).length < 3; i += 1) await new Promise(r => setTimeout(r, 50));
   const r = await rows({ name: 'api_error' });
   assert.deepEqual(r.map(x => `${x.dims.group}:${x.dims.class}:${x.count}`).sort(), ['kit:429:1', 'kit:5xx:1', 'payment:5xx:1']);
   s7Off(); s7On({ analytics: false });
