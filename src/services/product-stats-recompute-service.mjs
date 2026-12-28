@@ -52,6 +52,10 @@ export function parseProductIds(value) {
 }
 
 export function createProductStatsRecomputeService({ db, now = () => new Date() }) {
+  // Asked once the column is there, never again (as partner-billing-service does for its own late column).
+  let reviewStatusColumn = false;
+  const hasReviewStatus = async q => (reviewStatusColumn ||= await q.schema.hasColumn('ProductReview', 'status'));
+
   /**
    * Stored vs expected for every product (or the subset), ordered by id. Runs on `q` (the db or a transaction).
    * The expected rating is cast to the column's type, so it is exactly what the review path would leave stored.
@@ -65,7 +69,11 @@ export function createProductStatsRecomputeService({ db, now = () => new Date() 
     const productIds = rows.map(r => r.id);
 
     // Published reviews only: one a moderator hid leaves the rating and the count (shop-service recalcProductRating).
-    const reviews = await q('ProductReview').whereIn('productId', productIds).where('status', 'published').groupBy('productId')
+    // Before migration 20270506090000 there is no status column and every review counts, as shop-service's
+    // isPublishedReview reads a row without one; nothing in the repo proves the migration always runs first.
+    const published = q('ProductReview').whereIn('productId', productIds);
+    if (await hasReviewStatus(q)) published.where('status', 'published');
+    const reviews = await published.groupBy('productId')
       .select('productId', q.raw('COUNT(*)::int AS n'), q.raw('(SUM(rating)::numeric / COUNT(*))::numeric(3,2) AS avg'));
     const sold = (await q.raw(`
       SELECT i->>'productId' AS "productId", SUM(${LINE_QTY})::bigint AS qty

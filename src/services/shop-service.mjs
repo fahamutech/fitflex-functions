@@ -75,6 +75,11 @@ export function buyerOrderView(order) {
 /** Only published reviews are shown or counted; a moderator can hide one (ProductReview.status). Rows from before the column count as published. */
 export const isPublishedReview = review => (review?.status ?? 'published') === 'published';
 export const publicReview = ({ id, productId, rating, comment, createdAt }) => ({ id, productId, rating, comment, createdAt });
+/**
+ * The same review for a signed-in viewer: `mine` says whether the viewer wrote it (so the app offers "Report" on other
+ * people's reviews only). The author's id is never part of the answer. Without a viewer there is no `mine`.
+ */
+export const reviewFor = viewerId => review => (viewerId ? { ...publicReview(review), mine: review.buyerId === viewerId } : publicReview(review));
 const bool = value => value === true || value === 'true' || value === '1' ? true : value === false || value === 'false' || value === '0' ? false : undefined;
 // The seller's own price (discount price when below the price). Same rule as before flash sales; with
 // SHOP_FLASH_SALES on, buyer rows carry effectivePriceTzs (shop-pricing.mjs) and that is used instead.
@@ -251,14 +256,14 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
     return new Set((await vendorAccounts(vendorIds)).filter(user => user.accountStatus === 'suspended').map(user => user.id));
   }
 
-  async function getVendorStore(vendorId) {
+  async function getVendorStore(vendorId, { viewerId = null } = {}) {
     if (!(await partnerGate.isOperational(vendorId))) return null;
     if ((await accountSuspendedVendorIds([vendorId])).has(vendorId)) return null;
     if (await publicGate.isBlocked('vendor', vendorId)) return null;
     const profile = publicProfile(await getVendorProfile(vendorId));
     if (!profile) return null;
     const storeProducts = await listProducts({ vendorId });
-    const reviews = (await productReviews.filterAsync(review => isPublishedReview(review) && storeProducts.some(product => product.id === review.productId))).map(publicReview);
+    const reviews = (await productReviews.filterAsync(review => isPublishedReview(review) && storeProducts.some(product => product.id === review.productId))).map(reviewFor(viewerId));
     const rating = reviews.length ? reviews.reduce((sum, review) => sum + Number(review.rating || 0), 0) / reviews.length : 0;
     return { ...profile, rating, reviewCount: reviews.length, products: storeProducts, reviews };
   }
@@ -308,11 +313,11 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
     return rows.sort((a, b) => Number(b.homepagePriority || 0) - Number(a.homepagePriority || 0) || +new Date(b.createdAt || 0) - +new Date(a.createdAt || 0));
   }
 
-  async function getProduct(productId, { includeUnlisted = false } = {}) {
+  async function getProduct(productId, { includeUnlisted = false, viewerId = null } = {}) {
     const product = await products.findByIdAsync(productId);
     if (!product || product.deletedAt) return null;
     if (!includeUnlisted && !(await listProducts({})).some(row => row.id === productId)) return null;
-    const reviews = (await productReviews.filterAsync(review => review.productId === productId && isPublishedReview(review))).map(publicReview);
+    const reviews = (await productReviews.filterAsync(review => review.productId === productId && isPublishedReview(review))).map(reviewFor(viewerId));
     const vendorUser = await users.findByIdAsync(product.vendorId);
     // Flash sales (flag on): the listed product is priced now; an unlisted one never gets a sale price.
     const base = includeUnlisted ? withoutTargets(product) : (await priced([withoutTargets(product)]))[0];

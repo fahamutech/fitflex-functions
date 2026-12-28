@@ -124,6 +124,7 @@ import { createTrainerPlanService } from '../services/training/trainer-plan-serv
 import { createExerciseAdminService } from '../services/training/exercise-admin-service.mjs';
 import { createSocialService } from '../services/social-service.mjs';
 import { createSocialReportTargets } from '../services/social-report-targets.mjs';
+import { forgetReportsAbout } from '../services/social-report-erasure.mjs';
 import { ugcReportsExtendedOn } from '../shared/feature-flags.mjs';
 import { createUsernameService } from '../services/username-service.mjs';
 import { createFriendInvitationService } from '../services/friend-invitation-service.mjs';
@@ -822,6 +823,9 @@ const accountErasure = createAccountErasure({
     (trx, { userId, personId }) => forgetShopPreference(trx, { userId, personId }),
     // Partner DOB slice 2: the declared date of birth and gender go with the last persona.
     (trx, { personId }) => forgetPersonDetails(trx, { personId }),
+    // Reports ABOUT the person (the account, a review they wrote, a thread they were in): open ones go, resolved
+    // ones lose the reporter's words (src/services/social-report-erasure.mjs).
+    (trx, { userId }) => forgetReportsAbout(trx, { userId }),
   ],
 });
 export const accountService = createAccountService({

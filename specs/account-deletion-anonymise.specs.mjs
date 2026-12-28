@@ -404,6 +404,107 @@ test('a vendor who deletes their account goes off sale', async () => {
   assert.equal(order.error, 'product_not_found');
 });
 
+// Security review of R8-A, A7 (src/services/social-report-erasure.mjs).
+test('reports about a deleted person: open ones are deleted, resolved ones lose the reporter\'s words; other people\'s reports are untouched', async () => {
+  const at = new Date();
+  const user = async (userType, extra = {}) => {
+    const id = uid(`usr_rp_${userType}`);
+    await db('User').insert({ id, userType, displayName: `Rp ${userType}`, accountStatus: 'active', approvalStatus: 'approved', updatedAt: at, ...extra });
+    return id;
+  };
+  const gone = await user('member');
+  const vendorGone = await user('vendor');
+  const trainerGone = await user('trainer');
+  const reporter = await user('member');
+  const bystander = await user('member');
+  const otherVendor = await user('vendor');
+  const gymId = uid('gym_rp');
+  await db('Gym').insert({ id: gymId, name: 'Rp gym', tier: 'standard', status: 'active', location: 'Dar', updatedAt: at });
+  const trainerProfile = uid('trn_rp');
+  const keptProfile = uid('trn_rp');
+  await db('TrainerProfile').insert({ id: trainerProfile, userId: trainerGone, displayName: 'Going', status: 'active', updatedAt: at });
+  await db('TrainerProfile').insert({ id: keptProfile, userId: null, displayName: 'Staying', status: 'active', updatedAt: at });
+
+  const ids = { gymReview: uid('grev'), trainerReview: uid('trev'), productReview: uid('rev'), otherGymReview: uid('grev'), reviewOfGoneTrainer: uid('trev'),
+    memberThread: uid('tng'), buyerThread: uid('enq'), vendorThread: uid('enq'), goneTrainerThread: uid('tng'), otherThread: uid('enq') };
+  await db('GymReview').insert({ id: ids.gymReview, gymId, memberId: gone, rating: 2, text: 'by the person', status: 'published', updatedAt: at });
+  await db('GymReview').insert({ id: ids.otherGymReview, gymId, memberId: bystander, rating: 5, text: 'by someone else', status: 'published', updatedAt: at });
+  await db('TrainerReview').insert({ id: ids.trainerReview, trainerId: keptProfile, memberId: gone, rating: 2, text: 'by the person', status: 'published', updatedAt: at });
+  await db('TrainerReview').insert({ id: ids.reviewOfGoneTrainer, trainerId: trainerProfile, memberId: bystander, rating: 1, text: 'about the trainer', status: 'published', updatedAt: at });
+  await db('ProductReview').insert({ id: ids.productReview, buyerId: gone, orderId: uid('ord'), productId: uid('prd'), rating: 1, comment: 'by the person' });
+  await db('TrainerEngagement').insert({ id: ids.memberThread, memberId: gone, trainerId: keptProfile, type: 'enquiry', message: 'hi', status: 'new', updatedAt: at });
+  await db('TrainerEngagement').insert({ id: ids.goneTrainerThread, memberId: bystander, trainerId: trainerProfile, type: 'enquiry', message: 'hi', status: 'new', updatedAt: at });
+  const enquiry = (id, buyerId, vendorId) => db('MarketplaceEnquiry').insert({ id, buyerId, vendorId, status: 'open', messages: JSON.stringify([{ message: 'Hi' }]), updatedAt: at });
+  await enquiry(ids.buyerThread, gone, otherVendor);
+  await enquiry(ids.vendorThread, bystander, vendorGone);
+  await enquiry(ids.otherThread, bystander, otherVendor);
+
+  const REASON = 'Rp Zawadi of Sinza is a cheat';
+  const filed = [];
+  const report = async (targetType, targetId, status = 'open', by = reporter) => {
+    const id = uid('rpt');
+    await db('SocialReport').insert({ id, reporterId: by, targetType, targetId, reason: REASON, status, resolvedBy: status === 'open' ? null : 'adm', resolvedAt: status === 'open' ? null : at });
+    filed.push(id);
+    return id;
+  };
+  const about = {};
+  for (const [name, targetType, targetId] of [
+    ['user', 'user', gone], ['gymReview', 'gym_review', ids.gymReview], ['trainerReview', 'trainer_review', ids.trainerReview],
+    ['productReview', 'product_review', ids.productReview], ['memberThread', 'trainer_enquiry', ids.memberThread], ['buyerThread', 'shop_enquiry', ids.buyerThread],
+  ]) {
+    about[name] = { open: await report(targetType, targetId), actioned: await report(targetType, targetId, 'actioned'), dismissed: await report(targetType, targetId, 'dismissed') };
+  }
+  const untouched = [
+    await report('user', bystander), await report('gym_review', ids.otherGymReview), await report('shop_enquiry', ids.otherThread),
+    await report('user', bystander, 'actioned'), await report('shop_enquiry', ids.otherThread, 'dismissed'),
+  ];
+  const byTheGone = await report('user', bystander, 'open', gone);
+  const vendorOpen = await report('shop_enquiry', ids.vendorThread);
+  const vendorDone = await report('shop_enquiry', ids.vendorThread, 'actioned');
+  const trainerThreadOpen = await report('trainer_enquiry', ids.goneTrainerThread);
+  const trainerReviewDone = await report('trainer_review', ids.reviewOfGoneTrainer, 'dismissed');
+  const row = id => db('SocialReport').where({ id }).first();
+
+  try {
+    assert.equal((await del(gone)).statusCode, 200);
+    for (const [name, r] of Object.entries(about)) {
+      assert.equal(await row(r.open), undefined, `${name}: the open report is deleted`);
+      for (const status of ['actioned', 'dismissed']) {
+        const kept = await row(r[status]);
+        assert.deepEqual([kept.status, kept.reason, kept.resolvedBy], [status, null, 'adm'], `${name}: the ${status} report stays without its reason`);
+      }
+    }
+    assert.equal(await row(byTheGone), undefined, 'a report the person filed goes with the account (cascade)');
+    for (const id of untouched) assert.equal((await row(id)).reason, REASON, 'a report about someone else is not touched');
+    for (const id of [vendorOpen, vendorDone, trainerThreadOpen, trainerReviewDone]) assert.equal((await row(id)).reason, REASON, 'another account\'s deletion has not happened yet');
+
+    // A vendor: the buyer's thread row is still there under the vendor's id (see the PR), but the reports on it are dealt with.
+    assert.equal((await del(vendorGone, 'vendor')).statusCode, 200);
+    assert.ok(await db('MarketplaceEnquiry').where({ id: ids.vendorThread }).first(), 'unchanged: a deleted vendor\'s threads are kept');
+    assert.equal(await row(vendorOpen), undefined);
+    assert.deepEqual([(await row(vendorDone)).status, (await row(vendorDone)).reason], ['actioned', null]);
+
+    // A trainer: their threads and the reviews of them are deleted with the profile, and so are the words reported about them.
+    assert.equal((await del(trainerGone, 'trainer')).statusCode, 200);
+    assert.equal(await db('TrainerEngagement').where({ id: ids.goneTrainerThread }).first(), undefined);
+    assert.equal(await row(trainerThreadOpen), undefined);
+    assert.deepEqual([(await row(trainerReviewDone)).status, (await row(trainerReviewDone)).reason], ['dismissed', null]);
+    for (const id of untouched) assert.equal((await row(id)).reason, REASON);
+    assert.ok(!flat(await db('SocialReport').whereIn('id', filed).whereNotIn('id', untouched)).includes('Zawadi'));
+  } finally {
+    await db('SocialReport').whereIn('id', filed).del();
+    await db('MarketplaceEnquiry').whereIn('id', [ids.buyerThread, ids.vendorThread, ids.otherThread]).del();
+    await db('TrainerEngagement').whereIn('id', [ids.memberThread, ids.goneTrainerThread]).del();
+    await db('TrainerReview').whereIn('id', [ids.trainerReview, ids.reviewOfGoneTrainer]).del();
+    await db('GymReview').whereIn('id', [ids.gymReview, ids.otherGymReview]).del();
+    await db('ProductReview').where({ id: ids.productReview }).del();
+    await trainers.removeAsync?.(t => [trainerProfile, keptProfile].includes(t.id)).catch(() => {});
+    await db('TrainerProfile').whereIn('id', [trainerProfile, keptProfile]).del();
+    await db('User').whereIn('id', [gone, vendorGone, trainerGone, reporter, bystander, otherVendor]).del();
+    await db('Gym').where({ id: gymId }).del();
+  }
+});
+
 test('a trainer profile leaves the in-memory list too', async () => {
   const at = new Date();
   const id = uid('usr_trn');

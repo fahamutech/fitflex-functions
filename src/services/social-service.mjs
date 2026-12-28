@@ -25,6 +25,7 @@
 // shows its type, date, duration, distance, pace, splits and climb.
 import { createCompanyDirectory, companyKey } from './company-directory.mjs';
 import { randomUUID } from 'node:crypto';
+import { MAX_OPEN_EXTENDED_REPORTS } from './social-report-targets.mjs';
 import { notificationText } from '../shared/notification-texts.mjs';
 
 // `corporate` is a company from the Corporate module; `organization` is a B2B
@@ -37,6 +38,8 @@ const FEED_DAYS = 30;
 const FEED_PAGE = 20;
 const EXPLORE_DAYS = 14;
 const REPORT_TARGETS = ['user', 'activity', 'comment', 'group'];
+/** GET /admin/social/reports: rows a page (default and most). */
+export const REPORTS_PAGE_MAX = 200;
 const DAY_MS = 86_400_000;
 
 const text = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
@@ -847,22 +850,58 @@ export function createSocialService({
       if (!(await extendedTargets.canReport({ userId: reporterId, vendorId: reporter.vendorId ?? null }, body.targetType, body.targetId))) {
         return { error: 'not_found', status: 404 };
       }
-      const open = (await reports.filterByColumnAsync('reporterId', reporterId))
-        .find(r => r.status === 'open' && r.targetType === body.targetType && r.targetId === body.targetId);
+      if (await extendedTargets.isOwnReview(reporterId, body.targetType, body.targetId)) return { error: 'own_content', status: 400 };
+      // A report belongs to an account row (SocialReport.reporterId). A session with none (the built-in super-admin)
+      // can be the buyer of a shop thread, but has nothing to file a report under.
+      if (!(await users.findByIdAsync(reporterId))) return { error: 'reporter_account_required', status: 403 };
+      const mine = (await reports.filterByColumnAsync('reporterId', reporterId)).filter(r => r.status === 'open');
+      const open = mine.find(r => r.targetType === body.targetType && r.targetId === body.targetId);
       if (open) return { report: { id: open.id, status: open.status }, existing: true };
+      // One person cannot fill the moderators' queue: a ceiling on their open reports on the extended targets.
+      if (mine.filter(r => isExtendedTarget(r.targetType)).length >= MAX_OPEN_EXTENDED_REPORTS) {
+        return { error: 'too_many_open_reports', status: 429, limit: MAX_OPEN_EXTENDED_REPORTS };
+      }
     }
     const row = { id: id('rpt'), reporterId, targetType: body.targetType, targetId: body.targetId, reason: text(body.reason, 500), status: 'open', resolvedBy: null, resolvedAt: null, createdAt: now().toISOString() };
     await reports.insertAsync(row);
     return { report: { id: row.id, status: row.status } };
   }
 
-  /** Admin: open reports with what was reported. */
-  async function listReports({ status = 'open' } = {}) {
-    const rows = (await reports.allAsync()).filter(r => !status || r.status === status)
-      .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
+  const encodeReportCursor = r => Buffer.from(JSON.stringify([new Date(r.createdAt).toISOString(), r.id])).toString('base64url');
+  function decodeReportCursor(raw) {
+    try {
+      const [at, rid] = JSON.parse(Buffer.from(String(raw), 'base64url').toString('utf8'));
+      return typeof rid !== 'string' || Number.isNaN(Date.parse(at)) ? null : { at: Date.parse(at), id: rid };
+    } catch { return null; }
+  }
+
+  /**
+   * Admin: reports with what was reported. → { reports, nextCursor } | { error: 'invalid_filter', field: 'cursor', status: 400 }
+   *
+   * Order: OPEN reports oldest first, so a burst of new reports can never push an older one out of reach; the other
+   * statuses newest first. A page is `limit` rows (default and most REPORTS_PAGE_MAX); `cursor` is the `nextCursor` of
+   * the page before (null on the last page), as on GET /admin/audit-log.
+   *
+   * An enquiry thread is a private conversation. Its messages (and subject) are shown ONLY while the report is open:
+   * once it is actioned or dismissed the target is the parties and the thread's status, nothing that was written.
+   */
+  async function listReports({ status = 'open', limit, cursor } = {}) {
+    let after = null;
+    if (cursor !== undefined && cursor !== null && cursor !== '') {
+      after = decodeReportCursor(cursor);
+      if (!after) return { error: 'invalid_filter', field: 'cursor', status: 400 };
+    }
+    const wanted = Math.floor(Number(limit));
+    const pageSize = Number.isFinite(wanted) && wanted > 0 ? Math.min(wanted, REPORTS_PAGE_MAX) : REPORTS_PAGE_MAX;
+    const dir = status === 'open' ? 1 : -1;
+    const order = (a, b) => dir * ((+new Date(a.createdAt) - +new Date(b.createdAt)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const rows = (await reports.allAsync()).filter(r => !status || r.status === status).sort(order)
+      .filter(r => !after || order({ createdAt: after.at, id: after.id }, r) < 0);
+    const page = rows.slice(0, pageSize);
     const out = [];
-    for (const r of rows.slice(0, 200)) {
+    for (const r of page) {
       let target = null;
+      let context = {};
       if (r.targetType === 'comment') {
         const c = await comments.findByIdAsync(r.targetId);
         target = c ? { text: c.text, author: await realNameOf(c.userId), authorUsername: (await usernames?.handleOf(c.userId)) ?? null, removed: !!c.deletedAt } : null;
@@ -876,11 +915,12 @@ export function createSocialService({
         target = a ? { owner: await realNameOf(a.userId), type: a.type, title: a.notes ?? null } : null;
       } else if (isExtendedTarget(r.targetType)) {
         // Described whatever the flag says now: a report filed while it was on still has to be judged.
-        target = await extendedTargets.describe(r.targetType, r.targetId);
+        target = await extendedTargets.describe(r.targetType, r.targetId, { withMessages: r.status === 'open' });
+        context = await extendedTargets.reporterContext(r.reporterId, r.targetType, r.targetId);
       }
-      out.push({ ...r, reporter: await realNameOf(r.reporterId), target });
+      out.push({ ...r, reporter: await realNameOf(r.reporterId), ...context, target });
     }
-    return { reports: out };
+    return { reports: out, nextCursor: rows.length > pageSize ? encodeReportCursor(page[page.length - 1]) : null };
   }
 
   /** Admin: remove what was reported (hide the comment, archive the group, make the activity private) or dismiss. */
@@ -891,6 +931,7 @@ export function createSocialService({
     if (action === 'clear_username' && r.targetType !== 'user') return { error: 'invalid_action', status: 400 };
     if (!['remove', 'dismiss', 'clear_username'].includes(action)) return { error: 'invalid_action', status: 400 };
     const stamp = now().toISOString();
+    let threadStatus = null;   // a thread this closes: the state it was in, for the audit row
     if (action === 'clear_username') {
       if (!usernames) return { error: 'feature_disabled', status: 404 };
       await usernames.adminClear(adminId, r.targetId, r.reason ?? null);
@@ -903,10 +944,11 @@ export function createSocialService({
       if (isExtendedTarget(r.targetType)) {
         const removed = await extendedTargets.remove(r.targetType, r.targetId, adminId);
         if (removed.error) return removed;
+        threadStatus = removed.threadStatus ?? null;
       }
     }
     await reports.updateByIdAsync(reportId, { status: action === 'dismiss' ? 'dismissed' : 'actioned', resolvedBy: adminId, resolvedAt: stamp });
-    await auditLog?.insertAsync({ id: id('aud'), at: stamp, actor: adminId, action: `social_report.${action}`, target: reportId, before: { status: 'open' }, after: { targetType: r.targetType, targetId: r.targetId } });
+    await auditLog?.insertAsync({ id: id('aud'), at: stamp, actor: adminId, action: `social_report.${action}`, target: reportId, before: { status: 'open', ...(threadStatus && { threadStatus: threadStatus.before }) }, after: { targetType: r.targetType, targetId: r.targetId, ...(threadStatus && { threadStatus: threadStatus.after }) } });
     return { resolved: true };
   }
 
