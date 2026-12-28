@@ -23,7 +23,7 @@ Prepared 2026-12-27 from `docs/ai/flexi-kiswahili-review-inventory-2026-12-27.cs
 |---|---:|
 | With an existing Kiswahili draft to check (P1) | 59 |
 | With no draft: to be supplied by a human translator (P2) | 140 |
-| P2 answers whose English is under revision (translate only after the English is approved) | 14 |
+| P2 answers shown in their revision 1 wording (the first wording is superseded; translate only after the English is approved) | 14 |
 | With variables | 15 |
 | With a singular and a plural form in English | 2 |
 
@@ -76,9 +76,15 @@ For each of these the pack shows the English for one and for many, and says whet
 
 Terms already decided in the glossary are noted on the entries that use them:
 
-- Pass: pasi (glossary); "Pasi ya gym" proposed for a gym pass: 26 entries
-- Plan: mpango (glossary): 9 entries
-- Membership: Uanachama (owner proposal; same as the glossary): 4 entries
+- Pass: pasi (never "kifurushi"): 28 entries
+- Plan: mpango: 13 entries
+- Rewards: Zawadi (never "tuzo"): 1 entries
+- Customer support: Huduma kwa wateja (proposed, contextual: native review): 26 entries
+- Refund: Marejesho ya fedha: 3 entries
+- Personal trainer: Trainer Binafsi (never "mkufunzi" or "kocha"): 21 entries
+- Membership: Uanachama: 4 entries
+- FitFlex pass: Pasi ya FitFlex (never "kifurushi"): 7 entries
+- Training plan: Mpango wa mazoezi: 2 entries
 
 Open terminology points for the reviewer (no wording is proposed here):
 

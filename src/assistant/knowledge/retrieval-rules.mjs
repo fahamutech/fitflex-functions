@@ -11,6 +11,7 @@
 //
 // Scores are MATCH POINTS from 0 to 100. They order candidates and are compared with fixed thresholds. They are not
 // probabilities and say nothing about how likely an answer is to be right.
+import { createRequire } from 'node:module';
 import { versionInForce, servableContent, translationProblem, NOT_SERVABLE, KB_LOCALES, needsOwnLanguage } from './knowledge-rules.mjs';
 import { evaluateAvailability, REASONS } from '../product-availability.mjs';
 
@@ -160,7 +161,26 @@ const ACTION_WORDS = Object.freeze({
   app_download: 'download install get android iphone ios',
 });
 export const INTENT_NAMES = Object.freeze(Object.keys(ACTION_WORDS));
-const ACTIONS = Object.fromEntries(Object.entries(ACTION_WORDS).map(([k, v]) => [k, v.split(' ')]));
+const BASE_ACTIONS = Object.fromEntries(Object.entries(ACTION_WORDS).map(([k, v]) => [k, v.split(' ')]));
+/**
+ * AI-2D4 · action words in other languages, supplied by people (intent-action-lexicon.json). Only entries that are
+ * approved, name who supplied and who reviewed them (two different people), and belong to a known intent are read.
+ * The shipped file is empty, so this changes nothing until a native speaker's words are approved. Engineering writes none.
+ * @returns {{ [intent]: string[] }}
+ */
+export function actionLexicon(entries) {
+  const out = {};
+  for (const e of Array.isArray(entries) ? entries : []) {
+    const named = v => typeof v === 'string' && v.trim().length > 1;
+    if (e?.status !== 'approved' || !named(e.suppliedBy) || !named(e.reviewedBy) || e.suppliedBy.trim() === e.reviewedBy.trim()) continue;
+    if (!Object.hasOwn(ACTION_WORDS, e.intent) || typeof e.word !== 'string' || !/^[a-z]{3,}$/.test(e.word)) continue;
+    (out[e.intent] ??= []).push(e.word);
+  }
+  return Object.freeze(out);
+}
+const EMPTY_LEXICON = Object.freeze({});
+const shipped = actionLexicon(createRequire(import.meta.url)('./intent-action-lexicon.json').entries);
+const ACTIVE_LEXICON = Object.keys(shipped).length ? shipped : EMPTY_LEXICON;
 // Said of a pass alone, these already mean "where may I use it"; and these two verbs mean a pass even with no noun.
 const ACCESS_WITH_PASS_ONLY = ['use', 'include', 'accept', 'enter'];
 const MEANS_A_PASS = ['upgrade', 'renew', 'renewal'];
@@ -177,8 +197,10 @@ const says = (words, triggers) => words.some(w => wordForms(w).some(f => trigger
  * The intents a text carries → e.g. ['membership_upgrade']. Empty when it only names a product, or names none.
  * @param {string} text
  */
-export function intentsOf(text) {
+export function intentsOf(text, lexicon = ACTIVE_LEXICON) {
   const words = normalise(text).split(' ').filter(Boolean).map(subjectWord);
+  // With an empty lexicon (as shipped) this is BASE_ACTIONS itself.
+  const ACTIONS = lexicon === EMPTY_LEXICON ? BASE_ACTIONS : Object.fromEntries(INTENT_NAMES.map(n => [n, [...BASE_ACTIONS[n], ...(lexicon[n] ?? [])]]));
   const pass = words.includes('pass') || says(words, MEANS_A_PASS);
   const gym = words.includes('gym');
   const out = [];
@@ -428,7 +450,6 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
 
   const kind = key ? null : requestKind(query);
   if (kind === 'human') return done(OUTCOMES.HUMAN_REQUESTED, { kind: 'handoff' }, { reasonCodes: ['human_requested'] });
-  if (kind === 'unsupported') return done(OUTCOMES.UNSUPPORTED, { kind: 'unsupported' }, { reasonCodes: ['unsupported_request'] });
   if (!key && !asked.asked.length) return done(OUTCOMES.INSUFFICIENT, { kind: 'say_more' }, { reasonCodes: ['no_subject_words'] });
 
   // 1 · every article in force, checked for this caller.
@@ -447,6 +468,11 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
 
   // 2 · only what may be shown is matched.
   const ranked = rank(showable, asked, a => a.searchable, diagnostics.notOffered).filter(c => c.score >= T.plausible);
+  // An instruction to act ("cancel my pass") is not something Flexi does. AI-2D4: unless those very words are the
+  // approved question, or an approved alternative, of an article this caller may be shown; then the article, which
+  // explains how the person does it themselves, is the answer. Nothing else relaxes the refusal.
+  const verbatim = c => EXACT_REASONS.has(c?.matchReason);
+  if (kind === 'unsupported' && !verbatim(ranked[0])) return done(OUTCOMES.UNSUPPORTED, { kind: 'unsupported' }, { reasonCodes: ['unsupported_request'] });
   const brief = c => ({ articleKey: c.articleKey, version: c.version, productKey: c.productKey, score: c.score, matchReason: c.matchReason, matchDetail: c.matchDetail, matchedLocale: c.matchedLocale, servedLocale: c.servedLocale, notice: c.notice });
   diagnostics.candidates = ranked.slice(0, 10).map(brief);
   const pick = c => ({ articleKey: c.articleKey, version: c.version, locale: c.servedLocale, title: c.words.title, question: c.words.question, answer: c.words.answer });
@@ -463,7 +489,10 @@ export function decide({ rows = [], query = '', key = null, filters = {}, locale
     // One word is not enough to be sure what is meant, unless it is exactly an approved question or a key.
     const oneWord = asked.asked.length === 1 && top.score < TIER.alternative;
     const unfocused = ['question_words', 'alternative_words'].includes(top.matchReason) && (top.matchDetail.textCovered ?? 1) < T.focus;
-    const clear = top.score >= T.answer && !tied && !oneWord && !unfocused && (!second || top.score - second.score >= T.lead);
+    // AI-2D4: the approved wording itself, word for word (a stable key, the question, an alternative), needs no lead
+    // over an article that merely shares its subject words: "What is FitFlex?" is that article's question, however
+    // close "Who is FitFlex for?" scores. Two articles holding the same wording are still a tie, and are still asked about.
+    const clear = top.score >= T.answer && !tied && !oneWord && !unfocused && (!second || top.score - second.score >= T.lead || verbatim(top));
     if (clear) {
       return done(OUTCOMES.HIGH_CONFIDENCE, { kind: 'answer', article: pick(top), notice: top.notice }, {
         matched: brief(top), availability: top.availability, reasonCodes: top.notice ? [top.languageGap] : [],

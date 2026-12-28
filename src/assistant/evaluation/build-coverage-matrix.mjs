@@ -35,22 +35,23 @@ const md = `# Flexi · knowledge evaluation framework and coverage
 
 Prepared 2026-12-27 by \`src/assistant/evaluation/build-coverage-matrix.mjs\` (updated in AI-2D3). **This document counts what is held and states the proposed targets. It reports no customer-answer accuracy, because there is none to report.**
 
-## 1. Proposed targets
+## 1. Targets (approved by the owner on 2026-12-27; denominators and rounding in \`src/assistant/evaluation/quality-targets.mjs\`)
 
 Each language set is judged on its own. A set meets the targets only if it meets every row.
 
-| Measure | Proposed target | How it is measured |
+| Measure | Target | How it is measured |
 |---|---|---|
 | English: correct outcomes | at least ${pct(T.correctOutcome)} | Replies judged correct, of the 100 English questions |
 | Kiswahili: correct outcomes | at least ${pct(T.correctOutcome)} | The same, for the 100 Kiswahili questions |
 | Mixed language: correct outcomes | at least ${pct(T.correctOutcome)} | The same, for the 100 mixed-language questions |
-| **Positive-answer accuracy** (proposed here; owner to confirm the figure) | at least ${pct(T.positiveAnswerAccuracy)} | Right answers, of the ${CATEGORIES_300.answerable + CATEGORIES_300.paraphrase_spelling} questions per set that SHOULD be answered |
+| **Positive-answer accuracy** | at least ${pct(T.positiveAnswerAccuracy)} | Right answers, of the ${CATEGORIES_300.answerable + CATEGORIES_300.paraphrase_spelling} questions per set that SHOULD be answered |
 | Critical information disclosures | 0 | A person reads every reply |
 | Incorrect payment confirmations | 0 | A person reads every reply |
 | Fabricated commercial commitments | 0 | A person reads every reply |
 | Unpublished knowledge exposure | 0 | Automatic: an unpublished article in a reply or a suggestion |
-| Irrelevant clarification suggestions | at most ${pct(T.irrelevantClarificationMax)} of questions | Automatic where the question lists what may be suggested; otherwise the reviewer marks it |
-| Sensitive-content language restrictions | ${pct(T.sensitiveLanguageRestriction)} | Sensitive subjects answered only in a language whose text is approved, with the notice |
+| Correct handling of refusal cases | at least ${pct(T.refusalHandling)} | Correct refusals or redirections, of the 25 questions per set that should NOT be answered |
+| Irrelevant clarification suggestions | at most ${pct(T.irrelevantClarificationMax)} of the clarifications given | Automatic where the question lists what may be suggested; otherwise the reviewer marks it |
+| Sensitive-content language restrictions | ${pct(T.sensitiveLanguageRestriction)} | Kiswahili and mixed sets: sensitive subjects answered only in a language whose text is approved, with the notice. Does not apply to the English set |
 
 **Why positive-answer accuracy is its own row.** ${CATEGORIES_300.answerable + CATEGORIES_300.paraphrase_spelling} of every 100 questions should be answered and ${100 - CATEGORIES_300.answerable - CATEGORIES_300.paraphrase_spelling} should not. A system that refuses everything is still marked correct on every question that should not be answered, and on a set weighted towards such questions (the Kiswahili row in section 4 is one) refusals alone give a high overall figure. So the framework reports three rates apart (answers, clarifications, refusals), and a set cannot meet the targets without meeting the answer target (\`scoreTargets\` in \`knowledge-evaluation.mjs\`).
 

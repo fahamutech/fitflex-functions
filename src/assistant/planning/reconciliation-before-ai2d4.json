@@ -1,0 +1,529 @@
+{
+ "note": "Recorded once, on 2026-12-27, by comparing the AI-2D3 workbook (commit 8cb05ee, docs/ai/flexi-ai2d3-kiswahili-review-workbook-2026-12-27.csv) with the latest English. Evidence of the fault; not regenerated.",
+ "compared": 129,
+ "matching": 115,
+ "changed": [
+  "what-is-fitflex.answer",
+  "who-fitflex-is-for.answer",
+  "what-is-a-pass.answer",
+  "upgrade-pass.answer",
+  "pass-expiry.answer",
+  "find-gym.answer",
+  "gyms-for-my-tier.answer",
+  "checkin-how.answer",
+  "payment-failed.answer",
+  "payment-pending.answer",
+  "owner-add-staff.answer",
+  "book-trainer.answer",
+  "record-activity.answer",
+  "corporate-benefit-use.answer"
+ ],
+ "missing": [],
+ "duplicates": [],
+ "workbookKeys": 199,
+ "keys": [
+  "assistant.copy.gymDirectoryOnly",
+  "assistant.copy.gymEligible",
+  "assistant.copy.gymNotCovered",
+  "assistant.copy.gymPartnerUnconfirmed",
+  "assistant.copy.gymsAskArea",
+  "assistant.copy.gymSeveral",
+  "assistant.copy.gymsFound",
+  "assistant.copy.gymsNone",
+  "assistant.copy.gymUnconfirmed",
+  "assistant.copy.gymWhich",
+  "assistant.copy.passes",
+  "assistant.copy.passesNone",
+  "assistant.copy.planActive",
+  "assistant.copy.planExpired",
+  "assistant.copy.planNone",
+  "assistant.copy.visitsLeft",
+  "assistant.copy.visitsUnknown",
+  "assistant.labels.gym",
+  "assistant.labels.gyms",
+  "assistant.labels.myPlan",
+  "assistant.labels.passes",
+  "assistant.copy.gymPartnerSignIn",
+  "assistant.copy.signIn",
+  "assistant.copy.signInShop",
+  "assistant.labels.signIn",
+  "knowledge.reply.signIn",
+  "assistant.copy.payment.approved",
+  "assistant.copy.payment.expired",
+  "assistant.copy.payment.pending",
+  "assistant.copy.payment.rejected",
+  "assistant.copy.payment.unknown",
+  "assistant.copy.paymentsNone",
+  "assistant.copy.paymentsSeveral",
+  "assistant.copy.support",
+  "assistant.labels.myPayments",
+  "assistant.labels.support",
+  "knowledge.reply.handoff",
+  "knowledge.reply.paymentCare",
+  "knowledge.reply.paymentDuplicate",
+  "knowledge.reply.paymentFailed",
+  "knowledge.reply.paymentNoConfirmation",
+  "knowledge.reply.paymentPending",
+  "knowledge.reply.paymentReceipt",
+  "knowledge.reply.paymentRefund",
+  "knowledge.reply.clarifyMany",
+  "knowledge.reply.clarifyOne",
+  "knowledge.reply.noAnswer",
+  "knowledge.reply.sayMore",
+  "assistant.copy.cannotAnswer",
+  "assistant.copy.notForRole",
+  "assistant.copy.rewardsUnavailable",
+  "assistant.copy.unavailable",
+  "assistant.copy.unsupported",
+  "knowledge.reply.notAvailable",
+  "knowledge.reply.notForRole",
+  "knowledge.reply.unavailableNow",
+  "knowledge.reply.unsupported",
+  "article.become-trainer.title",
+  "article.become-vendor.title",
+  "article.book-trainer.title",
+  "article.change-language.title",
+  "article.checkin-how.title",
+  "article.contact-support.title",
+  "article.corporate-benefit-use.title",
+  "article.corporate-join-company.title",
+  "article.corporate-what.title",
+  "article.create-account.title",
+  "article.event-results.title",
+  "article.event-transfer.title",
+  "article.find-gym.title",
+  "article.find-trainer.title",
+  "article.fitflex-app-download.title",
+  "article.gym-badges.title",
+  "article.gym-reviews.title",
+  "article.gyms-for-my-tier.title",
+  "article.how-fitflex-differs-from-membership.title",
+  "article.join-challenge.title",
+  "article.owner-add-staff.title",
+  "article.owner-checkins.title",
+  "article.owner-join.title",
+  "article.owner-kyc.title",
+  "article.owner-photos.title",
+  "article.partner-vs-listed-gym.title",
+  "article.pass-expiry.title",
+  "article.pass-pending.title",
+  "article.payment-failed.title",
+  "article.payment-pending.title",
+  "article.record-activity.title",
+  "article.renew-pass.title",
+  "article.report-problem-gym.title",
+  "article.shop-order-track.title",
+  "article.trainer-plans.title",
+  "article.upgrade-pass.title",
+  "article.vendor-add-product.title",
+  "article.vendor-orders.title",
+  "article.verification-code-not-received.title",
+  "article.what-is-a-pass.title",
+  "article.what-is-fitflex.title",
+  "article.where-fitflex-operates.title",
+  "article.who-fitflex-is-for.title",
+  "article.become-trainer.question",
+  "article.become-vendor.question",
+  "article.book-trainer.question",
+  "article.change-language.question",
+  "article.checkin-how.question",
+  "article.contact-support.question",
+  "article.corporate-benefit-use.question",
+  "article.corporate-join-company.question",
+  "article.corporate-what.question",
+  "article.create-account.question",
+  "article.event-results.question",
+  "article.event-transfer.question",
+  "article.find-gym.question",
+  "article.find-trainer.question",
+  "article.fitflex-app-download.question",
+  "article.gym-badges.question",
+  "article.gym-reviews.question",
+  "article.gyms-for-my-tier.question",
+  "article.how-fitflex-differs-from-membership.question",
+  "article.join-challenge.question",
+  "article.owner-add-staff.question",
+  "article.owner-checkins.question",
+  "article.owner-join.question",
+  "article.owner-kyc.question",
+  "article.owner-photos.question",
+  "article.partner-vs-listed-gym.question",
+  "article.pass-expiry.question",
+  "article.pass-pending.question",
+  "article.payment-failed.question",
+  "article.payment-pending.question",
+  "article.record-activity.question",
+  "article.renew-pass.question",
+  "article.report-problem-gym.question",
+  "article.shop-order-track.question",
+  "article.trainer-plans.question",
+  "article.upgrade-pass.question",
+  "article.vendor-add-product.question",
+  "article.vendor-orders.question",
+  "article.verification-code-not-received.question",
+  "article.what-is-a-pass.question",
+  "article.what-is-fitflex.question",
+  "article.where-fitflex-operates.question",
+  "article.who-fitflex-is-for.question",
+  "article.become-trainer.answer",
+  "article.become-vendor.answer",
+  "article.book-trainer.answer",
+  "article.change-language.answer",
+  "article.checkin-how.answer",
+  "article.contact-support.answer",
+  "article.corporate-benefit-use.answer",
+  "article.corporate-join-company.answer",
+  "article.corporate-what.answer",
+  "article.create-account.answer",
+  "article.event-results.answer",
+  "article.event-transfer.answer",
+  "article.find-gym.answer",
+  "article.find-trainer.answer",
+  "article.fitflex-app-download.answer",
+  "article.gym-badges.answer",
+  "article.gym-reviews.answer",
+  "article.gyms-for-my-tier.answer",
+  "article.how-fitflex-differs-from-membership.answer",
+  "article.join-challenge.answer",
+  "article.owner-add-staff.answer",
+  "article.owner-checkins.answer",
+  "article.owner-join.answer",
+  "article.owner-kyc.answer",
+  "article.owner-photos.answer",
+  "article.partner-vs-listed-gym.answer",
+  "article.pass-expiry.answer",
+  "article.pass-pending.answer",
+  "article.payment-failed.answer",
+  "article.payment-pending.answer",
+  "article.record-activity.answer",
+  "article.renew-pass.answer",
+  "article.report-problem-gym.answer",
+  "article.shop-order-track.answer",
+  "article.trainer-plans.answer",
+  "article.upgrade-pass.answer",
+  "article.vendor-add-product.answer",
+  "article.vendor-orders.answer",
+  "article.verification-code-not-received.answer",
+  "article.what-is-a-pass.answer",
+  "article.what-is-fitflex.answer",
+  "article.where-fitflex-operates.answer",
+  "article.who-fitflex-is-for.answer",
+  "assistant.copy.noInformation",
+  "assistant.copy.orders",
+  "assistant.copy.ordersNone",
+  "assistant.copy.quota",
+  "assistant.copy.rewardsNone",
+  "assistant.copy.sessionEnded",
+  "assistant.copy.shopOpen",
+  "assistant.copy.unknown",
+  "assistant.labels.myOrders",
+  "assistant.labels.shop",
+  "assistant.notices.automated",
+  "assistant.notices.neverShareSecret",
+  "knowledge.reply.englishOnly"
+ ],
+ "drafts": [
+  [
+   "assistant.copy.gymDirectoryOnly",
+   "Gym hii imeorodheshwa kwa ajili ya upatikanaji wa taarifa pekee. Huduma za kujiunga na kuhakiki mahudhurio kupitia FitFlex bado hazijaanza."
+  ],
+  [
+   "assistant.copy.gymEligible",
+   "Ndiyo. Mpango wako wa sasa unakuruhusu kutumia {value1}."
+  ],
+  [
+   "assistant.copy.gymNotCovered",
+   "Mpango wako wa sasa haujumuishi {value1}."
+  ],
+  [
+   "assistant.copy.gymPartnerUnconfirmed",
+   "{value1} ni gym mshirika wa FitFlex, lakini kwa sasa siwezi kuthibitisha kama mpango wako unaijumuisha. Tafadhali angalia kwenye app au wasiliana na timu yetu."
+  ],
+  [
+   "assistant.copy.gymsAskArea",
+   "Unatafuta eneo gani? Kwa mfano Mikocheni au Masaki."
+  ],
+  [
+   "assistant.copy.gymSeveral",
+   "Nimepata gym zaidi ya moja zenye jina hilo. Kila kadi inaonyesha ninachoweza kuthibitisha."
+  ],
+  [
+   "assistant.copy.gymsFound",
+   "Nimepata gym 1 zilizoorodheshwa {value2}. Kila kadi inaonyesha kama ni gym mshirika wa FitFlex au imeorodheshwa kwa taarifa pekee.  ||  Nimepata gym 2 zilizoorodheshwa {value2}. Kila kadi inaonyesha kama ni gym mshirika wa FitFlex au imeorodheshwa kwa taarifa pekee."
+  ],
+  [
+   "assistant.copy.gymsNone",
+   "Bado sina gym iliyoorodheshwa {value1}."
+  ],
+  [
+   "assistant.copy.gymUnconfirmed",
+   "Siwezi kuthibitisha kama {value1} inaweza kutumika kupitia FitFlex."
+  ],
+  [
+   "assistant.copy.gymWhich",
+   "Unamaanisha gym gani? Niambie jina lake nikuangalizie."
+  ],
+  [
+   "assistant.copy.passes",
+   "Hizi ndizo pasi zilizopo kwa sasa. Bei ni kwa shilingi za Tanzania (TSh)."
+  ],
+  [
+   "assistant.copy.passesNone",
+   "Siwezi kupata orodha ya pasi kwa sasa."
+  ],
+  [
+   "assistant.copy.planActive",
+   "Mpango wako {value1} uko hai hadi undefined."
+  ],
+  [
+   "assistant.copy.planExpired",
+   "Mpango wako {value1} umeisha muda."
+  ],
+  [
+   "assistant.copy.planNone",
+   "Sioni mpango ulio hai kwenye akaunti yako."
+  ],
+  [
+   "assistant.copy.visitsLeft",
+   "Umebakiwa na ziara 1.  ||  Umebakiwa na ziara 2."
+  ],
+  [
+   "assistant.copy.visitsUnknown",
+   " Siwezi kuonyesha idadi ya ziara za mpango huu hapa; tafadhali angalia kwenye app."
+  ],
+  [
+   "assistant.labels.gym",
+   "Angalia gym hii"
+  ],
+  [
+   "assistant.labels.gyms",
+   "Angalia gym"
+  ],
+  [
+   "assistant.labels.myPlan",
+   "Mpango wangu"
+  ],
+  [
+   "assistant.labels.passes",
+   "Angalia pasi"
+  ],
+  [
+   "assistant.copy.gymPartnerSignIn",
+   "{value1} ni gym mshirika wa FitFlex. Kuitumia kunategemea mpango wako; ingia kwenye akaunti yako nikuangalizie."
+  ],
+  [
+   "assistant.copy.signIn",
+   "Tafadhali ingia kwenye akaunti yako ili nikuonyeshe taarifa zako."
+  ],
+  [
+   "assistant.copy.signInShop",
+   "Duka la FitFlex ni kwa watumiaji walioingia kwenye akaunti. Tafadhali ingia ili uone bidhaa."
+  ],
+  [
+   "assistant.labels.signIn",
+   "Ingia"
+  ],
+  [
+   "knowledge.reply.signIn",
+   "Tafadhali ingia kwenye akaunti yako ili nikuonyeshe taarifa zako."
+  ],
+  [
+   "assistant.copy.payment.approved",
+   "Malipo yako ya {value1} yamerekodiwa kuwa yameidhinishwa."
+  ],
+  [
+   "assistant.copy.payment.expired",
+   "Ombi lako la malipo ya {value1} liliisha muda kabla ya kukamilika."
+  ],
+  [
+   "assistant.copy.payment.pending",
+   "Ombi lako la malipo ya {value1} bado linasubiri. Halijathibitishwa bado, kwa hiyo mpango wako huenda usionekane."
+  ],
+  [
+   "assistant.copy.payment.rejected",
+   "Ombi lako la malipo ya {value1} halikuidhinishwa. Timu yetu inaweza kukueleza sababu."
+  ],
+  [
+   "assistant.copy.payment.unknown",
+   "Naona ombi la malipo ya {value1}, lakini siwezi kujua hali yake kwa sasa. Sitabashiri; tafadhali omba timu yetu ikuangalizie."
+  ],
+  [
+   "assistant.copy.paymentsNone",
+   "Sioni ombi la malipo la hivi karibuni kwenye akaunti yako. Kama umelipa, timu yetu inaweza kukuangalizia."
+  ],
+  [
+   "assistant.copy.paymentsSeveral",
+   "Una maombi {value1} ya malipo ya hivi karibuni. Kila kadi inaonyesha hali iliyorekodiwa."
+  ],
+  [
+   "assistant.copy.support",
+   "Unaweza kuwasiliana na timu ya FitFlex kupitia ukurasa wa msaada. Sijafungua ombi lolote kwa niaba yako; tafadhali wasiliana nao moja kwa moja."
+  ],
+  [
+   "assistant.labels.myPayments",
+   "Malipo yangu"
+  ],
+  [
+   "assistant.labels.support",
+   "Wasiliana na msaada"
+  ],
+  [
+   "knowledge.reply.handoff",
+   "Unaweza kuwasiliana na timu ya FitFlex kupitia ukurasa wa msaada. Sijafungua ombi lolote kwa niaba yako; tafadhali wasiliana nao moja kwa moja."
+  ],
+  [
+   "knowledge.reply.noAnswer",
+   "Sina taarifa hiyo."
+  ],
+  [
+   "assistant.copy.cannotAnswer",
+   "Siwezi kujibu hilo kwa sasa. Bado unaweza kuwasiliana na timu yetu kupitia ukurasa wa msaada."
+  ],
+  [
+   "assistant.copy.notForRole",
+   "Taarifa hiyo haipatikani kwa aina hii ya akaunti."
+  ],
+  [
+   "assistant.copy.rewardsUnavailable",
+   "Huduma ya zawadi haipatikani kwa sasa."
+  ],
+  [
+   "assistant.copy.unavailable",
+   "Huduma hiyo haipatikani kwa sasa."
+  ],
+  [
+   "assistant.copy.unsupported",
+   "Siwezi kufanya hilo. Ninaweza kutoa taarifa tu: siwezi kufanya malipo wala marejesho, kuidhinisha, kubadilisha akaunti wala kutoa ushauri wa kitabibu. Timu yetu inaweza kukusaidia."
+  ],
+  [
+   "knowledge.reply.notAvailable",
+   "Huduma hiyo haipatikani kwa sasa. Unaweza kuwasiliana na timu ya FitFlex kupitia ukurasa wa msaada. Sijafungua ombi lolote kwa niaba yako; tafadhali wasiliana nao moja kwa moja."
+  ],
+  [
+   "knowledge.reply.notForRole",
+   "Taarifa hiyo haipatikani kwa aina hii ya akaunti."
+  ],
+  [
+   "knowledge.reply.unavailableNow",
+   "Siwezi kujibu hilo kwa sasa. Bado unaweza kuwasiliana na timu yetu kupitia ukurasa wa msaada."
+  ],
+  [
+   "knowledge.reply.unsupported",
+   "Siwezi kufanya hilo. Ninaweza kutoa taarifa tu: siwezi kufanya malipo wala marejesho, kuidhinisha, kubadilisha akaunti wala kutoa ushauri wa kitabibu. Timu yetu inaweza kukusaidia."
+  ],
+  [
+   "assistant.copy.noInformation",
+   "Sina taarifa hiyo."
+  ],
+  [
+   "assistant.copy.orders",
+   "Hizi ni oda zako za hivi karibuni. Kila kadi inaonyesha malipo na delivery kila kimoja peke yake."
+  ],
+  [
+   "assistant.copy.ordersNone",
+   "Sioni oda yoyote ya dukani kwenye akaunti yako."
+  ],
+  [
+   "assistant.copy.quota",
+   "Umefikia kikomo kwa sasa. Tafadhali jaribu tena baadaye, au wasiliana na timu yetu."
+  ],
+  [
+   "assistant.copy.rewardsNone",
+   "Bado huna kadi ya stempu."
+  ],
+  [
+   "assistant.copy.sessionEnded",
+   "Kipindi chako kimeisha. Tafadhali ingia tena."
+  ],
+  [
+   "assistant.copy.shopOpen",
+   "Unaweza kuangalia bidhaa kwenye duka ndani ya app."
+  ],
+  [
+   "assistant.copy.unknown",
+   "Sina uhakika na hilo, na sitaki kubashiri. Unaweza kuuliza kuhusu gym, pasi, mpango wako, malipo au oda, au uwasiliane na timu yetu."
+  ],
+  [
+   "assistant.labels.myOrders",
+   "Oda zangu"
+  ],
+  [
+   "assistant.labels.shop",
+   "Fungua duka"
+  ],
+  [
+   "assistant.notices.automated",
+   "(see source)"
+  ],
+  [
+   "assistant.notices.neverShareSecret",
+   "Tafadhali usiandike PIN, nenosiri wala OTP yako hapa. FitFlex haitakuomba kamwe kwenye chat."
+  ]
+ ],
+ "placeholders": [
+  [
+   "assistant.copy.gymEligible",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.gymNotCovered",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.gymPartnerUnconfirmed",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.gymsFound",
+   "{value2}"
+  ],
+  [
+   "assistant.copy.gymsNone",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.gymUnconfirmed",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.planActive",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.planExpired",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.gymPartnerSignIn",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.payment.approved",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.payment.expired",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.payment.pending",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.payment.rejected",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.payment.unknown",
+   "{value1}"
+  ],
+  [
+   "assistant.copy.paymentsSeveral",
+   "{value1}"
+  ]
+ ],
+ "plural": [
+  "assistant.copy.gymsFound",
+  "assistant.copy.visitsLeft"
+ ]
+}

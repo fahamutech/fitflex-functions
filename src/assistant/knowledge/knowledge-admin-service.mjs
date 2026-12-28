@@ -405,7 +405,7 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
   /**
    * What would Flexi say? A dry run of retrieval for a made-up caller under stated assumptions.
    *   body: { query?, key?, locale?, as?: 'guest' | 'member' | 'gym_owner' | 'trainer' | 'vendor', filters?,
-   *           assume?: { environment?, controls?: { NAME: boolean }, products?: { key: { classification?, confirmation? } },
+   *           assume?: { environment?, controls?: { NAME: boolean }, products?: { key: { classification?, confirmation?, confirmationLevel?, commercialContent? } },
    *                      pilotMember?: boolean, eligible?: boolean, commerciallyAvailable?: boolean } }
    * The caller is invented here ({ sub: 'simulated' }): no account is looked up, no customer table is read, and the
    * signed-in staff member's own privileges are not used. Assumptions live for this one call; no switch, setting or
@@ -433,12 +433,15 @@ export function createKnowledgeAdminService({ store, retrieval, db, readPermissi
       if (change?.classification != null && !CLASSIFICATIONS.includes(change.classification)) return fail('assume.products.classification', 400, { allowed: CLASSIFICATIONS });
       if (change?.confirmation != null && !CONFIRMATION_STATES.includes(change.confirmation)) return fail('assume.products.confirmation', 400, { allowed: CONFIRMATION_STATES });
       if (change?.confirmationLevel != null && !CONFIRMATION_LEVEL_NAMES.includes(change.confirmationLevel)) return fail('assume.products.confirmationLevel', 400, { allowed: CONFIRMATION_LEVEL_NAMES });
+      if (change?.commercialContent != null && (typeof change.commercialContent !== 'boolean' || change.confirmationLevel == null)) return fail('assume.products.commercialContent', 400, { needs: 'a boolean, together with confirmationLevel' });
       register[key] = {
         ...PRODUCT_REGISTER[key],
         ...(change?.classification ? { classification: change.classification } : {}),
         ...(change?.confirmation ? { confirmation: { status: change.confirmation, by: 'simulation' } } : {}),
         // A level is a confirmation at that level, for this one request.
-        ...(change?.confirmationLevel ? { confirmation: { status: 'confirmed', level: change.confirmationLevel, by: 'simulation' } } : {}),
+        // AI-2D4: `commercialContent` stands for the SEPARATE commercial confirmation an educational-level entry
+        // needs before commercially sensitive content may be served. Assumed for this one request, like the level.
+        ...(change?.confirmationLevel ? { confirmation: { status: 'confirmed', level: change.confirmationLevel, by: 'simulation', ...(change.commercialContent === true ? { commercialContent: true } : {}) } } : {}),
       };
     }
     const realEnvironment = resolveEnvironment().environment;

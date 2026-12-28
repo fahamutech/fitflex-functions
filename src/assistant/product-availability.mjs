@@ -68,6 +68,8 @@ export const CONFIRMATION_STATES = Object.freeze(['unconfirmed', 'confirmed', 'd
  *   transactional  + initiate_action
  * A level counts only on a `confirmed` entry. A confirmed entry that records a level is held to it for EVERY
  * permission; an entry without one behaves as it always has. No entry in the shipped register records a level.
+ * A level of `educational` (or `restricted`) never releases commercially sensitive content by itself: that needs
+ * `commercialContent: true` recorded on the same entry, a separate decision (AI-2D4, owner brief §7).
  */
 export const CONFIRMATION_LEVELS = Object.freeze({
   restricted: Object.freeze([]),
@@ -157,7 +159,13 @@ export function confirmationOf(product) {
   const level = c?.level == null || status !== 'confirmed' ? null : (Object.hasOwn(CONFIRMATION_LEVELS, c.level) ? c.level : 'restricted');
   const listed = Array.isArray(c?.confirmedFor) && c.confirmedFor.length ? c.confirmedFor : null;
   const inLevel = permission => !level || CONFIRMATION_LEVELS[level].includes(permission);
-  return { status, level, covers: permission => status === 'confirmed' && inLevel(permission) && (!listed || listed.includes(permission)) };
+  // AI-2D4 (owner brief §7): a GENERAL confirmation at the educational level (or below) is not a commercial go-ahead.
+  // Commercially sensitive content then needs its own recorded commercial confirmation on the entry
+  // (`commercialContent: true`), beside the article's own enhanced approval. An entry with no level, or with a level
+  // that already covers offers (discovery and above), behaves as it always has. This can only take away.
+  const general = level === 'restricted' || level === 'educational';
+  const coversCommercialContent = status === 'confirmed' && (!general || c?.commercialContent === true);
+  return { status, level, coversCommercialContent, covers: permission => status === 'confirmed' && inLevel(permission) && (!listed || listed.includes(permission)) };
 }
 
 /**
@@ -255,7 +263,7 @@ export function evaluateAvailability({
     // One partner's terms and internal rules are never served; commercial content waits for the business.
     const sensitivity = knowledge?.sensitivity ?? 'public';
     if (sensitivity === 'partner_confidential' || sensitivity === 'internal') reasons.push(R.CONFIDENTIAL_CONTENT);
-    else if (sensitivity === 'commercial' && !confirmation.covers(permission)) reasons.push(R.BUSINESS_UNCONFIRMED);
+    else if (sensitivity === 'commercial' && (!confirmation.covers(permission) || !confirmation.coversCommercialContent)) reasons.push(R.BUSINESS_UNCONFIRMED);
     else if (sensitivity !== 'public' && sensitivity !== 'commercial') reasons.push(R.CONFIDENTIAL_CONTENT);
     // An answer that recommends is a recommendation, whatever permission was asked for.
     const does = knowledge?.capability ?? 'explain';

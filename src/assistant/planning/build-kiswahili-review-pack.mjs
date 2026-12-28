@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COPY } from '../copy.mjs';
+import { fieldHash } from './knowledge-draft-source.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const INVENTORY = 'docs/ai/flexi-kiswahili-review-inventory-2026-12-27.csv';
@@ -73,9 +74,11 @@ for (const r of all.filter(x => x.Priority !== 'P3')) {
   if (!sw) findings.noDraft += 1;
   pack.push({
     'Unique key': r['Unique key'], Priority: r.Priority, 'English wording': en, 'Existing Kiswahili draft': sw || '(none: to be supplied by a human translator)',
-    Context: r.Context + (underRevision ? ' · ENGLISH UNDER REVISION (revision 1 proposes new wording): do not translate until the English is approved' : ''),
+    Context: r.Context + (underRevision ? ' · This English is the revision 1 wording (it replaced the first draft). It is proposed, not approved: translate only after the English is approved' : ''),
     Variables: ve.join(' ') || 'none', 'Singular / plural': pluralNote || 'none', Terminology: r['Proposed terminology'] || '',
     'Reviewer decision (accept / correct / reject)': '', 'Corrected text': '', 'Approval status': r['Approval status'],
+    // AI-2D4: which English this row was exported from. For a sentence built in code the hash is of the sentence as shown here.
+    'English source version': r['English source version'] ?? '', 'English source hash': fieldHash(en).slice(0, 12),
   });
 }
 // ── repeated English across the whole inventory (keys stay separate) ──
@@ -120,7 +123,7 @@ Prepared 2026-12-27 from \`${INVENTORY}\` by \`src/assistant/planning/build-kisw
 |---|---:|
 | With an existing Kiswahili draft to check (P1) | ${pack.length - findings.noDraft} |
 | With no draft: to be supplied by a human translator (P2) | ${findings.noDraft} |
-| P2 answers whose English is under revision (translate only after the English is approved) | ${findings.underRevision} |
+| P2 answers shown in their revision 1 wording (the first wording is superseded; translate only after the English is approved) | ${findings.underRevision} |
 | With variables | ${packVars.length} |
 | With a singular and a plural form in English | ${findings.plural.length} |
 

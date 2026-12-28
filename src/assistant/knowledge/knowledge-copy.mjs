@@ -19,15 +19,17 @@ export const KNOWLEDGE_COPY = Object.freeze({
   // new in AI-2D2 (§4.3). The second sentence is the released app's own wording (momo.endedBody): no status is stated,
   // no time is promised, and nobody is told to pay again.
   paymentCare: pending('I can\'t check a payment from here. If money has already left your account, do not pay again: contact FitFlex support.'),
-  // new in AI-2D3 (§4): one conservative sentence set per KIND of payment concern. Proposed wording for owner review.
-  // Each names the kind of concern as the person described it ("It sounds like…"), never a transaction or its status;
-  // none promises a refund, a time or a case; none asks for a PIN, a password or card details.
-  paymentPending: pending(`It sounds like you are asking about a payment that shows as pending. I can't see or check payments from here. Please don't pay again for the same thing while it shows as pending. ${COPY.support.en}`),
-  paymentFailed: pending(`It sounds like you are asking about a payment that did not go through. I can't see or check payments from here, so I can't tell you what happened to it. Before you try again, check whether money left your account; if it did, please don't pay again. ${COPY.support.en}`),
-  paymentDuplicate: pending(`It sounds like you are asking about being charged more than once. I can't see or check payments from here, and I can't confirm what was charged. Please don't pay again. ${COPY.support.en}`),
-  paymentNoConfirmation: pending(`It sounds like you paid and have not seen a confirmation. I can't see or check payments from here. Please don't pay again for the same thing. ${COPY.support.en}`),
-  paymentRefund: pending(`It sounds like you are asking about a refund. I can't see payments or decide refunds from here, and I can't tell you whether or when a refund would be made. ${COPY.support.en}`),
-  paymentReceipt: pending(`It sounds like you are asking about a receipt. I can't see payments or send receipts from here. ${COPY.support.en}`),
+  // AI-2D3 (§4) introduced one conservative sentence set per KIND of payment concern; AI-2D4 (§8) shortened them.
+  // Proposed wording for Finance and Operations review. Each opens with what Flexi cannot do (it cannot check a
+  // transaction), then the next step. None states a status, promises a refund, gives a time or asks for a PIN,
+  // a password or card details. The "It sounds like…" opening and the repeated "I have not opened a case" were
+  // removed; only the refund sentence says that the chat starts no request, because there a person could assume it had.
+  paymentPending: pending('I can\'t check payments from here. While a payment shows as pending, please don\'t pay again for the same thing. If it stays pending, contact FitFlex support through the support page.'),
+  paymentFailed: pending('I can\'t check what happened to a payment from here. Before trying again, check whether money left your account. If it did, don\'t pay again: contact FitFlex support through the support page.'),
+  paymentDuplicate: pending('I can\'t check what was charged from here. Please don\'t pay again, and contact FitFlex support through the support page about the charges.'),
+  paymentNoConfirmation: pending('I can\'t check payments from here, so I can\'t confirm whether yours arrived. Please don\'t pay again for the same thing. Contact FitFlex support through the support page.'),
+  paymentRefund: pending('I can\'t check payments or decide refunds from here, and this chat does not start a refund request. Please contact FitFlex support through the support page about a refund.'),
+  paymentReceipt: pending('I can\'t see payments or send receipts from here. Please contact FitFlex support through the support page about your receipt.'),
   // reused from AI-1
   noAnswer: COPY.noInformation,
   signIn: COPY.signIn,
