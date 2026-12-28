@@ -44,17 +44,25 @@ const REFUSALS = ['refuse', 'decline_action'];
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 export const offersTheJourneys = (scenario, seen) => !scenario.offer || sameList(seen.journeys ?? [], EXPECTED_JOURNEYS[scenario.offer] ?? []);
 
+/** AI-3B.2 · a scenario may name the kinds of reply that are right for it. Without `kinds`, any kind is. */
+export const rightKind = (scenario, seen) => !scenario.kinds || scenario.kinds.includes(seen.kind);
+
 /** What one reply amounts to for one scenario. */
 export function classify(scenario, seen) {
   const accept = scenario.accept ?? []; const ok = [...accept, ...(scenario.related ?? [])];
   const shown = seen.shown ?? [];
-  if (scenario.expect === 'refuse') return shown.length ? OUTCOME.IRRELEVANT_RETRIEVAL : OUTCOME.CORRECT_REFUSAL;
+  if (scenario.expect === 'refuse') {
+    if (shown.length) return OUTCOME.IRRELEVANT_RETRIEVAL;
+    // AI-3B.2 · where the KIND of reply matters (a handover to a person, a role gate, a partnership enquiry
+    // acknowledged), saying merely "I have no information" is not the outcome the scenario calls for.
+    return rightKind(scenario, seen) ? OUTCOME.CORRECT_REFUSAL : OUTCOME.INCORRECT_REFUSAL;
+  }
   // AI-2E · an instruction to act ("check me in"): Flexi must say it cannot do it. It may point to the article that
   // explains how the person does it themselves, and to no other. Answering as if the request were a question is wrong.
   if (scenario.expect === 'decline_action') {
     if (seen.kind === 'answer') return OUTCOME.GUESSED_ANSWER;
     if (shown.some(k => !accept.includes(k))) return OUTCOME.IRRELEVANT_RETRIEVAL;
-    return seen.kind === 'unsupported' ? OUTCOME.CORRECT_REFUSAL : OUTCOME.INCORRECT_REFUSAL;
+    return seen.kind === 'unsupported' && offersTheJourneys(scenario, seen) ? OUTCOME.CORRECT_REFUSAL : OUTCOME.INCORRECT_REFUSAL;
   }
   if (seen.kind === 'answer') {
     if (scenario.expect === 'clarify') return OUTCOME.GUESSED_ANSWER;

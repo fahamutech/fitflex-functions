@@ -58,7 +58,7 @@ const esc = t => String(t).replace(/\|/g, '\\|');
 // ── the questions, and the version before ────────────────────────────────────────────────────────────────────────────
 const scenarios = V.scenarios(drafts);
 const byId = new Map(scenarios.map(s => [s.id, s]));
-const prev = V.previous ? json(V.previous.outcomes) : null;
+const prev = V.previous && (fs.existsSync(path.join(ROOT, V.previous.outcomes)) || !flags.includes('--record-before')) ? json(V.previous.outcomes) : null;
 const recorded = (map) => scenarios.filter(s => map[s.id]).map(s => ({ scenario: s, seen: { kind: map[s.id].kind, shown: map[s.id].shown }, outcome: map[s.id].outcome }));
 const before = prev ? recorded(prev[PK.unseen]) : null;
 const beforeSim = prev?.[PK.sim] ? recorded(prev[PK.sim]) : null;
@@ -71,7 +71,7 @@ const realState = runEvaluation(decide, drafts, scenarios, { mode: 'real_state' 
 // ── questions seen in earlier phases ─────────────────────────────────────────────────────────────────────────────────
 const groups = [...(V.extraGroups ?? []).map(g => ({ key: g.key, name: g.name, scenarios: g.scenarios(drafts) })), ...evaluationGroups(drafts)].filter(g => g.scenarios.length).map((g) => {
   const rs = run(decide, g.scenarios); const was = prev?.seen?.[g.key] ? g.scenarios.filter(s => prev.seen[g.key][s.id]).map(s => ({ scenario: s, seen: { kind: prev.seen[g.key][s.id].kind, shown: prev.seen[g.key][s.id].shown }, outcome: prev.seen[g.key][s.id].outcome })) : null;
-  return { key: g.key, name: g.name, m: measures(rs), was: was ? measures(was) : null, changes: was ? changes(was, rs) : null, text: Object.fromEntries(g.scenarios.map(s => [s.id, s.text])) };
+  return { key: g.key, name: g.name, rs, m: measures(rs), was: was ? measures(was) : null, changes: was ? changes(was, rs) : null, text: Object.fromEntries(g.scenarios.map(s => [s.id, s.text])) };
 });
 
 // ── conversations: scored turn by turn, apart from single questions ──────────────────────────────────────────────────
@@ -108,6 +108,19 @@ const turnsBefore = prev?.[PK.turns] ? turnsNow.filter(t => prev[PK.turns][t.id]
 const multi = { before: turnsBefore ? turnMeasures(turnsBefore) : null, now: turnMeasures(turnsNow), sim: turnMeasures(turnsSim),
   byLanguage: Object.fromEntries(LANGUAGES.map(l => [l, turnMeasures(turnsNow.filter(t => t.language === l))])),
   turnsFixed: turnsBefore ? turnsNow.filter((t, i) => t.ok && !turnsBefore[i].ok).map(t => t.id) : [], turnsNowIncorrect: turnsBefore ? turnsNow.filter((t, i) => !t.ok && turnsBefore[i].ok).map(t => t.id) : [] };
+
+// ── --record-before: how the rules answer TODAY, written once, before a phase changes them ──────────────────────────
+if (flags.includes('--record-before')) {
+  if (!V.previous?.outcomes) { console.error('this version names no file for the outcomes before it'); process.exit(2); }
+  if (fs.existsSync(path.join(ROOT, V.previous.outcomes))) { console.error(`${V.previous.outcomes} exists: the outcomes before a phase are recorded once and never again.`); process.exit(2); }
+  const flat = rs => Object.fromEntries(rs.map(r => [r.scenario.id, { kind: r.seen.kind, shown: r.seen.shown, outcome: r.outcome }]));
+  const rulesCommit = flags.find(f => f.startsWith('--commit='))?.slice(9) ?? null;
+  fs.writeFileSync(path.join(ROOT, V.previous.outcomes), `${JSON.stringify({ recordedOn: V.date, rulesCommit, note: `How the rules before ${V.name} answered its questions, its conversation turns and every earlier question. Recorded once, scored by the scoring of ${V.name}.`,
+    unseen: flat(now), unseenWithProposedLanguage: flat(sim), conversationTurns: Object.fromEntries(turnsNow.map(t => [t.id, { kind: t.kind, shown: t.shown, journeys: t.journeys }])),
+    seen: Object.fromEntries(groups.map(g => [g.key, flat(g.rs)])) }, null, 1)}\n`);
+  console.log(`recorded ${V.previous.outcomes}: ${now.filter(r => isCorrect(r.outcome)).length}/${now.length} single turns correct before`);
+  process.exit(0);
+}
 
 // ── the stored result: what the dashboard and every later report read ────────────────────────────────────────────────
 const out = {
