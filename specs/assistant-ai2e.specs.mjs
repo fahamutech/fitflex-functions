@@ -277,8 +277,9 @@ test('AI-3A preparation: no model, provider, key or network call exists; nothing
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.ok(!Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some(d => /openai|anthropic|cohere|langchain|genai|mistral|ollama|pinecone|weaviate/i.test(d)), 'no AI provider package was added');
   const importers = execFileSync('grep', ['-rl', 'intent-reader', 'src', 'functions'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(f => !f.startsWith('src/assistant/intent/'));
-  // AI-3A: the staff-only comparison lab is the one user; no customer path, route handler or job imports it.
-  assert.deepEqual(importers, ['src/assistant/knowledge/review-workspace-ai3a.mjs'], 'only the staff comparison lab uses the reader');
+  // AI-3A: the staff-only comparison lab is the one user in the product; the other two are the offline evaluation
+  // builder and the list of pinned file hashes, which names the file. No customer path, route handler or job imports it.
+  assert.deepEqual(importers.sort(), ['src/assistant/evaluation/ai3a-evaluated-config.json', 'src/assistant/evaluation/build-ai3a-evaluation.mjs', 'src/assistant/knowledge/review-workspace-ai3a.mjs'], 'only the staff comparison lab and the offline evaluation use the reader');
   const doc = fs.readFileSync(path.join(root, 'docs/ai/flexi-ai2e-ai3a-architecture-comparison-2026-12-28.md'), 'utf8');
   assert.match(doc, /No AI model\s+was connected/);
   assert.match(doc, /Architecture C[^.]*was \*\*not run\*\*/);
