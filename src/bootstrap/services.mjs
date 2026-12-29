@@ -268,6 +268,7 @@ import { createReviewWorkspace } from '../assistant/knowledge/review-workspace-s
 import { createReviewWorkspaceAi3a } from '../assistant/knowledge/review-workspace-ai3a.mjs';
 import { createReviewWorkspaceAi3b } from '../assistant/knowledge/review-workspace-ai3b.mjs';
 import { ai3bWordingEntries } from '../assistant/planning/ai3b-customer-wording.mjs';
+import { ai3b2WordingEntries } from '../assistant/planning/ai3b2-customer-wording.mjs';
 import { PRODUCT_REGISTER } from '../assistant/product-availability.mjs';
 import { RUNTIME_CONTROL_NAMES, wireRuntimeProbes } from '../assistant/runtime-controls.mjs';
 import knexFactory from 'knex';
@@ -2140,7 +2141,7 @@ export const assistantReviewWorkspace = createReviewWorkspace({
 // states, reviewer assignment and the UAT summary. Staff only, same switch and permissions; no model is called.
 export const assistantReviewWorkspaceAi3a = createReviewWorkspaceAi3a({
   db, admin: assistantKnowledgeAdminService, base: assistantReviewWorkspace, readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
-  extraEntries: ai3bWordingEntries,
+  extraEntries: () => [...ai3bWordingEntries(), ...ai3b2WordingEntries()],
 });
 // AI-3B.1: the customer-facing copy of the preview, the reconciled translation dashboard, the Kiswahili engineering
 // review, and the model connector's status and comparison lab. Staff only, same switch and permissions. The model

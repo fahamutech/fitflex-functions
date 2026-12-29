@@ -21,6 +21,7 @@ import { decide } from './retrieval-rules.mjs';
 import { customerReply } from './knowledge-copy.mjs';
 import { JOURNEY_SETS } from './registration-intent.mjs';
 import { customerUiCopy, WORDING_CATEGORIES, categoryOfKey } from '../planning/ai3b-customer-wording.mjs';
+import { customerUiCopyAi3b2, PERSONA_STARTERS } from '../planning/ai3b2-customer-wording.mjs';
 import { currentDrafts } from '../planning/knowledge-draft-source.mjs';
 import { fixtureRow } from '../evaluation/real-draft-evaluation.mjs';
 import { syntheticCollection, withinCollection } from '../evaluation/synthetic-evaluation-collection.mjs';
@@ -74,11 +75,19 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
     const options = await lab.previewOptions(user);
     if (options.error) return options;
     const copy = customerUiCopy();
-    const text = Object.entries(copy.organisationStarters).map(([k, v]) => ({ id: k, text: v }));
+    // AI-3B.2 (§4): the greeting and the starters are chosen for the persona. A starter is an article's own question (only
+    // where that draft exists) or a plain question; either way it is sent as the person's message and decided by the rules.
+    const more = customerUiCopyAi3b2();
+    const rows = await lab.setting('draft').then(x => x.rows ?? []);
+    const sw = new Map((await lab.entryViews()).map(e => [e.key, e.workingText ?? e.aiDraft?.text ?? null]));
+    const own = (key) => { const en = rows.find(r => r.articleKey === key)?.versions[0].translations.find(t => t.locale === 'en')?.question; return en ? { id: key, articleKey: key, text: { en, sw: sw.get(`article.${key}.question`) ?? null } } : null; };
+    const asked = (s) => { const v = s.from === 'ai3b' ? copy.organisationStarters[s.q] : more.starterQuestions[s.q]; return v ? { id: s.q, text: v } : null; };
+    const starters = Object.fromEntries(Object.entries(PERSONA_STARTERS).map(([persona, list]) => [persona, list.map(s => (s.a ? own(s.a) : asked(s))).filter(Boolean)]));
     return { ...options, staffOnly: true,
-      customer: copy,
-      // An organisation enquiry is asked signed out. Its starters are questions, not articles: each is decided by the rules when tapped.
-      starters: { ...options.starters, organisation: text },
+      customer: { ...copy, ui: { ...copy.ui, ...more.ui } },
+      greetings: Object.fromEntries(Object.keys(PERSONA_STARTERS).map(p => [p, more.ui[`greeting_${p}`]])),
+      starters,
+      avatar: { asset: '/brand/fitflex-icon.png', source: 'The existing FitFlex mark (public/brand). No new artwork or colour.' },
       roles: [{ key: 'guest', as: 'guest', name: 'Guest' }, { key: 'member', as: 'member', name: 'Gym member' }, { key: 'gym_owner', as: 'gym_owner', name: 'Gym owner' }, { key: 'trainer', as: 'trainer', name: 'Personal trainer' },
         { key: 'vendor', as: 'vendor', name: 'Vendor' }, { key: 'organisation', as: 'guest', name: 'Organisation enquiry' }].filter(r => Object.hasOwn(SIMULATED_CALLERS, r.as)),
       journeys: Object.fromEntries(Object.entries(JOURNEY_SETS).map(([set, list]) => [set, list.map(j => j.code)])),

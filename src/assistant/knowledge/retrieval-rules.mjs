@@ -749,7 +749,7 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
       return done(OUTCOMES.MULTIPLE_PLAUSIBLE, { kind: 'clarify', about: frame.head, options: options.map(option) }, { reasonCodes: ['thing_named_nothing_asked'], conflict: false });
     }
   }
-  // AI-3B.2 (§3) · a question that belongs to another role. "Who checked in at my gym today?" from someone who is not
+  // AI-3B.2 (§3) · a question that belongs to another role. A question about who visited a gym, from someone who is not
   // signed in as that gym's owner shares its words with the member's article on checking in, and must not be answered
   // with it. Articles withheld ONLY for sign-in or role are read the same way as the ones that may be shown; when one of
   // them asks everything the showable best asks AND something more of what was asked, the question is that article's,
