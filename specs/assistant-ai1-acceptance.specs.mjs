@@ -765,7 +765,7 @@ test('AC-25: nothing existing uses the assistant, and it adds no route', () => {
   for (const file of assistantFiles()) assert.doesNotMatch(source(file), /\bonRequest\b|\bonGuard\b|method:\s*'(get|post|put|delete)'/, file);
   assert.deepEqual(readdirSync(join(root, 'functions')).filter(f => /assistant|flexi|\bai\b/i.test(f)), ['assistant-knowledge-admin.mjs', 'assistant-knowledge-tester.mjs']);
   const testerRoutes = readFileSync(join(root, 'functions', 'assistant-knowledge-tester.mjs'), 'utf8');
-  assert.match(testerRoutes, /chain\(requireAiKnowledgeAdmin, requireUatBackend, requireAuth\('admin'\), requireAcl\('knowledge_test'\)\)/);
+  assert.match(testerRoutes, /chain\(requireAiKnowledgeAdmin, requireAuth\('admin'\), requireAcl\('knowledge_test'\), requireUatBackend\)/);
   assert.equal([...testerRoutes.matchAll(/onGuard:/g)].length, 1, 'one guard, shared by every tester route');
   // Every route in that file is an /admin route behind the default-off switch, the admin sign-in and the ACL.
   const routes = readFileSync(join(root, 'functions', 'assistant-knowledge-admin.mjs'), 'utf8');

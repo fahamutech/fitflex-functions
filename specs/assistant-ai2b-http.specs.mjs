@@ -166,8 +166,11 @@ test('switch off (the default): every route answers 404 feature_disabled to ever
   } finally { for (const name of AI_SWITCHES) delete process.env[name]; }
 });
 
-test('the tester routes do not exist on a backend that is not UAT, whoever asks', async () => {
-  for (const r of ROUTES.filter(isTester)) for (const as of [null, 'viewer', 'superadmin']) { const out = await hit(r, as); assert.deepEqual([out.status, out.body], [404, { error: 'not_found' }], r.join(' ')); }
+test('the tester routes let nobody through on a backend that is not UAT, whoever asks', async () => {
+  // The permission is checked first (the rule for every /admin route), then the backend. A super admin holds every
+  // permission, so theirs is the case that proves the UAT check itself.
+  const refused = [[null, 401, 'unauthenticated'], ['viewer', 403, 'acl_forbidden'], ['superadmin', 404, 'not_found']];
+  for (const r of ROUTES.filter(isTester)) for (const [as, status, error] of refused) { const out = await hit(r, as); assert.deepEqual([out.status, out.body.error], [status, error], `${r.join(' ')} as ${as}`); }
 });
 
 test('the staff API works with every customer-facing AI switch off, and turns none on', async () => {
