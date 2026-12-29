@@ -748,7 +748,7 @@ test('fan-out: an account gets in-app + SMS (WhatsApp dormant); someone without 
   assert.deepEqual(types, ['buyer:gym_pass_active', 'friend:gym_pass_added']);
   const added = k.sent.notify.find(n => n.userId === friend.id).message;
   assert.ok(added.body.includes('Squad') && added.body.includes('Buyer Bee'));
-  assert.ok(added.data.titleSw.startsWith('[SW pending review]') && added.data.bodyEn === added.body, 'both languages are kept with the notice');
+  assert.ok(added.data.titleSw === 'Umepata pasi ya gym' && added.data.bodyEn === added.body, 'both languages are kept with the notice');
   // WhatsApp was tried first (dormant) and SMS carried it
   assert.equal(k.sent.whatsapp.length, 2, 'WhatsApp is attempted for the account and for the phone invite');
   const smsToFriend = k.sent.sms.find(s => s.phone === friend.phone);
