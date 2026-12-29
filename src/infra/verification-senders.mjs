@@ -108,7 +108,7 @@ function resendEmail() {
       try {
         const response = await fetch('https://api.resend.com/emails', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          headers: { 'Content-Type': 'application/json', 'User-Agent': 'fitflex-backend', Authorization: `Bearer ${apiKey}` },
           body: JSON.stringify({ from, to: [to], subject, text, ...(html ? { html } : {}), reply_to: replyTo }),
         });
         if (response.ok) return { ok: true };
