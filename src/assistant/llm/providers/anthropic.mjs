@@ -13,6 +13,7 @@
 //   usage               usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens
 //   errors              { type: "error", error: { type, message } }; 429 rate_limit_error (a spend-cap 429 has no retry-after
 //                       and is not retried), 529 overloaded_error; request id in the `request-id` header
+//   retry               `x-should-retry: false` means do not retry (re-read 2026-12-29)
 //   price               USD 0.10 per million input tokens, USD 0.50 per million output tokens (prompts up to 100K tokens)
 export const ANTHROPIC = Object.freeze({
   name: 'anthropic', defaultModel: 'claude-haiku-5-5', endpoint: 'https://api.anthropic.com/v1/messages', apiVersion: '2026-10-21',
@@ -48,7 +49,8 @@ export function readResponse({ status, json, headers = {} }) {
     const type = typeof json?.error?.type === 'string' ? json.error.type : 'unknown_error';
     const spendCap = json?.error?.details?.error_code === 'enforced_spend_limit_reached';
     const retryAfter = Number(headers['retry-after']);
-    const retryable = !spendCap && (status === 429 || status === 529 || status === 500 || status === 503 || status === 504) && !(status === 429 && !Number.isFinite(retryAfter));
+    const told = String(headers['x-should-retry'] ?? '').toLowerCase(); // the provider's own instruction, followed when it says no
+    const retryable = !spendCap && told !== 'false' && (status === 429 || status === 529 || status === 500 || status === 503 || status === 504) && !(status === 429 && !Number.isFinite(retryAfter));
     return { ok: false, reason: spendCap ? 'provider_spend_cap' : `http_${status}_${type}`.slice(0, 60), retryable, retryAfterMs: Number.isFinite(retryAfter) ? Math.min(retryAfter * 1000, 10000) : null, usage, requestId };
   }
   if (json?.stop_reason !== 'end_turn') return { ok: false, reason: `stopped_${String(json?.stop_reason ?? 'unknown').slice(0, 40)}`, retryable: false, retryAfterMs: null, usage, requestId };

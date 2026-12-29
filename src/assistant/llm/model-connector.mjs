@@ -14,6 +14,10 @@
 //   8  the request fits the input limit                  FLEXI_MODEL_MAX_INPUT_TOKENS
 //   9  the rate limit has room                           FLEXI_MODEL_RATE_PER_MINUTE
 //  10  the trial request limit has room                  FLEXI_MODEL_TRIAL_REQUEST_LIMIT       (default 0: no request is allowed)
+//      AI-3B.2: 9 and 10 count REQUESTS SENT TO A PROVIDER, so a retry counts. Every attempt a consultation may make is
+//      reserved in the ledger before the first one is sent, and both limits are kept in the ledger (the database in the
+//      staff lab and the trial), so they hold across processes, simultaneous requests and restarts.
+//  12  the emergency stop in the ledger is not set       (AssistantModelControl; set from the staff screen, effective at once)
 //  11  the combined spending cap has room for the WORST case of this call
 //                                                        FLEXI_MODEL_SPEND_CAP_USD             (default 0: nothing may be spent)
 // The cap is combined: one ledger for every provider. Money is reserved before the call and settled after it, so two
@@ -80,17 +84,31 @@ const round6 = n => Math.round(n * 1e6) / 1e6;
  * `record` is the audit record (codes and numbers only); the database ledger stores it, this one ignores it.
  *   totals()                                       → { requests, spentUsd, reservedUsd }
  */
-export function createMemoryLedger() {
-  let requests = 0; let spent = 0; const held = new Map(); let seq = 0;
+export function createMemoryLedger({ now = () => Date.now() } = {}) {
+  let spent = 0; const held = new Map(); const rows = []; let seq = 0; let stop = false;
   const reserved = () => [...held.values()].reduce((a, b) => a + b, 0);
+  const requests = () => rows.reduce((a, r) => a + r.attempts, 0);
+  const lastMinute = () => rows.filter(r => now() - r.at < 60000).reduce((a, r) => a + r.attempts, 0);
   return {
-    async reserve({ maxRequests, capUsd, worstCaseUsd }) {
-      if (requests >= maxRequests) return { ok: false, reason: 'trial_request_limit_reached' };
+    // `attempts`: every request this consultation may send (the first try and each retry). All are counted before the
+    // first is sent; `settle` replaces them with the attempts really made.
+    async reserve({ maxRequests, capUsd, worstCaseUsd, attempts = 1, ratePerMinute = Infinity }) {
+      if (stop) return { ok: false, reason: 'emergency_stop' };
+      if (maxRequests - requests() < 1) return { ok: false, reason: 'trial_request_limit_reached' };
+      if (ratePerMinute - lastMinute() < 1) return { ok: false, reason: 'rate_limited' };
       if (spent + reserved() + worstCaseUsd > capUsd + 1e-12) return { ok: false, reason: 'spending_cap_reached' };
-      requests += 1; seq += 1; held.set(seq, worstCaseUsd); return { ok: true, id: seq };
+      // With room for one request only, the consultation is allowed ONE attempt and no retry.
+      const granted = Math.min(attempts, maxRequests - requests(), ratePerMinute - lastMinute());
+      seq += 1; held.set(seq, worstCaseUsd); rows.push({ id: seq, at: now(), attempts: granted }); return { ok: true, id: seq, attempts: granted };
     },
-    async settle(id, { actualUsd }) { if (held.has(id)) { held.delete(id); spent += Math.max(actualUsd, 0); } },
-    async totals() { return { requests, spentUsd: round6(spent), reservedUsd: round6(reserved()) }; },
+    async settle(id, { actualUsd, record = {} }) {
+      if (!held.has(id)) return;
+      held.delete(id); spent += Math.max(actualUsd, 0);
+      const row = rows.find(r => r.id === id); if (row && Number.isInteger(record.attempts)) row.attempts = record.attempts;
+    },
+    async totals() { return { consultations: rows.length, requests: requests(), requestsLastMinute: lastMinute(), spentUsd: round6(spent), reservedUsd: round6(reserved()) }; },
+    async stopped() { return stop; },
+    async setStopped(v) { stop = v === true; return { stopped: stop }; },
   };
 }
 
@@ -105,7 +123,6 @@ export const auditRecord = fields => Object.fromEntries(AUDIT_FIELDS.filter(k =>
  *   audit(record)                                                                      receives auditRecord(...) and nothing else.
  */
 export function createModelConnector({ config, env = process.env, transport, ledger = createMemoryLedger(), audit = () => {}, now = () => Date.now(), sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
-  const recent = [];
   const status = async () => ({ ...config, closed: connectorClosed(config), ...(await ledger.totals()) });
 
   /** → { consulted: boolean, reason?, decision?, usage?, costUsd?, latencyMs?, attempts? }. Never throws. */
@@ -124,21 +141,22 @@ export function createModelConnector({ config, env = process.env, transport, led
     const request = buildSelectionRequest({ question, locale, candidates });
     const estimatedInputTokens = estimateTokens(request.system) + estimateTokens(request.user) + estimateTokens(JSON.stringify(request.schema));
     if (estimatedInputTokens > config.maxInputTokens) return no('input_too_large', { estimatedInputTokens });
-    while (recent.length && started - recent[0] >= 60000) recent.shift();
-    if (recent.length >= config.ratePerMinute) return no('rate_limited_locally');
     // The worst case of ONE attempt, times every attempt that may be made.
     const worstCaseUsd = costUsd(price, { inputTokens: estimatedInputTokens, outputTokens: config.maxOutputTokens }) * (config.maxRetries + 1);
     let hold;
-    try { hold = await ledger.reserve({ maxRequests: config.trialRequestLimit, capUsd: config.spendCapUsd, worstCaseUsd, record: base }); }
+    try { hold = await ledger.reserve({ maxRequests: config.trialRequestLimit, capUsd: config.spendCapUsd, worstCaseUsd, attempts: config.maxRetries + 1, ratePerMinute: config.ratePerMinute, record: base }); }
     catch { return no('ledger_unavailable'); } // no ledger, no call: the cap cannot be enforced without it
     if (!hold.ok) return no(hold.reason, { estimatedInputTokens, estimatedCostUsd: round6(worstCaseUsd) });
-    recent.push(started);
 
     const credential = String(env[adapter.meta.credentialEnv] ?? '').trim();
     const usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
     let attempts = 0; let outcome = { ok: false, reason: 'not_attempted' }; let requestId = null; let checked = null;
     try {
-      while (attempts <= config.maxRetries) {
+      const allowed = Math.min(Number.isInteger(hold.attempts) ? hold.attempts : config.maxRetries + 1, config.maxRetries + 1);
+      while (attempts < allowed) {
+        // The emergency stop is read again before every attempt: a retry is never sent after it was set.
+        let halted = true; try { halted = (await ledger.stopped?.()) === true; } catch { halted = true; }
+        if (halted) { outcome = { ok: false, reason: 'emergency_stop', retryable: false }; break; }
         attempts += 1;
         let reply;
         try { reply = await transport({ ...adapter.buildRequest({ request, model, maxOutputTokens: config.maxOutputTokens, credential }), timeoutMs: config.timeoutMs }); }
@@ -147,7 +165,7 @@ export function createModelConnector({ config, env = process.env, transport, led
         try { read = adapter.readResponse(reply ?? {}); } catch { read = { ok: false, reason: 'unreadable_reply', retryable: false, usage: {} }; }
         for (const k of Object.keys(usage)) usage[k] += read.usage?.[k] ?? 0;
         requestId = read.requestId ?? requestId; outcome = read;
-        if (read.ok || !read.retryable || attempts > config.maxRetries) break;
+        if (read.ok || !read.retryable || attempts >= allowed) break;
         await sleep(Math.min(read.retryAfterMs ?? 250 * attempts, 2000));
       }
       if (outcome.ok) checked = validateSelection(outcome.text, request.keys);
@@ -162,7 +180,7 @@ export function createModelConnector({ config, env = process.env, transport, led
     const outcomeFields = decision ? { reason: null, decision: decision.decision, articleKey: decision.articleKey, offeredKeys: decision.candidateKeys } : { reason };
     try { await ledger.settle(hold.id, { actualUsd: known ? costUsd(price, usage) : (outcome.ok ? 0 : worstCaseUsd), record: { ...common, ...outcomeFields } }); } catch { /* stays reserved */ }
     await record({ consulted: true, ...common, ...outcomeFields });
-    return decision ? { consulted: true, decision, usage, costUsd: actualCostUsd, latencyMs, attempts } : { consulted: true, reason, usage, costUsd: actualCostUsd, latencyMs, attempts };
+    return decision ? { consulted: true, decision, usage, costUsd: actualCostUsd, latencyMs, attempts, requestId } : { consulted: true, reason, usage, costUsd: actualCostUsd, latencyMs, attempts, requestId };
   }
   return { consult, status, config };
 }
@@ -174,7 +192,7 @@ export function fetchTransport(fetchImpl = globalThis.fetch) {
     try {
       const res = await fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal, redirect: 'error' });
       let json = null; try { json = await res.json(); } catch { json = null; }
-      return { status: res.status, json, headers: Object.fromEntries(['request-id', 'x-request-id', 'retry-after'].map(h => [h, res.headers.get(h)]).filter(([, v]) => v != null)) };
+      return { status: res.status, json, headers: Object.fromEntries(['request-id', 'x-request-id', 'retry-after', 'retry-after-ms', 'x-should-retry'].map(h => [h, res.headers.get(h)]).filter(([, v]) => v != null)) };
     } finally { clearTimeout(timer); }
   };
 }

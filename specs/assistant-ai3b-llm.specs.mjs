@@ -33,7 +33,7 @@ const SELECT = key => reply({ decision: 'select_article', article_key: key, cand
 // Fixtures in each provider's documented response shape.
 const anthropicOk = (text, usage = { input_tokens: 900, output_tokens: 30 }) => ({ status: 200, headers: { 'request-id': 'req_fixture_1' }, json: { type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage } });
 const openaiOk = (text, usage = { input_tokens: 900, input_tokens_details: { cached_tokens: 0 }, output_tokens: 30, total_tokens: 930 }) => ({ status: 200, headers: { 'x-request-id': 'req_fixture_2' }, json: { status: 'completed', model: 'gpt-6-luna', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }], usage } });
-function harness(env = OPEN, script = [], { ledger = createMemoryLedger(), clock = { t: Date.parse('2027-01-10T09:00:00Z') } } = {}) {
+function harness(env = OPEN, script = [], { clock = { t: Date.parse('2027-01-10T09:00:00Z') }, ledger = createMemoryLedger({ now: () => clock.t }) } = {}) {
   const sent = []; const audits = []; let i = 0;
   const transport = async (req) => { sent.push(req); const next = script[Math.min(i, script.length - 1)]; i += 1; if (next instanceof Error) throw next; if (typeof next === 'function') return next(req); return next; };
   const connector = createModelConnector({ config: readConnectorConfig(env), env, transport, ledger, audit: r => audits.push(r), now: () => (clock.t += 5), sleep: async () => {} });
@@ -174,7 +174,8 @@ test('one consultation: bounded retries, usage and cost accounted, an audit reco
   assert.match(a.questionSha256, /^[0-9a-f]{64}$/);
   const dump = JSON.stringify(h.audits);
   assert.ok(!dump.includes(question) && !dump.includes(SECRET) && !dump.includes('Renewing your pass'), 'no message, credential or candidate text in the audit record');
-  assert.deepEqual(await h.ledger.totals(), { requests: 1, spentUsd: 0.00012, reservedUsd: 0 });
+  // AI-3B.2: a request is one attempt sent to the provider. The retry counts: two requests, one consultation.
+  assert.deepEqual(await h.ledger.totals(), { consultations: 1, requests: 2, requestsLastMinute: 2, spentUsd: 0.00012, reservedUsd: 0 });
   // Retries stop at the limit; the rules' outcome is what the caller keeps.
   const down = harness({ ...OPEN, FLEXI_MODEL_MAX_RETRIES: '2' }, [{ status: 503, headers: {}, json: null }]);
   const d = await down.connector.consult({ question, candidates: CANDS });
@@ -195,7 +196,7 @@ test('one consultation: bounded retries, usage and cost accounted, an audit reco
   assert.deepEqual([go.decision.articleKey, g.audits[0].provider, g.audits[0].model, g.sent[0].url], ['pass-expiry', 'openai', 'gpt-6-luna', 'https://api.openai.com/v1/responses']);
 });
 
-test('the trial request limit, the local rate limit and the COMBINED spending cap are enforced before a request is sent', async () => {
+test('the trial request limit, the per-minute limit and the COMBINED spending cap are enforced before a request is sent', async () => {
   const question = 'How do I keep my pass going after it ends?';
   // Request limit.
   const two = harness({ ...OPEN, FLEXI_MODEL_TRIAL_REQUEST_LIMIT: '2' }, [anthropicOk(SELECT('renew-pass'))]);
@@ -204,7 +205,7 @@ test('the trial request limit, the local rate limit and the COMBINED spending ca
   // Rate limit: per minute, on this connector.
   const fast = harness({ ...OPEN, FLEXI_MODEL_RATE_PER_MINUTE: '3' }, [anthropicOk(SELECT('renew-pass'))]);
   for (let i = 0; i < 3; i += 1) await fast.connector.consult({ question, candidates: CANDS });
-  assert.deepEqual([(await fast.connector.consult({ question, candidates: CANDS })).reason, fast.sent.length], ['rate_limited_locally', 3]);
+  assert.deepEqual([(await fast.connector.consult({ question, candidates: CANDS })).reason, fast.sent.length], ['rate_limited', 3]);
   fast.clock.t += 61000;
   assert.equal((await fast.connector.consult({ question, candidates: CANDS })).consulted, true, 'a minute later there is room again');
   // One ledger for both providers: what one spends, the other cannot spend again.
@@ -324,7 +325,7 @@ test('nothing in the model layer is reachable from a customer route, uses an SDK
   // Only the staff lab and the offline evaluation import the layer.
   const walk = dir => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name.endsWith('.mjs') ? [`${dir}/${e.name}`] : []));
   const importers = [...walk('src'), ...walk('functions')].filter(f => !f.startsWith('src/assistant/llm/') && /assistant\/llm\/|\.\/llm\//.test(read(f)));
-  assert.deepEqual(importers.sort(), ['src/assistant/evaluation/build-ai3b-comparison.mjs', 'src/assistant/knowledge/review-workspace-ai3b.mjs']);
+  assert.deepEqual(importers.sort(), ['build-ai3b-comparison', 'build-ai3b2-comparison', 'run-provider-trial', 'sanitised-trial-collection', 'six-configurations'].map(f => `src/assistant/evaluation/${f}.mjs`).concat('src/assistant/knowledge/review-workspace-ai3b.mjs'));
   // The real transport exists and is not used by any test: it needs a fetch, and gets a fake here to prove its shape only.
   assert.equal(typeof fetchTransport(async () => ({ status: 200, json: async () => ({}), headers: { get: () => null } })), 'function');
 });

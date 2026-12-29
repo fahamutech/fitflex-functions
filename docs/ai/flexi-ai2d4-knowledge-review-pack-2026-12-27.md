@@ -274,7 +274,7 @@ Result: 5 of the seven can go to standard editorial review as they are; 2 cannot
 | Review needed | B Product confirmation |
 | Waits for | RD-02 |
 | Approval route | Standard: author and a different reviewer |
-| Wording version | batch-1.r1 |
+| Wording version | batch-1.r2 |
 | Reviewer decision | Approve / Amend / Hold: ______ |
 
 ### 10 · I did not receive my verification code. What should I do?

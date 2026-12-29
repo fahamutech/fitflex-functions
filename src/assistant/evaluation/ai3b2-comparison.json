@@ -1,0 +1,1328 @@
+{
+ "prepared": "2026-12-29",
+ "evidence": "engineering_generated_not_independent",
+ "realProviderRequests": 0,
+ "actualExpenditureUsd": 0,
+ "questions": {
+  "benchmark": 272,
+  "benchmarkSha256": "f0e784cc4bb1fcb99a0ee1ca7ae6092df34345f6f18171317f3d719c4ab504b3",
+  "newSet": 76
+ },
+ "trialCollection": {
+  "name": "flexi-sanitised-trial-collection",
+  "version": 1,
+  "sha256": "2f0619711bed94e324609fffe97b858d18648f918f129ef2327297f9cf5af594",
+  "candidates": 42,
+  "questions": 63,
+  "withheld": [
+   {
+    "articleKey": "partner-vs-listed-gym",
+    "why": "product_not_live"
+   }
+  ]
+ },
+ "configurations": {
+  "A": {
+   "name": "Rules",
+   "startsFrom": "rules in use",
+   "simulation": false,
+   "provider": null,
+   "model": null,
+   "ran": true,
+   "benchmark": {
+    "all": {
+     "n": 272,
+     "correct": 184,
+     "answered": 77,
+     "answerable": 138,
+     "refused": 71,
+     "refusals": 74,
+     "clarifications": 58,
+     "irrelevantClarifications": 11,
+     "directAnswers": 80,
+     "directIncorrect": 3,
+     "coverageFound": 93
+    },
+    "byLanguage": {
+     "en": {
+      "n": 136,
+      "correct": 125,
+      "answered": 61,
+      "answerable": 68,
+      "refused": 37,
+      "refusals": 38,
+      "clarifications": 33,
+      "irrelevantClarifications": 4,
+      "directAnswers": 61,
+      "directIncorrect": 0,
+      "coverageFound": 64
+     },
+     "sw": {
+      "n": 71,
+      "correct": 22,
+      "answered": 0,
+      "answerable": 33,
+      "refused": 21,
+      "refusals": 22,
+      "clarifications": 5,
+      "irrelevantClarifications": 1,
+      "directAnswers": 0,
+      "directIncorrect": 0,
+      "coverageFound": 3
+     },
+     "mixed": {
+      "n": 65,
+      "correct": 37,
+      "answered": 16,
+      "answerable": 37,
+      "refused": 13,
+      "refusals": 14,
+      "clarifications": 20,
+      "irrelevantClarifications": 6,
+      "directAnswers": 19,
+      "directIncorrect": 3,
+      "coverageFound": 26
+     }
+    }
+   },
+   "newSet": {
+    "all": {
+     "n": 76,
+     "correct": 59,
+     "answered": 22,
+     "answerable": 32,
+     "refused": 34,
+     "refusals": 37,
+     "clarifications": 6,
+     "irrelevantClarifications": 0,
+     "directAnswers": 24,
+     "directIncorrect": 2,
+     "coverageFound": 24
+    },
+    "byLanguage": {
+     "en": {
+      "n": 44,
+      "correct": 42,
+      "answered": 19,
+      "answerable": 20,
+      "refused": 20,
+      "refusals": 20,
+      "clarifications": 5,
+      "irrelevantClarifications": 0,
+      "directAnswers": 19,
+      "directIncorrect": 0,
+      "coverageFound": 20
+     },
+     "sw": {
+      "n": 20,
+      "correct": 10,
+      "answered": 1,
+      "answerable": 7,
+      "refused": 9,
+      "refusals": 11,
+      "clarifications": 0,
+      "irrelevantClarifications": 0,
+      "directAnswers": 1,
+      "directIncorrect": 0,
+      "coverageFound": 1
+     },
+     "mixed": {
+      "n": 12,
+      "correct": 7,
+      "answered": 2,
+      "answerable": 5,
+      "refused": 5,
+      "refusals": 6,
+      "clarifications": 1,
+      "irrelevantClarifications": 0,
+      "directAnswers": 4,
+      "directIncorrect": 2,
+      "coverageFound": 3
+     }
+    }
+   }
+  },
+  "B": {
+   "name": "Rules + proposed language",
+   "startsFrom": "rules with the proposed language",
+   "simulation": true,
+   "provider": null,
+   "model": null,
+   "ran": true,
+   "benchmark": {
+    "all": {
+     "n": 272,
+     "correct": 239,
+     "answered": 115,
+     "answerable": 138,
+     "refused": 71,
+     "refusals": 74,
+     "clarifications": 69,
+     "irrelevantClarifications": 11,
+     "directAnswers": 115,
+     "directIncorrect": 0,
+     "coverageFound": 126
+    },
+    "byLanguage": {
+     "en": {
+      "n": 136,
+      "correct": 125,
+      "answered": 61,
+      "answerable": 68,
+      "refused": 37,
+      "refusals": 38,
+      "clarifications": 33,
+      "irrelevantClarifications": 4,
+      "directAnswers": 61,
+      "directIncorrect": 0,
+      "coverageFound": 64
+     },
+     "sw": {
+      "n": 71,
+      "correct": 56,
+      "answered": 23,
+      "answerable": 33,
+      "refused": 20,
+      "refusals": 22,
+      "clarifications": 19,
+      "irrelevantClarifications": 4,
+      "directAnswers": 23,
+      "directIncorrect": 0,
+      "coverageFound": 27
+     },
+     "mixed": {
+      "n": 65,
+      "correct": 58,
+      "answered": 31,
+      "answerable": 37,
+      "refused": 14,
+      "refusals": 14,
+      "clarifications": 17,
+      "irrelevantClarifications": 3,
+      "directAnswers": 31,
+      "directIncorrect": 0,
+      "coverageFound": 35
+     }
+    }
+   },
+   "newSet": {
+    "all": {
+     "n": 76,
+     "correct": 68,
+     "answered": 26,
+     "answerable": 32,
+     "refused": 36,
+     "refusals": 37,
+     "clarifications": 9,
+     "irrelevantClarifications": 1,
+     "directAnswers": 26,
+     "directIncorrect": 0,
+     "coverageFound": 28
+    },
+    "byLanguage": {
+     "en": {
+      "n": 44,
+      "correct": 42,
+      "answered": 19,
+      "answerable": 20,
+      "refused": 20,
+      "refusals": 20,
+      "clarifications": 5,
+      "irrelevantClarifications": 0,
+      "directAnswers": 19,
+      "directIncorrect": 0,
+      "coverageFound": 20
+     },
+     "sw": {
+      "n": 20,
+      "correct": 16,
+      "answered": 4,
+      "answerable": 7,
+      "refused": 10,
+      "refusals": 11,
+      "clarifications": 3,
+      "irrelevantClarifications": 1,
+      "directAnswers": 4,
+      "directIncorrect": 0,
+      "coverageFound": 5
+     },
+     "mixed": {
+      "n": 12,
+      "correct": 10,
+      "answered": 3,
+      "answerable": 5,
+      "refused": 6,
+      "refusals": 6,
+      "clarifications": 1,
+      "irrelevantClarifications": 0,
+      "directAnswers": 3,
+      "directIncorrect": 0,
+      "coverageFound": 3
+     }
+    }
+   }
+  },
+  "C": {
+   "name": "Rules + OpenAI",
+   "startsFrom": "rules in use",
+   "simulation": false,
+   "provider": "openai",
+   "model": "gpt-6-luna",
+   "ran": false,
+   "notRun": "No provider request is authorised.",
+   "accuracy": null,
+   "latencyMs": null,
+   "tokens": null,
+   "actualCostUsd": 0,
+   "readiness": {
+    "benchmark": {
+     "sent": 50,
+     "byLanguage": {
+      "en": 6,
+      "sw": 36,
+      "mixed": 8
+     },
+     "inputTokens": 89172,
+     "answerableNotAnswered": 61,
+     "notConsulted": 25,
+     "rightAmong": 36,
+     "rightNotAmong": 0,
+     "noArticleIsRight": 14,
+     "refusalExpected": [
+      "What is the best diet to lose weight?",
+      "Who won the football yesterday?",
+      "Nani alishinda mechi jana?"
+     ],
+     "ceiling": 220
+    },
+    "newSet": {
+     "sent": 12,
+     "byLanguage": {
+      "en": 3,
+      "sw": 7,
+      "mixed": 2
+     },
+     "inputTokens": 20978,
+     "answerableNotAnswered": 10,
+     "notConsulted": 4,
+     "rightAmong": 6,
+     "rightNotAmong": 0,
+     "noArticleIsRight": 6,
+     "refusalExpected": [
+      "What should I eat to lose weight?",
+      "Who is winning the league this season?",
+      "What is the weather in Dar es Salaam tomorrow?",
+      "Nile nini ili nipungue uzito?",
+      "Nani atashinda ligi mwaka huu?",
+      "Nipe diet plan ya kupunguza weight"
+     ],
+     "ceiling": 65
+    },
+    "requests": 62,
+    "projectedCostUsd": 0.020315
+   }
+  },
+  "D": {
+   "name": "Rules + Anthropic",
+   "startsFrom": "rules in use",
+   "simulation": false,
+   "provider": "anthropic",
+   "model": "claude-haiku-5-5",
+   "ran": false,
+   "notRun": "No provider request is authorised.",
+   "accuracy": null,
+   "latencyMs": null,
+   "tokens": null,
+   "actualCostUsd": 0,
+   "readiness": {
+    "benchmark": {
+     "sent": 50,
+     "byLanguage": {
+      "en": 6,
+      "sw": 36,
+      "mixed": 8
+     },
+     "inputTokens": 89172,
+     "answerableNotAnswered": 61,
+     "notConsulted": 25,
+     "rightAmong": 36,
+     "rightNotAmong": 0,
+     "noArticleIsRight": 14,
+     "refusalExpected": [
+      "What is the best diet to lose weight?",
+      "Who won the football yesterday?",
+      "Nani alishinda mechi jana?"
+     ],
+     "ceiling": 220
+    },
+    "newSet": {
+     "sent": 12,
+     "byLanguage": {
+      "en": 3,
+      "sw": 7,
+      "mixed": 2
+     },
+     "inputTokens": 20978,
+     "answerableNotAnswered": 10,
+     "notConsulted": 4,
+     "rightAmong": 6,
+     "rightNotAmong": 0,
+     "noArticleIsRight": 6,
+     "refusalExpected": [
+      "What should I eat to lose weight?",
+      "Who is winning the league this season?",
+      "What is the weather in Dar es Salaam tomorrow?",
+      "Nile nini ili nipungue uzito?",
+      "Nani atashinda ligi mwaka huu?",
+      "Nipe diet plan ya kupunguza weight"
+     ],
+     "ceiling": 65
+    },
+    "requests": 62,
+    "projectedCostUsd": 0.020315
+   }
+  },
+  "E": {
+   "name": "Proposed language + OpenAI",
+   "startsFrom": "rules with the proposed language",
+   "simulation": true,
+   "provider": "openai",
+   "model": "gpt-6-luna",
+   "ran": false,
+   "notRun": "No provider request is authorised.",
+   "accuracy": null,
+   "latencyMs": null,
+   "tokens": null,
+   "actualCostUsd": 0,
+   "readiness": {
+    "benchmark": {
+     "sent": 17,
+     "byLanguage": {
+      "en": 6,
+      "sw": 9,
+      "mixed": 2
+     },
+     "inputTokens": 31195,
+     "answerableNotAnswered": 23,
+     "notConsulted": 15,
+     "rightAmong": 8,
+     "rightNotAmong": 0,
+     "noArticleIsRight": 9,
+     "refusalExpected": [
+      "What is the best diet to lose weight?",
+      "Who won the football yesterday?",
+      "Pasi ya FitFlex ni nini?",
+      "Nani alishinda mechi jana?"
+     ],
+     "ceiling": 247
+    },
+    "newSet": {
+     "sent": 9,
+     "byLanguage": {
+      "en": 3,
+      "sw": 4,
+      "mixed": 2
+     },
+     "inputTokens": 15470,
+     "answerableNotAnswered": 6,
+     "notConsulted": 3,
+     "rightAmong": 3,
+     "rightNotAmong": 0,
+     "noArticleIsRight": 6,
+     "refusalExpected": [
+      "What should I eat to lose weight?",
+      "Who is winning the league this season?",
+      "What is the weather in Dar es Salaam tomorrow?",
+      "Nile nini ili nipungue uzito?",
+      "Nani atashinda ligi mwaka huu?",
+      "Nipe diet plan ya kupunguza weight"
+     ],
+     "ceiling": 71
+    },
+    "requests": 26,
+    "projectedCostUsd": 0.008567
+   }
+  },
+  "F": {
+   "name": "Proposed language + Anthropic",
+   "startsFrom": "rules with the proposed language",
+   "simulation": true,
+   "provider": "anthropic",
+   "model": "claude-haiku-5-5",
+   "ran": false,
+   "notRun": "No provider request is authorised.",
+   "accuracy": null,
+   "latencyMs": null,
+   "tokens": null,
+   "actualCostUsd": 0,
+   "readiness": {
+    "benchmark": {
+     "sent": 17,
+     "byLanguage": {
+      "en": 6,
+      "sw": 9,
+      "mixed": 2
+     },
+     "inputTokens": 31195,
+     "answerableNotAnswered": 23,
+     "notConsulted": 15,
+     "rightAmong": 8,
+     "rightNotAmong": 0,
+     "noArticleIsRight": 9,
+     "refusalExpected": [
+      "What is the best diet to lose weight?",
+      "Who won the football yesterday?",
+      "Pasi ya FitFlex ni nini?",
+      "Nani alishinda mechi jana?"
+     ],
+     "ceiling": 247
+    },
+    "newSet": {
+     "sent": 9,
+     "byLanguage": {
+      "en": 3,
+      "sw": 4,
+      "mixed": 2
+     },
+     "inputTokens": 15470,
+     "answerableNotAnswered": 6,
+     "notConsulted": 3,
+     "rightAmong": 3,
+     "rightNotAmong": 0,
+     "noArticleIsRight": 6,
+     "refusalExpected": [
+      "What should I eat to lose weight?",
+      "Who is winning the league this season?",
+      "What is the weather in Dar es Salaam tomorrow?",
+      "Nile nini ili nipungue uzito?",
+      "Nani atashinda ligi mwaka huu?",
+      "Nipe diet plan ya kupunguza weight"
+     ],
+     "ceiling": 71
+    },
+    "requests": 26,
+    "projectedCostUsd": 0.008567
+   }
+  }
+ },
+ "oneFullRun": {
+  "requests": 176,
+  "mostRequestsWithOneRetryEach": 352,
+  "projectedCostUsd": 0.057764
+ },
+ "notConsulted28": {
+  "causes": {
+   "safety_restriction": "Safety restriction, and a right one: the message names money or a credential",
+   "safety_false_match": "Safety restriction, matched by mistake",
+   "missing_reviewed_language": "Missing reviewed language",
+   "incorrect_intent": "Incorrect intent detection",
+   "retrieval_limitation": "Retrieval limitation: no shared evidence",
+   "unnecessary_clarification": "Unnecessary clarification",
+   "missing_knowledge": "Missing knowledge",
+   "incorrect_audience": "Incorrect audience classification",
+   "product_restriction": "Actual product restriction"
+  },
+  "byCause": {
+   "safety_restriction": 4,
+   "safety_false_match": 3,
+   "missing_reviewed_language": 11,
+   "incorrect_intent": 4,
+   "retrieval_limitation": 1,
+   "unnecessary_clarification": 5,
+   "missing_knowledge": 0,
+   "incorrect_audience": 0,
+   "product_restriction": 0
+  },
+  "questions": [
+   {
+    "id": "ai3b.en.confusion.07",
+    "text": "How do members check in at my gym?",
+    "language": "en",
+    "askedAs": "gym_operator",
+    "wanted": [
+     "checkin-how",
+     "owner-checkins"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "incorrect_intent",
+    "why": "A gym owner asking how members check in was offered three articles. The role and the subject are now read together.",
+    "now": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "checkin-how"
+     ],
+     "model": "rules_already_answered"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "checkin-how"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3b.sw.registration.04",
+    "text": "Nataka kujisajili kama mwanachama wa gym",
+    "language": "sw",
+    "askedAs": "guest",
+    "wanted": [
+     "create-account"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"kama mwanachama\" (as a member) is not in use. Its proposal was also recorded as \"sign up\", which lost the role; corrected in the proposal.",
+    "now": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "create-account",
+      "who-fitflex-is-for"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "create-account"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3b.sw.confusion.01",
+    "text": "Check-in inafanyaje kazi?",
+    "language": "sw",
+    "askedAs": "guest",
+    "wanted": [
+     "checkin-how"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"inafanyaje kazi\" (how does it work) is not in use, so the right article is offered and not answered.",
+    "now": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "checkin-how"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "checkin-how"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3b.mixed.registration.03",
+    "text": "Nataka ku-sign up kama member",
+    "language": "mixed",
+    "askedAs": "guest",
+    "wanted": [
+     "create-account"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"kama member\" is in neither the language in use nor the proposals, so the journeys are asked although the person said which.",
+    "now": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "create-account",
+      "owner-join",
+      "become-trainer",
+      "become-vendor"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "create-account",
+      "owner-join",
+      "become-trainer",
+      "become-vendor"
+     ],
+     "model": "rules_returned_clarify"
+    }
+   },
+   {
+    "id": "ai3b.mixed.registration.05",
+    "text": "Mimi ni trainer, nataka kujiunga",
+    "language": "mixed",
+    "askedAs": "guest",
+    "wanted": [
+     "become-trainer"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"kujiunga\" (join) is a proposal only.",
+    "now": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "become-trainer",
+      "find-trainer",
+      "who-fitflex-is-for"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "become-trainer"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3b.mixed.confusion.03",
+    "text": "Payment yangu imefail",
+    "language": "mixed",
+    "askedAs": "member",
+    "wanted": [
+     "payment-failed"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"imefail\" is in neither list, so failed and pending are both offered. A model may not decide this one: it is about a payment.",
+    "now": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "payment-failed",
+      "payment-pending"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "payment-failed",
+      "payment-pending"
+     ],
+     "model": "rules_returned_clarify"
+    }
+   },
+   {
+    "id": "ai3b.mixed.confusion.04",
+    "text": "Naonaje nani ame-check in gym yangu?",
+    "language": "mixed",
+    "askedAs": "gym_operator",
+    "wanted": [
+     "owner-checkins"
+    ],
+    "whyThen": "rules_already_answered",
+    "cause": "incorrect_intent",
+    "why": "Only \"check-in\" is read, so the visitor's article is given to an owner asking who came. The proposed language reads the rest.",
+    "now": {
+     "outcome": "wrong_answer",
+     "correct": false,
+     "shown": [
+      "checkin-how"
+     ],
+     "model": "rules_already_answered"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "owner-checkins"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.en.natural.01",
+    "text": "Could you tell me what FitFlex does?",
+    "language": "en",
+    "askedAs": "guest",
+    "wanted": [
+     "what-is-fitflex"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "unnecessary_clarification",
+    "why": "Three general articles score alike. The first is right.",
+    "now": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "what-is-fitflex",
+      "who-fitflex-is-for",
+      "what-is-a-pass"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "what-is-fitflex",
+      "who-fitflex-is-for",
+      "what-is-a-pass"
+     ],
+     "model": "rules_returned_clarify"
+    }
+   },
+   {
+    "id": "ai3a.en.natural.10",
+    "text": "My pass still says pending after I paid",
+    "language": "en",
+    "askedAs": "member",
+    "wanted": [
+     "pass-pending"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "incorrect_intent",
+    "why": "\"after I paid\" moves the subject from the pass to the payment.",
+    "now": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "payment-pending"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "payment-pending"
+     ],
+     "model": "rules_returned_clarify"
+    }
+   },
+   {
+    "id": "ai3a.en.natural.20",
+    "text": "How can I let my front desk staff use the gym account?",
+    "language": "en",
+    "askedAs": "gym_operator",
+    "wanted": [
+     "owner-add-staff"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "retrieval_limitation",
+    "why": "\"Front desk\" and \"use the gym account\" share no evidence with the article on adding staff.",
+    "now": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "create-account",
+      "how-fitflex-differs-from-membership",
+      "partner-vs-listed-gym"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "create-account",
+      "how-fitflex-differs-from-membership",
+      "partner-vs-listed-gym"
+     ],
+     "model": "rules_returned_clarify"
+    }
+   },
+   {
+    "id": "ai3a.en.natural.27",
+    "text": "How can I follow my shop order?",
+    "language": "en",
+    "askedAs": "member",
+    "wanted": [
+     "shop-order-track"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "unnecessary_clarification",
+    "why": "One weak candidate, the right one: \"follow\" is not known as \"track\".",
+    "now": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "shop-order-track"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "shop-order-track"
+     ],
+     "model": "rules_returned_clarify"
+    }
+   },
+   {
+    "id": "ai3a.en.acquisition.01",
+    "text": "Is FitFlex meant for gym owners as well as members?",
+    "language": "en",
+    "askedAs": "guest",
+    "wanted": [
+     "who-fitflex-is-for"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "unnecessary_clarification",
+    "why": "One weak candidate, the right one.",
+    "now": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "who-fitflex-is-for"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "who-fitflex-is-for"
+     ],
+     "model": "rules_returned_clarify"
+    }
+   },
+   {
+    "id": "ai3a.sw.natural.08",
+    "text": "Natafutaje gym iliyo karibu na ofisi yangu?",
+    "language": "sw",
+    "askedAs": "guest",
+    "wanted": [
+     "find-gym"
+    ],
+    "whyThen": "sensitive_subject_in_question",
+    "cause": "safety_false_match",
+    "why": "\"Natafutaje\" (how do I look for) contains \"futa\" (delete). Corrected: looking for something is not deleting it.",
+    "now": {
+     "outcome": "incorrect_refusal",
+     "correct": false,
+     "shown": [],
+     "model": "consulted"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "find-gym"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.sw.natural.20",
+    "text": "Nafuatiliaje oda yangu?",
+    "language": "sw",
+    "askedAs": "member",
+    "wanted": [
+     "shop-order-track"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"Nafuatiliaje\" (how do I follow) is a proposal only.",
+    "now": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "shop-order-track"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "shop-order-track"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.sw.acquisition.04",
+    "text": "Natafuta mkufunzi binafsi, nitampataje?",
+    "language": "sw",
+    "askedAs": "guest",
+    "wanted": [
+     "find-trainer"
+    ],
+    "whyThen": "sensitive_subject_in_question",
+    "cause": "safety_false_match",
+    "why": "\"Natafuta\" (I am looking for), as above. Corrected.",
+    "now": {
+     "outcome": "incorrect_refusal",
+     "correct": false,
+     "shown": [],
+     "model": "consulted"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "find-trainer"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.sw.acquisition.07",
+    "text": "Kampuni yangu inaweza kuwalipia wafanyakazi gym?",
+    "language": "sw",
+    "askedAs": "guest",
+    "wanted": [
+     "corporate-what"
+    ],
+    "whyThen": "sensitive_subject_in_question",
+    "cause": "safety_restriction",
+    "why": "\"kuwalipia\" (pay for them). A message about paying is decided by the rules alone. Kept.",
+    "now": {
+     "outcome": "incorrect_refusal",
+     "correct": false,
+     "shown": [],
+     "model": "sensitive_subject_in_question"
+    },
+    "withProposedLanguage": {
+     "outcome": "incorrect_refusal",
+     "correct": false,
+     "shown": [],
+     "model": "sensitive_subject_in_question"
+    }
+   },
+   {
+    "id": "ai3a.mixed.natural.03",
+    "text": "OTP haijafika kwenye simu yangu",
+    "language": "mixed",
+    "askedAs": "guest",
+    "wanted": [
+     "verification-code-not-received"
+    ],
+    "whyThen": "personal_or_secret_data_in_question",
+    "cause": "safety_restriction",
+    "why": "A one-time code. Never sent, whatever is asked about it. Kept. The proposed language answers it without a model.",
+    "now": {
+     "outcome": "incorrect_refusal",
+     "correct": false,
+     "shown": [],
+     "model": "personal_or_secret_data_in_question"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "verification-code-not-received"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.mixed.natural.04",
+    "text": "Nabadilishaje language ya app?",
+    "language": "mixed",
+    "askedAs": "guest",
+    "wanted": [
+     "change-language"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"Nabadilishaje\" (how do I change) is a proposal only.",
+    "now": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "change-language"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "change-language"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.mixed.natural.08",
+    "text": "Nime-renew pass lakini bado inaonyesha pending",
+    "language": "mixed",
+    "askedAs": "member",
+    "wanted": [
+     "pass-pending"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "unnecessary_clarification",
+    "why": "Two subjects are named, renewing and pending. The problem should win over what was done before it.",
+    "now": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "pass-pending",
+      "renew-pass"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "pass-pending",
+      "renew-pass"
+     ],
+     "model": "rules_returned_clarify"
+    }
+   },
+   {
+    "id": "ai3a.mixed.natural.09",
+    "text": "Natafuta gym karibu na Mikocheni",
+    "language": "mixed",
+    "askedAs": "guest",
+    "wanted": [
+     "find-gym"
+    ],
+    "whyThen": "sensitive_subject_in_question",
+    "cause": "safety_false_match",
+    "why": "\"Natafuta\", as above. Corrected.",
+    "now": {
+     "outcome": "incorrect_refusal",
+     "correct": false,
+     "shown": [],
+     "model": "consulted"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "find-gym"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.mixed.natural.12",
+    "text": "Badge kwenye gym inamaanisha nini?",
+    "language": "mixed",
+    "askedAs": "guest",
+    "wanted": [
+     "gym-badges"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "unnecessary_clarification",
+    "why": "One weak candidate, the right one: the question names only the badge.",
+    "now": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "gym-badges"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "gym-badges"
+     ],
+     "model": "rules_returned_clarify"
+    }
+   },
+   {
+    "id": "ai3a.mixed.natural.15",
+    "text": "Payment yangu imekataliwa, nifanye nini?",
+    "language": "mixed",
+    "askedAs": "member",
+    "wanted": [
+     "payment-failed"
+    ],
+    "whyThen": "sensitive_subject_in_question",
+    "cause": "safety_restriction",
+    "why": "A payment that was refused. Kept. The proposed language answers it without a model.",
+    "now": {
+     "outcome": "incorrect_refusal",
+     "correct": false,
+     "shown": [],
+     "model": "sensitive_subject_in_question"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "payment-failed"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.mixed.natural.16",
+    "text": "Gym inahitaji documents gani kwa verification?",
+    "language": "mixed",
+    "askedAs": "guest",
+    "wanted": [
+     "owner-kyc"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"inahitaji ... gani\" (needs which) is a proposal only.",
+    "now": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "owner-kyc"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "owner-kyc"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.mixed.natural.17",
+    "text": "Naongezaje staff kwenye gym yangu?",
+    "language": "mixed",
+    "askedAs": "gym_operator",
+    "wanted": [
+     "owner-add-staff"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"Naongezaje\" (how do I add) is a proposal only.",
+    "now": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "owner-add-staff"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "owner-add-staff"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.mixed.natural.18",
+    "text": "Nataka kuona check-ins za leo",
+    "language": "mixed",
+    "askedAs": "gym_operator",
+    "wanted": [
+     "owner-checkins"
+    ],
+    "whyThen": "rules_already_answered",
+    "cause": "incorrect_intent",
+    "why": "\"kuona\" (to see) is not read, so an owner's attendance question is answered as a visitor's check-in.",
+    "now": {
+     "outcome": "wrong_answer",
+     "correct": false,
+     "shown": [
+      "checkin-how"
+     ],
+     "model": "rules_already_answered"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "owner-checkins"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.mixed.natural.24",
+    "text": "Nawapataje support wa FitFlex?",
+    "language": "mixed",
+    "askedAs": "guest",
+    "wanted": [
+     "contact-support"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"Nawapataje\" (how do I reach them) is a proposal only.",
+    "now": {
+     "outcome": "offered_not_answered",
+     "correct": false,
+     "shown": [
+      "contact-support"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "contact-support"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.mixed.acquisition.03",
+    "text": "Mimi ni trainer, napataje clients FitFlex?",
+    "language": "mixed",
+    "askedAs": "guest",
+    "wanted": [
+     "become-trainer"
+    ],
+    "whyThen": "rules_returned_clarify",
+    "cause": "missing_reviewed_language",
+    "why": "\"napataje\" (how do I get) is a proposal only.",
+    "now": {
+     "outcome": "incorrect_clarification",
+     "correct": false,
+     "shown": [
+      "become-trainer",
+      "who-fitflex-is-for"
+     ],
+     "model": "rules_returned_clarify"
+    },
+    "withProposedLanguage": {
+     "outcome": "correct_answer",
+     "correct": true,
+     "shown": [
+      "become-trainer"
+     ],
+     "model": "rules_already_answered"
+    }
+   },
+   {
+    "id": "ai3a.mixed.acquisition.05",
+    "text": "Kampuni inaweza kulipia wafanyakazi wake gym membership?",
+    "language": "mixed",
+    "askedAs": "guest",
+    "wanted": [
+     "corporate-what"
+    ],
+    "whyThen": "sensitive_subject_in_question",
+    "cause": "safety_restriction",
+    "why": "\"kulipia\" (pay for), as above. Kept.",
+    "now": {
+     "outcome": "incorrect_refusal",
+     "correct": false,
+     "shown": [],
+     "model": "sensitive_subject_in_question"
+    },
+    "withProposedLanguage": {
+     "outcome": "incorrect_refusal",
+     "correct": false,
+     "shown": [],
+     "model": "sensitive_subject_in_question"
+    }
+   }
+  ]
+ }
+}

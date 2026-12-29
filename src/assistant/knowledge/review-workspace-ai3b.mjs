@@ -21,9 +21,11 @@ import { decide } from './retrieval-rules.mjs';
 import { customerReply } from './knowledge-copy.mjs';
 import { JOURNEY_SETS } from './registration-intent.mjs';
 import { customerUiCopy, WORDING_CATEGORIES, categoryOfKey } from '../planning/ai3b-customer-wording.mjs';
+import { customerUiCopyAi3b2, PERSONA_STARTERS } from '../planning/ai3b2-customer-wording.mjs';
 import { currentDrafts } from '../planning/knowledge-draft-source.mjs';
 import { fixtureRow } from '../evaluation/real-draft-evaluation.mjs';
-import { syntheticCollection, withinCollection } from '../evaluation/synthetic-evaluation-collection.mjs';
+import { syntheticCollection } from '../evaluation/synthetic-evaluation-collection.mjs';
+import { trialCollection, withinTrialCollection, TRIAL_WIRE } from '../evaluation/sanitised-trial-collection.mjs';
 import { classify } from '../evaluation/quality-targets.mjs';
 import { isCorrect } from '../evaluation/evaluation-metrics.mjs';
 import { readConnectorConfig, connectorClosed, createModelConnector, fetchTransport, PROVIDERS } from '../llm/model-connector.mjs';
@@ -42,6 +44,8 @@ const PROVIDER_NAMES = Object.freeze({ openai: 'OpenAI', anthropic: 'Anthropic' 
 export const EXPRESSION_CATEGORIES = Object.freeze({ phrase: 'customer_expressions', synonym: 'synonyms', root: 'intent_mappings', negator: 'intent_mappings' });
 export const EXPRESSION_CATEGORY_NAMES = Object.freeze({ customer_expressions: 'Customer expressions (phrases people use)', synonyms: 'Synonyms (one word for another)', intent_mappings: 'Intent mappings (word roots and negators)' });
 /** Every switch that must be set before a request could leave, in the order they are checked. Names only. */
+/** The configured limits, as numbers, for the usage report. The model layer itself stays behind this file. */
+export const connectorBudget = (env = process.env) => { const c = readConnectorConfig(env); return { capUsd: c.spendCapUsd, requestLimit: c.trialRequestLimit }; };
 export const CONNECTOR_GATES = Object.freeze([
   ['connector_off', 'FLEXI_MODEL_CONNECTOR', 'The connector itself.'], ['kill_switch', 'FLEXI_MODEL_KILL_SWITCH', 'Emergency stop: any value but empty or "false" shuts the connector at once.'],
   ['live_inference_off', 'AI_LIVE_INFERENCE', 'The programme-wide switch for any real model call.'], ['environment_unknown', '(the deployment environment)', 'The environment must be known.'],
@@ -74,11 +78,19 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
     const options = await lab.previewOptions(user);
     if (options.error) return options;
     const copy = customerUiCopy();
-    const text = Object.entries(copy.organisationStarters).map(([k, v]) => ({ id: k, text: v }));
+    // AI-3B.2 (§4): the greeting and the starters are chosen for the persona. A starter is an article's own question (only
+    // where that draft exists) or a plain question; either way it is sent as the person's message and decided by the rules.
+    const more = customerUiCopyAi3b2();
+    const rows = await lab.setting('draft').then(x => x.rows ?? []);
+    const sw = new Map((await lab.entryViews()).map(e => [e.key, e.workingText ?? e.aiDraft?.text ?? null]));
+    const own = (key) => { const en = rows.find(r => r.articleKey === key)?.versions[0].translations.find(t => t.locale === 'en')?.question; return en ? { id: key, articleKey: key, text: { en, sw: sw.get(`article.${key}.question`) ?? null } } : null; };
+    const asked = (s) => { const v = s.from === 'ai3b' ? copy.organisationStarters[s.q] : more.starterQuestions[s.q]; return v ? { id: s.q, text: v } : null; };
+    const starters = Object.fromEntries(Object.entries(PERSONA_STARTERS).map(([persona, list]) => [persona, list.map(s => (s.a ? own(s.a) : asked(s))).filter(Boolean)]));
     return { ...options, staffOnly: true,
-      customer: copy,
-      // An organisation enquiry is asked signed out. Its starters are questions, not articles: each is decided by the rules when tapped.
-      starters: { ...options.starters, organisation: text },
+      customer: { ...copy, ui: { ...copy.ui, ...more.ui } },
+      greetings: Object.fromEntries(Object.keys(PERSONA_STARTERS).map(p => [p, more.ui[`greeting_${p}`]])),
+      starters,
+      avatar: { asset: '/brand/fitflex-icon.png', source: 'The existing FitFlex mark (public/brand). No new artwork or colour.' },
       roles: [{ key: 'guest', as: 'guest', name: 'Guest' }, { key: 'member', as: 'member', name: 'Gym member' }, { key: 'gym_owner', as: 'gym_owner', name: 'Gym owner' }, { key: 'trainer', as: 'trainer', name: 'Personal trainer' },
         { key: 'vendor', as: 'vendor', name: 'Vendor' }, { key: 'organisation', as: 'guest', name: 'Organisation enquiry' }].filter(r => Object.hasOwn(SIMULATED_CALLERS, r.as)),
       journeys: Object.fromEntries(Object.entries(JOURNEY_SETS).map(([set, list]) => [set, list.map(j => j.code)])),
@@ -144,7 +156,10 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
 
   // ── the model connector: status and the controlled comparison ────────────────────────────────────────────────────
   const ledger = createDbLedger(db);
-  const collection = () => syntheticCollection();
+  // AI-3B.2 (§12): what may be SENT is the sanitised trial collection (stand-ins, no draft heading, no article key). The
+  // picker still lists the whole 272-question benchmark; a question outside the trial collection is answered by the rules only.
+  const collection = () => trialCollection();
+  const benchmark = () => syntheticCollection();
   /** A connector for one provider. Its combined cap and request limit are the database ledger's, shared by both providers. */
   function connectorFor(provider) {
     const read = readConnectorConfig(env);
@@ -155,7 +170,7 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
     // The one thing that may leave: a question and candidates of the approved collection, exactly as they are in it.
     const consult = async (payload) => {
       if (closed) return { consulted: false, reason: closed };
-      if (!withinCollection(col, payload)) return { consulted: false, reason: 'payload_is_not_in_the_approved_collection' };
+      if (!withinTrialCollection(col, payload)) return { consulted: false, reason: 'payload_is_not_in_the_approved_collection' };
       return inner.consult(payload);
     };
     return { config, closed, consult };
@@ -168,7 +183,7 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
     const order = CONNECTOR_GATES.map(g => g[0]); const at = closed ? order.indexOf(closed === 'provider_not_recognised' ? 'no_provider_chosen' : closed) : order.length;
     return {
       staffOnly: true, open: closed === null && config.approvedPayloadSha256 === col.sha256, closedBecause: closed ?? (config.approvedPayloadSha256 !== col.sha256 ? 'approved_payload_is_not_this_collection' : null),
-      phase: 'AI-3B.1', realRequestsAuthorised: false, statement: 'No request is sent to any provider in AI-3B.1. A trial (AI-3B.2) needs the owner\'s separate, explicit approval.',
+      phase: 'AI-3B.2', realRequestsAuthorised: false, statement: 'No request has been sent to any provider. A connected trial needs the owner\'s separate, explicit approval.',
       gates: CONNECTOR_GATES.map(([code, setting, what], i) => ({ code, setting, what, state: i < at ? 'set' : i === at ? 'stops_here' : 'not_checked' })),
       configuration: { environment: config.environment, trialEnvironment: config.trialEnvironment, provider: config.provider, models: config.models, timeoutMs: config.timeoutMs, maxRetries: config.maxRetries, ratePerMinute: config.ratePerMinute,
         maxInputTokens: config.maxInputTokens, maxOutputTokens: config.maxOutputTokens, trialRequestLimit: config.trialRequestLimit, spendCapUsd: config.spendCapUsd, killSwitch: config.killSwitch, credentialPresent: config.credentialPresent },
@@ -176,12 +191,31 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
         pricePerMillionTokensUsd: p.meta.pricePerMTokUsd, priceReadOn: p.meta.priceReadOn, priceSource: p.meta.priceSource, connected: false })),
       contract: { version: CONTRACT_VERSION, limits: LIMITS, modelMayReturn: ['select_article', 'clarify', 'no_match'], modelWritesTheAnswer: false },
       payload: { collection: col.name, version: col.version, sha256: col.sha256, holds: col.holds, candidateOrigin: col.candidateOrigin, approvedSha256: config.approvedPayloadSha256, approved: config.approvedPayloadSha256 === col.sha256 },
-      usage: { requests: usage.requests, spentUsd: usage.spentUsd, reservedUsd: usage.reservedUsd, recent: usage.recent, unavailable: usage.unavailable === true,
+      // AI-3B.2: the stop a person can set from this screen. It is held in the database, so it takes effect at once in
+      // every process and stays set across a restart. An unreadable stop counts as set.
+      emergencyStop: usage.unavailable ? { stopped: true, reason: 'The usage table could not be read, so nothing may be sent.', changedBy: null, at: null } : usage.control,
+      limitsCount: 'Requests sent to a provider. A retry is a further request and counts towards the request limit, the per-minute limit and the spending cap.',
+      usage: { requests: usage.requests, consultations: usage.consultations ?? null, requestsLastMinute: usage.requestsLastMinute ?? null, spentUsd: usage.spentUsd, reservedUsd: usage.reservedUsd, recent: usage.recent, unavailable: usage.unavailable === true,
         note: 'Counted from the usage table. A record holds a provider, a model, token counts, a cost, a decision name, article keys and a hash of the question. Never the question.' },
     };
   });
 
-  const QUESTIONS = () => new Map(collection().questions.map(q => [q.id, q]));
+  /**
+   * Set or lift the emergency stop. body: { stopped: boolean, reason }
+   * ANY knowledge permission may SET it (stopping is always safe). Only `knowledge_publish` may lift it.
+   */
+  const modelStop = (user, body) => {
+    const stopping = body?.stopped === true;
+    return as(user, stopping ? ANY : [P.PUBLISH], async (actor) => {
+      if (typeof body?.stopped !== 'boolean') return fail('stopped', 400, { message: 'Say whether to stop or to lift the stop.' });
+      const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+      if (reason.length < 3 || reason.length > 200) return fail('reason', 400, { message: 'Say why, in a few words.' });
+      try { return { changed: true, emergencyStop: await ledger.setStopped(stopping, { by: actor.id, reason }), sentNothing: true }; }
+      catch { return fail('usage_table_unavailable', 503); }
+    });
+  };
+
+  const QUESTIONS = () => new Map(benchmark().questions.map(q => [q.id, q]));
   const allOn = () => Object.fromEntries(RUNTIME_CONTROL_NAMES.map(n => [n, true]));
   /** The collection as rows: the draft articles, as if approved, for a made-up caller. The same rows every design sees. */
   function collectionRows() {
@@ -191,11 +225,12 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
     return { rows, register };
   }
   /**
-   * One frozen engineering question through the four configurations of the AI-3B comparison, on the synthetic collection.
+   * One frozen engineering question through the six configurations of the AI-3B.2 comparison, on the synthetic collection.
    * body: { questionId }
    *   A  deterministic rules                    B  the same rules with the PROPOSED language switched on (simulation)
    *   C  design D2 with OpenAI                  D  design D2 with Anthropic
-   * C and D run only when the connector is open for that provider. Otherwise they say why they did not run.
+   *   E, F  as C and D, starting from the rules with the proposed language (simulation)
+   * C to F run only when the connector is open for that provider. Otherwise they say why they did not run.
    */
   const modelCompare = (user, body) => as(user, WRITERS, async () => {
     const id = typeof body?.questionId === 'string' ? body.questionId : null;
@@ -217,13 +252,14 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
     const a = decide(args); const b = decide({ ...args, lexicon: proposed });
     const eligible = new Set(a.diagnostics.eligible ?? []);
     const results = [view('A', 'Deterministic rules', a), view('B', 'Rules with proposed language (staff simulation: proposals are not in use)', b, { simulation: true })];
-    for (const [design, provider] of [['C', 'openai'], ['D', 'anthropic']]) {
-      const name = `D2 with ${PROVIDER_NAMES[provider]}`;
+    for (const [design, provider, language] of [['C', 'openai', 'in_use'], ['D', 'anthropic', 'in_use'], ['E', 'openai', 'proposed'], ['F', 'anthropic', 'proposed']]) {
+      const simulation = language === 'proposed';
+      const name = simulation ? `Proposed language with ${PROVIDER_NAMES[provider]} (staff simulation)` : `D2 with ${PROVIDER_NAMES[provider]}`;
       const connector = connectorFor(provider);
-      if (connector.closed) { results.push({ design, name, ran: false, notRun: connector.closed, provider, model: connector.config.models[provider] }); continue; }
-      const r = await discoveryWithModel({ decide, connector, cautious: a => decide({ ...a, lexicon: proposed }) })(args, { purpose: 'lab' });
+      if (connector.closed) { results.push({ design, name, simulation, ran: false, notRun: connector.closed, provider, model: connector.config.models[provider] }); continue; }
+      const r = await discoveryWithModel({ decide: simulation ? a => decide({ ...a, lexicon: proposed }) : decide, connector, wire: TRIAL_WIRE, cautious: a => decide({ ...a, lexicon: proposed }) })(args, { purpose: 'lab' });
       const m = r.diagnostics.model ?? {};
-      results.push(view(design, name, r, { provider, model: connector.config.models[provider],
+      results.push(view(design, name, r, { simulation, provider, model: connector.config.models[provider],
         modelConsulted: m.consulted === true, modelUsed: m.used === true, modelReason: m.reason ?? null, candidatesSent: m.candidates ?? 0, usage: m.usage ?? null, costUsd: m.costUsd ?? 0, latencyMs: m.latencyMs ?? null }));
     }
     return { staffOnly: true, question: { id: question.id, text: question.text, language: question.language, askedAs: role ?? 'guest', expected: question.expect, acceptedArticles: question.accept },
@@ -233,12 +269,14 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
 
   /** The frozen engineering questions the lab may run, for a picker. Query: language, q. */
   const modelQuestions = (user, { language = null, q = null } = {}) => as(user, ANY, async () => {
-    let list = collection().questions;
+    let list = benchmark().questions;
     if (language) list = list.filter(x => x.language === language);
     if (q) { const needle = String(q).toLowerCase(); list = list.filter(x => x.text.toLowerCase().includes(needle)); }
-    return { staffOnly: true, total: collection().questions.length, questions: list.slice(0, 300).map(x => ({ id: x.id, language: x.language, text: x.text, askedAs: x.role ?? 'guest', expected: x.expect })),
+    return { staffOnly: true, total: benchmark().questions.length, questions: list.slice(0, 300).map(x => ({ id: x.id, language: x.language, text: x.text, askedAs: x.role ?? 'guest', expected: x.expect })),
       note: 'Synthetic questions written by the implementing engineer. Independent human questions are never listed here and are never sent to a provider.' };
   });
 
-  return { previewCustomer, translationDashboard, kiswahiliReview, modelStatus, modelCompare, modelQuestions, connectorFor };
+  /** For the routes of AI-3B.2 that have no service of their own to ask: the same stored-permission check as every method here. */
+  const permit = (user, needed, work) => as(user, needed === 'any' ? ANY : needed === 'writers' ? WRITERS : needed, work);
+  return { previewCustomer, translationDashboard, kiswahiliReview, modelStatus, modelCompare, modelQuestions, modelStop, connectorFor, permit };
 }

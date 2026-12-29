@@ -14,6 +14,13 @@
 //             --all: every uat_gd_* account in the database, testers included (use when testing ends)
 //   list      the UAT staff accounts, with their unused links and last session cut-off
 //
+// Flexi knowledge testers (AI-3B.2): made only when named with --only=kb_tester, one per --testers tag:
+//   node scripts/uat-staff.mjs accounts --expect-db=fitflex_uat_flexi --only=kb_tester --testers=t1,t2 [--scenarios=IU-01,IX-03]
+//   node scripts/uat-staff.mjs links    --expect-db=fitflex_uat_flexi --only=kb_tester --testers=t1 --portal=https://<mac>:4311
+// A knowledge tester (uat_kb_tester_t1) holds knowledge_test and nothing else. `accounts` also assigns the UAT
+// scenarios to each tester: all 52 chat scenarios, or only those named with --scenarios. Its link opens the tester
+// workspace (/assistant-tester/).
+//
 // Roles: rep (directory), supervisor (directory_manage), gyms (gyms only). Without --testers, one account per role
 // (uat_gd_rep …); with --testers=t1,t2, one per role and tester (uat_gd_rep_t1 …) so several people can test at once.
 //
@@ -24,10 +31,12 @@
 import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
 import knexFactory from 'knex';
-import { createUatSignInService, ROLE_PERMISSIONS, LINK_MINUTES, SESSION_HOURS, UAT_ACCOUNT } from '../src/services/uat-sign-in-service.mjs';
+import { createUatSignInService, ROLE_PERMISSIONS, LINK_MINUTES, SESSION_HOURS, UAT_ACCOUNT, KB_TESTER_ROLE, KB_TESTER_PERMISSIONS } from '../src/services/uat-sign-in-service.mjs';
+import { assignmentRows, TESTER_SCENARIO_IDS } from '../src/assistant/knowledge/knowledge-tester-service.mjs';
 
 export const COMMANDS = ['accounts', 'links', 'revoke', 'list'];
-const ROLE_NAMES = { rep: 'UAT Field Representative', supervisor: 'UAT Directory Supervisor', gyms: 'UAT Gyms Only' };
+const ROLE_NAMES = { rep: 'UAT Field Representative', supervisor: 'UAT Directory Supervisor', gyms: 'UAT Gyms Only', [KB_TESTER_ROLE]: 'UAT Flexi Knowledge Tester' };
+const PERMISSIONS = { ...ROLE_PERMISSIONS, [KB_TESTER_ROLE]: KB_TESTER_PERMISSIONS };
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** The accounts for these testers and roles (made-up names, reserved .test addresses). */
@@ -35,10 +44,10 @@ export function plannedStaff({ testers = [], roles = Object.keys(ROLE_PERMISSION
   const tags = testers.length ? testers : [null];
   return tags.flatMap(tag => roles.map(role => ({
     role,
-    id: `uat_gd_${role}${tag ? `_${tag}` : ''}`,
+    id: `${role === KB_TESTER_ROLE ? 'uat_kb_tester' : `uat_gd_${role}`}${tag ? `_${tag}` : ''}`,
     displayName: `${ROLE_NAMES[role]}${tag ? ` (${tag.toUpperCase()})` : ''}`,
-    email: `uat-${role}${tag ? `-${tag}` : ''}@example.test`,
-    aclPermissions: ROLE_PERMISSIONS[role],
+    email: `uat-${role.replace('_', '-')}${tag ? `-${tag}` : ''}@example.test`,
+    aclPermissions: [...PERMISSIONS[role]],
   })));
 }
 
@@ -62,8 +71,14 @@ export function checkSettings({ env, args }) {
   const badTester = testers.find(t => !/^[a-z0-9]{1,12}$/.test(t));
   if (badTester) return no(`--testers: "${badTester}" must be 1–12 letters or digits.`);
   const roles = opt('only')?.split(',').map(s => s.trim()).filter(Boolean) ?? Object.keys(ROLE_PERMISSIONS);
-  const unknown = roles.filter(r => !ROLE_PERMISSIONS[r]);
-  if (unknown.length) return no(`--only: unknown ${unknown.join(', ')} (use ${Object.keys(ROLE_PERMISSIONS).join(', ')}).`);
+  const unknown = roles.filter(r => !PERMISSIONS[r]);
+  if (unknown.length) return no(`--only: unknown ${unknown.join(', ')} (use ${Object.keys(PERMISSIONS).join(', ')}).`);
+  // A knowledge tester is one person: it is never made without saying who (--testers).
+  if (roles.includes(KB_TESTER_ROLE) && !testers.length && command !== 'revoke') return no('--only=kb_tester needs --testers=<tag>[,<tag>]: one account per person.');
+  const scenarios = opt('scenarios')?.split(',').map(x => x.trim()).filter(Boolean) ?? null;
+  if (scenarios && !roles.includes(KB_TESTER_ROLE)) return no('--scenarios is only for --only=kb_tester.');
+  const strange = (scenarios ?? []).filter(id => !TESTER_SCENARIO_IDS.includes(id));
+  if (strange.length) return no(`--scenarios: unknown ${strange.join(', ')}.`);
   let portal = null;
   if (command === 'links') {
     try { portal = new URL(opt('portal') || ''); } catch { return no('--portal=<the UAT portal address> is required.'); }
@@ -73,11 +88,12 @@ export function checkSettings({ env, args }) {
   const all = args.includes('--all');
   if (all && command !== 'revoke') return no('--all is only for revoke.');
   if (all && (opt('testers') || opt('only'))) return no('--all revokes every UAT staff account: leave out --testers and --only.');
-  return { ok: true, command, url, dbName, all, portal: portal?.origin ?? null, staff: plannedStaff({ testers, roles }) };
+  return { ok: true, command, url, dbName, all, portal: portal?.origin ?? null, staff: plannedStaff({ testers, roles }), scenarios };
 }
 
 /** The link a tester opens. The code is after "#": browsers never send that part to any server. */
 export const linkFor = (portal, code) => `${portal}/uat-sign-in/#c=${code}`;
+const isKbTester = id => /^uat_kb_tester(_|$)/.test(id);
 
 async function main() {
   const s = checkSettings({ env: process.env, args: process.argv.slice(2) });
@@ -93,7 +109,7 @@ async function main() {
     if (foreign.length) throw new Error(`${foreign.map(r => r.id).join(', ')} exists and is not a UAT account: nothing written.`);
 
     if (s.command === 'list') {
-      const rows = await db('User').where('id', 'like', 'uat\\_gd\\_%').orderBy('id').select('id', 'displayName', 'aclPermissions', 'accountStatus', 'sessionsValidAfter');
+      const rows = await db('User').where('id', 'like', 'uat\\_gd\\_%').orWhere('id', 'like', 'uat\\_kb\\_%').orderBy('id').select('id', 'displayName', 'aclPermissions', 'accountStatus', 'sessionsValidAfter');
       const open = await db('VerificationCode').where({ purpose: 'uat_sign_in', outcome: 'sent' }).whereNull('consumedAt').where('expiresAt', '>', new Date())
         .groupBy('requestedBy').select('requestedBy').count({ n: '*' });
       for (const r of rows.filter(r => UAT_ACCOUNT.test(r.id))) {
@@ -111,6 +127,8 @@ async function main() {
           };
           if (existing.some(r => r.id === p.id)) await trx('User').where({ id: p.id }).update(row);
           else await trx('User').insert({ id: p.id, ...row });
+          // A knowledge tester gets the chat scenarios assigned (all, or those named). Assigning decides nothing.
+          if (isKbTester(p.id) && s.command === 'accounts') await trx('AssistantReviewNote').insert(assignmentRows({ testerId: p.id, testerName: p.displayName, only: s.scenarios }));
         }
       });
       if (s.command === 'accounts') { console.log(`Accounts ready on ${s.dbName}: ${ids.join(', ')}. No links were made.`); return; }
@@ -123,7 +141,7 @@ async function main() {
     }
     // revoke (--all: every uat_gd_* account in the database)
     const targets = s.all
-      ? (await db('User').where('id', 'like', 'uat\\_gd\\_%').select('id')).map(r => ({ id: r.id })).filter(p => UAT_ACCOUNT.test(p.id))
+      ? (await db('User').where('id', 'like', 'uat\\_gd\\_%').orWhere('id', 'like', 'uat\\_kb\\_%').select('id')).map(r => ({ id: r.id })).filter(p => UAT_ACCOUNT.test(p.id))
       : s.staff.filter(p => existing.some(r => r.id === p.id));
     if (!targets.length) console.log('No UAT staff accounts to revoke.');
     for (const p of targets) {

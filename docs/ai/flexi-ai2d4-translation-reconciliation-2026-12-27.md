@@ -66,7 +66,7 @@ Placeholders and the two singular/plural entries are checked row by row in the t
 | 3 | `who-fitflex-is-for` | batch-1.r1 | batch-1-revision-1.json | `84eec91ea129` | batch-1.r0 (answer changed) |
 | 4 | `how-fitflex-differs-from-membership` | wave-1.r0 | wave-1.json | `d9c3d7c8e559` | nothing |
 | 5 | `fitflex-app-download` | wave-1.r0 | wave-1.json | `719093f14f20` | nothing |
-| 6 | `create-account` | batch-1.r1 | batch-1-revision-1.json | `a9b4a170c93c` | batch-1.r0 (same wording) |
+| 6 | `create-account` | batch-1.r2 | batch-1-revision-2.json | `a9b4a170c93c` | batch-1.r0 (same wording); batch-1.r1 (same wording) |
 | 10 | `verification-code-not-received` | batch-1.r1 | batch-1-revision-1.json | `c232f93547a7` | batch-1.r0 (same wording) |
 | 12 | `change-language` | batch-1.r1 | batch-1-revision-1.json | `842d90198ee4` | batch-1.r0 (same wording) |
 | 13 | `what-is-a-pass` | batch-1.r1 | batch-1-revision-1.json | `097aa9c92da7` | batch-1.r0 (answer changed) |
@@ -107,4 +107,4 @@ Placeholders and the two singular/plural entries are checked row by row in the t
 
 The source hash is the one the knowledge base stores on a translation (`textHash` in `knowledge-rules.mjs`), so a translation written from any other English is recognisable by this value.
 
-Draft files read, oldest first: `flexi-knowledge-drafts-batch-1.json`, `flexi-knowledge-drafts-batch-1-revision-1.json`, `flexi-knowledge-drafts-wave-1.json`.
+Draft files read, oldest first: `flexi-knowledge-drafts-batch-1.json`, `flexi-knowledge-drafts-batch-1-revision-1.json`, `flexi-knowledge-drafts-batch-1-revision-2.json`, `flexi-knowledge-drafts-wave-1.json`.

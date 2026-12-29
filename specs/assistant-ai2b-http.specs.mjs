@@ -118,14 +118,21 @@ const ROUTES = [
   ['GET', '/preview/options'], ['POST', '/preview/messages'], ['POST', '/preview/compare'], ['GET', '/review/translations'], ['GET', '/review/translations/en/history'], ['PUT', '/review/translations/en'],
   ['POST', '/review/translations/en/submit'], ['POST', '/review/translations/en/review'], ['GET', '/review/queue'], ['POST', '/review/items/x/assignment'], ['POST', '/review/items/x/comments'],
   ['GET', '/review/items/x/notes'], ['GET', '/review/uat-summary'],
+  // AI-3B.2: usage and cost, UAT defects, the emergency stop; then the tester's own nine
+  ['POST', '/usage/events'], ['GET', '/usage/report'], ['GET', '/usage/rates'], ['POST', '/usage/rates'], ['GET', '/review/uat-defects'], ['POST', '/model/emergency-stop'],
+  ['GET', '/tester/me'], ['GET', '/tester/preview'], ['POST', '/tester/messages'], ['POST', '/tester/feedback'], ['GET', '/tester/scenarios'], ['GET', '/tester/scenarios/x'],
+  ['POST', '/tester/scenarios/x/results'], ['POST', '/tester/defects'], ['GET', '/tester/mine'],
 ];
+const isTester = r => r[1].startsWith('/tester/');
+/** The tester routes exist only on a backend that runs as UAT; this makes it one for the length of a test. */
+async function asUat(work) { const was = process.env.FITFLEX_ENV; process.env.FITFLEX_ENV = 'uat'; try { await work(); } finally { if (was === undefined) delete process.env.FITFLEX_ENV; else process.env.FITFLEX_ENV = was; } }
 const hit = ([method, url], as) => call(method, `${BASE}${url}`, { as, ...(method === 'GET' ? {} : { body: {} }) });
 
-test('route discovery: exactly 58 knowledge routes are mounted, all under /admin, and no customer assistant route exists', async () => {
+test('route discovery: exactly 73 knowledge routes are mounted, all under /admin, and no customer assistant route exists', async () => {
   const mounted = Object.values(functions).filter(f => f.onRequest && typeof f.path === 'string');
   const knowledge = mounted.filter(f => f.path.startsWith(BASE));
-  assert.equal(knowledge.length, 58);   // 39 to AI-2E + 13 in AI-3A + 6 in AI-3B.1
-  assert.equal(ROUTES.length, 58, 'this spec calls every one of them');
+  assert.equal(knowledge.length, 73);   // 39 to AI-2E + 13 in AI-3A + 6 in AI-3B.1 + 6 staff and 9 tester routes in AI-3B.2
+  assert.equal(ROUTES.length, 73, 'this spec calls every one of them');
   assert.deepEqual(knowledge.map(f => `${f.method.toUpperCase()} ${f.path.replace(BASE, '').replace(/:[A-Za-z]+/g, 'x').replace('translations/x', 'translations/en')}`).sort(), ROUTES.map(r => r.join(' ')).sort());
   for (const f of knowledge) assert.ok(f.onGuard, `${f.path} has a guard`);
   // No route anywhere in the backend is a customer-facing assistant, chat or AI endpoint.
@@ -159,6 +166,13 @@ test('switch off (the default): every route answers 404 feature_disabled to ever
   } finally { for (const name of AI_SWITCHES) delete process.env[name]; }
 });
 
+test('the tester routes let nobody through on a backend that is not UAT, whoever asks', async () => {
+  // The permission is checked first (the rule for every /admin route), then the backend. A super admin holds every
+  // permission, so theirs is the case that proves the UAT check itself.
+  const refused = [[null, 401, 'unauthenticated'], ['viewer', 403, 'acl_forbidden'], ['superadmin', 404, 'not_found']];
+  for (const r of ROUTES.filter(isTester)) for (const [as, status, error] of refused) { const out = await hit(r, as); assert.deepEqual([out.status, out.body.error], [status, error], `${r.join(' ')} as ${as}`); }
+});
+
 test('the staff API works with every customer-facing AI switch off, and turns none on', async () => {
   assert.ok(AI_SWITCHES.every(name => process.env[name] === undefined));
   okay(await get('/categories', 'viewer'));
@@ -167,7 +181,7 @@ test('the staff API works with every customer-facing AI switch off, and turns no
   assert.ok(AI_SWITCHES.every(name => process.env[name] === undefined));
 });
 
-test('authentication: no session, a broken one, an expired one, a one-step token, the wrong kind of account and a suspended account are all refused', async () => {
+test('authentication: no session, a broken one, an expired one, a one-step token, the wrong kind of account and a suspended account are all refused', () => asUat(async () => {
   const expired = signSession(S.viewer.claims, 1);
   await new Promise(resolve => setTimeout(resolve, 1500));
   const member = sign({ sub: `usr_${run}_member`, userType: 'member' });
@@ -185,10 +199,16 @@ test('authentication: no session, a broken one, an expired one, a one-step token
   }
   // A member's session forged to claim the admin permissions still is not an admin session.
   assert.equal((await hit(ROUTES[0], { token: sign({ sub: `usr_${run}_member`, userType: 'member', aclPermissions: ALL, portalUser: false }) })).status, 403);
-});
+}));
 
-test('permission enforcement: staff without a knowledge permission, super-admins included, are refused on every route', async () => {
+test('permission enforcement: staff without a knowledge permission, super-admins included, are refused on every route', () => asUat(async () => {
   for (const r of ROUTES) {
+    if (isTester(r)) {   // held to one made-up account that has ONLY knowledge_test: a claimed permission or a super-admin does not open them
+      for (const [as, error] of [['other', 'acl_forbidden'], ['viewer', 'acl_forbidden'], ['superadmin', 'knowledge_tester_required'], [{ token: sign({ ...S.other.claims, aclPermissions: ['knowledge_test'] }) }, 'knowledge_tester_required']]) {
+        const out = await hit(r, as); assert.deepEqual([out.status, out.body.error], [403, error], `${r.join(' ')} as ${JSON.stringify(as).slice(0, 30)}`);
+      }
+      continue;
+    }
     const restricted = await hit(r, 'other');
     assert.deepEqual([restricted.status, restricted.body.error], [403, 'acl_forbidden'], `${r.join(' ')} as a restricted administrator`);
     const sup = await hit(r, 'superadmin');
@@ -220,7 +240,7 @@ test('permission enforcement: staff without a knowledge permission, super-admins
   for (const as of ['viewer', 'author', 'translator', 'reviewer', 'publisher']) for (const url of ['/categories', '/articles', `/articles/${made.articleId}`, `/articles/${made.articleId}/history`, '/products', '/overview', '/readiness', '/me', '/activity?limit=5']) okay(await get(url, as), `${as} ${url}`);
   const unchanged = okay(await get(`/articles/${made.articleId}`, 'viewer'));
   assert.deepEqual([unchanged.versions.length, unchanged.versions[0].status, unchanged.events.length], [1, 'draft', 1], 'none of the refused calls changed anything');
-});
+}));
 
 test('a revoked permission stops working on the very next request, with the same session', async () => {
   await staff('temp', ['knowledge_author', 'knowledge_view']);

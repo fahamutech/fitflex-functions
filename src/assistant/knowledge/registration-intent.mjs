@@ -47,6 +47,9 @@ const PARTNER = /\b(partnership|partnerships|partnering|partner with|partner up|
 const HOSPITALITY = /\b(hotel|hotels|lodge|lodges|resort|resorts|guest ?house|guest ?houses|hostel|hostels|serviced apartments?|hospitality)\b/;
 const GUESTS = /\b(our|my) (hotel )?guests\b/;
 const INSURER = /\b(insurance (company|firm|provider|business)|insurer|insurers|underwriter)\b/;
+// AI-3B.2 (§6): a business that SUPPLIES gyms or the trade (equipment, machines, flooring) is not a gym and not a shop vendor.
+// Whether it is a vendor or a partnership is a business decision; until it is taken, it is a partnership enquiry.
+const SUPPLIER = /\b(supply|supplies|supplying|supplier|suppliers|distribute|distributes|distributor|distributors|manufacture|manufactures|manufacturer|manufacturers|wholesale|wholesaler|wholesalers|import|importer|importers)\b.{0,40}\b(equipment|machines|machinery|treadmills?|weights|flooring|gear|kit)\b|\b(equipment|machine) (supplier|suppliers|distributor|distributors|manufacturer|manufacturers|company|business)\b/;
 const EVENTS = /\b(organi[sz]e|organi[sz]es|organi[sz]ing|organi[sz]er|organi[sz]ers|host|hosts|hosting|put on|stage)\b.{0,30}\b(event|events|marathon|marathons|race|races|run|runs|tournament|tournaments|competition|competitions)\b/;
 const SIGN_UP = /\bsign (me|us|him|her|them|(my|our|the|a|an) [a-z]+( [a-z]+)?) up\b|\bget (started|on board|onboard|onboarded)\b|\bonboard(ing)?\b/;
 const SUPPLY = /\b(supply|supplies|supplier|suppliers|distribute|distributor|distributors|manufacture|manufacturer|manufacturers|wholesale|wholesaler|import|importer)\b/;
@@ -56,6 +59,10 @@ const CORPORATE = /\b(corporate wellness|employee (benefit|benefits|wellness)|st
 // An employee speaking of their employer's arrangement is a member's question, not a business registering.
 const EMPLOYEE = /\b(my|our) (employer|company|organisation|organization|work|workplace|boss|office|job)\b.{0,30}\b(uses|use|has|have|is on|are on|works with|signed up|registered|joined|pays for)\b.{0,14}\bfitflex\b|\b(my|our) (employer|company|organisation|organization|work|workplace|boss|office|job)\b.{0,30}\b(gave|gives|give|offered|offers|invited|added|enrolled|sent|signed) (me|us)\b|\b(through|via|from|by|under) (my|our) (employer|company|organisation|organization|work|workplace|boss|office|job)\b/;
 const OWNS_GYM = /\b(run|runs|own|owns|manage|manages|operate|operates|opened|opening) (a |an |my |our |the )?(small |new |local |own )?(gym|fitness (studio|centre|center|club)|studio|health club)\b|\b(i|we) have (a |an |my own |our own )(small |new |local )?(gym|fitness (studio|centre|center|club)|studio|health club)\b|\b(register|list|add|put|sign up|onboard|get) (my|our) (own |new |small )?(gym|fitness (studio|centre|center|club)|studio|health club)\b|\b(for|with) (my|our) (own )?(gym|fitness (studio|centre|center|club)|studio|health club)$|\b(as|become|am|are) (a |an )?gym (owner|operator|manager)\b|\bgym (owner|operator)\b/;
+// "Register my business as a gym": the business IS a gym. ("As a gym member" is a member.)
+const AS_A_GYM = /\bas (a |an )?(gym|fitness (studio|centre|center|club)|health club)\b(?! (member|goer|user|customer|owner|operator|manager))/;
+const VERIFYING = /\b(get|getting|got|be|being|become|becoming) (verified|approved|vetted)\b|\b(verified|approved) (as|trainer|coach|vendor|seller)\b|\bverification (process|screen|step|steps)\b/;
+const SIGNED_IN_JOURNEY = Object.freeze({ trainer: 'trainer', gym_operator: 'gym_owner', vendor: 'vendor' });
 const IS_TRAINER = /\b(as|become|am|are|im|being) (a |an )?(personal |fitness |certified |freelance )?(trainer|coach|instructor)\b|\bpersonal training (business|company|studio|service|services)\b|\b(i|we) (train|coach) (clients|people|members)\b/;
 const IS_VENDOR = /\b(my|our) (own |small |new |online )?(shop|store)\b|\b(sell|sells|selling)\b|\b(as|become|am|are) (a |an )?(fitness )?(vendor|seller|retailer)\b/;
 const IS_MEMBER = /\b(as|become|be) (a |an )?(gym |fitflex |new |regular )?(member|user|customer)\b|\bnew member\b|\bjust (want|need|wanna|wish|like) to (use|go to|visit|train|work ?out|exercise|attend)\b|\b(i|we) (only |just )?(want|need|wish|would like) to (train|work ?out|exercise|go to (a |the )?gyms?|use (a |the )?gyms?)\b|\bfor myself\b/;
@@ -70,26 +77,33 @@ const CONTACT = /\b(who|whom) (do|can|should|would|could) (i|we) (email|call|con
  *   message as the lexicon read it, when it was read from another language (never translated for display).
  * @returns {null | { kind, journey?: string }}
  */
-export function readRegistration({ query, frame, understood = null }) {
+export function readRegistration({ query, frame, understood = null, role = null }) {
   if (!frame || frame.problem) return null;
   const t = [norm(query), understood ? norm(understood) : '', norm(frame.text)].filter(Boolean).join(' | ');
   const self = SELF.test(t);
   if (EMPLOYEE.test(t)) return null;
-  const wantsOn = (frame.open ?? []).length > 0 || PARTNER.test(t) || SIGN_UP.test(t);
+  // AI-3B.2 (§3) · "How do I get verified as a trainer?" asks how that journey is completed: the same route as joining it.
+  const verifying = VERIFYING.test(t);
+  const wantsOn = (frame.open ?? []).length > 0 || PARTNER.test(t) || SIGN_UP.test(t) || verifying;
   const orgBenefit = (ORG_SELF.test(t) || /\b(we|our)\b/.test(t)) && STAFF.test(t) && GIVES.test(t) && self;
   const hospitality = frame.speaker === 'hotel' || (HOSPITALITY.test(t) && self) || GUESTS.test(t);
   const insurer = frame.speaker === 'insurance' || (INSURER.test(t) && self);
   const events = EVENTS.test(t) && self;
+  const supplier = SUPPLIER.test(t) && self;
   const orgAsks = ORG_SELF.test(t) && ORG_ASKS.test(t);
-  if (!(wantsOn || orgBenefit || hospitality || insurer || events || orgAsks || CORPORATE.test(t) && self)) return null;
+  // AI-3B.2: a corporate wellness term names the corporate product whoever asks ("Is FitFlex available as a staff wellness benefit?").
+  if (!(wantsOn || orgBenefit || hospitality || insurer || events || supplier || orgAsks || CORPORATE.test(t))) return null;
   // A price, a fee, a discount, a promise of acceptance, or any intention Flexi has no approved knowledge for by design.
   if (PROMISE.test(t) || PRICE.test(t) || (frame.restricted ?? []).length) return { kind: 'no_commitment' };
   if (CONTACT.test(t)) return { kind: 'no_route' };
   if (hospitality) return { kind: 'unconfirmed', journey: 'hospitality' };
   if (insurer) return { kind: 'unconfirmed', journey: 'insurance' };
   if (events) return { kind: 'unconfirmed', journey: 'events' };
+  // Vendor (sells in the shop) or partnership (supplies gyms)? The business has not decided, and the sentence does not say:
+  // the person is asked which describes the business, and both choices are among the six.
+  if (supplier) return { kind: 'business_unclear' };
 
-  const things = (frame.objects ?? []).filter(o => !SUBJECTS.has(o));
+  const things = (frame.objects ?? []).filter(o => !SUBJECTS.has(o) && !(verifying && o === 'badge'));
   if (things.length) return null; // about something else (a pass, a challenge, an order): the general rules read it
   const denied = new Set([...t.matchAll(NOT_ROLE)].map(m => (/(owner|operator)/.test(m[3]) ? 'gym_owner' : /(trainer|coach)/.test(m[3]) ? 'trainer' : /(vendor|seller)/.test(m[3]) ? 'vendor' : /member/.test(m[3]) ? 'member' : 'business')));
   if (NOT_SELF.test(t)) denied.add('member');
@@ -97,11 +111,15 @@ export function readRegistration({ query, frame, understood = null }) {
   const roles = new Set();
   const member = IS_MEMBER.test(without);
   if (member) roles.add('member');
-  if (OWNS_GYM.test(without) || (!member && frame.journey === 'gym_owner')) roles.add('gym_owner');
+  if (OWNS_GYM.test(without) || AS_A_GYM.test(without) || (!member && frame.journey === 'gym_owner')) roles.add('gym_owner');
   if (IS_TRAINER.test(without) || (!member && frame.journey === 'trainer')) roles.add('trainer');
   if (IS_VENDOR.test(without) || (!member && frame.journey === 'vendor')) roles.add('vendor');
   if (orgBenefit || CORPORATE.test(without) || (STAFF.test(without) && ORG_RE.test(without))) roles.add('corporate');
   for (const d of denied) roles.delete(d);
+  // AI-3B.2: getting verified, asked by someone signed in as a trainer, a gym owner or a vendor, is about their own journey.
+  if (verifying && !roles.size && SIGNED_IN_JOURNEY[role]) roles.add(SIGNED_IN_JOURNEY[role]);
+  // Getting verified with nothing saying as what is not a request to join: the general rules read it.
+  if (verifying && !roles.size && !(frame.open ?? []).length && !PARTNER.test(t) && !SIGN_UP.test(t)) return null;
   // "I am not a gym owner, I just want to train": what is denied leaves the member's journey when nothing else is claimed.
   if (!roles.size && denied.size && !denied.has('member') && !ORG_RE.test(without) && !PARTNER.test(without) && wantsOn) roles.add('member');
   if (roles.size === 1) return { kind: 'journey', journey: [...roles][0] };

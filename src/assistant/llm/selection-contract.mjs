@@ -78,7 +78,9 @@ const SENSITIVE = [
   /\b\w*(lipa|lipia|lipw|lipi[aw]|malipo)\w*\b|\b(pesa|fedha|hela|shilingi|sh|tsh|tzs|bei|gharama|ada|kamisheni|asilimia|punguzo|salio|deni|benki|kadi|risiti|ankara)\b/i,
   /\b\w*(rejesh|rudish)\w*\b|\bmarejesho\b|\b\w*(katw|kata pesa)\w*\b/i,
   /\b(nenosiri|neno la siri|namba ya siri|nambari ya siri|siri)\b|\b\w*(ingia|fungiw|ibiw|dukuliw)\w*\b.{0,20}\bakaunti\b|\bakaunti\b.{0,20}\b\w*(fung|ibiw|dukuliw|zuiliw)\w*\b/i,
-  /\b\w*(sitish|ghairi|simamish|futa|fungia|ondoa)\w*\b/i,
+  // "futa" (delete) is also inside "tafuta" (look for): "natafuta gym" is a search, and is read as one. "nitafuta" (I will
+  // delete: ni-ta-futa) is NOT a search and stays stopped, so only forms that cannot mean deleting are let through.
+  /\b(?!(?:\w*(?:na|ku|ta|me))?tafut)\w*(sitish|ghairi|simamish|futa|fungia|ondoa)\w*\b/i,
 ];
 
 /**

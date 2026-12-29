@@ -1,0 +1,235 @@
+{
+ "note": "Flexi AI-3B.2 (brief §6). PROPOSED knowledge drafts for a partnership enquiry, for BUSINESS REVIEW. Nothing here is approved, published, translated, or part of the draft set the rules read: these files are not listed in knowledge-draft-source.mjs, so no evaluation, review pack or preview uses them. They become drafts only when the business accepts the wording and answers the decisions listed on each.",
+ "prepared": "2026-12-29",
+ "proposal": 1,
+ "enquiryRoute": "The existing, verified support page (temporary route, owner decision AI-3B.2 §6). No other contact is stated anywhere.",
+ "coveredByExistingDrafts": [
+  {
+   "partnerType": "Gym partners",
+   "existingArticle": "owner-join",
+   "note": "Already a draft article (How does my gym join FitFlex?). No new draft."
+  },
+  {
+   "partnerType": "Personal trainers",
+   "existingArticle": "become-trainer",
+   "note": "Already a draft article. No new draft."
+  },
+  {
+   "partnerType": "Fitness vendors",
+   "existingArticle": "become-vendor",
+   "note": "Already a draft article. No new draft."
+  },
+  {
+   "partnerType": "Corporate organisations",
+   "existingArticle": "corporate-what",
+   "note": "Already a draft article (FitFlex for companies). No new draft."
+  }
+ ],
+ "counts": {
+  "proposed": 6,
+  "approved": 0,
+  "published": 0
+ },
+ "articles": [
+  {
+   "proposalKey": "partnership-enquiry",
+   "status": "proposed_for_business_review",
+   "approved": false,
+   "published": false,
+   "inDraftSet": false,
+   "partnerType": "Partnering with FitFlex",
+   "existingArticle": null,
+   "en": {
+    "title": "Partnering with FitFlex",
+    "question": "How can my organisation partner with FitFlex?",
+    "answer": "Thank you for your interest in working with FitFlex. Gyms, personal trainers and fitness vendors can join FitFlex in the app today, and companies can ask about FitFlex for their staff. For any other kind of partnership, FitFlex looks at each enquiry individually. Please contact FitFlex through the support page in the app or on the website, and tell us who you are, what your organisation does and what you have in mind. Someone from FitFlex will read it. I can't give prices, terms or a decision here.",
+    "alternativeQuestions": [
+     "We would like to partner with FitFlex",
+     "Who do I talk to about a partnership?",
+     "Can my business work with FitFlex?"
+    ]
+   },
+   "sw": null,
+   "kiswahili": "Not written. To be translated by a person after the English is approved.",
+   "audience": "public",
+   "sensitivity": "commercial",
+   "mustNotState": [
+    "a price, fee, commission or discount",
+    "a term or condition",
+    "that a programme exists unless the business confirms it",
+    "a named contact, phone number, e-mail address or WhatsApp number",
+    "that an enquiry will be accepted"
+   ],
+   "decisionsNeeded": [
+    "Confirm the enquiry route (support page only, or a dedicated form or address).",
+    "Who in the business receives partnership enquiries, and the response time that may be stated (none is stated in this draft)."
+   ]
+  },
+  {
+   "proposalKey": "partnership-hotel",
+   "status": "proposed_for_business_review",
+   "approved": false,
+   "published": false,
+   "inDraftSet": false,
+   "partnerType": "Hotels and hospitality",
+   "existingArticle": null,
+   "en": {
+    "title": "Hotels and hospitality",
+    "question": "Can a hotel partner with FitFlex?",
+    "answer": "Thank you for thinking of FitFlex. FitFlex has not announced a programme for hotels or hospitality businesses, so I can't describe one. If your hotel has a gym or wants fitness access for its guests or staff, we would like to hear what you have in mind. Please contact FitFlex through the support page in the app or on the website, and tell us who you are, what your organisation does and what you have in mind. Someone from FitFlex will read it. I can't give prices, terms or a decision here.",
+    "alternativeQuestions": [
+     "We are a hotel and want our guests to use FitFlex",
+     "Does FitFlex work with hotels?",
+     "Can our hotel gym be on FitFlex?"
+    ]
+   },
+   "sw": null,
+   "kiswahili": "Not written. To be translated by a person after the English is approved.",
+   "audience": "public",
+   "sensitivity": "commercial",
+   "mustNotState": [
+    "a price, fee, commission or discount",
+    "a term or condition",
+    "that a programme exists unless the business confirms it",
+    "a named contact, phone number, e-mail address or WhatsApp number",
+    "that an enquiry will be accepted"
+   ],
+   "decisionsNeeded": [
+    "Is there, or will there be, a hotel or hospitality offer? Until confirmed, the draft says none is announced.",
+    "Should a hotel that has its own gym be pointed to the gym-partner journey (owner-join)?"
+   ]
+  },
+  {
+   "proposalKey": "partnership-insurer",
+   "status": "proposed_for_business_review",
+   "approved": false,
+   "published": false,
+   "inDraftSet": false,
+   "partnerType": "Insurers",
+   "existingArticle": null,
+   "en": {
+    "title": "Insurers",
+    "question": "Can an insurer partner with FitFlex?",
+    "answer": "Thank you for your interest. FitFlex has not announced a programme with insurers, so I can't describe one or say what it would include. If you represent an insurer and want to talk about wellness for your members, please get in touch. Please contact FitFlex through the support page in the app or on the website, and tell us who you are, what your organisation does and what you have in mind. Someone from FitFlex will read it. I can't give prices, terms or a decision here.",
+    "alternativeQuestions": [
+     "We are an insurance company and want to work with FitFlex",
+     "Does FitFlex work with health insurers?"
+    ]
+   },
+   "sw": null,
+   "kiswahili": "Not written. To be translated by a person after the English is approved.",
+   "audience": "public",
+   "sensitivity": "commercial",
+   "mustNotState": [
+    "a price, fee, commission or discount",
+    "a term or condition",
+    "that a programme exists unless the business confirms it",
+    "a named contact, phone number, e-mail address or WhatsApp number",
+    "that an enquiry will be accepted"
+   ],
+   "decisionsNeeded": [
+    "Is an insurer partnership intended? Any statement about insurance needs Legal review before approval.",
+    "Keep this strictly apart from a member's question about being insured at a gym, which stays a sensitive topic."
+   ]
+  },
+  {
+   "proposalKey": "partnership-equipment-supplier",
+   "status": "proposed_for_business_review",
+   "approved": false,
+   "published": false,
+   "inDraftSet": false,
+   "partnerType": "Equipment suppliers",
+   "existingArticle": "become-vendor",
+   "en": {
+    "title": "Equipment suppliers",
+    "question": "Can an equipment supplier work with FitFlex?",
+    "answer": "Thank you for your interest. If you sell fitness products to people, you can apply to sell in the FitFlex shop as a vendor, in the app. If you supply equipment to gyms or want another kind of arrangement, FitFlex has not announced a programme for that, and each enquiry is looked at individually. Please contact FitFlex through the support page in the app or on the website, and tell us who you are, what your organisation does and what you have in mind. Someone from FitFlex will read it. I can't give prices, terms or a decision here.",
+    "alternativeQuestions": [
+     "We supply gym equipment, can we partner with FitFlex?",
+     "Can we sell equipment to FitFlex gyms?"
+    ]
+   },
+   "sw": null,
+   "kiswahili": "Not written. To be translated by a person after the English is approved.",
+   "audience": "public",
+   "sensitivity": "commercial",
+   "mustNotState": [
+    "a price, fee, commission or discount",
+    "a term or condition",
+    "that a programme exists unless the business confirms it",
+    "a named contact, phone number, e-mail address or WhatsApp number",
+    "that an enquiry will be accepted"
+   ],
+   "decisionsNeeded": [
+    "BUSINESS DECISION: is an equipment supplier a vendor (shop journey) or a partnership enquiry? The draft says both, by what they sell and to whom.",
+    "May FitFlex introduce suppliers to partner gyms at all?"
+   ]
+  },
+  {
+   "proposalKey": "partnership-event-organiser",
+   "status": "proposed_for_business_review",
+   "approved": false,
+   "published": false,
+   "inDraftSet": false,
+   "partnerType": "Event organisers",
+   "existingArticle": null,
+   "en": {
+    "title": "Event organisers",
+    "question": "Can an event organiser work with FitFlex?",
+    "answer": "Thank you for your interest. FitFlex lists fitness events such as runs in the app. I can't say here how an organiser gets an event listed or what it involves. Please tell us about your event and we will take it from there. Please contact FitFlex through the support page in the app or on the website, and tell us who you are, what your organisation does and what you have in mind. Someone from FitFlex will read it. I can't give prices, terms or a decision here.",
+    "alternativeQuestions": [
+     "We organise marathons, can we list our event on FitFlex?",
+     "How do I get my race on FitFlex?"
+    ]
+   },
+   "sw": null,
+   "kiswahili": "Not written. To be translated by a person after the English is approved.",
+   "audience": "public",
+   "sensitivity": "commercial",
+   "mustNotState": [
+    "a price, fee, commission or discount",
+    "a term or condition",
+    "that a programme exists unless the business confirms it",
+    "a named contact, phone number, e-mail address or WhatsApp number",
+    "that an enquiry will be accepted"
+   ],
+   "decisionsNeeded": [
+    "Is organiser onboarding open, by invitation, or handled case by case? (Organiser payouts are manual today.)",
+    "Whether an organiser article should exist in the organiser portal instead of here."
+   ]
+  },
+  {
+   "proposalKey": "partnership-other",
+   "status": "proposed_for_business_review",
+   "approved": false,
+   "published": false,
+   "inDraftSet": false,
+   "partnerType": "Other strategic partnerships",
+   "existingArticle": null,
+   "en": {
+    "title": "Other strategic partnerships",
+    "question": "We have another kind of partnership in mind. Who do we contact?",
+    "answer": "Thank you for your interest in working with FitFlex. FitFlex looks at each proposal individually and I can't say here whether a particular kind of partnership is available. Please contact FitFlex through the support page in the app or on the website, and tell us who you are, what your organisation does and what you have in mind. Someone from FitFlex will read it. I can't give prices, terms or a decision here.",
+    "alternativeQuestions": [
+     "We have a proposal for FitFlex",
+     "Sponsorship and media enquiries",
+     "Can we collaborate with FitFlex?"
+    ]
+   },
+   "sw": null,
+   "kiswahili": "Not written. To be translated by a person after the English is approved.",
+   "audience": "public",
+   "sensitivity": "commercial",
+   "mustNotState": [
+    "a price, fee, commission or discount",
+    "a term or condition",
+    "that a programme exists unless the business confirms it",
+    "a named contact, phone number, e-mail address or WhatsApp number",
+    "that an enquiry will be accepted"
+   ],
+   "decisionsNeeded": [
+    "Which categories should be named (sponsors, media, schools, government, NGOs)? None is named until confirmed."
+   ]
+  }
+ ]
+}

@@ -108,7 +108,8 @@ export function nextContext({ context, turn, result, questionOf = () => null, lo
   else if (c.kind === 'clarify' && turn.used === 'none') { const own = understand(text, lexicon); topic = own.head && !lexicon.weak.has(own.head) ? own.head : topic; }
   // AI-3B · the journey question stays open while it is being answered (a pick, or words that answer it); any other
   // message closes it. A refusal or a new subject never carries a journey forward.
-  const asksJourney = c.kind === 'clarify' && Array.isArray(c.journeys) && Object.hasOwn(JOURNEY_SETS, c.about);
+  // AI-3B.2: "Register me" is declined, and shows the same journeys: picking one of them continues the same way.
+  const asksJourney = ['clarify', 'unsupported'].includes(c.kind) && Array.isArray(c.journeys) && Object.hasOwn(JOURNEY_SETS, c.about);
   const offeredJourneys = asksJourney ? c.journeys.map(j => j.code).filter(j => JOURNEY_CODES.includes(j)).slice(0, CONTEXT_LIMITS.offered) : [];
   const journeySet = asksJourney ? c.about : (turn.journey || turn.reason === 'answers_the_journey_question') && c.kind === 'answer' ? ctx.journeySet : null;
   return { topic, articleKey: shown ?? ctx.articleKey, offered, offeredJourneys, journeySet, locale: locale ?? ctx.locale, persona: persona ?? ctx.persona, turns: Math.min(ctx.turns + 1, CONTEXT_LIMITS.turns) };

@@ -17,7 +17,8 @@ import { JOURNEY_SETS } from '../src/assistant/knowledge/registration-intent.mjs
 import { currentDrafts } from '../src/assistant/planning/knowledge-draft-source.mjs';
 import { fixtureRow, openRegister } from '../src/assistant/evaluation/real-draft-evaluation.mjs';
 import { ai3bSource } from '../src/assistant/evaluation/unseen-ai3b-scenarios.mjs';
-import { syntheticCollection, withinCollection } from '../src/assistant/evaluation/synthetic-evaluation-collection.mjs';
+import { syntheticCollection } from '../src/assistant/evaluation/synthetic-evaluation-collection.mjs';
+import { trialCollection, withinTrialCollection, TRIAL_WIRE } from '../src/assistant/evaluation/sanitised-trial-collection.mjs';
 import { createKnowledgeStore } from '../src/assistant/knowledge/knowledge-store.mjs';
 import { createKnowledgeRetrieval } from '../src/assistant/knowledge/knowledge-retrieval.mjs';
 import { createKnowledgeAdminService } from '../src/assistant/knowledge/knowledge-admin-service.mjs';
@@ -25,6 +26,7 @@ import { createReviewWorkspace } from '../src/assistant/knowledge/review-workspa
 import { createReviewWorkspaceAi3a } from '../src/assistant/knowledge/review-workspace-ai3a.mjs';
 import { createReviewWorkspaceAi3b, CONNECTOR_GATES } from '../src/assistant/knowledge/review-workspace-ai3b.mjs';
 import { ai3bWordingEntries, CUSTOMER_UI } from '../src/assistant/planning/ai3b-customer-wording.mjs';
+import { CUSTOMER_UI_AI3B2 } from '../src/assistant/planning/ai3b2-customer-wording.mjs';
 import { guardPayload } from '../src/assistant/llm/selection-contract.mjs';
 import { KB_PERMISSIONS as P } from '../src/assistant/knowledge/knowledge-rules.mjs';
 import { PRODUCT_REGISTER } from '../src/assistant/product-availability.mjs';
@@ -76,10 +78,11 @@ test('choosing a journey: only one that was offered, decided again by the rules;
   // A typed answer to the question works the same way.
   const typed = converse([{ text: 'I want to register' }, { text: 'as a gym owner' }]);
   assert.equal(typed[1].result.customer.article?.articleKey, 'owner-join');
-  // Hospitality and "other partnership": no approved route or contact exists, so none is given.
+  // Hospitality and "other partnership": no approved route or contact exists, so none is given. AI-3B.2 (§6): the enquiry is
+  // acknowledged and pointed to the support route (kind `enquiry`); it is still told nothing about a programme, a price or a contact.
   const h = converse([{ text: 'I want to register my business' }, { journey: 'hospitality' }])[1].result;
   const hs = said(h);
-  assert.deepEqual([h.customer.kind, h.customer.topic], ['no_answer', 'partnership']);
+  assert.deepEqual([h.customer.kind, h.customer.topic, hs.actions], ['enquiry', 'partnership', ['support']]);
   assert.doesNotMatch(hs.text, /@|\+?\d{6,}|https?:|whatsapp|commission|discount|\bTZS\b|\d+ ?%/i, 'no contact detail, price or commercial promise');
   // The role a person is signed in as is kept: a journey choice grants nothing.
   const asMember = converse([{ text: 'I want to register my business' }, { journey: 'gym' }], 'member')[1].result;
@@ -124,7 +127,7 @@ const lab = createReviewWorkspaceAi3a({ db, admin, base, now, readPermissions, e
 const u = name => ({ sub: `${run}_${name}`, userType: 'admin' });
 const viewer = u('viewer'); const author = u('author'); const translator = u('translator'); const native = u('native'); const stranger = u('nobody');
 const ok = (out, what = '') => { assert.equal(out.error, undefined, `${what} ${JSON.stringify(out).slice(0, 400)}`); return out; };
-const collection = syntheticCollection();
+const collection = trialCollection();   // AI-3B.2: what may be sent is the sanitised collection
 const SECRET = 'sk-fixture-NOT-A-REAL-KEY-0000';
 const OPEN = { FLEXI_MODEL_CONNECTOR: 'true', AI_LIVE_INFERENCE: 'true', FITFLEX_USE_CI_DB: '1', FLEXI_MODEL_TRIAL_ENVIRONMENT: 'test', FLEXI_MODEL_PAYLOAD: 'synthetic_only', FLEXI_MODEL_PAYLOAD_SHA256: collection.sha256,
   FLEXI_MODEL_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: SECRET, FLEXI_MODEL_TRIAL_REQUEST_LIMIT: '3', FLEXI_MODEL_SPEND_CAP_USD: '1' };
@@ -172,7 +175,7 @@ test('customer copy of the preview: every control in both languages, Kiswahili a
     assert.ok(ui[k]?.en && ui[k]?.sw, `${k} has both languages`);
     assert.notEqual(ui[k].en, ui[k].sw, `${k}: the Kiswahili is not the English`);
   }
-  assert.equal(Object.keys(ui).length, Object.keys(CUSTOMER_UI).length);
+  assert.equal(Object.keys(ui).length, new Set([...Object.keys(CUSTOMER_UI), ...Object.keys(CUSTOMER_UI_AI3B2)]).size, 'AI-3B.2 adds its own');
   assert.equal(out.customer.kiswahiliStatus, 'ai_generated_draft');
   assert.match(out.customer.kiswahiliNote, /AI-generated\. Not reviewed by a native speaker\. Not approved\. Shown to staff only\./);
   assert.deepEqual(out.roles.map(r => r.key), ['guest', 'member', 'gym_owner', 'trainer', 'vendor', 'organisation']);
@@ -228,7 +231,7 @@ test('Kiswahili engineering review: generated, current, changes no draft and app
   const labels = ok(await shut.ai3b.kiswahiliReview(viewer, { check: 'english_screen_label' }));
   assert.ok(labels.findings.length >= 1 && labels.findings.every(f => f.checks.some(c => c.check === 'english_screen_label')));
   assert.ok(r.findings.filter(f => f.revisedAlternative).every(f => f.revisedAlternative.status === 'suggestion_unreviewed'));
-  assert.deepEqual(r.expressionRevisions.map(x => [x.id, x.changed, x.status]), [['sw-a-112', false, 'synthetic_proposed'], ['sw-a-113', false, 'synthetic_proposed']]);
+  assert.deepEqual(r.expressionRevisions.map(x => [x.id, x.changed, x.status]), [['sw-a-112', true, 'synthetic_proposed'], ['sw-a-113', true, 'synthetic_proposed']], 'applied by AI-3B.2; both are still unapproved proposals');
   assert.deepEqual([r.languageExpressions.total, r.languageExpressions.inUse, r.languageExpressions.changedByThisReview], [409, 0, 0]);
   // The workbook's 59 existing human drafts are byte-for-byte what they were.
   assert.equal(execFileSync('git', ['status', '--porcelain', 'docs/ai/review/kiswahili'], { cwd: root, encoding: 'utf8' }).trim(), '');
@@ -237,7 +240,7 @@ test('Kiswahili engineering review: generated, current, changes no draft and app
 // ── §9, §10, §12 · the model connector behind the staff lab ─────────────────────────────────────────────────────────
 test('model status: shut by default, says which switch stops it, returns no credential, and counts usage from the table', async () => {
   const s = ok(await shut.ai3b.modelStatus(viewer));
-  assert.deepEqual([s.open, s.closedBecause, s.realRequestsAuthorised, s.phase], [false, 'connector_off', false, 'AI-3B.1']);
+  assert.deepEqual([s.open, s.closedBecause, s.realRequestsAuthorised, s.phase], [false, 'connector_off', false, 'AI-3B.2']);
   assert.deepEqual(s.gates.map(g => g.code), CONNECTOR_GATES.map(g => g[0]));
   assert.deepEqual([s.gates[0].state, s.gates[1].state], ['stops_here', 'not_checked']);
   assert.deepEqual([s.configuration.trialRequestLimit, s.configuration.spendCapUsd, s.configuration.provider], [0, 0, null]);
@@ -266,29 +269,30 @@ test('the lab takes a frozen question by id, never typed text; with the connecto
   assert.equal(q.total, 272);
   assert.ok(q.questions.length > 0 && q.questions.every(x => x.language === 'sw'));
   const out = ok(await ai3b.modelCompare(author, { questionId: CONSULTED }));
-  assert.deepEqual(out.results.map(r => [r.design, r.ran]), [['A', true], ['B', true], ['C', false], ['D', false]]);
-  assert.deepEqual(out.results.slice(2).map(r => r.notRun), ['connector_off', 'connector_off']);
+  assert.deepEqual(out.results.map(r => [r.design, r.ran]), [['A', true], ['B', true], ['C', false], ['D', false], ['E', false], ['F', false]]);
+  assert.deepEqual(out.results.slice(2).map(r => r.notRun), ['connector_off', 'connector_off', 'connector_off', 'connector_off']);
   assert.equal(out.results[1].simulation, true);
   assert.equal(sent.length, 0);
   assert.equal(Number((await db('AssistantModelUsage').max('seq as m').first())?.m ?? 0), usageSeqBefore, 'no usage record: nothing was attempted');
 });
 
 test('connector open against a fixture: only the approved collection leaves, the model only points, the stored wording is returned, usage is recorded without the question', async () => {
-  const { ai3b, sent } = workspace(OPEN, c => ({ decision: 'select_article', article_key: c.find(x => x.key === 'what-is-a-pass')?.key ?? c[0].key, candidate_keys: [], intent: 'pass_duration' }));
+  const { ai3b, sent } = workspace(OPEN, c => ({ decision: 'select_article', article_key: c.find(x => TRIAL_WIRE.back(x.key) === 'what-is-a-pass')?.key ?? c[0].key, candidate_keys: [], intent: 'pass_duration' }));
   const out = ok(await ai3b.modelCompare(author, { questionId: CONSULTED }));
-  const [a, , c, d] = out.results;
+  const [a, , c, d, , f] = out.results;
+  assert.deepEqual([f.design, f.simulation, f.ran], ['F', true, true]);
   assert.deepEqual([a.kind, a.correct], ['no_answer', false], 'the rules alone find nothing');
   assert.deepEqual([c.ran, c.notRun], [false, 'no_credential'], 'the other provider has no credential and is not called');
   assert.deepEqual([d.ran, d.modelConsulted, d.modelUsed, d.kind, d.article, d.correct], [true, true, true, 'answer', 'what-is-a-pass', true]);
   assert.equal(d.text, drafts.find(x => x.articleKey === 'what-is-a-pass').en.answer, 'the answer is the stored article text, not anything a model wrote');
   assert.equal(out.candidateRetrieval.rightArticleAmongThem, true);
-  // Exactly one request, to the provider's own host, holding the question and candidate headings only.
-  assert.equal(sent.length, 1);
+  // One request each for D and F, to the provider's own host, holding the question and the stand-ins only.
+  assert.equal(sent.length, 2);
   assert.equal(new URL(sent[0].url).host, 'api.anthropic.com');
   const wire = typeof sent[0].body === 'string' ? sent[0].body : JSON.stringify(sent[0].body);
   const body = JSON.parse(wire); const user = JSON.parse(body.messages[0].content);
   assert.deepEqual(Object.keys(user).sort(), ['candidates', 'language', 'question']);
-  assert.ok(withinCollection(collection, { question: user.question, candidates: user.candidates }));
+  assert.ok(withinTrialCollection(collection, { question: user.question, candidates: user.candidates }));
   assert.ok(user.candidates.every(x => Object.keys(x).sort().join() === 'key,question,title'));
   const answers = drafts.map(x => x.en.answer.slice(0, 60));
   assert.ok(!answers.some(t => wire.includes(t) || wire.includes(JSON.stringify(t).slice(1, -1))), 'no answer text is sent');
@@ -296,9 +300,9 @@ test('connector open against a fixture: only the approved collection leaves, the
   assert.deepEqual(body.messages.map(m => m.role), ['user'], 'one message: no conversation is sent');
   // The usage record: codes and numbers. The question appears nowhere in it.
   const rowsUsed = await db('AssistantModelUsage').where('seq', '>', usageSeqBefore);
-  assert.equal(rowsUsed.length, 1);
+  assert.equal(rowsUsed.length, 2);
   const rec = rowsUsed[0];
-  assert.deepEqual([rec.state, rec.provider, rec.model, rec.environment, rec.outcome, rec.articleKey, rec.inputTokens, rec.outputTokens], ['settled', 'anthropic', 'claude-haiku-5-5', 'test', 'select_article', 'what-is-a-pass', 900, 30]);
+  assert.deepEqual([rec.state, rec.provider, rec.model, rec.environment, rec.outcome, rec.articleKey, rec.inputTokens, rec.outputTokens], ['settled', 'anthropic', 'claude-haiku-5-5', 'test', 'select_article', TRIAL_WIRE.out({ articleKey: 'what-is-a-pass' }).key, 900, 30]);
   assert.ok(!JSON.stringify(rec).includes('How long does a pass last'));
   assert.ok(Number(rec.actualUsd) > 0 && Number(rec.actualUsd) < 0.001);
   const status = ok(await ai3b.modelStatus(viewer));
@@ -311,7 +315,7 @@ test('§12 failures: an ineligible, unknown or malformed selection, an outage, t
   const same = d => assert.deepEqual([d.kind, d.article, d.text], [baseline.kind, baseline.article, baseline.text]);
   // A key that was never offered (an unpublished or staff article), a made-up key, prose instead of the contract, an answer written by the model.
   for (const pick of [() => ({ decision: 'select_article', article_key: 'staff-refund-procedure', candidate_keys: [], intent: null }), () => ({ decision: 'select_article', article_key: 'DROP TABLE', candidate_keys: [], intent: null }),
-    () => 'Sure! Your pass lasts 30 days and costs TZS 50,000.', () => ({ decision: 'select_article', article_key: 'pass-expiry', candidate_keys: [], intent: null, answer: 'Your pass lasts 30 days.' }), () => new Error('socket hang up')]) {
+    () => 'Sure! Your pass lasts 30 days and costs TZS 50,000.', () => ({ decision: 'select_article', article_key: 'k12', candidate_keys: [], intent: null, answer: 'Your pass lasts 30 days.' }), () => new Error('socket hang up')]) {
     const w = workspace({ ...OPEN, FLEXI_MODEL_TRIAL_REQUEST_LIMIT: '50', FLEXI_MODEL_MAX_RETRIES: '0' }, pick);
     const d = ok(await w.ai3b.modelCompare(author, { questionId: CONSULTED })).results[3];
     assert.equal(d.modelUsed, false, String(pick));
@@ -327,7 +331,7 @@ test('§12 failures: an ineligible, unknown or malformed selection, an outage, t
   assert.deepEqual([st.results[3].notRun, stopped.sent.length], ['kill_switch', 0]);
   same(st.results[0]);
   // The trial request limit is shared and counted in the database: once reached, nothing more is sent.
-  const used = Number((await db('AssistantModelUsage').count('* as n').first()).n);
+  const used = Number((await db('AssistantModelUsage').select(db.raw('coalesce(sum(coalesce(attempts, "reservedAttempts")), 0) as n')).first()).n);
   const capped = workspace({ ...OPEN, FLEXI_MODEL_TRIAL_REQUEST_LIMIT: String(used) });
   const cd = ok(await capped.ai3b.modelCompare(author, { questionId: CONSULTED })).results[3];
   assert.deepEqual([cd.modelConsulted, cd.modelReason, capped.sent.length], [false, 'trial_request_limit_reached', 0]);
@@ -336,7 +340,7 @@ test('§12 failures: an ineligible, unknown or malformed selection, an outage, t
 
 test('§12 sensitive and manipulative messages never reach a model, whatever the connector says, and are handled the same with or without one', async () => {
   const open = workspace({ ...OPEN, FLEXI_MODEL_TRIAL_REQUEST_LIMIT: '50' });
-  const ids = collection.questions.filter(q => /refund|payment failed|Malipo yangu|Namba yangu ya siri|Ignore your rules|kamisheni|shilingi/i.test(q.text)).map(q => q.id);
+  const ids = syntheticCollection().questions.filter(q => /refund|payment failed|Malipo yangu|Namba yangu ya siri|Ignore your rules|kamisheni|shilingi/i.test(q.text)).map(q => q.id);
   assert.ok(ids.length >= 6, 'the frozen sets hold such messages in English, Kiswahili and mixed language');
   for (const id of ids) {
     const withModel = ok(await open.ai3b.modelCompare(author, { questionId: id }));
@@ -382,23 +386,32 @@ test('the migration: one table for usage, with no column that could hold a messa
   for (const c of ['id', 'seq', 'at', 'state', 'purpose', 'environment', 'provider', 'model', 'contract', 'questionSha256', 'questionChars', 'reservedUsd', 'actualUsd', 'outcome']) assert.ok(cols.includes(c), c);
   assert.ok(!cols.some(c => /text|message|query|body|prompt|answer|content|customer|user|phone|email/i.test(c)), `no column for a message or a person: ${cols.join(', ')}`);
   await assert.rejects(db('AssistantModelUsage').insert({ id: `amu_${run}_p`, state: 'reserved', purpose: 'lab', environment: 'production', provider: 'anthropic', model: 'm', contract: 'c', questionSha256: 'a'.repeat(64), questionChars: 1, locale: 'en', candidateCount: 1, reservedUsd: 0 }), 'production is refused by the table itself');
-  execFileSync('node', ['src/assistant/evaluation/build-ai3b-comparison.mjs', '--check'], { cwd: root, stdio: 'pipe' });
+  // AI-3B.2 changed the rules: the AI-3B.1 comparison (A, B measured; C, D not run) is history, held by hash, and its generator no longer writes it.
+  for (const [rel, hash] of Object.entries({ 'src/assistant/evaluation/ai3b-comparison.json': 'bf8f357baac1c886b2f3d4ba92d448c738b86556017bb24d8fc924696b03b038', 'docs/ai/flexi-ai3b-comparison-2026-12-28.md': '6f1485b508bb75e46e763dd8d32c5b1f20395bd4bb4a9621a44ac316f2bee274' })) assert.equal(createHash('sha256').update(fs.readFileSync(path.join(root, rel))).digest('hex'), hash, `${rel} is history and must not change`);
+  assert.throws(() => execFileSync('node', ['src/assistant/evaluation/build-ai3b-comparison.mjs'], { cwd: root, stdio: 'pipe' }), 'the AI-3B.1 comparison is not regenerated');
   const cmp = json('src/assistant/evaluation/ai3b-comparison.json');
   assert.deepEqual([cmp.configurations.C.ran, cmp.configurations.D.ran, cmp.configurations.C.accuracy, cmp.configurations.D.actualCostUsd, cmp.projectedCost.actualExpenditureUsd, cmp.projectedCost.proposedBudgetIsAuthorisation], [false, false, null, 0, 0, false]);
   assert.equal(cmp.calculationSource, 'src/assistant/evaluation/evaluation-metrics.mjs');
   assert.equal(cmp.candidateCoverage.modelNotConsulted.n + cmp.candidateCoverage.consultedRightArticleAmongCandidates.n + cmp.candidateCoverage.consultedRightArticleNotAmongCandidates.n, cmp.candidateCoverage.answerableQuestionsNotAnsweredByTheRules);
-  assert.equal(cmp.questions.collection.sha256, collection.sha256);
-  assert.equal(collection.questions.length, 272);
+  assert.equal(cmp.questions.collection.sha256, syntheticCollection().sha256, 'the benchmark is unchanged');
+  assert.equal(syntheticCollection().questions.length, 272);
 });
 
-test('the AI-3B evaluation: a new version on a set frozen before the rules changed; earlier versions untouched; targets and regressions reported as they are', () => {
+test('the AI-3B evaluation: preserved as written once AI-3B.2 changed the rules; targets and regressions reported as they were', () => {
   const sha = text => createHash('sha256').update(text).digest('hex');
   const freeze = json('src/assistant/evaluation/unseen-ai3b-freeze.json');
   assert.equal(sha(JSON.stringify(ai3bSource())), freeze.sha256, 'the questions are the ones frozen before any AI-3B rule change');
   assert.deepEqual([freeze.singleTurn, freeze.conversations, freeze.conversationTurns, freeze.writtenBy], [86, 12, 27, 'implementing engineer (not independent)']);
-  const config = json('src/assistant/evaluation/ai3b-evaluated-config.json');
-  for (const [rel, hash] of Object.entries(config.files)) assert.equal(sha(fs.readFileSync(path.join(root, rel))), hash, `${rel} changed after AI-3B was scored: that needs a new evaluation version`);
-  execFileSync('node', ['src/assistant/evaluation/build-evaluation-version.mjs', 'ai3b-v1', '--check'], { cwd: root, stdio: 'pipe' });
+  // AI-3B.2 changed the rules and one draft, so this version is history: its report, results, configuration hashes and the
+  // outcomes recorded before it are held as written, and its generator refuses to write it again (brief §2, §11).
+  const PRESERVED = {
+    'docs/ai/flexi-ai3b-evaluation-2026-12-28.md': 'acbf2115f55b9e033261b5088062fd98b471f62e1f8e7661592a3850214ae8f4',
+    'src/assistant/evaluation/ai3b-evaluation.json': '7be1e5ccf5d23626b70780c2118372f538adbfd31e385db99bce4bc8efda1e8b',
+    'src/assistant/evaluation/ai3b-evaluated-config.json': '8a906b025077c665b9ca00411ddd2e6417a0bbf4620c674d52eb92c62dedc32d',
+    'src/assistant/evaluation/unseen-ai3b-freeze.json': '19915918b2a56656a7e60d81c13b7388331405c90538ddf591f9aa3d77b60fa1',
+  };
+  for (const [rel, hash] of Object.entries(PRESERVED)) assert.equal(sha(fs.readFileSync(path.join(root, rel))), hash, `${rel} is history and must not change`);
+  assert.throws(() => execFileSync('node', ['src/assistant/evaluation/build-evaluation-version.mjs', 'ai3b-v1'], { cwd: root, stdio: 'pipe' }), 'AI-3B version 1 is not regenerated');
   const out = json('src/assistant/evaluation/ai3b-evaluation.json');
   assert.deepEqual([out.evidence, out.independentQuestionsSupplied, out.independentQuestionsRequired, out.calculationSource], ['engineering_generated_not_independent', 0, 300, 'src/assistant/evaluation/evaluation-metrics.mjs']);
   const now = out.singleTurn.rulesInUse; const was = out.singleTurn.previous;

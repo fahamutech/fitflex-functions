@@ -280,6 +280,23 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
     const lexicon = mode === 'proposed_language' ? await proposedLexicon() : (await base.lexiconInUse()) ?? ACTIVE_LEXICON;
     return { internal: { rows, register: openRegister(rows), runtime: allOn(), lexicon }, rows, lexicon };
   }
+  // AI-3B.2 (§5) · what Flexi says around an article, in Kiswahili. The rules hold a marked placeholder until a native
+  // speaker approves the wording. In the proposed-language simulation ONLY, the current draft of that sentence (a person's
+  // edit, else the AI draft) is shown in its place and labelled as proposed. In every other mode the English sentence is
+  // shown and marked as not yet available in Kiswahili. A draft never leaves the simulation.
+  const SW_MARK = '[SW PENDING NATIVE REVIEW] ';
+  async function draftWording() {
+    const edited = new Map((await db(T).select('key', 'text')).map(r => [r.key, r.text]));
+    return new Map(allEntries().filter(e => !e.key.startsWith('article.')).map(e => [e.english, edited.get(e.key) ?? e.ai?.text ?? AI_DRAFTS.entries[e.key]?.text ?? null]).filter(([, sw]) => sw));
+  }
+  /** → { text, status }: reviewed (nothing pending), proposed (a draft shown, simulation only) or english_pending. */
+  const wordingOf = (text, drafts) => {
+    if (typeof text !== 'string' || !text.startsWith(SW_MARK)) return { text, status: 'reviewed' };
+    const english = text.slice(SW_MARK.length); const sw = drafts?.get(english) ?? null;
+    return sw ? { text: sw, status: 'proposed' } : { text: english, status: 'english_pending' };
+  };
+  // AI-3B.2 (§4) · whose journey an article belongs to, read from its own question ("How does my gym join FitFlex?").
+  const PERSONA_JOURNEY = { gym_owner: 'gym_owner', trainer: 'trainer', vendor: 'vendor' };
   const titleOf = (rows, key, locale) => { const t = rows?.find(r => r.articleKey === key)?.versions[0].translations; return (t?.find(x => x.locale === locale && x.reviewStatus === 'approved') ?? t?.find(x => x.locale === 'en'))?.title ?? null; };
   const questionOf = (rows, key) => rows?.find(r => r.articleKey === key)?.versions[0].translations.find(t => t.locale === 'en')?.question ?? null;
 
@@ -316,18 +333,33 @@ export function createReviewWorkspaceAi3a({ db, admin, base, readPermissions, no
       let next = nextContext({ context, turn, result, questionOf: k => questionOf(rows, k), locale, persona: who, text: hasText ? b.query : '', lexicon });
       // Follow-up suggestions: other articles this caller may see about the same subject. Each is asked for by key and
       // decided again by the rules when tapped.
+      // AI-3B.2 (§4): a suggestion must also fit the person and the direction of the conversation. An article that belongs
+      // to another journey (registering a gym, becoming a trainer, selling, a company enquiry) is not suggested unless the
+      // article just given is on that journey, or the person is previewed as that persona. A member who asks how to find
+      // a gym nearby is not pointed to registering a gym. Suggestions are ordered: same subject first, then those that
+      // exist in the language of the conversation.
       let followUps = [];
       if (reply.kind === 'answer' && rows && next.topic) {
+        const hasLocale = k => rows.find(r => r.articleKey === k)?.versions[0].translations.some(t => t.locale === locale && t.reviewStatus === 'approved') === true;
+        const mine = new Set([understand(questionOf(rows, reply.article.articleKey) ?? '', lexicon).journey, PERSONA_JOURNEY[who], sim.query?.journey].filter(Boolean));
         followUps = (sim.eligible ?? []).filter(k => k !== reply.article.articleKey).map(k => ({ k, f: understand(questionOf(rows, k) ?? '', lexicon) })).filter(x => x.f.head === next.topic || x.f.objects.includes(next.topic))
-          .sort((x, y) => Number(y.f.head === next.topic) - Number(x.f.head === next.topic) || (x.k < y.k ? -1 : 1)).slice(0, 3).map(x => ({ articleKey: x.k, title: titleOf(rows, x.k, locale) }));
+          .filter(x => !x.f.journey || mine.has(x.f.journey))
+          .sort((x, y) => Number(y.f.head === next.topic) - Number(x.f.head === next.topic) || Number(hasLocale(y.k)) - Number(hasLocale(x.k)) || (x.k < y.k ? -1 : 1)).slice(0, 3)
+          .map(x => ({ articleKey: x.k, title: titleOf(rows, x.k, locale), locale: hasLocale(x.k) ? locale : 'en' }));
         next = { ...next, offered: [...new Set([...next.offered, ...followUps.map(f => f.articleKey)])].slice(0, CONTEXT_LIMITS.offered) };
       }
       const proposedWording = mode === 'proposed_language' && locale === 'sw';
+      const drafts = proposedWording ? await draftWording() : null;
+      const said = wordingOf(reply.text, drafts); const notice = wordingOf(reply.notice, drafts);
+      const answerLocale = reply.kind === 'answer' ? (reply.article?.locale ?? 'en') : null;
       return {
         mode, staffOnly: true, label: MODE_LABELS[mode], customerCouldReceiveThis: mode === 'approved' ? sim.customerDisplay?.actualCustomerEligible === true : false,
-        preview: { kind: reply.kind, locale: reply.locale, text: reply.text, notice: reply.notice, title: reply.article?.title ?? null,
-          options: reply.options.map(o => ({ articleKey: o.articleKey, title: o.title })), journeys: (reply.journeys ?? []).map(j => ({ code: j.code, label: j.label })), about: reply.about ?? null, followUps, quickActions: reply.actions.includes('support') ? [{ kind: 'support', route: '/support' }] : [],
-          wordingIsProposed: proposedWording && reply.kind === 'answer' && reply.article?.locale === 'sw' },
+        preview: { kind: reply.kind, locale: reply.locale, text: said.text, notice: notice.text, title: reply.article?.title ?? null,
+          // AI-3B.2 (§5): the language each part is really in, so the screen never shows English as if it were Kiswahili.
+          language: { asked: locale, text: reply.kind === 'answer' ? answerLocale : said.status === 'english_pending' ? 'en' : locale, wording: reply.kind === 'answer' ? (answerLocale === locale ? 'reviewed' : 'english_only') : said.status,
+            englishOnly: locale !== 'en' && (reply.kind === 'answer' ? answerLocale !== locale : said.status === 'english_pending') },
+          options: reply.options.map(o => ({ articleKey: o.articleKey, title: o.title, locale: o.locale ?? 'en' })), journeys: (reply.journeys ?? []).map(j => { const w = wordingOf(j.label, drafts); return { code: j.code, label: w.text, locale: w.status === 'english_pending' ? 'en' : locale }; }), about: reply.about ?? null, followUps, quickActions: reply.actions.includes('support') ? [{ kind: 'support', route: '/support' }] : [],
+          wordingIsProposed: proposedWording && ((reply.kind === 'answer' && reply.article?.locale === 'sw') || said.status === 'proposed') },
         context: next,
         diagnostics: { read: { used: turn.used, reason: turn.reason, readAs: turn.key || turn.journey ? null : turn.query, selected: turn.key, journey: turn.journey ?? null, topicChange: turn.topicChange, topicBefore: context.topic, topicAfter: next.topic },
           matchedArticle: sim.matched ? { articleKey: sim.matched.articleKey, version: sim.matched.version, matchReason: sim.matched.matchReason, matchPoints: sim.matched.matchPoints } : null,
