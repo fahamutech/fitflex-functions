@@ -1,6 +1,7 @@
 // Gym directory Phase 4 — owner claims (docs/gym-claims.md).
 //
 // Dormant: every route answers 404 feature_disabled until GYM_DIRECTORY and GYM_CLAIMS are both on.
+//   /me/gym-owner                              a signed-in person with no gym owner role: opens one, with no gym
 //   /owner/gym-claims…, /owner/claimable-gyms   a signed-in gym owner (gym_operator), their own claims only
 //   /admin/gym-claims…                          a directory supervisor (directory_manage) or a super-admin
 import '../src/bootstrap/init.mjs';
@@ -43,6 +44,11 @@ const own = (method, path, description, run, { ok, limit } = {}) => route(method
 const admin = (method, path, description, run) => route(method, path, `Admin (GYM_CLAIMS), directory_manage only: ${description}`, run, { guards: staff });
 
 const CLAIM = 'Answers { claim }: id, status (submitted | info_requested | approved | rejected | withdrawn), role, contactPhone, contactEmail, message, reasonCode, note (from FitFlex), gym { id, name, address, area }, evidence [{ id, kind, fileName, mimeType, sizeBytes, status }], can { addEvidence, withdraw, reply }, dates.';
+
+// ── Someone with no gym owner role yet ──────────────────────────────────────
+export const meGymOwnerStart = route('post', '/me/gym-owner',
+  'Signed-in member, trainer, vendor or event organizer (GYM_CLAIMS): open a gym owner role with no gym, to claim one that is already listed. No body. Answers { personaId, created }: then POST /auth/switch-persona { personaId }. The same role is given back when there is one. 400 partner_under_18; 403 persona_not_allowed | account_not_allowed; 409 persona_identifier_in_use (another gym owner account has this email); 429 rate_limited.',
+  a => svc.start(a), { guards: [on, requireAuth(), limited('write')] });
 
 // ── The gym owner ───────────────────────────────────────────────────────────
 export const ownerClaimableGyms = own('get', '/owner/claimable-gyms',
