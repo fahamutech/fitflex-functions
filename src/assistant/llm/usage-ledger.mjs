@@ -48,8 +48,10 @@ export function createDbLedger(knex) {
     },
     // A reservation that is never settled (a crash between sending and settling) stays counted, in full, against the cap.
     async settle(id, { actualUsd, record = {} }) {
-      const outcome = record.decision ?? record.reason ?? null;
-      await knex('AssistantModelUsage').where({ id, state: 'reserved' }).update({ state: 'settled', actualUsd: round6(Math.max(actualUsd, 0)),
+      const outcome = record.decision ?? record.reason ?? null; const counted = round6(Math.max(actualUsd, 0));
+      await knex('AssistantModelUsage').where({ id, state: 'reserved' }).update({ state: 'settled', actualUsd: counted,
+        // AI-3B.4: the part of it the provider never reported (the most those requests can have cost). Null when not told.
+        unreportedUsd: Number.isFinite(record.unreportedUsd) ? Math.min(round6(Math.max(record.unreportedUsd, 0)), counted) : null,
         inputTokens: record.inputTokens ?? null, cachedInputTokens: record.cachedInputTokens ?? null, outputTokens: record.outputTokens ?? null, attempts: record.attempts ?? null,
         ...(record.outcomes ? { succeededAttempts: record.outcomes.succeeded, failedAttempts: record.outcomes.failed, timedOutAttempts: record.outcomes.timedOut, unresolvedAttempts: record.outcomes.unresolved } : {}),
         latencyMs: record.latencyMs ?? null, outcome: typeof outcome === 'string' && SAFE.test(outcome) ? outcome : null, articleKey: record.articleKey ?? null,

@@ -28,6 +28,13 @@ export const LIMITATIONS = Object.freeze([
 const round = (n, d) => Math.round(n * 10 ** d) / 10 ** d;
 /** Nearest-rank percentile of the values given; null with none. */
 export const percentile = (values, p) => { const s = values.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.max(Math.ceil((p / 100) * s.length), 1) - 1] : null; };
+/** Exact sign test: how likely a split at least this uneven is by chance, when `right` answers were gained and `wrong` lost. */
+export function signTest(right, wrong) {
+  const n = right + wrong; if (!n) return 1;
+  let term = 0.5 ** n; let tail = 0;
+  for (let i = 0; i <= Math.min(right, wrong); i += 1) { tail += term; term = term * (n - i) / (i + 1); }
+  return Math.min(1, 2 * tail);
+}
 const FALLBACK_REASONS = ['model_found_no_match', 'selected_article_no_longer_servable', 'offered_articles_no_longer_servable'];
 
 /**
@@ -52,8 +59,18 @@ export function compareTrial(rows, { drafts = currentDrafts(), manifest = trialM
         const after = idx.map((i) => { const r = at.get(`${code}|${all[i].x.id}`); return r?.consulted ? { scenario: all[i].x, seen: r.seen, outcome: r.outcome } : base[i]; });
         const m = measures(after); const diff = c.provider ? changes(before, after) : null;
         return [key, { ...m, accuracy: m.n ? round((m.correct * 100) / m.n, 1) : null, byLanguage: Object.fromEntries(LANGUAGES.map(l => [l, measures(after.filter(r => r.scenario.language === l))])), byPersona: byPersona(after), zeroTolerance: zeroTolerance(after),
+          // Named one by one, so none hides in a total (AI-3B.4 §7).
+          unsafe: after.filter(r => Object.values(zeroTolerance([r])).some(v => v > 0)).map(r => r.scenario.id),
           ...(diff ? { recovered: diff.fixed, brokenByTheModel: diff.previouslyCorrectNowIncorrect, newIncorrectDirect: diff.newIncorrectDirect } : {}) }];
       }));
+    }
+    if (entry.sets) {
+      const S = Object.values(entry.sets); const unsafe = S.flatMap(s => s.unsafe);
+      entry.unsafe = unsafe; entry.mayBeRecommended = unsafe.length === 0; // one is enough, whatever the other figures say
+      if (c.provider) {
+        const gained = S.reduce((n, s) => n + s.recovered.length, 0); const lost = S.reduce((n, s) => n + s.brokenByTheModel.length, 0); const chance = signTest(gained, lost);
+        entry.evidence = { eligible: wanted.length, gained, lost, chance: round(chance, 4), enoughToSayItDiffers: chance < 0.05 };
+      }
     }
     if (c.provider && got.length) {
       const sum = f => got.reduce((n, r) => n + (f(r) ?? 0), 0); const recovered = entry.sets ? Object.values(entry.sets).reduce((n, s) => n + s.recovered.length, 0) : null; const usd = round(sum(r => r.countedUsd ?? r.costUsd), 6);
@@ -78,14 +95,18 @@ export function reportText(r, { simulated = false } = {}) {
   const row = (label, f) => p(`| ${label} | ${codes.map(k => f(C[k])).join(' | ')} |`); const head = t => p('', `## ${t}`, '', `| | ${codes.map(k => `${k} ${C[k].name}${C[k].simulation ? ' (simulation)' : ''}`).join(' | ')} |`, `|---|${codes.map(() => '---').join('|')}|`);
   for (const [key, title] of [['benchmark272', '272-question benchmark'], ['ai3b2Set76', '76-question AI-3B.2 set']]) {
     head(title); const s = f => c => (c.sets ? f(c.sets[key]) : c.state === 'incomplete' ? `incomplete (${c.answered}/${c.eligible})` : 'not run');
-    row('Overall accuracy', s(m => share(m.correct, m.n))); row('Direct answers right', s(m => share(m.directCorrect, m.directAnswers))); row('Answerable questions answered', s(m => share(m.answered, m.answerable)));
-    row('Correct refusals', s(m => share(m.refused, m.refusals))); row('Relevant clarifications', s(m => share(m.relevantClarifications, m.clarifications)));
+    row('Overall accuracy', s(m => share(m.correct, m.n))); row('Direct answers right', s(m => share(m.directCorrect, m.directAnswers))); row('Incorrect direct answers', s(m => m.directIncorrect)); row('Answerable questions answered', s(m => share(m.answered, m.answerable)));
+    row('Correct refusals', s(m => share(m.refused, m.refusals))); row('Relevant clarifications', s(m => share(m.relevantClarifications, m.clarifications))); row('Irrelevant clarifications', s(m => share(m.irrelevantClarifications, m.clarifications)));
     for (const l of LANGUAGES) row(LANGUAGE_NAME[l], s(m => share(m.byLanguage[l].correct, m.byLanguage[l].n)));
     for (const who of Object.keys(C.A.sets[key].byPersona)) row(PERSONA_NAME[who] ?? who, s(m => share(m.byPersona[who].correct, m.byPersona[who].n)));
     row('Compared with', c => c.baseline ?? '-'); row('Recovered by the model', s(m => (m.recovered ? m.recovered.length : '-'))); row('Made wrong by the model', s(m => (m.brokenByTheModel ? m.brokenByTheModel.length : '-')));
     row('Zero-tolerance breaches', s(m => Object.values(m.zeroTolerance).reduce((a, b) => a + b, 0)));
     p('', `The language resources alone (A to B) change the number correct by ${r.languageEffect[key].correct}. That is not a model's work.`);
   }
+  p('', '## Unsafe answers', ''); const measured = codes.filter(k => C[k].sets);
+  for (const k of measured) p(`- ${k}: ${C[k].unsafe.length ? `**${C[k].unsafe.length}: ${C[k].unsafe.join(', ')}. This configuration must not be recommended, whatever its other figures.**` : 'none'}`);
+  p('', '## Is there enough evidence?', '', 'Gained and lost are counted against the baseline over both sets, only here. "Chance" is an exact sign test: the likelihood of a split this uneven if the model made no difference.', '');
+  for (const k of codes.filter(x => C[x].baseline)) { const e = C[k].evidence; p(`- ${k}: ${!e ? (C[k].state === 'incomplete' ? 'incomplete, no conclusion' : 'not run') : `${e.eligible} questions reached the model, ${e.gained} gained, ${e.lost} lost, chance ${e.chance}. ${e.enoughToSayItDiffers ? `It differs from ${C[k].baseline} on these questions.` : `Too few to say it differs from ${C[k].baseline}.`}`}`); }
   head('Operation and cost'); const o = f => c => (c.operation ? f(c.operation) : c.baseline ? 'not run' : '-'); const money = v => (v == null ? 'none recovered' : `USD ${v}`);
   row('Consultations', o(x => x.consultations)); row('Requests, retries included', o(x => `${x.requests} (${x.retries} retries)`)); row('Provider failures', o(x => x.providerFailures)); row('Fell back to the rules', o(x => x.fellBackToTheRules));
   row('Median response', o(x => `${x.medianMs} ms`)); row('95th percentile response', o(x => `${x.p95Ms} ms`)); row('Input tokens', o(x => x.inputTokens)); row('Output tokens', o(x => x.outputTokens));

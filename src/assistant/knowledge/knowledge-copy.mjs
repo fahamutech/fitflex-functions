@@ -92,7 +92,8 @@ export const KNOWLEDGE_COPY_AI3B2 = Object.freeze({
 // AI-3B.3 (§5) · one sentence set for each of the ten payment intentions (payment-intention.mjs). PROPOSED wording:
 // Finance, Operations and a native reviewer decide it; nobody has approved a word. It replaces, for these ten, the
 // AI-2D3 / AI-2E sentences above, which stay as the record of what was proposed before. Refunds are mentioned only where
-// the person asked about one. None states a status, promises anything, gives a time, or asks for a code or card details.
+// the person asked about one. None says whether a request exists or a payment was reversed: the person may have asked
+// through another channel, and Flexi cannot see it (AI-3B.4 §2). None states a status, promises anything, gives a time, or asks for a code or card details.
 export const KNOWLEDGE_COPY_AI3B3 = Object.freeze({
   payStatus: pending('I can\'t confirm a payment from this chat. If money has left your account but you have no confirmation, please don\'t pay again. Contact FitFlex support through the support page.'),
   payDeducted: pending('I can\'t see from this chat whether money left your account. Check the message or statement from your mobile money provider or bank. If it shows a deduction, please don\'t pay again, and contact FitFlex support through the support page.'),
@@ -100,9 +101,9 @@ export const KNOWLEDGE_COPY_AI3B3 = Object.freeze({
   payPending: pending('I can\'t see the state of a payment from this chat. While it shows as pending, please don\'t pay again for the same thing. If it stays pending, contact FitFlex support through the support page.'),
   payNotActivated: pending('I can\'t see your pass or your payment from this chat. If money has left your account but your pass is not active, please don\'t pay again. Contact FitFlex support through the support page.'),
   payDuplicate: pending('I can\'t see from this chat what was charged. If your messages show more than one deduction, please don\'t pay again. Keep the messages from your mobile money provider or bank, and contact FitFlex support through the support page.'),
-  payRefundRequest: pending('I can\'t start or approve a refund from this chat, and none has been requested. To ask for one, contact FitFlex support through the support page.'),
+  payRefundRequest: pending('I can\'t start or approve a refund through this chat. To request a refund or follow up on an existing request, please contact FitFlex support through the support page.'),
   payRefundStatus: pending('I can\'t see refunds from this chat, so I can\'t say where yours stands or when it will arrive. Please contact FitFlex support through the support page.'),
-  payReversal: pending('I can\'t reverse or move a payment from this chat, and nothing has been reversed. Contact FitFlex support through the support page. Your mobile money provider or bank can also tell you what they can do.'),
+  payReversal: pending('I can\'t start or approve a reversal, or move a payment, through this chat. To request a reversal or follow up on an existing request, please contact FitFlex support through the support page. Your mobile money provider or bank can also tell you what they can do.'),
   payUnauthorised: pending('I can\'t see or stop payments from this chat. If a payment was made that you did not make, contact your mobile money provider or bank straight away, then tell FitFlex support through the support page. Never share your PIN or a one-time code.'),
 });
 export const PAYMENT_INTENTION_COPY = Object.freeze({

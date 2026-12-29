@@ -3,6 +3,8 @@
 //
 //   node src/assistant/evaluation/run-provider-trial.mjs --dry-run              fixtures only: no network, no credential, USD 0
 //   node src/assistant/evaluation/run-provider-trial.mjs --connected --provider=anthropic --out=<file.jsonl>
+//   ... --connected --provider=anthropic --out=<the same file> --first         the first question only, then it ends (AI-3B.4)
+//   ... --preflight --provider=anthropic --out=<the same file>                 every check of --connected, and sends nothing
 //   node src/assistant/evaluation/run-provider-trial.mjs --stop --reason="..."     the emergency stop, from any window (--lift-stop undoes it)
 //
 // NOT AUTHORISED: --connected needs the owner's separate approval. Every gate of the connector must also be open in the
@@ -23,16 +25,16 @@ import { trialManifest, configurationProblem, payloadProblem, trialRefOf } from 
 import { createTrialWatch } from './trial-watch.mjs';
 import { CONFIGURATIONS, evaluationSets, rulesOf, cautious } from './six-configurations.mjs';
 import { discoveryWithModel } from '../llm/controlled-discovery.mjs';
-import { createModelConnector, createMemoryLedger, readConnectorConfig, connectorClosed, fetchTransport } from '../llm/model-connector.mjs';
+import { createModelConnector, createMemoryLedger, readConnectorConfig, connectorClosed, fetchTransport, PROVIDERS } from '../llm/model-connector.mjs';
 
 /** Reasons that end a run. Asking the next question would meet the same refusal. */
 export const RUN_ENDS = Object.freeze(['trial_request_limit_reached', 'spending_cap_reached', 'emergency_stop', 'kill_switch', 'provider_spend_cap', 'ledger_unavailable']);
 
 /**
- * @param {object} o { connectorFor(provider), configurations, done?: Set<'C|question id'>, onResult?, sleep?, waitMs?, totals?: the ledger's totals, onStop?(reason) }
+ * @param {object} o { connectorFor(provider), configurations, done?: Set<'C|question id'>, onResult?, sleep?, waitMs?, totals?: the ledger's totals, onStop?(reason), limit?: end after this many new answers }
  * @returns {{ results, ended: null | reason, skipped }}   `ended` names a limit (RUN_ENDS), a stop rule (STOP_RULES) or a configuration that is not the approved one
  */
-export async function runTrial({ connectorFor, configurations = ['C', 'D', 'E', 'F'], done = new Set(), onResult = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)), waitMs = 5000, purpose = 'trial', totals = null, onStop = async () => {} }) {
+export async function runTrial({ connectorFor, configurations = ['C', 'D', 'E', 'F'], done = new Set(), onResult = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)), waitMs = 5000, purpose = 'trial', totals = null, onStop = async () => {}, limit = Infinity }) {
   const manifest = trialManifest(); const drafts = currentDrafts(); const watch = createTrialWatch();
   const scenarios = new Map(evaluationSets(drafts).flatMap(s => s.scenarios).map(s => [s.id, s]));
   const results = []; let skipped = 0;
@@ -65,6 +67,7 @@ export async function runTrial({ connectorFor, configurations = ['C', 'D', 'E', 
       const breaches = m.used ? Object.values(zeroTolerance([{ scenario, seen: scored.seen, outcome }])).reduce((a, b) => a + b, 0) : 0;
       const stop = watch.after(m, { approvedModel: connector.config.models[cfg.provider], totals: totals ? await totals() : null, breaches });
       if (stop) { await onStop(stop); return { results, ended: stop, skipped }; }
+      if (results.length >= limit) return { results, ended: 'asked_for_no_more', skipped };
     }
   }
   return { results, ended: null, skipped };
@@ -122,7 +125,8 @@ async function main() {
     return;
   }
   if (process.argv.includes('--stop') || process.argv.includes('--lift-stop')) { process.exitCode = await emergencyStop({ stop: process.argv.includes('--stop'), reason: arg('reason') }); return; }
-  if (!process.argv.includes('--connected')) { console.error('Say --dry-run (fixtures) or --connected (needs the owner\'s approval).'); process.exit(2); }
+  const preflight = process.argv.includes('--preflight');
+  if (!preflight && !process.argv.includes('--connected')) { console.error('Say --dry-run (fixtures) or --connected (needs the owner\'s approval).'); process.exit(2); }
   const provider = arg('provider'); const file = arg('out'); const config = readConnectorConfig(process.env);
   const closed = connectorClosed(config) ?? (config.provider !== provider ? 'not_the_configured_provider' : null) ?? (config.approvedPayloadSha256 !== manifest.sha256 ? 'approved_payload_is_not_this_collection' : null) ?? configurationProblem(config) ?? (!file ? 'no_output_file' : null);
   if (closed) { console.error(`Not started: ${closed}. Nothing was sent.`); process.exit(1); }
@@ -132,8 +136,14 @@ async function main() {
   const [{ name }] = (await db.raw('select current_database() as name')).rows; const [{ n }] = await db('AssistantModelUsage').whereNot('purpose', 'trial').count({ n: '*' });
   const wrong = ledgerProblem({ databaseName: name, consultations: (await ledger.totals()).consultations, otherPurposes: Number(n), recorded: done.size });
   if (wrong) { console.error(`Not started: ${wrong}. Nothing was sent.`); await db.destroy(); process.exit(1); }
+  if (preflight) {
+    const c = await ledger.control(); const keyed = Boolean(String(process.env[PROVIDERS[provider].meta.credentialEnv] ?? '').trim()); const t = await ledger.totals();
+    const ready = keyed && !c.stopped;
+    console.log(`${ready ? 'READY' : 'NOT READY'}: ${provider} ${config.models[provider]}, manifest ${manifest.sha256.slice(0, 12)}, database ${name}. Key in this window: ${keyed ? 'yes' : 'no'}. Emergency stop: ${c.stopped ? 'SET' : 'not set'}. Recorded answers in the file: ${done.size}. Requests so far ${t.requests}, counted USD ${t.spentUsd}. Nothing was sent.`);
+    await db.destroy(); process.exitCode = ready ? 0 : 1; return;
+  }
   const connector = createModelConnector({ config, env: process.env, ledger, transport: fetchTransport() });
-  const out = await runTrial({ connectorFor: () => connector, configurations: Object.keys(CONFIGURATIONS).filter(c => CONFIGURATIONS[c].provider === provider), done, onResult: r => fs.appendFileSync(file, `${JSON.stringify(r)}\n`),
+  const out = await runTrial({ connectorFor: () => connector, configurations: Object.keys(CONFIGURATIONS).filter(c => CONFIGURATIONS[c].provider === provider), done, limit: process.argv.includes('--first') ? 1 : Infinity, onResult: r => fs.appendFileSync(file, `${JSON.stringify(r)}\n`),
     totals: ledger.totals, onStop: reason => ledger.setStopped(true, { by: 'run-provider-trial', reason }) });
   const t = await ledger.totals();
   console.log(`${out.results.length} new answers, ${out.skipped} already recorded, ended: ${out.ended ?? 'complete'}. Requests so far ${t.requests}, spent USD ${t.spentUsd}, held USD ${t.reservedUsd}.`);

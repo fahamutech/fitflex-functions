@@ -191,7 +191,7 @@ export function createModelConnector({ config, env = process.env, transport, led
     const actualCostUsd = round6(costUsd(price, usage)); const latencyMs = now() - started;
     const common = { attempts, outcomes, servedModel, ...usage, estimatedInputTokens, estimatedCostUsd: round6(worstCaseUsd), actualCostUsd, latencyMs, requestId };
     const outcomeFields = decision ? { reason: null, decision: decision.decision, articleKey: decision.articleKey, offeredKeys: decision.candidateKeys } : { reason };
-    try { await ledger.settle(hold.id, { actualUsd: settledUsd, record: { ...common, ...outcomeFields } }); } catch { /* stays reserved */ }
+    try { await ledger.settle(hold.id, { actualUsd: settledUsd, record: { ...common, unreportedUsd: unknownUsd, ...outcomeFields } }); } catch { /* stays reserved */ }
     await record({ consulted: true, ...common, ...outcomeFields });
     const seen = { usage, costUsd: actualCostUsd, countedUsd: round6(settledUsd), latencyMs, attempts, outcomes, servedModel, requestId };
     return decision ? { consulted: true, decision, ...seen } : { consulted: true, reason, ...seen };

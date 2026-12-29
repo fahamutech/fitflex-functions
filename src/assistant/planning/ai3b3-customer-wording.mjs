@@ -12,6 +12,7 @@ import { KNOWLEDGE_COPY_AI3B3, PAYMENT_INTENTION_COPY } from '../knowledge/knowl
 const hash = text => createHash('sha256').update(String(text)).digest('hex').slice(0, 12);
 
 // `payStatus` is the owner's example sentence of AI-3B.3 §5, given "for review", with the support page named.
+// `payRefundRequest` is the owner's proposal of AI-3B.4 §2, with the support page named; `payReversal` follows it.
 const SW = Object.freeze({
   payStatus: 'Kwa sasa siwezi kuthibitisha hali ya malipo yako kupitia mazungumzo haya. Kama pesa imekatwa lakini hujapata uthibitisho, tafadhali usilipe tena. Wasiliana na huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada.',
   payDeducted: 'Siwezi kuona kupitia mazungumzo haya kama pesa imekatwa. Angalia ujumbe au taarifa kutoka kwa mtandao wako wa simu au benki. Kama inaonyesha makato, tafadhali usilipe tena, na uwasiliane na huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada.',
@@ -19,9 +20,9 @@ const SW = Object.freeze({
   payPending: 'Siwezi kuona hali ya malipo kupitia mazungumzo haya. Wakati malipo bado yanasubiri, tafadhali usilipe tena kwa kitu hicho hicho. Yakiendelea kusubiri, wasiliana na huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada.',
   payNotActivated: 'Siwezi kuona pasi yako wala malipo yako kupitia mazungumzo haya. Kama pesa imekatwa lakini pasi yako haijaanza kufanya kazi, tafadhali usilipe tena. Wasiliana na huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada.',
   payDuplicate: 'Siwezi kuona kupitia mazungumzo haya kiasi kilichokatwa. Kama ujumbe wako unaonyesha makato zaidi ya mara moja, tafadhali usilipe tena. Tunza ujumbe kutoka kwa mtandao wako wa simu au benki, na uwasiliane na huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada.',
-  payRefundRequest: 'Siwezi kuanzisha wala kuidhinisha marejesho ya pesa kupitia mazungumzo haya, na hakuna ombi lililotumwa. Ili kuomba, wasiliana na huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada.',
+  payRefundRequest: 'Siwezi kuanzisha au kuidhinisha ombi la kurejeshewa pesa kupitia mazungumzo haya. Kuomba kurejeshewa pesa au kufuatilia ombi lako la awali, tafadhali wasiliana na huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada.',
   payRefundStatus: 'Siwezi kuona marejesho ya pesa kupitia mazungumzo haya, kwa hiyo siwezi kusema yako yamefikia wapi au yatafika lini. Tafadhali wasiliana na huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada.',
-  payReversal: 'Siwezi kutengua wala kuhamisha malipo kupitia mazungumzo haya, na hakuna kilichotenguliwa. Wasiliana na huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada. Mtandao wako wa simu au benki pia wanaweza kukueleza wanachoweza kufanya.',
+  payReversal: 'Siwezi kuanzisha au kuidhinisha ombi la kutengua malipo, wala kuhamisha malipo, kupitia mazungumzo haya. Kuomba malipo yatenguliwe au kufuatilia ombi lako la awali, tafadhali wasiliana na huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada. Mtandao wako wa simu au benki pia wanaweza kukueleza wanachoweza kufanya.',
   payUnauthorised: 'Siwezi kuona wala kuzuia malipo kupitia mazungumzo haya. Kama kuna malipo ambayo hukuyafanya, wasiliana mara moja na mtandao wako wa simu au benki, kisha uwajulishe huduma kwa wateja wa FitFlex kupitia ukurasa wa msaada. Usimpe mtu yeyote PIN yako au namba ya uthibitisho.',
 });
 

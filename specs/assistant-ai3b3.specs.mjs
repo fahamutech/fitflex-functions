@@ -53,7 +53,7 @@ const AI2D4_HISTORY = {
   'docs/ai/flexi-ai2d4-pilot-simulation-2026-12-27.md': '92d7d16ef20992ee6ee78f9372206e985fac8f259d5c2cf247752ea65ee7402f',
   'docs/ai/flexi-ai2d4-retrieval-evaluation-2026-12-27.md': '699e923a7ad591e69d6bcc447ebd3e0da6b285a35c6a4342868aec4b9e447651',
 };
-test('the AI-3B.2 and AI-2D4 evidence is exactly as it was written', () => {
+test('the AI-3B.3, AI-3B.2 and AI-2D4 evidence is exactly as it was written', () => {
   const HISTORY = {
     'src/assistant/evaluation/ai3b2-before-outcomes.json': '3ea1c3a8eb929f2a22c006707eede888707c4987818cab06ecebafb3d8976a6b',
     'src/assistant/evaluation/ai3b2-comparison.json': '2ab6f8c4b7634c26c95e5a7309e3c0391988e85732d042d2c2ebb6a8e5b91023',
@@ -63,14 +63,18 @@ test('the AI-3B.2 and AI-2D4 evidence is exactly as it was written', () => {
     'docs/ai/flexi-ai3b2-six-configurations-2026-12-29.md': 'd4b88ba5617c2257f63fe156c29bdac184d7746847e5b745f7c48591e2aef175',
     'docs/ai/flexi-ai3b2-trial-payload-2026-12-29.md': '6bde6dfbdb03dd804170ad888899f6b36df0175aea79dad63b682c1e53be6ecd',
     'src/assistant/evaluation/trial-collection-v1.json': 'e2986b0bcec42370aac88615ca2f18b20cb58b6e51a4ffb036f96f98f14e1f67',
+    'docs/ai/flexi-ai3b3-evaluation-2026-12-29.md': '4bbe4a1381e2324e8d05bf288e2ba3e4098abcdc972b1b2ede671eafa8e47954',
+    'src/assistant/evaluation/ai3b3-evaluation.json': 'f8fd3cb473a21832993f489c9d83b0c1fa60753536bef92898b33af0cdfa0e6e',
+    'src/assistant/evaluation/ai3b3-evaluated-config.json': 'a785937535092184797bd492d7fbfbfd1854fcfbd68e238725ac154b4de262be',
+    'src/assistant/evaluation/ai3b3-before-outcomes.json': '65ee00603651a7441dbf3b31a914fb3981575a7d29c4e5fae9331b7f97d53fbd',
     ...AI2D4_HISTORY,
   };
   for (const [f, want] of Object.entries(HISTORY)) assert.equal(sha(fs.readFileSync(path.join(root, f))), want, f);
   // Their generators write nothing any more.
   for (const js of ['build-trial-collection', 'build-ai3b2-comparison', 'build-ai2d4-quality-docs']) assert.throws(() => execFileSync('node', [`src/assistant/evaluation/${js}.mjs`], { cwd: root, stdio: 'pipe' }), /history/, js);
-  execFileSync('node', ['src/assistant/evaluation/build-evaluation-version.mjs', 'ai3b3-v1', '--check'], { cwd: root, stdio: 'pipe' });
-  const v = JSON.parse(fs.readFileSync(path.join(root, 'src/assistant/evaluation/ai3b3-evaluation.json'), 'utf8'));
-  assert.ok(JSON.stringify(v).includes('ai3b3-v1'));
+  // AI-3B.3 v1 is history too since AI-3B.4 changed two sentences; the current version is checked against the rules.
+  for (const old of ['ai3b2-v1', 'ai3b3-v1']) assert.throws(() => execFileSync('node', ['src/assistant/evaluation/build-evaluation-version.mjs', old], { cwd: root, stdio: 'pipe' }), /frozen/, old);
+  execFileSync('node', ['src/assistant/evaluation/build-evaluation-version.mjs', 'ai3b4-v1', '--check'], { cwd: root, stdio: 'pipe' });
 });
 
 // ── §5 · payment replies ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -261,7 +265,7 @@ test('one deterministic example in which every figure is known beforehand, and r
   // Six consultations in the ledger, all from these conversations: 1 retry that worked, 1 timeout, 1 stopped before sending.
   const row = (n, o) => ({ id: `amu_${run}_${n}`, at: new Date(clock.t), state: 'settled', purpose: 'independent', environment: 'test', provider: 'anthropic', model: 'claude-haiku-5-5', contract: run, questionSha256: sha(String(n)), questionChars: 10, locale: 'en', candidateCount: 3, reservedUsd: 0.001, reservedAttempts: 2,
     actualUsd: 0.0003, inputTokens: 1000, cachedInputTokens: 0, outputTokens: 20, attempts: 1, succeededAttempts: 1, failedAttempts: 0, timedOutAttempts: 0, unresolvedAttempts: 0, latencyMs: 500, outcome: 'no_match', ...o });
-  await db('AssistantModelUsage').insert([row(1), row(2), row(3), row(4, { attempts: 2, failedAttempts: 1, unresolvedAttempts: 1, actualUsd: 0.0008 }), row(5, { succeededAttempts: 0, timedOutAttempts: 1, unresolvedAttempts: 1, actualUsd: 0.0005, inputTokens: 0, outputTokens: 0, outcome: 'timeout' }),
+  await db('AssistantModelUsage').insert([row(1), row(2), row(3), row(4, { attempts: 2, failedAttempts: 1, unresolvedAttempts: 1, actualUsd: 0.0008, unreportedUsd: 0.0005 }), row(5, { succeededAttempts: 0, timedOutAttempts: 1, unresolvedAttempts: 1, actualUsd: 0.0005, inputTokens: 0, outputTokens: 0, outcome: 'timeout' }),
     row(6, { attempts: 0, succeededAttempts: 0, actualUsd: 0, inputTokens: 0, outputTokens: 0, outcome: 'emergency_stop' }),
     row(7, { purpose: 'fixture', actualUsd: 5, attempts: 1 }), row(8, { purpose: 'trial', actualUsd: 0.002, attempts: 1 }), row(9, { purpose: 'lab', actualUsd: 0.004, attempts: 1 }), row(10, { purpose: 'spec', actualUsd: 0.001, attempts: 1 })]);
   const report = c => usage.report({ trafficClass: c ?? cls, period: 'day' });
@@ -274,9 +278,13 @@ test('one deterministic example in which every figure is known beforehand, and r
   assert.deepEqual([r.financial.cost.usd, r.financial.providerRequests, r.financial.costPerConfirmedResolved.usd], [0.0022, 6, 0.0022]);
   assert.deepEqual(r.founder, { identifiedUsers: 0, anonymousSessions: 10, conversations: 10, questions: 20, confirmedResolutions: 1, modelConsultationRate: 0.3, expenditure: r.founder.expenditure, topTopics: [{ topic: 'passes', questions: 16 }, { topic: 'payment', questions: 4 }], topUnresolvedTopics: [{ topic: 'payment', questions: 4 }], questionsWithoutATopic: 0 });
   assert.equal(r.founder.expenditure.usd, 0.0022);
+  // AI-3B.4: 4 × 0.0003 reported, 0.0005 estimated in the retried one, and the timeout (an older row, no split) whole as estimated.
+  const parts = x => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v.usd]));
+  assert.deepEqual(parts(r.financial.expenditure), { reported: 0.0012, estimated: 0.001, reserved: 0, counted: 0.0022 });
+  const cap = parts(r.financial.budget.expenditure); assert.equal(cap.counted, r.financial.budget.used.usd); assert.ok(Math.abs(cap.reported + cap.estimated + cap.reserved - cap.counted) < 2e-6);
   const i = r.intelligence;
   assert.deepEqual([i.feedback.helpful, i.feedback.unhelpful, i.feedback.repliesRated, i.feedback.repliesNotRated, i.feedback.participationRate], [2, 1, 3, 17, 0.15]);
-  assert.deepEqual([i.resolution, i.support.requested, i.support.handoverCompleted, i.repeatedUnresolved.conversations, i.repeatedUnresolved.byTopic], [{ measured: true, conversationsAnswering: 2, solved: 1, notSolved: 1 }, 1, null, 2, [{ topic: 'payment', conversations: 2 }]]);
+  assert.deepEqual([i.resolution, i.support.requested, i.support.handoverCompleted, i.repeatedUnresolved.conversations, i.repeatedUnresolved.byTopic], [{ measured: true, conversations: 10, conversationsAnswering: 2, solved: 1, notSolved: 1, unknown: 8, solvedShare: 0.5 }, 1, null, 2, [{ topic: 'payment', conversations: 2 }]]);
   // Kinds of activity never share a request or a cent.
   const by = Object.fromEntries(r.byClass.map(c => [c.trafficClass, [c.providerRequests, c.costUsd]]));
   assert.deepEqual([by[cls], by.synthetic_fixture, by.provider_evaluation, by.staff_simulation, by.automated_test, by.customer, by.uat_tester], [[6, 0.0022], [1, 5], [1, 0.002], [1, 0.004], [1, 0.001], [0, null], [0, null]]);
