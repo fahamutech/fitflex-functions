@@ -135,13 +135,16 @@ export function createGymDemandService({ db, enabled = () => false, notify = asy
   }
 
   // ── The gym's owner ───────────────────────────────────────────────────────
-  /** For each directory gym I own: how many members asked and what they want. Never who, and no figure while they are few. */
+  /**
+   * For each directory gym I own that is not open yet: how many members asked and what they want. Never who, and no figure
+   * while they are few. Once the gym sells on FitFlex nobody can ask for it any more, so it is left out.
+   */
   async function ownerDemand({ actor }) {
     if (!enabled()) return off();
     const owner = await db('User').where({ id: actor.sub, userType: 'gym_operator' }).first('gymId', 'gymIds');
     const ids = [...new Set([...(owner?.gymIds ?? []), owner?.gymId].filter(Boolean))];
     if (!ids.length) return { gyms: [], minimum: OWNER_MIN_REQUESTS };
-    const rows = await db('Gym as g').whereIn('g.id', ids).where({ 'g.listingOrigin': ORIGIN.DIRECTORY }).whereNull('g.mergedIntoGymId')
+    const rows = await db('Gym as g').whereIn('g.id', ids).where({ 'g.listingOrigin': ORIGIN.DIRECTORY }).whereIn('g.commercialStatus', [COMMERCIAL.NONE, COMMERCIAL.ONBOARDING]).whereNull('g.mergedIntoGymId')
       .joinRaw('LEFT JOIN "Gym" w ON w.id = g.id OR w."mergedIntoGymId" = g.id').joinRaw('LEFT JOIN "GymRequest" r ON r."gymId" = w.id')
       .groupBy('g.id').orderBy('g.name').orderBy('g.id')
       .select('g.id', 'g.name', db.raw('count(DISTINCT r."userId")::int AS requests'), ...INTERESTS.map(i => db.raw(`count(DISTINCT r."userId") FILTER (WHERE ? = ANY(r.interests))::int AS ??`, [i, `i_${i}`])));
