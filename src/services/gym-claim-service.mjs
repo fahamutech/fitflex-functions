@@ -23,9 +23,12 @@ const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const iso = v => (v ? new Date(v).toISOString() : null);
 const newId = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
 const PAGE = 25;
+/** Accounts that may open a gym owner role here to claim a gym. FitFlex and portal staff never can. */
+const MAY_START = new Set(['member', 'trainer', 'vendor', 'event_organizer']);
 
 export function createGymClaimService({
   db, gyms, enabled = () => false, verifiedContactsOf = async () => [],
+  users = null, identityLink = null, assertPartnerAge = async () => null,
   notify = async () => {}, afterLink = async () => {}, now = () => new Date(), logger = console,
 }) {
   const off = () => fail('feature_disabled', 404);
@@ -41,6 +44,39 @@ export function createGymClaimService({
         ...notificationText(key, { gym: gym?.name ?? null, note: claim.claimantNote ?? null }),
       });
     } catch (err) { logger.warn?.(`[gym-claims] ${key} not sent: ${err?.message}`); }
+  }
+
+  // ── Someone with no gym owner role yet ────────────────────────────────────
+  /**
+   * Gives a signed-in person a gym owner role with no gym, so that they can claim one that is already listed. Registering in
+   * the app always adds a new gym, which would be a second copy of the listing. The role holds nothing until a claim is
+   * approved. Asking again gives back the same role. → { personaId, created }
+   */
+  async function start({ actor }) {
+    if (!enabled()) return off();
+    const caller = await users.findByIdAsync(actor.sub);
+    if (!caller) return fail('user_not_found', 404);
+    if (caller.userType === 'gym_operator') return { personaId: caller.id, created: false };
+    if (!MAY_START.has(caller.userType) || caller.portalUser === true || !caller.personId || !identityLink) return fail('persona_not_allowed', 403);
+    if ((await identityLink.personOf(caller.personId))?.status !== 'active') return fail('persona_not_allowed', 403);
+    const mine = async () => (await identityLink.personasOf(caller.personId)).find(p => p.userType === 'gym_operator') ?? null;
+    let persona = await mine(); let created = false;
+    if (!persona) {
+      const young = await assertPartnerAge({ user: caller });
+      if (young) return young;
+      const made = await identityLink.createPersona({ person: { id: caller.personId }, source: caller, userType: 'gym_operator', approvalStatus: 'approved' });
+      // Pressed twice: the other request made it. Otherwise another person's gym owner account holds this email.
+      persona = made.error ? await mine() : made.row;
+      if (!persona) return fail('persona_identifier_in_use', 409);
+      created = !made.error;
+    }
+    if (['suspended', 'deleted', 'closed'].includes(persona.accountStatus)) return fail('account_not_allowed', 403);
+    if (created) {
+      // Without this the app would send them to the registration that asks for a new gym.
+      await users.updateByIdAsync(persona.id, { onboardingCompleted: true, updatedAt: now().toISOString() });
+      await db('AuditLog').insert({ id: randomUUID(), at: now(), actor: caller.id, action: 'persona_added', target: persona.id, before: null, after: JSON.stringify({ personId: caller.personId, userType: 'gym_operator', via: 'gym_claim' }) });
+    }
+    return { personaId: persona.id, created };
   }
 
   // ── What an owner can find ────────────────────────────────────────────────
@@ -291,7 +327,7 @@ export function createGymClaimService({
       .update({ status: 'rejected', reasonCode: 'another_owner_approved', claimantNote: null, decidedBy: actor.sub, decidedAt: at, updatedAt: at }).returning('*');
     await q('Gym').where({ id: gym.id }).update({ ownershipStatus: OWNERSHIP.CLAIMED });
     const gymIds = [...new Set([...(user.gymIds ?? []), user.gymId, gym.id].filter(Boolean))];
-    await q('User').where({ id: user.id }).update({ gymIds, gymId: user.gymId ?? gym.id, updatedAt: at });
+    await q('User').where({ id: user.id }).update({ gymIds, gymId: user.gymId ?? gym.id, onboardingCompleted: true, updatedAt: at });
     await audit(q, { actorId: actor.sub, action: 'gym_claim_approved', claim, before: { status: claim.status }, after: { ownerId: user.id, checks }, reason: internal });
     for (const o of others) await audit(q, { actorId: actor.sub, action: 'gym_claim_rejected', claim: o, after: { reasonCode: o.reasonCode, approvedClaimId: claim.id } });
     return {
@@ -323,5 +359,5 @@ export function createGymClaimService({
     return { after: () => tell({ ...claim, ...patch }, gym, reject ? 'gym_claim_rejected' : 'gym_claim_info_requested') };
   });
 
-  return { search, mine, submit, withdraw, reply, addEvidence, queue, get, evidenceFile, reviewEvidence, decide };
+  return { start, search, mine, submit, withdraw, reply, addEvidence, queue, get, evidenceFile, reviewEvidence, decide };
 }

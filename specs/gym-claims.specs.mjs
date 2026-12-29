@@ -101,7 +101,7 @@ test('CL-01 off by default: every route answers 404 until both switches are on, 
 test('CL-02 who may use what: owners their own side, supervisors the review; nobody else', async () => {
   const as = await owner(); const member = { sub: uid('mem'), userType: 'member' };
   for (const [name, route] of Object.entries(claims)) {
-    if (!route?.path) continue;
+    if (!route?.path || name === 'meGymOwnerStart') continue; // open to other roles: CL-06c
     const isAdmin = name.startsWith('admin'); const at = { params: { id: 'x', evidenceId: 'y' } };
     assert.equal((await call(route, null, at)).statusCode, 401, name);
     assert.equal((await call(route, member, at)).statusCode, 403, name);
@@ -209,6 +209,38 @@ test('CL-06b a paper sent as the portal sends it is saved with the claim, opens 
     await db('GymClaimEvidence').where({ id: claim.evidence[0].id }).del();
     assert.equal(await db('GymClaimEvidenceFile').where({ evidenceId: claim.evidence[0].id }).first(), undefined);
   } finally { if (storage !== undefined) process.env.ZEBRA_BASE_URL = storage; }
+});
+
+test('CL-06c someone with no gym owner role opens one, claims a listed gym with it, and is linked to that gym only', async () => {
+  const person = uid('per'); const id = uid('mem');
+  const phone = `+2557${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`; const email = `${id}@example.test`;
+  await db('Person').insert({ id: person, status: 'active' }); made.persons.push(person);
+  await db('User').insert({ id, userType: 'member', displayName: 'Asha Member', personId: person, accountStatus: 'active', approvalStatus: 'approved', phone, email, updatedAt: new Date() }); made.users.push(id);
+  await db('LoginIdentifier').insert({ id: uid('lid'), personId: person, type: 'phone', value: phone, normalizedValue: phone, verifiedAt: new Date(), status: 'active' });
+  const member = { sub: id, userType: 'member' };
+  const start = as => call(claims.meGymOwnerStart, as);
+  refused(await start(null), 401, 'unauthenticated');
+  refused(await start(SUPERVISOR), 404, 'user_not_found');
+  const g = await listing();
+  refused(await call(claims.ownerGymClaims, member), 403, 'forbidden');
+
+  const first = must(await start(member)); made.users.push(first.personaId);
+  assert.equal(first.created, true);
+  // Asked again, by the member or by the new role: the same role, and never a second one.
+  assert.deepEqual(must(await start(member)), { personaId: first.personaId, created: false });
+  const as = { sub: first.personaId, userType: 'gym_operator' };
+  assert.deepEqual(must(await start(as)), { personaId: first.personaId, created: false });
+  const row = await db('User').where({ id: first.personaId }).first();
+  assert.deepEqual([row.userType, row.personId, row.email, row.gymId, row.onboardingCompleted, (row.gymIds ?? []).length], ['gym_operator', person, email, null, true, 0]);
+  assert.equal((await db('AuditLog').where({ target: first.personaId, action: 'persona_added' })).length, 1);
+
+  const c = await claimOf(as, g.id);
+  must(await decide(c.id, { decision: 'approve', checks: ['site_visit'] }));
+  assert.deepEqual((await db('User').where({ id: first.personaId }).first()).gymIds, [g.id]);
+  assert.equal((await db('User').where({ id }).first()).gymId, null);
+
+  await db('User').where({ id: first.personaId }).update({ accountStatus: 'suspended' });
+  refused(await start(member), 403, 'account_not_allowed');
 });
 
 test('CL-07 approval needs real checks: a visit, or an accepted paper and a call to the number on the listing', async () => {
