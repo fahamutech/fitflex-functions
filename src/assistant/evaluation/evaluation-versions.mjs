@@ -71,7 +71,9 @@ export const EVALUATION_VERSIONS = Object.freeze({
   },
   // AI-3B.3 (brief §5): which of ten things a payment question asks, and its cautious sentence. Nothing else changed, so
   // the question set is the AI-3B.2 one and the expectation is no change of outcome; the report shows whether that held.
+  // History since AI-3B.4 changed two sentences: held to its own hashes.
   'ai3b3-v1': {
+    frozen: true,
     name: 'AI-3B.3 v1', shortName: 'AI-3B.3 v1', title: 'Flexi AI-3B.3 · evaluation, version 1 (deterministic rules, payment intentions)', date: '2026-12-29',
     doc: 'docs/ai/flexi-ai3b3-evaluation-2026-12-29.md', json: 'src/assistant/evaluation/ai3b3-evaluation.json', config: 'src/assistant/evaluation/ai3b3-evaluated-config.json',
     configFiles: 'ai3b3',
@@ -85,5 +87,21 @@ export const EVALUATION_VERSIONS = Object.freeze({
       preserved: ['docs/ai/flexi-ai3b2-evaluation-2026-12-28.md', 'src/assistant/evaluation/ai3b2-evaluation.json', 'src/assistant/evaluation/ai3b2-evaluated-config.json', 'src/assistant/evaluation/ai3b2-comparison.json', 'docs/ai/flexi-ai3b2-six-configurations-2026-12-29.md'] },
     why: '**Why a new version.** AI-3B.3 (brief §5) changed how a payment question is read. "My payment failed, did you take my money?" was read as a refund request because it says "my money"; "Malipo yangu yamefanikiwa?" got no payment wording. Ten intentions are now told apart (`payment-intention.mjs`), each with its own proposed sentence, and a question that asks WHETHER money moved is never answered with an article about failed payments. All ten end at the support page. The wording is unapproved.',
     regressionNote: '**What this version does not show.** It shows that the payment change left every other answer alone. It does not show that the ten sentences are right: Finance, Operations and a native reviewer decide that. The questions that check the ten intentions are in the spec, were written by the implementing engineer, and are not counted here.',
+  },
+  // AI-3B.4 (brief §2): two reply sentences changed. No rule changed, so every outcome must be the same.
+  'ai3b4-v1': {
+    name: 'AI-3B.4 v1', shortName: 'AI-3B.4 v1', title: 'Flexi AI-3B.4 · evaluation, version 1 (deterministic rules, refund and reversal wording)', date: '2026-12-29',
+    doc: 'docs/ai/flexi-ai3b4-evaluation-2026-12-29.md', json: 'src/assistant/evaluation/ai3b4-evaluation.json', config: 'src/assistant/evaluation/ai3b4-evaluated-config.json',
+    configFiles: 'ai3b3',
+    setName: 'the AI-3B.2 frozen set', setStatus: 'The same 76 questions as AI-3B.2 v1 and AI-3B.3 v1. Regression evidence for a wording change, not unseen evidence. The independent evaluation stays pending.',
+    scenarios: ai3b2Scenarios, conversations: ai3b2Conversations,
+    expectationRevisions: EXPECTATION_REVISIONS_V1,
+    extraGroups: [{ key: 'ai3b_frozen', name: 'AI-3B frozen set (86)', scenarios: ai3bScenarios }, { key: 'ai3a_frozen', name: 'AI-3A frozen set (186)', scenarios: ai3aScenarios }],
+    previous: { version: 'ai3b3-v1', label: 'AI-3B.3 v1 rules', outcomes: 'src/assistant/evaluation/ai3b4-before-outcomes.json', reportedIncorrectDirect: null,
+      keys: { unseen: 'unseen', sim: 'unseenWithProposedLanguage', turns: 'conversationTurns' },
+      note: 'The comparison column is the same questions answered by the AI-3B.3 v1 rules (11b93853), recorded once in `ai3b4-before-outcomes.json` before the AI-3B.4 change.',
+      preserved: ['docs/ai/flexi-ai3b3-evaluation-2026-12-29.md', 'src/assistant/evaluation/ai3b3-evaluation.json', 'src/assistant/evaluation/ai3b3-evaluated-config.json'] },
+    why: '**Why a new version.** The refund reply said "none has been requested" and the reversal reply said "nothing has been reversed". Flexi cannot know either: the person may have asked through another channel. Both sentences now say only what this chat cannot do and where to go (`knowledge-copy.mjs`). The rules are unchanged.',
+    regressionNote: '**What this version shows.** Only that no answer changed. The new sentences are unapproved: Finance, Operations and a native reviewer decide them.',
   },
 });

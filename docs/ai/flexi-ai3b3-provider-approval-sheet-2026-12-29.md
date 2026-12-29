@@ -55,8 +55,33 @@ The settings: `FLEXI_MODEL_CONNECTOR=true`, `AI_LIVE_INFERENCE=true`, `FLEXI_MOD
 ## 5. The run
 
 1. **Drill:** set the emergency stop, start the run, see it refuse with `emergency_stop`, then lift the stop.
-2. Anthropic, 88 questions. Look at the count and cost. Then OpenAI, 88.
-3. The report compares C and D with A, and E and F with B, from the same questions. Results are reported whatever they are.
+2. **Check before the run** (`--preflight`): every check of the real run, and it sends nothing. It must say READY.
+3. **One request to each provider** (`--first`). These two are part of the 176, not extra. Look at the reply, the tokens and the cost.
+4. The rest, one provider at a time: Anthropic, then OpenAI. The two answers already recorded are skipped, and the database refuses to send them again.
+5. The report compares C and D with A, and E and F with B, from the same questions. Results are reported whatever they are.
+
+The engineering session runs these, from the backend folder, after your approval. Shown for Anthropic; for OpenAI replace the name in all three places and in `FLEXI_MODEL_PROVIDER`.
+
+```bash
+FITFLEX_USE_CI_DB=1 node --env-file=$HOME/.fitflex-trial/trial-settings.env --env-file=$HOME/.fitflex-trial/trial.env src/assistant/evaluation/run-provider-trial.mjs --preflight --provider=anthropic --out=$HOME/.fitflex-trial/answers.jsonl
+```
+
+```bash
+FITFLEX_USE_CI_DB=1 node --env-file=$HOME/.fitflex-trial/trial-settings.env --env-file=$HOME/.fitflex-trial/trial.env src/assistant/evaluation/run-provider-trial.mjs --connected --first --provider=anthropic --out=$HOME/.fitflex-trial/answers.jsonl
+```
+
+```bash
+FITFLEX_USE_CI_DB=1 node --env-file=$HOME/.fitflex-trial/trial-settings.env --env-file=$HOME/.fitflex-trial/trial.env src/assistant/evaluation/run-provider-trial.mjs --connected --provider=anthropic --out=$HOME/.fitflex-trial/answers.jsonl
+```
+
+`trial-settings.env` also holds `DATABASE_URL_CI`, which names `fitflex_ci_flexi_trial`. The runner refuses any other database, and one that already holds other activity.
+Copy `answers.jsonl` out of the folder before section 8 deletes it.
+
+**Drilled on 2026-12-29** with a throwaway database and no real key: without a key both providers refused; after the stop a new process still reported it as set; lifting it returned READY. Nothing was sent.
+
+**Read again in the official documentation on 2026-12-29:** both model names are current; prices are USD 0.10 in and 0.50 out per million tokens for both. Two things are not
+documented, so only the first request can confirm them: whether a request that times out on our side is billed (we count the most it can cost), and the exact text of each error.
+Anthropic's "billing" error (402) is not in the list of immediate stops below. It would end the run at the third failure in a row.
 
 ## 6. Emergency stop
 

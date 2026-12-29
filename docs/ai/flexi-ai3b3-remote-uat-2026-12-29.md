@@ -40,6 +40,21 @@
 - The test database check accepts a database **on the same computer only**. It must learn to accept one named, approved remote test database over an encrypted connection. This is a safety control, so it needs a careful review.
 - The links script must run against that database, and the test backend must accept the preview address.
 
+**One environment for every module, not only Flexi.** The rewards and partner modules already use the same test host tools (`scripts/uat/`), so one hosted copy can serve all of them.
+
+| To ask BFast for a price | Smallest size (an engineering estimate, not measured under load) |
+|---|---|
+| Backend service | 1 instance, Node 22, 1 shared vCPU, 1 GB memory |
+| Postgres | 1 shared vCPU, 1 GB memory, 10 GB disk, daily backup not needed. The Flexi test database is 35 MB today |
+| Traffic | Fewer than 20 people at a time |
+| Questions | Monthly price; can it be paused between sessions; can the database refuse connections from outside; encrypted connections |
+
+| Already owned | Can it be used again? |
+|---|---|
+| Firebase project `fitflex-af-pilot` | Yes, for the preview address only. Not its sign-in or its data |
+| BFast account | Yes, for a second service. **Never the live service or the live database** |
+| The test host tools and tester accounts | Yes |
+
 **Suggested order:** you and one colleague finish the local session first. Host a copy only if its results are worth repeating with more people.
 
 **Decisions:** R-1 host or travel. R-2 the BFast price and who pays. R-3 names, and whether testers are thanked or paid. R-4 the Kiswahili invitation, written by a person.

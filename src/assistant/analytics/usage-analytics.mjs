@@ -49,7 +49,8 @@ export const DEFINITIONS = Object.freeze({
   supportRequested: 'The person pressed the button for support. Whether a person then helped them is not reported back, so it is not measured.',
   repeatedUnresolved: 'A conversation in which the same topic got no answer twice or more.',
   questionLanguage: 'The language the question was written in, read by simple rules when it arrives. It is not the language of the screen. The question itself is not kept.',
-  cost: 'Only what the provider reported and the ledger recorded. Nothing is estimated from question counts.',
+  cost: 'What the provider reported, plus the most a request can have cost where it reported nothing. The two parts are shown apart. Nothing is estimated from question counts.',
+  resolution: 'Of the conversations that answered "Did this solve it?": solved or not solved. Every other conversation is unknown, never counted as unresolved. Marking a reply helpful is a different answer.',
   conversion: 'Not measured. The apps do not report a sign-up, purchase or booking back to Flexi, so no conversion figure is shown.',
 });
 
@@ -261,7 +262,8 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
       coalesce(sum("succeededAttempts"), 0)::int AS succeeded, coalesce(sum("failedAttempts"), 0)::int AS failed, coalesce(sum("timedOutAttempts"), 0)::int AS "timedOut",
       coalesce(sum("unresolvedAttempts"), 0)::int AS unresolved, coalesce(sum(attempts) FILTER (WHERE "succeededAttempts" IS NULL AND attempts IS NOT NULL), 0)::int AS "noDetail",
       coalesce(sum("inputTokens"), 0)::int AS input, coalesce(sum("cachedInputTokens"), 0)::int AS cached, coalesce(sum("outputTokens"), 0)::int AS output,
-      coalesce(sum(CASE WHEN state = 'settled' THEN "actualUsd" ELSE 0 END), 0)::float8 AS spent, coalesce(sum(CASE WHEN state = 'reserved' THEN "reservedUsd" ELSE 0 END), 0)::float8 AS held`;
+      coalesce(sum(CASE WHEN state = 'settled' THEN "actualUsd" ELSE 0 END), 0)::float8 AS spent,
+      coalesce(sum(CASE WHEN state <> 'settled' THEN 0 WHEN "unreportedUsd" IS NOT NULL THEN "unreportedUsd" WHEN "unresolvedAttempts" > 0 THEN "actualUsd" ELSE 0 END), 0)::float8 AS unreported, coalesce(sum(CASE WHEN state = 'reserved' THEN "reservedUsd" ELSE 0 END), 0)::float8 AS held`;
     const [total] = await ofClass(inRange(db(M))).select(db.raw(money));
     const byModel = await ofClass(inRange(db(M))).select('provider', 'model', db.raw(money)).groupBy('provider', 'model').orderBy(['provider', 'model']);
     const moneyDaily = await ofClass(inRange(db(M))).select(db.raw(`${day} AS day`), db.raw(money)).groupByRaw(day).orderByRaw(day);
@@ -280,6 +282,9 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
     const today = eatDay(now()); const elapsed = Number(today.slice(8, 10)); const inMonth = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).getUTCDate();
     const limits = budget(); const cap = Number(limits.capUsd) || 0; const used = round(all.spent + all.held);
     const usd = v => ({ usd: v, tzs: tzs(v) });
+    // AI-3B.4 (§3): the three parts of what counts against the cap. An older row without the split, where any request had no
+    // reported cost, is shown whole as estimated: saying "reported" of it would claim too much.
+    const parts = (t, any) => ({ reported: usd(any ? round(t.spent - t.unreported) : null), estimated: usd(any ? round(t.unreported) : null), reserved: usd(any ? round(t.held) : null), counted: usd(any ? round(t.spent + t.held) : null) });
 
     const classOf = p => PURPOSE_CLASS[p] ?? 'automated_test'; const paid = c => spendByPurpose.filter(x => classOf(x.purpose) === c);
     const topicsOf = pick => { const m = new Map(); for (const x of cube.filter(pick)) m.set(x.topic ?? null, (m.get(x.topic ?? null) ?? 0) + x.n); return [...m].filter(([t]) => t).map(([topic, n]) => ({ topic, questions: n })).sort((x, y) => y.questions - x.questions || (x.topic < y.topic ? -1 : 1)); };
@@ -295,6 +300,9 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
       balanced: outsideChat >= 0 && settledRequests + total.inFlight === total.requests && (total.inFlight > 0 || total.requests === total.consultations + total.retries - total.notSent),
       explanation: total.consultations === 0 ? 'no_model_used' : total.retries > 0 || total.notSent > 0 ? 'requests_differ_because_of_retries' : 'one_request_each' };
     const resolvedAsked = whole.resolutionAsked > 0; const resolved = resolvedAsked ? whole.resolved : null;
+    // Three states, never two: a person who did not answer the question is unknown, not unresolved.
+    const resolution = { measured: resolvedAsked, conversations: whole.conversations, conversationsAnswering: whole.resolutionAsked, solved: resolved, notSolved: resolvedAsked ? whole.resolutionAsked - whole.resolved : null,
+      unknown: Math.max(whole.conversations - whole.resolutionAsked, 0), solvedShare: ratio(whole.resolved, whole.resolutionAsked) };
     return {
       period: range.period, range: { from: range.from, to: range.to, timezone: TIMEZONE }, trafficClass, definitions: DEFINITIONS, conversationGapMinutes: CONVERSATION_GAP_MINUTES,
       customerTraffic: { live: false, note: 'Flexi has no customer route. The class "customer" stays empty until one is approved and switched on.' },
@@ -316,18 +324,18 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
         feedback: { helpful, unhelpful, incorrect, total: helpful + unhelpful + incorrect, satisfactionRate: ratio(helpful, helpful + unhelpful + incorrect),
           repliesRated: whole.rated, repliesNotRated: Math.max(whole.replied - whole.rated, 0), participationRate: ratio(whole.rated, whole.replied) },
         escalationRequests: count(r => r.type === 'escalation_requested'),
-        resolution: { measured: resolvedAsked, conversationsAnswering: whole.resolutionAsked, solved: resolved, notSolved: resolvedAsked ? whole.resolutionAsked - whole.resolved : null },
+        resolution,
         support: { requested: count(r => r.type === 'escalation_requested'), handoverCompleted: null, handoverNote: 'Not measured: the support desk does not report back to Flexi that a person was helped.' },
         repeatedUnresolved: { conversations: new Set(repeated.map(x => `${x.sessionRef}|${x.conversationNo}`)).size, byTopic: Object.entries(repeated.reduce((o, x) => ({ ...o, [x.topic]: (o[x.topic] ?? 0) + 1 }), {})).map(([topic, n]) => ({ topic, conversations: n })), note: 'Only questions whose topic was recognised can be counted.' } },
       financial: { measured, note: measured ? 'Measured provider usage, from the ledger.' : 'No request has been made to a model provider in this class and period, so there is no cost to show.',
         consultations: total.consultations, providerRequests: total.requests, retries: total.retries, successful: total.succeeded, failed: total.failed, timedOut: total.timedOut, billable: reconciliation.billable, billingUnresolved: total.unresolved, inputTokens: total.input, cachedInputTokens: total.cached, outputTokens: total.output,
-        cost: usd(measured ? cost : null), heldForRequestsInFlight: usd(measured ? round(total.held) : null),
+        cost: usd(measured ? cost : null), expenditure: parts(total, measured), heldForRequestsInFlight: usd(measured ? round(total.held) : null),
         byProviderModel: byModel.map(r => ({ provider: r.provider, model: r.model, consultations: r.consultations, providerRequests: r.requests, retries: r.retries, inputTokens: r.input, outputTokens: r.output, cost: usd(round(r.spent)) })),
         daily: moneyDaily.map(r => ({ day: r.day, providerRequests: r.requests, cost: usd(round(r.spent)) })),
         costPerConversation: usd(per(whole.conversations)), costPerQuestion: usd(per(questions)), costPerIdentifiedUser: usd(per(whole.users)), costPerConfirmedResolved: usd(resolvedAsked ? per(whole.resolved) : null), confirmedResolved: resolved,
         monthToDate: usd(month.consultations > 0 ? round(month.spent) : null), projectedMonthEnd: usd(month.consultations > 0 ? round(month.spent / elapsed * inMonth) : null),
         projectionNote: 'Month to date divided by the days so far, times the days in the month. A projection, not a forecast of demand.',
-        budget: { capUsd: cap, set: cap > 0, used: usd(used), remaining: usd(cap > 0 ? round(Math.max(cap - used, 0)) : null), percentConsumed: cap > 0 ? round(used / cap * 100, 2) : null, requestLimit: Number(limits.requestLimit) || 0, requestsUsed: all.requests,
+        budget: { capUsd: cap, set: cap > 0, used: usd(used), expenditure: parts(all, true), remaining: usd(cap > 0 ? round(Math.max(cap - used, 0)) : null), percentConsumed: cap > 0 ? round(used / cap * 100, 2) : null, requestLimit: Number(limits.requestLimit) || 0, requestsUsed: all.requests,
           note: madeUp ? 'MADE-UP. No money was spent.' : 'One cap for every provider and every real class together. Money held for a request in flight counts as used. Made-up figures are left out.' },
         exchangeRate: rate, exchangeRateNote: rate ? null : 'No USD to TZS rate has been set, so no shilling figure is shown.' },
       commercial: { signals: COMMERCIAL_SIGNALS.map(s => ({ signal: s, shown: count(r => r.type === 'commercial_signal' && r.signal === s) })), conversionTracked: false,

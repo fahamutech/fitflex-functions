@@ -66,7 +66,7 @@ The reply follows the language chosen on the screen (EN or SW), not the language
 
 ## 5. Usage figures and the emergency stop (Mac, as lead)
 
-- **AI Assistant → Usage and Cost.** Under "Whose activity" choose your own simulations or the testers. Questions appear by language and topic. Spending must read **USD 0**. Handover shows "Not measured".
+- **AI Assistant → Usage and Cost.** Under "Whose activity" choose your own simulations or the testers. Questions appear by language and topic. Spending must read **USD 0**. "Identified users" are signed-in accounts; anonymous sessions stand beside them. "Confirmed resolutions" shows how many said yes, out of how many said anything, and how many did not say. Handover shows "Not measured".
 - **Stop AI requests at once:** Playground → Model connector → **Stop all provider requests**, with a reason. The status changes to stopped.
   Flexi keeps answering from its rules, because it never uses a provider here. The lead account cannot lift the stop.
 - **Stop everything:**
