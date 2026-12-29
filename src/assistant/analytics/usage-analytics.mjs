@@ -246,7 +246,7 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
     const [month] = await ofClass(db(M).where('at', '>=', eatStart(monthStart))).select(db.raw(money));
     const [all] = await db(M).select(db.raw(money)); // the cap is ONE cap for every provider and every class
     const rate = await rateOn(range.to);
-    const tzs = usd => (rate && usd != null ? Math.round(usd * rate.tzsPerUsd) : null);
+    const tzs = usd => (rate && usd != null ? Math.round(usd * rate.tzsPerUsd * 100) / 100 : null);
     const cost = round(total.spent); const measured = total.consultations > 0;
     const per = n => (measured && n > 0 ? round(cost / n) : null);
     const today = eatDay(now()); const elapsed = Number(today.slice(8, 10)); const inMonth = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).getUTCDate();

@@ -341,7 +341,7 @@ test('cost is only what the ledger measured: no figure without a provider reques
     ok(await usage.setRate(`${run}_reviewer`, { effectiveFrom: '2031-03-01', tzsPerUsd: 2500, source: 'Synthetic rate for this spec' }));
     ok(await usage.setRate(`${run}_reviewer`, { effectiveFrom: '2031-03-12', tzsPerUsd: 2600, source: 'Synthetic rate for this spec' }));
     const withRate = ok(await reportFor(CLASS, { period: 'custom', from: '2031-03-10', to: '2031-03-11' })).financial;
-    assert.deepEqual([withRate.exchangeRate.tzsPerUsd, withRate.exchangeRate.effectiveFrom, withRate.cost.tzs], [2500, '2031-03-01', 7]);
+    assert.deepEqual([withRate.exchangeRate.tzsPerUsd, withRate.exchangeRate.effectiveFrom, withRate.cost.tzs], [2500, '2031-03-01', 6.75]);
     assert.equal(ok(await reportFor()).financial.exchangeRate.tzsPerUsd, 2600);
     assert.equal((await usage.rates()).rates.filter(x => x.setBy === `${run}_reviewer`).length, 2, 'both entries are kept');
   } finally { await db('AssistantModelUsage').where('id', 'like', `amu_${run}_%`).del(); }
