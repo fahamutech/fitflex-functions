@@ -13,7 +13,7 @@ const SECTIONS = {
     { heading: 'Privacy', text: 'We collect personal information to deliver gym access services. Your data will not be sold to third parties. See our Privacy Policy for full details.' },
     { heading: 'Account termination', text: 'FitFlex reserves the right to suspend accounts that violate these Terms.' },
     { heading: 'Changes', text: 'We may update these Terms from time to time. Continued use after changes constitutes acceptance.' },
-    { heading: 'Questions', text: 'For questions contact: support@fitflexaf.co.tz' },
+    { heading: 'Questions', text: 'For questions contact: support@fitflex.africa' },
   ],
   sw: [
     { heading: 'Matumizi ya huduma', text: 'Kwa kuunda akaunti unakubali kutumia FitFlex kwa mujibu wa sheria husika na Masharti haya.' },
@@ -22,13 +22,13 @@ const SECTIONS = {
     { heading: 'Faragha', text: 'Tunakusanya taarifa binafsi ili kutoa huduma za ufikiaji wa gym. Taarifa zako hazitauzwa kwa watu wengine. Angalia Sera yetu ya Faragha kwa maelezo kamili.' },
     { heading: 'Kusimamishwa kwa akaunti', text: 'FitFlex ina haki ya kusimamisha akaunti zinazokiuka Masharti haya.' },
     { heading: 'Mabadiliko', text: 'Tunaweza kusasisha Masharti haya mara kwa mara. Kuendelea kutumia baada ya mabadiliko kunamaanisha umeyakubali.' },
-    { heading: 'Maswali', text: 'Kwa maswali wasiliana: support@fitflexaf.co.tz' },
+    { heading: 'Maswali', text: 'Kwa maswali wasiliana: support@fitflex.africa' },
   ],
 };
 
 export const MEMBER_TERMS = Object.freeze({
-  version: '2026-10-09',
-  reference: 'FFA-MTC-001 (online) v1.0',
+  version: '2026-12-30',
+  reference: 'FFA-MTC-001 (online) v1.1',
   title: { en: 'FitFlex Terms and Conditions', sw: 'Vigezo na Masharti ya FitFlex' },
   sections: lang => SECTIONS[lang === 'sw' ? 'sw' : 'en'],
 });

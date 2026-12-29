@@ -46,7 +46,7 @@ export function createAccountService({
       if (hasGymActivity) {
         return {
           error: 'gym_owner_has_checkin_activity', status: 409,
-          message: 'Your gym(s) have check-in activity. Contact support@fitflex.af to transfer or close your gym(s) before deleting your account.'
+          message: 'Your gym(s) have check-in activity. Contact support@fitflex.africa to transfer or close your gym(s) before deleting your account.'
         };
       }
     }
@@ -55,7 +55,7 @@ export function createAccountService({
     if (trainerProfile && await trainerBookings.findAsync(b => b.trainerId === trainerProfile.id)) {
       return {
         error: 'trainer_has_bookings', status: 409,
-        message: 'Your trainer profile has bookings. Contact support@fitflex.af before deleting your account.'
+        message: 'Your trainer profile has bookings. Contact support@fitflex.africa before deleting your account.'
       };
     }
 
