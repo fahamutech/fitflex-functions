@@ -63,7 +63,7 @@ function page({ lang, title, inner, help }) {
 <body style="margin:0;padding:0;background:#f3f5f2">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f5f2"><tr><td align="center" style="padding:28px 14px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:18px;overflow:hidden">
-<tr><td style="background:#0d0f0e;padding:20px 28px;${FONT};font-size:20px;font-weight:800;color:#ffffff">Fit<span style="color:#c8f31d">Flex</span></td></tr>
+<tr><td style="background:#0d0f0e;padding:20px 28px;${FONT};font-size:20px;font-weight:800;color:#ffffff">Fit<span style="color:#D4EF68">Flex</span></td></tr>
 <tr><td style="padding:28px 28px 16px">${inner}</td></tr>
 <tr><td style="padding:0 28px 26px">${p(help, 'margin:0;font-size:13px;line-height:20px;color:#5d655f')}</td></tr>
 </table></td></tr></table></body></html>`;
