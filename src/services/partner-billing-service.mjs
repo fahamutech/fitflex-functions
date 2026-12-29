@@ -1129,7 +1129,8 @@ export function createPartnerBillingService({
       commitment: async (q, prepared) => {
         const p = prepared.payload;
         if (p.reversalNoticeId) {
-          const rc = await q('PartnerReversalReconciliation').where({ noticeId: p.reversalNoticeId, billingAccountId: prepared.billingAccountId }).first('consumedCreditTzs', 'creditNoteHoldTzs', 'creditNoteConsumedTzs');
+          // Locked so two approvals at the same moment cannot both fit under the cap (re-review M-1 race).
+          const rc = await q('PartnerReversalReconciliation').where({ noticeId: p.reversalNoticeId, billingAccountId: prepared.billingAccountId }).forUpdate().first('consumedCreditTzs', 'creditNoteHoldTzs', 'creditNoteConsumedTzs');
           const owed = n(rc?.consumedCreditTzs) + n(rc?.creditNoteHoldTzs) + n(rc?.creditNoteConsumedTzs);
           const raised = await q('PartnerFinancialAdjustment as fa').join('PartnerCharge as c', 'c.id', 'fa.chargeId')
             .where({ 'fa.noticeId': p.reversalNoticeId, 'fa.kind': 'debit_adjustment', 'fa.status': 'applied' }).whereNotIn('c.status', ['cancelled', 'void'])
