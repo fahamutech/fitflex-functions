@@ -433,10 +433,21 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     // Always later than the version before it, so two saves in one millisecond still differ.
     updatedAt: new Date(Math.max(now().getTime(), +new Date(g.updatedAt) + 1)),
   });
+  /**
+   * The same check for many new records at once (bulk import): the gyms are read once, then looked up by name,
+   * phone and address. Stricter in one way: the same name counts too when either gym has no region, since a file is not read line by line. */
+  async function duplicateFinder({ excluding = [] } = {}) {
+    const skip = new Set(excluding); const place = await placer(db); const index = new Map();
+    const keys = g => [textKey(g.name) && `n:${textKey(g.name)}`, g.publicPhone && `p:${g.publicPhone}`, textKey(g.location).length >= 8 && `a:${textKey(g.location)}`].filter(Boolean);
+    const nameAlone = (a, b) => (textKey(a.name) && textKey(a.name) === textKey(b.name) && !(a.adminRegionId && b.adminRegionId) && !(hasPin(a) && hasPin(b)) ? { reasons: ['same_name_place_unknown'], metres: null } : null);
+    const add = (g) => { for (const k of keys(g)) index.set(k, [...(index.get(k) ?? []), g]); };
+    for (const g of await db('Gym').select(LIGHT).whereNull('mergedIntoGymId')) if (!skip.has(g.id)) add(place(g));
+    return { add, find: g => [...new Set(keys(g).flatMap(k => index.get(k) ?? []))].map(gym => ({ gym, why: duplicateReason(g, gym) ?? nameAlone(g, gym) })).filter(m => m.why) };
+  }
   /** Likely duplicates the person has not yet answered "not a duplicate" to → 409; answered ones are recorded. */
-  async function checkDuplicates(q, g, body, actorId) {
+  async function checkDuplicates(q, g, body, actorId, excluding = []) {
     const answered = Array.isArray(body.notDuplicateOf) ? body.notDuplicateOf.map(String).slice(0, 50) : [];
-    const matches = await duplicatesOf(q, g);
+    const matches = await duplicatesOf(q, g, { excluding });
     const open = matches.filter(m => !answered.includes(m.gym.id));
     if (open.length) { const areas = await areaMap(q, { wardsOf: open.map(m => m.gym.adminDistrictId) }); return fail('possible_duplicate', 409, { matches: open.map(m => matchView(m, areas)) }); }
     return { record: async (id) => { for (const m of matches) await setDistinct(q, id, m.gym.id, actorId); } };
@@ -472,9 +483,11 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
   /**
    * Add a listing: always a draft, unclaimed and with nothing to sell. `quick` (Quick Add, on a phone) also insists on the
    * region and the area. `requestId` makes a repeated send harmless: the same person sending the same one again gets the
-   * listing the first one made, so a double tap or a retry after a lost connection never adds two.
+   * listing the first one made, so a double tap or a retry after a lost connection never adds two. `imported` is for the bulk
+   * import service only, never from a request: { importId, ignoring: ids of drafts from an undone import, no longer counted
+   * as duplicates }.
    */
-  async function create({ body = {}, actor }) {
+  async function create({ body = {}, actor, imported = null }) {
     if (!enabled()) return off();
     if (!mayContributeListings(actor)) return needsScope(DIRECTORY);
     const actorId = actor?.sub;
@@ -487,7 +500,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     if (body.quick === true) for (const k of ['adminRegionId', 'neighbourhood']) if (!read.fields[k]) return fail('invalid_field', 400, { field: k, reason: 'required' });
     const said = body.permission ? readPermission(body.permission) : null;
     if (said?.error) return said;
-    const dup = await checkDuplicates(db, read.fields, body, actorId);
+    const dup = await checkDuplicates(db, read.fields, body, actorId, imported?.ignoring);
     // The same request, sent twice at once: the other send may have saved its listing after the check above, and the
     // duplicate found is then that listing itself.
     if (dup.error) return chosen && await db('Gym').where({ id: chosen }).first('id') ? before() : dup;
@@ -504,7 +517,7 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     if (saved.error) return saved;
     const { id } = saved.gym;
     await db.transaction(async (q) => {
-      await audit(q, { actorId, action: 'gym_directory_record_created', target: id, after: { ...read.fields, listingVisibility: LISTING.DRAFT, ...(body.quick === true ? { addedWith: 'quick_add' } : {}) } });
+      await audit(q, { actorId, action: 'gym_directory_record_created', target: id, after: { ...read.fields, listingVisibility: LISTING.DRAFT, ...(body.quick === true ? { addedWith: 'quick_add' } : {}), ...(imported ? { addedWith: 'import', importId: imported.importId } : {}) } });
       if (body.checkedToday === true) await audit(q, { actorId, action: 'gym_directory_checked', target: id, after: { infoVerifiedAt: at } });
       await dup.record(id);
       if (said) await addPermission(q, id, said.row, actorId);
@@ -1001,5 +1014,5 @@ export function createGymDirectoryService({ db, gyms, gymService, enabled = () =
     return result.error === 'photo_not_found' ? fail('not_found', 404) : result;
   }
 
-  return { publicList, publicGet, publicPhotoFile, team, resolvedDuplicates, exportCsv, list, overview, map, areas, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, withdrawPhoto, reinstatePhoto, photoFile };
+  return { publicList, publicGet, publicPhotoFile, team, resolvedDuplicates, exportCsv, list, overview, map, areas, get, duplicates, recordPermission, archive, restore, publicationCheckOf, create, edit, setVisibility, setOperating, markChecked, notDuplicate, merge, separate, history, addPhoto, editPhoto, removePhoto, withdrawPhoto, reinstatePhoto, photoFile, duplicateFinder };
 }
