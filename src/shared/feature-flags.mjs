@@ -1239,3 +1239,10 @@ export const requireAiKnowledgeAdmin = gate(aiKnowledgeAdminOn);
  * types answer 400 invalid_report as any unknown type does, and the route stays member-only.
  */
 export const ugcReportsExtendedOn = () => on('UGC_REPORTS_EXTENDED');
+
+/**
+ * Partner relationships P1: the acquisition inbox, relationships, contacts, history and follow-ups for FitFlex staff
+ * (docs/partner-relationships.md). Reads gyms, claims, KYC, visits and payments; changes none of them; sends nothing. Off unless
+ * PARTNER_RELATIONSHIPS is set: every route answers 404 feature_disabled.
+ */
+export const partnerRelationshipsOn = () => on('PARTNER_RELATIONSHIPS');

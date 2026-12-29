@@ -50,6 +50,9 @@ export const PORTAL_ACL_SCOPES = [
   // adds and edits drafts; `directory_manage` also publishes, merges and archives. Neither opens a partner gym, and `gyms`
   // includes neither.
   'directory', 'directory_manage',
+  // Partner relationships (PARTNER_RELATIONSHIPS; src/shared/partner-relationship-rules.mjs): an officer works on their own and
+  // unassigned relationships; `partner_relations_manage` sees all, assigns, reopens and erases. Neither opens gyms, claims, KYC or money.
+  'partner_relations', 'partner_relations_manage',
   // Read-only audit log viewer (GET /admin/audit-log).
   'audit',
   // Acquisition gateway (ACQUISITION_GATEWAY): the install link's store addresses and the acquisition report.
