@@ -214,6 +214,7 @@ import { createPromotionEventsService } from '../services/promotion-events-servi
 import { createWebsiteIntakeService } from '../services/website-intake-service.mjs';
 import { createPromotionAnalyticsService } from '../services/promotion-analytics-service.mjs';
 import { createZebraDocumentStore, createZebraPublicStore } from '../infra/storage-client.mjs';
+import { createPgPartnerDocumentFiles } from '../infra/partner-document-files-pg.mjs';
 import { createPgEventCatalogueStore } from '../infra/event-catalogue-store-pg.mjs';
 import { createEventsOrganizerService } from '../services/events-organizer-service.mjs';
 import { createEventsAdminService } from '../services/events-admin-service.mjs';
@@ -1552,8 +1553,9 @@ export const partnerKycService = createPartnerKycService({
   partnerSettlementAccounts, partnerAgreements, partnerKycEvents, auditLog,
   // notificationService is defined earlier in this file; it's only called later.
   notify: (userId, message) => notificationService.notify(userId, message),
-  // KYC documents stay private on Zebra; the API streams them after its own checks.
-  documentStore: createZebraDocumentStore(),
+  // KYC documents stay private in the database; the API streams them after its own checks. Ones sent before that are on Zebra.
+  documentFiles: createPgPartnerDocumentFiles({ db }),
+  olderDocumentStore: createZebraDocumentStore(),
   // Events · S2: the organizer record its checklist reads, and the hook that keeps EventOrganizer.status
   // derived from the case (eventsOrganizerService is declared below; only called later).
   eventOrganizerOf: userId => eventCatalogueStore.organizerOfOwner(userId),
