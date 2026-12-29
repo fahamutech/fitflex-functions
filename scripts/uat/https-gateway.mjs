@@ -33,12 +33,12 @@ export function portalHandler({ root, names, fallbackIp, apiPort = PORTS.api, lo
     const started = Date.now();
     const send = (status, body, headers = {}) => { res.writeHead(status, { ...SECURITY_HEADERS, ...headers }); res.end(body); logLine(log, req, status, started); };
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'Method not allowed', { Allow: 'GET, HEAD' });
-    const urlPath = String(req.url || '/').split('?')[0];
+    const [urlPath, ...query] = String(req.url || '/').split('?');
     let file = safeStaticPath(root, urlPath);
     if (!file) return send(400, 'Bad path');
     let stat = fs.existsSync(file) ? fs.statSync(file) : null;
     if (stat?.isDirectory()) {
-      if (!urlPath.endsWith('/')) return send(308, '', { Location: `${urlPath}/` });
+      if (!urlPath.endsWith('/')) return send(308, '', { Location: [`${urlPath}/`, ...query].join('?') }); // keeps ?view=, ?id= …
       file = path.join(file, 'index.html'); stat = fs.existsSync(file) ? fs.statSync(file) : null;
     }
     if (!stat && fs.existsSync(`${file}.html`)) { file = `${file}.html`; stat = fs.statSync(file); }

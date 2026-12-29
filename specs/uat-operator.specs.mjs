@@ -138,6 +138,7 @@ test('the portal gets this Mac\'s HTTPS backend address, pages are not cached, a
   assert.equal(signIn.headers['cache-control'], 'no-store');
   assert.equal(signIn.headers['referrer-policy'], 'no-referrer');
   assert.equal((await get(`https://127.0.0.1:${ports.portal}/uat-sign-in`, { ca })).status, 308);
+  assert.equal((await get(`https://127.0.0.1:${ports.portal}/uat-sign-in?view=list&id=a`, { ca })).headers.location, '/uat-sign-in/?view=list&id=a', 'the query is kept');
   const escape = await get(`https://127.0.0.1:${ports.portal}/../../etc/passwd`, { ca });
   assert.equal(escape.status, 404);
   assert.equal((await get(`https://127.0.0.1:${ports.portal}/`, { ca, method: 'POST' })).status, 405);
