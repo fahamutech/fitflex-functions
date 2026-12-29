@@ -26,7 +26,7 @@ const COPY = {
   en: {
     codeSubject: 'Your FitFlex verification code',
     expires: minutes => `It works for ${minutes} minutes and only once.`,
-    keep: 'Do not share it with anyone. FitFlex will never ask you for it.',
+    keep: 'Do not share it with anyone. Nobody from FitFlex will ask you for it.',
     ignore: 'If you did not ask for this code, ignore this email.',
     knownSubject: 'You already have a FitFlex account',
     knownTitle: 'You already have an account',
@@ -40,7 +40,7 @@ const COPY = {
   sw: {
     codeSubject: 'Code yako ya FitFlex',
     expires: minutes => `Inafanya kazi kwa dakika ${minutes}, na mara moja tu.`,
-    keep: 'Usimpe mtu yeyote. FitFlex haitakuomba code hii.',
+    keep: 'Usimpe mtu yeyote. Hakuna mtu wa FitFlex atakayekuomba code hii.',
     ignore: 'Kama hukuomba code hii, achana na email hii.',
     knownSubject: 'Tayari una akaunti ya FitFlex',
     knownTitle: 'Tayari una akaunti',
