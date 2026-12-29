@@ -109,6 +109,8 @@ export function createAuthService({
   // Partner DOB security review M1: ({ user }) → null | { error: 'partner_under_18', status: 400 }.
   // A person whose stored date of birth is under 18 may not add a trainer or gym-owner role.
   partnerAgeGuard = async () => null,
+  // True while FitFlex can send email codes (GET /auth/options emailCodes).
+  emailCodes = () => false,
 }) {
   /**
    * A trainer is "onboarded" once they have a trainer profile. Since 3 Oct 2026
@@ -142,6 +144,22 @@ export function createAuthService({
     const cutOff = +new Date(row.sessionsValidAfter);
     if (!Number.isFinite(cutOff)) return false;
     return !Number.isFinite(fb?.authTime) || fb.authTime * 1000 < cutOff;
+  }
+
+  /**
+   * Anyone can make a Firebase account for an email that is not theirs. If the
+   * real owner later proves that email with a FitFlex code and sets a PIN, the
+   * Firebase password made earlier must not keep opening their account. So for
+   * a person who keeps a FitFlex PIN, a Firebase sign-in counts only once
+   * Firebase has verified its email (and, for a password, when it is an email
+   * this person has proved). The apps already answer this error by sending
+   * Firebase's verification link, which only the owner of the email can open.
+   */
+  async function firebaseEmailUnproved(row, fb, { emailVerified, fbEmail }) {
+    if (!identityLink || !emailCodes() || !row.personId || !fbEmail) return false;
+    if (!(await identityLink.keepsPin(row.personId))) return false;
+    if (!emailVerified) return true;
+    return fb.signInProvider === 'password' && !(await identityLink.hasProvedEmail(row.personId, fbEmail));
   }
 
   /** JWT claims for a persona row. `sub` stays the persona (User) id. */
@@ -372,6 +390,7 @@ export function createAuthService({
 
     if (user) {
       if (firebaseSignInEnded(user, fb)) return { error: 'session_ended', status: 401 };
+      if (await firebaseEmailUnproved(user, fb, { emailVerified, fbEmail })) return { error: 'email_verification_required', status: 409 };
       // Existing user: NEVER change their stored userType via this endpoint.
       // Only exception: configured admin email always stays admin.
       // A row with no email takes this one, unless another row of its role

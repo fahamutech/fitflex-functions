@@ -62,7 +62,7 @@ export const pinSetup = {
 
 export const registerStart = {
   created, method: 'post', path: '/auth/register/start',
-  description: 'Start registering with one mobile number or email: FitFlex sends it a code (SMS or email). 409 already_registered when someone already signs in with it. Limited per network address and capped per day.',
+  description: 'Start registering with one mobile number or email: FitFlex sends it a code (SMS or email). 409 already_registered when someone already signs in with that number; an email that already has an account gets the normal answer, and its owner is told by email instead of being sent a code. Limited per network address and capped per day.',
   requestSample: { phone: '0712345678', locale: 'sw' },
   responseSample: { sent: true, channel: 'sms', identifierType: 'phone', identifierValue: '+255712345678', expiresInSeconds: 600, resendAfterSeconds: 60 },
   onRequest: async (req, res) => {

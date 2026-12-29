@@ -13,6 +13,7 @@
 // clash found at confirmation is left as an IdentityConflict for review.
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { normalizeEmail, normalizePhone } from '../shared/identifiers.mjs';
+import { alreadyRegisteredEmail, codeEmail } from '../shared/code-emails.mjs';
 
 const PURPOSE = 'verify_identifier';
 const num = (name, fallback) => {
@@ -29,11 +30,11 @@ export const verificationLimits = () => ({
   perPersonPerDay: num('VERIFY_CODE_PER_PERSON_PER_DAY', 10),
 });
 
+// By SMS. The emails are in src/shared/code-emails.mjs.
 const MESSAGES = {
   en: (code, minutes) => `FitFlex: your verification code is ${code}. It expires in ${minutes} minutes. Do not share it with anyone.`,
   sw: (code, minutes) => `FitFlex: msimbo wako wa uthibitisho ni ${code}. Unaisha baada ya dakika ${minutes}. Usimpe mtu yeyote.`,
 };
-const SUBJECTS = { en: 'Your FitFlex verification code', sw: 'Msimbo wako wa uthibitisho wa FitFlex' };
 
 /** { type, value } for exactly one phone or email, or null. */
 export function parseIdentifier({ email, phone } = {}) {
@@ -131,9 +132,13 @@ export function createIdentifierService({
    * Generate a code and send it to one identifier, for any flow (`purpose`).
    * Limited per identifier; only its keyed hash is kept. Used here for a
    * signed-in person, and by sign-in flows that start before there is a
-   * session (PIN adoption today; registration and PIN reset later).
+   * session (PIN adoption, registration and PIN reset).
+   *
+   * `alreadyRegistered` (email only): the email has an account, so its owner is
+   * told that instead of being sent a code. Everything the caller can see is
+   * the same as for a real code: the limits, the answer, and a wrong try later.
    */
-  async function sendCode({ purpose, personId = null, requestedBy = null, identifier, locale }) {
+  async function sendCode({ purpose, personId = null, requestedBy = null, identifier, locale, alreadyRegistered = false }) {
     const channel = identifier.type === 'phone' ? 'sms' : 'email';
     const sender = identifier.type === 'phone' ? senders.sms() : senders.email();
     if (!sender.configured) return { error: `${channel}_not_configured`, status: 503 };
@@ -147,9 +152,12 @@ export function createIdentifierService({
     const rowId = `vrc_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const code = String(randomInt(0, 10 ** limits.codeLength)).padStart(limits.codeLength, '0');
     const lang = locale === 'sw' ? 'sw' : 'en';
-    const sent = await sender.send(identifier.value, {
-      text: MESSAGES[lang](code, limits.expiryMinutes), subject: SUBJECTS[lang],
-    });
+    const message = channel === 'sms'
+      ? { text: MESSAGES[lang](code, limits.expiryMinutes) }
+      : alreadyRegistered
+        ? alreadyRegisteredEmail({ locale: lang })
+        : codeEmail({ code, minutes: limits.expiryMinutes, purpose, locale: lang });
+    const sent = await sender.send(identifier.value, message);
     if (!sent.ok) {
       await record({ ...base, outcome: 'send_failed' }, purpose);
       return { error: 'code_not_sent', status: 502 };
@@ -177,14 +185,20 @@ export function createIdentifierService({
     if (!row) return { error: 'code_not_found_or_expired', status: 400 };
     const limits = verificationLimits();
     if (row.attempts >= limits.maxAttempts) return { error: 'code_attempts_exceeded', status: 429 };
+    // Counted in the database before the code is compared, so tries sent at the
+    // same moment cannot share one count and get past the limit.
+    const counted = await db('VerificationCode').where({ id: row.id }).whereNull('consumedAt')
+      .where('attempts', '<', limits.maxAttempts).update({ attempts: db.raw('"attempts" + 1') }, ['attempts']);
+    if (!counted.length) return { error: 'code_attempts_exceeded', status: 429 };
     if (!sameHash(hashOf(row.id, value), row.codeHash)) {
-      const attempts = row.attempts + 1;
-      await db('VerificationCode').where({ id: row.id }).update({ attempts });
+      const { attempts } = counted[0];
       return attempts >= limits.maxAttempts
         ? { error: 'code_attempts_exceeded', status: 429 }
         : { error: 'code_incorrect', status: 400, attemptsLeft: limits.maxAttempts - attempts };
     }
-    await db('VerificationCode').where({ id: row.id }).update({ consumedAt: db.fn.now() });
+    // A code works once, also when it arrives twice at the same moment.
+    const used = await db('VerificationCode').where({ id: row.id }).whereNull('consumedAt').update({ consumedAt: db.fn.now() });
+    if (!used) return { error: 'code_not_found_or_expired', status: 400 };
     return { ok: true, channel: row.channel };
   }
 

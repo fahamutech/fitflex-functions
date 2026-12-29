@@ -84,7 +84,11 @@ export function createRegistrationService({
       id: `aat_${randomUUID().replace(/-/g, '').slice(0, 12)}`, kind: 'register_start',
       identifierHash: createHash('sha256').update(`${identifier.type}:${identifier.value}`).digest('hex'), ip: ip || null, outcome: 'ok',
     });
-    if (await alreadyRegistered(identifier)) return { error: 'already_registered', status: 409 };
+    const known = await alreadyRegistered(identifier);
+    // A number is told at once. An email gets the same answer either way, and its
+    // owner reads in their inbox that they already have an account, so nobody can
+    // use sign-up to find out who is on FitFlex.
+    if (known && identifier.type === 'phone') return { error: 'already_registered', status: 409 };
     const today = Number((await db('VerificationCode').where({ purpose: CODE, outcome: 'sent' })
       .where('createdAt', '>', new Date(Date.now() - 86400e3)).count({ n: '*' }).first()).n);
     if (today >= limits.codesPerDay) {
@@ -92,7 +96,7 @@ export function createRegistrationService({
       console.error(`[registration] daily code cap reached (${today}/${limits.codesPerDay}); refusing new registrations`);
       return { error: 'registration_busy', status: 503 };
     }
-    return codes.sendCode({ purpose: CODE, identifier, locale: body.locale });
+    return codes.sendCode({ purpose: CODE, identifier, locale: body.locale, alreadyRegistered: known });
   }
 
   /** Check the code; the token it returns is what completes the registration. */
