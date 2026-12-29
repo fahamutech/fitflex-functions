@@ -101,8 +101,10 @@ import { createPartnerNotifier } from '../services/partner-notifier.mjs';
 import { createSecurityEventService } from '../services/security-event-service.mjs';
 import { createSecurityIncidentService } from '../services/security-incident-service.mjs';
 import { webCheckinAlertsOn, securityIncidentReportsOn, securityReportMaxPerDay } from '../shared/feature-flags.mjs';
-import { loyaltyFlags } from '../shared/feature-flags.mjs';
+import { loyaltyFlags, loyaltyOn, loyaltyAutoEnableOn } from '../shared/feature-flags.mjs';
 import { createLoyaltyEnablementService } from '../services/loyalty-enablement-service.mjs';
+import { createLoyaltyAutoEnableService } from '../services/loyalty-auto-enable-service.mjs';
+import { attachLoyaltyAutoEnable } from './loyalty-auto-enable-hook.mjs';
 import { createLoyaltyCampaignService } from '../services/loyalty-campaign-service.mjs';
 import { createLoyaltyLifecycleService } from '../services/loyalty-lifecycle-service.mjs';
 import { createLoyaltyStampService } from '../services/loyalty-stamp-service.mjs';
@@ -1596,7 +1598,10 @@ export const gymDemandService = createGymDemandService({ db, enabled: gymDemandO
 export const gymImportService = createGymImportService({ db, gyms, directory: gymDirectoryService, enabled: gymImportOn });
 // Gym directory Phase 5: a claimed listing becomes a partner gym (GYM_ACTIVATION, off by default).
 export const gymActivationService = createGymActivationService({
-  db, gyms, enabled: gymActivationOn, onOpened: gym => gymDemandService.opened(gym), notify: (userId, message) => notificationService.notify(userId, message),
+  db, gyms, enabled: gymActivationOn,
+  // Rewards first (never throws), then the members who asked to know.
+  onOpened: async (gym) => { await loyaltyAutoEnableService.ensure(gym.id); return gymDemandService.opened(gym); },
+  notify: (userId, message) => notificationService.notify(userId, message),
   kycOf: async (userId) => {
     const partner = await partnerKycService.resolvePartner('gym_owner', userId);
     return partner.error ? null : partnerKycService.overview(partner, { audience: 'admin' });
@@ -2131,6 +2136,15 @@ opsService.register({
 // FitFlex Rewards (Loyalty) · M1: which gyms may run a loyalty programme (admin, LOYALTY off by default). Reads the gym
 // gate; writes only Loyalty tables and AuditLog.
 export const loyaltyEnablementService = createLoyaltyEnablementService({ db, gymGate, flags: loyaltyFlags });
+// Founder 2026-12-30: approved partner gyms get Rewards by themselves (LOYALTY_AUTO_ENABLE). The hook follows gym writes; the
+// hourly job opens the partners that were there before and anything the hook missed.
+export const loyaltyAutoEnableService = createLoyaltyAutoEnableService({ db, gymGate, enablement: loyaltyEnablementService, flags: loyaltyFlags, enabled: loyaltyAutoEnableOn });
+attachLoyaltyAutoEnable({ gyms, autoEnable: loyaltyAutoEnableService });
+opsService.register({
+  name: 'loyalty-auto-enable', hidden: () => !loyaltyOn(), title: 'Rewards for approved partner gyms', schedule: { type: 'every', minutes: 60 }, quiet: true,
+  description: 'FitFlex Rewards: opens Rewards at every approved partner gym that has no Rewards decision yet. Never touches a gym an admin opened or turned off, and never creates a campaign. Needs LOYALTY and LOYALTY_AUTO_ENABLE.',
+  run: () => loyaltyAutoEnableService.sweep(),
+});
 
 // UAT test sign-in for the made-up UAT staff only (src/services/uat-sign-in-service.mjs). Off unless FITFLEX_ENV=uat.
 export const uatSignInService = createUatSignInService({ db, signSession, invalidateAccountStatus });

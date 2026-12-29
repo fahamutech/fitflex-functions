@@ -705,7 +705,9 @@ export function createLoyaltyCampaignService({ db, gymGate, flags, now = () => n
     const env = flags();
     const role = who.actor.role;
     return { settings: {
-      gymId, enablement: { enabled: Boolean(en?.enabled), stampsEnabled: Boolean(en?.stampsEnabled), allowedCategories: en?.allowedCategories ?? [] },
+      // state: open | turned_off (FitFlex closed it) | opens_on_approval (no decision yet; LOYALTY_AUTO_ENABLE opens it once the
+      // gym is an approved partner) | not_opened (no decision yet and an admin opens gyms by hand).
+      gymId, enablement: { enabled: Boolean(en?.enabled), state: en?.enabled ? 'open' : en ? 'turned_off' : env.autoEnable ? 'opens_on_approval' : 'not_opened', stampsEnabled: Boolean(en?.stampsEnabled), allowedCategories: en?.allowedCategories ?? [] },
       availableCategories: R.effectiveCategories({ env, allowedCategories: en?.allowedCategories ?? [], eligibleCategories: R.LOYALTY_CATEGORIES.filter(x => x !== 'trainer') }),
       features: { platformMembers: Boolean(env.platformMembers), sponsoredMembers: Boolean(env.sponsoredMembers), welcomeCredits: Boolean(env.welcomeCredits) },
       limits: { ...R.TERMS_LIMITS, ...limits }, passDefaults: R.PASS_DEFAULTS, passWindows: R.PASS_WINDOWS, welcomeMax: R.WELCOME_MAX,

@@ -37,3 +37,28 @@ needs `LOYALTY`, `LOYALTY_LIFECYCLE` and `LOYALTY_LIFECYCLE_JOB=true`. Without t
 `POST /admin/loyalty/lifecycle/run`, as before.
 
 Issuing rewards, expiry and reconciliation still have no schedule.
+
+## 4. Approved partners get Rewards by themselves
+
+Founder decision, 2026-12-30: Rewards is available at every approved partner gym, with no separate step per gym. This
+includes a directory gym once it is claimed, set up and activated. Switch: `LOYALTY_AUTO_ENABLE` (needs `LOYALTY`), off by
+default. While it is off, section 2 is the only way to open a gym.
+
+| Gym | What happens |
+|---|---|
+| Becomes an approved partner (KYC approved, admin adds or activates it, directory gym activated) | Opened at once |
+| Already an approved partner, never opened (the backfill) | Opened by `loyaltyAutoEnableJob`, hourly at :40 |
+| Opened before | Left exactly as it is |
+| Turned off by an admin | Stays off, also after it is suspended and approved again |
+| Directory listing, being set up, suspended, closed, merged, no owner, or a former listing whose owner's KYC is not approved | Not opened; the next hourly run looks again |
+
+- It opens the module only. No campaign is created, submitted or approved. The owner sets up the first campaign and FitFlex
+  approves it, as before.
+- It allows gym members, and FitFlex Pass visitors while `LOYALTY_PLATFORM_MEMBERS` is on. A campaign that includes Pass
+  visitors still needs FitFlex's review of that exposure. Sponsored members stay an admin's choice.
+- Each opening is written to the Rewards history and the audit log with actor `system:loyalty-auto-enable`.
+- See first how many it will open: `node scripts/loyalty-rollout.mjs` (read only), under "Ready to open".
+
+**Going back.** `LOYALTY_AUTO_ENABLE=false` stops further openings at once and changes no gym. One gym: turn it off on its
+admin Rewards page, or `--close=<gymId>`; it is not reopened. Every gym opened this way has `updatedBy =
+'system:loyalty-auto-enable'`. All of Rewards: `LOYALTY=false`.

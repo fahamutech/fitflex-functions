@@ -1055,6 +1055,10 @@ export const gymImportOn = () => gymDirectoryOn() && on('GYM_IMPORT');
  *                              LOYALTY only (A3, 2026-12-21): a redemption interruption never stops reporting a past
  *                              problem, reviewing a case or recording a decision. Restoring a reward never overrides the
  *                              redemption switch: a restored reward is redeemable only while LOYALTY_REDEEM is on.
+ *   LOYALTY_AUTO_ENABLE        founder 2026-12-30: every approved partner gym gets Rewards without an admin opening it, as soon
+ *                              as it is approved and, for gyms that already are partners, from the hourly job. Needs
+ *                              LOYALTY. Never touches a gym an admin opened or turned off. Off: no gym is opened by itself;
+ *                              gyms already opened stay as they are. docs/loyalty-rollout.md §4.
  * Settings (platform-only, never partner-editable): LOYALTY_CODE_TTL_MINUTES (5), LOYALTY_CODE_MAX_ATTEMPTS (5),
  * LOYALTY_CORRECTION_WINDOW_MINUTES (15). Secret: LOYALTY_CODE_HMAC_KEYS ("keyId:secret,…", each secret ≥ 32
  * characters) with LOYALTY_CODE_KEY_ID naming the current key; owner-provisioned, checked at start (src/shared/loyalty-redemption-config.mjs).
@@ -1065,7 +1069,7 @@ export const gymImportOn = () => gymDirectoryOn() && on('GYM_IMPORT');
 export const LOYALTY_FLAGS = Object.freeze(['LOYALTY', 'LOYALTY_STAMPS', 'LOYALTY_REDEEM', 'LOYALTY_NOTIFICATIONS',
   'LOYALTY_PLATFORM_MEMBERS', 'LOYALTY_SPONSORED_MEMBERS', 'LOYALTY_CAMPAIGNS', 'LOYALTY_LIFECYCLE', 'LOYALTY_ENROLMENT',
   'LOYALTY_AVAILABILITY_CONTROL', 'LOYALTY_RECONCILIATION', 'LOYALTY_ADMIN_REPLAY', 'LOYALTY_WELCOME_CREDITS',
-  'LOYALTY_ISSUANCE', 'LOYALTY_REDEMPTION_CORRECTIONS']);
+  'LOYALTY_ISSUANCE', 'LOYALTY_REDEMPTION_CORRECTIONS', 'LOYALTY_AUTO_ENABLE']);
 export const loyaltyOn = () => on('LOYALTY');
 export const loyaltyStampsOn = () => loyaltyOn() && on('LOYALTY_STAMPS');
 export const loyaltyRedeemOn = () => loyaltyOn() && on('LOYALTY_REDEEM');
@@ -1081,6 +1085,7 @@ export const loyaltyReconciliationOn = () => loyaltyStampsOn() && on('LOYALTY_RE
 export const loyaltyAdminReplayOn = () => loyaltyReconciliationOn() && on('LOYALTY_ADMIN_REPLAY');
 export const loyaltyIssuanceOn = () => loyaltyOn() && on('LOYALTY_ISSUANCE');
 export const loyaltyRedemptionCorrectionsOn = () => loyaltyOn() && on('LOYALTY_REDEMPTION_CORRECTIONS');
+export const loyaltyAutoEnableOn = () => loyaltyOn() && on('LOYALTY_AUTO_ENABLE');
 
 /** Every Loyalty switch as the server sees it now (what loyalty-rules takes as `env`). */
 export function loyaltyFlags() {
@@ -1089,7 +1094,7 @@ export function loyaltyFlags() {
     platformMembers: loyaltyPlatformMembersOn(), sponsoredMembers: loyaltySponsoredMembersOn(),
     campaigns: loyaltyCampaignsOn(), lifecycle: loyaltyLifecycleOn(), enrolment: loyaltyEnrolmentOn(),
     reconciliation: loyaltyReconciliationOn(), adminReplay: loyaltyAdminReplayOn(), welcomeCredits: loyaltyWelcomeCreditsOn(),
-    issuance: loyaltyIssuanceOn(), corrections: loyaltyRedemptionCorrectionsOn(),
+    issuance: loyaltyIssuanceOn(), corrections: loyaltyRedemptionCorrectionsOn(), autoEnable: loyaltyAutoEnableOn(),
   };
 }
 
