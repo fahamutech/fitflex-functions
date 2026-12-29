@@ -161,6 +161,8 @@ async function start() {
     if (!fs.existsSync(main) || !fs.readFileSync(main, 'utf8').includes(API_PLACEHOLDER)) fail(`The member web build in ${memberOut(s)} was not made for this UAT gateway (no ${API_PLACEHOLDER} in main.dart.js). See docs: Safari member web.`);
   }
   for (const port of [PT.api, PT.portal, PT.caDownload, ...(memberOut(s) ? [PT.member] : []), PT.backendInternal]) {
+    // A stack that was just stopped can hold its port for a moment (AI-3B.3): wait up to 10 seconds, then say who has it.
+    for (let i = 0; i < 20 && !(await portFree(port)); i += 1) await new Promise(r => setTimeout(r, 500));
     if (!(await portFree(port))) fail(`Port ${port} is in use by another program. Stop it first (lsof -nP -iTCP:${port} -sTCP:LISTEN).`);
   }
   const names = ensureCertificates();
