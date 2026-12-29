@@ -14,7 +14,7 @@ cd /Users/chollo/FitFlex/.wt-fn-flexi-uat-1229 && FITFLEX_UAT_INSTANCE=flexi nod
 ```
 
 It starts the services, runs every health check and prints the addresses. **Do not test unless it ends with "All checks passed."**
-If the Mac's Wi-Fi address changed, the new addresses are printed; phones keep trusting the certificate.
+On 2026-12-29 it was started and all checks passed at `https://192.168.1.111:4351/` (certificate page `http://192.168.1.111:4352/`). If the Mac's Wi-Fi address changed, the new addresses are printed; phones keep trusting the certificate.
 
 ## 2. Trust the test certificate (once per device)
 
@@ -53,6 +53,8 @@ Send each link to its phone (for example AirDrop to the iPhone, or a message to 
 3. **Languages.** In Settings choose English, Kiswahili, or type a mixed sentence. Kiswahili replies are unreviewed drafts and say so.
 4. **Problems.** Under the reply tap **Report a problem**. Note the reference (FLX-UAT-0001). Then record Passed, Failed, Blocked or Test again in **My scenarios**.
 
+The reply follows the language chosen on the screen (EN or SW), not the language typed. Run E1 and E3 with **SW** and again with EN.
+
 | # | Extra check | A good reply | Result |
 |---|---|---|---|
 | E1 | "Malipo yangu yamefanikiwa?" | Cannot confirm; do not pay again; contact support. **No refund wording** | Not run |
@@ -82,6 +84,9 @@ cd /Users/chollo/FitFlex/.wt-fn-flexi-uat-1229 && FITFLEX_UAT_INSTANCE=flexi nod
 ## 6. Physical-device checklist
 
 Fill in one column per phone. Leave a line blank if nobody checked it.
+
+Seen in the iPhone **simulator** on 2026-12-29, which is not a phone test: no certificate warning, the message box stays above the keyboard in full
+screen, and Send works from the keyboard. With the keyboard open, the beginning of a longer reply is above the visible part until you scroll (check D7).
 
 | # | Check | Android (model, version: ____) | iPhone (model, version: ____) |
 |---|---|---|---|
