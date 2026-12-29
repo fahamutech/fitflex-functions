@@ -311,6 +311,14 @@ export function createIdentityLinkService({ db }) {
     return p ?? null;
   }
 
+  /** Does this person sign in with a PIN that FitFlex keeps? */
+  async function keepsPin(personId) {
+    return Boolean(await db('Person').where({ id: personId }).whereNotNull('pinHash').first('id'));
+  }
+
+  /** Has this person proved this email (a code, or a verified sign-in)? */
+  const hasProvedEmail = (personId, email) => holdsVerified(db, personId, 'email', normalizeEmail(email));
+
   async function rememberPersona(personId, userId) {
     if (!personId || !userId) return;
     await db('Person').where({ id: personId }).update({ lastPersonaId: userId, updatedAt: db.fn.now() });
@@ -349,7 +357,7 @@ export function createIdentityLinkService({ db }) {
   }
 
   return {
-    linkOnVerifiedSignIn, personasOf, personOf, rememberPersona, createPersona,
+    linkOnVerifiedSignIn, personasOf, personOf, rememberPersona, createPersona, keepsPin, hasProvedEmail,
     emailOnlyTrust, recordEmailCollision,
   };
 }

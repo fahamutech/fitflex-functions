@@ -143,19 +143,55 @@ test('register with an email; each role gets its usual starting state', async ()
   });
 });
 
-test('an email or number someone already signs in with is told so, and no code is sent', async () => {
+test('an email that already has an account gets the same answer as a new one; its owner is told by email', async () => {
   await on(async () => {
-    // Today's app user: an email with a Firebase sign-in.
-    const email = `${uniq('fb')}@example.com`;
-    await makeUser({ firebaseUid: uniq('fb'), email });
-    const outbox = fakeOutbox.length;
-    const out = await post(registerStart, { email });
-    assert.deepEqual([out.statusCode, out.body.error], [409, 'already_registered']);
-    assert.equal(fakeOutbox.length, outbox);
+    // Today's app user: an email with a Firebase sign-in. And one who registered with a FitFlex code.
+    const firebaseEmail = `${uniq('fb')}@example.com`;
+    await makeUser({ firebaseUid: uniq('fb'), email: firebaseEmail });
+    const { token, to: codeEmailAddress } = await verified({ email: `${uniq('code')}@example.com` });
+    assert.equal((await post(registerComplete, { registrationToken: token, role: 'member', pin: '4821' })).statusCode, 200);
+    await db('VerificationCode').where({ identifierValue: codeEmailAddress }).update({ createdAt: new Date(Date.now() - 120e3) });
+
+    const freshEmail = `${uniq('new')}@example.com`;
+    const strip = body => ({ ...body, identifierValue: null });
+    const unknown = await post(registerStart, { email: freshEmail });
+    assert.equal(unknown.statusCode, 200);
+    for (const [email, locale, subject] of [[firebaseEmail, 'en', 'You already have a FitFlex account'], [codeEmailAddress, 'sw', 'Tayari una akaunti ya FitFlex']]) {
+      const out = await post(registerStart, { email, locale });
+      assert.equal(out.statusCode, 200, JSON.stringify(out.body));
+      assert.deepEqual(strip(out.body), strip(unknown.body), 'nothing in the answer says the account exists');
+      const mail = fakeOutbox.filter(m => m.to === email).at(-1);
+      assert.equal(mail.subject, subject);
+      assert.doesNotMatch(mail.text + mail.html, /\b\d{6}\b(?!;|")/, 'no code goes out');
+      // A guess and a second request look the same too.
+      const guess = await post(registerConfirm, { email, code: '000000' });
+      const freshGuess = await post(registerConfirm, { email: freshEmail, code: '000000' });
+      assert.equal(guess.body.error, 'code_incorrect');
+      assert.equal(freshGuess.body.error, 'code_incorrect');
+      assert.equal((await post(registerStart, { email })).body.error, 'code_resend_too_soon');
+    }
+    assert.equal((await post(registerStart, { email: freshEmail })).body.error, 'code_resend_too_soon');
 
     assert.equal((await post(registerStart, {})).body.error, 'one_phone_or_email_required');
     assert.equal((await post(registerStart, { email, phone: '0712345678' })).body.error, 'one_phone_or_email_required');
     assert.equal((await post(registerConfirm, { email: `${uniq('none')}@example.com`, code: '123456' })).body.error, 'code_not_found_or_expired');
+  });
+});
+
+test('wrong codes sent at the same moment are all counted, and a right one works once', async () => {
+  await on(async () => {
+    const email = `${uniq('race')}@example.com`;
+    await post(registerStart, { email });
+    const code = codeFor(email);
+    const wrong = code === '000000' ? '111111' : '000000';
+    const tries = await Promise.all(Array.from({ length: 12 }, () => post(registerConfirm, { email, code: wrong })));
+    assert.equal(tries.filter(t => t.body.error === 'code_incorrect').length, 4, 'four misses, then the limit');
+    assert.equal((await post(registerConfirm, { email, code })).body.error, 'code_attempts_exceeded');
+
+    const other = `${uniq('twice')}@example.com`;
+    await post(registerStart, { email: other });
+    const both = await Promise.all([1, 2].map(() => post(registerConfirm, { email: other, code: codeFor(other) })));
+    assert.equal(both.filter(t => t.statusCode === 200).length, 1, 'the same code cannot be used twice');
   });
 });
 

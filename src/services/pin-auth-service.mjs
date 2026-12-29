@@ -304,6 +304,11 @@ export function createPinAuthService({
     if (personIds.length !== 1) return null;
     const owner = await db('Person').where({ id: personIds[0] }).first('id', 'status', 'pinHash');
     if (!owner || owner.status !== 'active' || owner.pinHash) return null;
+    // Someone who has proved another email signs in with that one: this one was only typed in, perhaps by mistake,
+    // and a code sent to it must not open their account.
+    const otherEmail = await db('LoginIdentifier').where({ personId: owner.id, type: 'email', status: 'active' })
+      .whereNotNull('verifiedAt').whereNot({ normalizedValue: identifier.value }).first('id');
+    if (otherEmail) return null;
     return { personId: owner.id, anchor: rows[0].id, uid: rows[0].firebaseUid };
   }
 

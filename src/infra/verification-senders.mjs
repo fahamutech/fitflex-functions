@@ -5,6 +5,12 @@
 //   VERIFICATION_SMS_PROVIDER    'beem' | 'fake' (never in production)
 //   VERIFICATION_EMAIL_PROVIDER  'mailgun' | 'fake' (never in production)
 // Credentials come from the environment only.
+//
+// Two kinds of email use this. emailSender() carries what a person is waiting
+// for: codes, and an invitation somebody just sent. noticeEmailSender() carries
+// what jobs send by themselves (organisation reminders, statements, event and
+// alert emails); with a real provider it stays off until EMAIL_NOTICES=true, so
+// switching codes on never starts those.
 import { beemSend, beemSettings } from '../integrations/sms/beem.mjs';
 
 const IS_PROD = () => process.env.NODE_ENV === 'production';
@@ -40,20 +46,25 @@ function beemSms() {
   };
 }
 
+// A value pasted into a server's settings can arrive with spaces, a line break or quotes around it.
+const setting = name => String(process.env[name] ?? '').trim().replace(/^(["'])(.*)\1$/s, '$2').trim();
+
 /**
  * Mailgun email (decision of 2 Oct 2026). MAILGUN_API_KEY and MAILGUN_DOMAIN;
  * MAILGUN_API_URL for the EU region (https://api.eu.mailgun.net);
- * VERIFICATION_EMAIL_FROM to change the sender shown.
+ * VERIFICATION_EMAIL_FROM to change the sender shown, and
+ * VERIFICATION_EMAIL_REPLY_TO where a reply goes (the support mailbox).
  */
 function mailgunEmail() {
-  const apiKey = process.env.MAILGUN_API_KEY;
-  const domain = process.env.MAILGUN_DOMAIN;
+  const apiKey = setting('MAILGUN_API_KEY');
+  const domain = setting('MAILGUN_DOMAIN');
   if (!apiKey || !domain) return notConfigured;
-  const apiUrl = (process.env.MAILGUN_API_URL || 'https://api.mailgun.net').replace(/\/+$/, '');
-  const from = process.env.VERIFICATION_EMAIL_FROM || `FitFlex <no-reply@${domain}>`;
+  const apiUrl = (setting('MAILGUN_API_URL') || 'https://api.mailgun.net').replace(/\/+$/, '');
+  const from = setting('VERIFICATION_EMAIL_FROM') || `FitFlex <no-reply@${domain}>`;
+  const replyTo = setting('VERIFICATION_EMAIL_REPLY_TO') || 'support@fitflex.africa';
   return {
     configured: true,
-    send: async (to, { subject, text }) => {
+    send: async (to, { subject, text, html }) => {
       try {
         const response = await fetch(`${apiUrl}/v3/${domain}/messages`, {
           method: 'POST',
@@ -61,7 +72,12 @@ function mailgunEmail() {
             'Content-Type': 'application/x-www-form-urlencoded',
             Authorization: `Basic ${Buffer.from(`api:${apiKey}`).toString('base64')}`,
           },
-          body: new URLSearchParams({ from, to, subject, text }).toString(),
+          body: new URLSearchParams({
+            from, to, subject, text, ...(html ? { html } : {}),
+            'h:Reply-To': replyTo,
+            // Nothing in these emails is followed: no open pixel, no rewritten links.
+            'o:tracking': 'no',
+          }).toString(),
         });
         if (!response.ok) console.warn('[verification] email not accepted:', response.status);
         return response.ok ? { ok: true } : { ok: false, error: 'provider_rejected' };
@@ -85,4 +101,11 @@ export function emailSender() {
   if (provider === 'mailgun') return mailgunEmail();
   if (provider === 'fake' && !IS_PROD()) return fake('email');
   return notConfigured;
+}
+
+/** Emails that jobs send by themselves. Off with a real provider until EMAIL_NOTICES=true. */
+export function noticeEmailSender() {
+  const provider = setting('VERIFICATION_EMAIL_PROVIDER').toLowerCase();
+  if (provider !== 'fake' && setting('EMAIL_NOTICES').toLowerCase() !== 'true') return notConfigured;
+  return emailSender();
 }

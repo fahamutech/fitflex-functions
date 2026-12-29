@@ -46,7 +46,7 @@ import { azampayPaymentsOn, azampayTrainerProductsOn, azampayShopOrdersOn, azamp
 import { orgOnlySponsorsOn, identityFlag, trainerSessionOutcomesOn, vendorVatOn, eventsModuleOn } from '../shared/feature-flags.mjs';
 import { createPgEventStore } from '../infra/event-store-pg.mjs';
 import { createPaymentReferenceStore } from '../infra/payment-reference-store.mjs';
-import { smsSender as plainSmsSender, emailSender } from '../infra/verification-senders.mjs';
+import { smsSender as plainSmsSender, emailSender, noticeEmailSender } from '../infra/verification-senders.mjs';
 import { createSmsProvider } from '../integrations/sms/provider.mjs';
 import { createSmsService } from '../services/sms-service.mjs';
 import { attachOrgMembershipSync } from './org-membership-hooks.mjs';
@@ -696,7 +696,7 @@ export const b2bEngagementAccess = createB2BEngagementAccess({ b2bService });
 export const b2bFinanceService = createB2BFinanceService({ db, users, b2bService, billing: b2bBillingService });
 // B2B collections: payment details, "we have paid" notices, overdue reminders and the late-payment hold.
 export const b2bCollectionsService = createB2BCollectionsService({
-  db, finance: b2bFinanceService, email: emailSender(),
+  db, finance: b2bFinanceService, email: noticeEmailSender(),
   // notificationService is created further down; this only runs later.
   notify: (userId, message) => notificationService.notify(userId, message),
 });
@@ -711,7 +711,7 @@ export const b2bAnalyticsService = createB2BAnalyticsService({
 export const opsService = createOpsService({ db });
 // Bulk import of an organisation's people, invites for those who have not joined yet, and their emails.
 export const b2bBeneficiaryImportService = createB2BBeneficiaryImportService({
-  db, b2bService, emailSender: () => emailSender(), verifiedContacts,
+  db, b2bService, emailSender: () => noticeEmailSender(), verifiedContacts,
   // Consent slice (a): an invite that matches a member asks them (B2BMemberRequest) instead of enrolling them.
   memberRequests: memberRequestsLater,
   // Whether FitFlex can send email codes, i.e. whether someone listed by email
@@ -732,12 +732,12 @@ export const b2bBeneficiaryImportService = createB2BBeneficiaryImportService({
 });
 // Benefit and programme lifecycle: notices to members and organisations, and renewal drafts.
 export const b2bLifecycleService = createB2BLifecycleService({
-  db, b2bService, programs: b2bPrograms, benefits: b2bBenefits, b2bProgramService, usage: b2bConsumptionService, emailSender: () => emailSender(),
+  db, b2bService, programs: b2bPrograms, benefits: b2bBenefits, b2bProgramService, usage: b2bConsumptionService, emailSender: () => noticeEmailSender(),
   // notificationService is created further down; this only runs later.
   notify: (userId, message) => notificationService.notify(userId, message),
 });
 // Billing work that has waited too long, the provider-side checks, and alert emails to staff.
-export const b2bWatchService = createB2BWatchService({ db, emailSender: () => emailSender() });
+export const b2bWatchService = createB2BWatchService({ db, emailSender: () => noticeEmailSender() });
 export const b2bOps = registerB2BJobs({
   ops: opsService, db, programs: b2bPrograms, b2bBeneficiaryImportService, b2bLifecycleService, b2bWatchService, b2bMemberRequestService,
   // Defined at the end of this file; only called when the job runs.
@@ -788,6 +788,8 @@ export const authService = createAuthService({
   // B5a: a company HR login's session says which organisations it opens (ORG_ONLY_SPONSORS).
   organizationMarks: user => b2bService.organizationSessionMarks({ userId: user.id, userType: user.userType }),
   partnerAgeGuard: ({ user }) => personalDetailsService.assertPartnerAge({ user }),
+  // While FitFlex sends email codes, a Firebase account that never proved its email cannot open a FitFlex PIN holder.
+  emailCodes: () => emailSender().configured === true,
 });
 
 export const paymentReferenceStore = createPaymentReferenceStore({ db });
@@ -1733,7 +1735,7 @@ const eventSenders = {
       return r.outcome === 'sent' ? { ok: true } : { ok: false, error: r.reason ?? r.error ?? 'not_accepted' };
     },
   }),
-  email: () => emailSender(),
+  email: () => noticeEmailSender(),
 };
 const eventsLocaleOf = async userId => (await communicationPreferences.findByIdAsync(userId))?.locale ?? null;
 export const eventsRegistrationService = createEventsRegistrationService({
@@ -1898,7 +1900,7 @@ opsService.register({
 // Dormant behind EVENTS_ANALYTICS (needs EVENTS_MODULE and EVENTS_REGISTRATION): track() does nothing, the endpoint and the Health tab answer
 // 404 feature_disabled, and both jobs return at once while it is off.
 export const eventsAnalyticsService = createEventsAnalyticsService({
-  db, enabled: eventsAnalyticsOn, emailSender: () => emailSender(), keepDays: eventsAnalyticsKeepDays, alertRules: eventsAlertRules,
+  db, enabled: eventsAnalyticsOn, emailSender: () => noticeEmailSender(), keepDays: eventsAnalyticsKeepDays, alertRules: eventsAlertRules,
   jobStatus: () => opsService.jobStatus(),
   // Which flag a job needs before it is expected to run (alert A5 and the "late" marker only count jobs whose flag is on).
   jobFlags: {
