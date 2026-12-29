@@ -41,12 +41,12 @@ The 13 gym visits stay with staff. They need a person at a gym and are not assig
 ## 3. For the tester, on a phone
 
 1. Open the link you were sent, in Chrome (Android) or Safari (iPhone). It works one time, so do not preview or forward it.
-2. You arrive at **Flexi test workspace**. Everything there is made-up test data.
-3. Tap a scenario. It tells you who to pretend to be, what to ask and what should happen.
-4. Tap **Try it**. The chat opens with that persona. Type the question and read the reply as a customer would.
+2. You arrive at **Test Flexi**. Everything there is made-up test data.
+3. Open **My scenarios** and tap one. It tells you who to ask as, what to ask and what should happen.
+4. Open **Try Flexi**. Tap **Settings** to choose who you are and the language, then ask the question. Read the reply as a customer would.
 5. Take a screenshot (Android: power + volume down; iPhone: side button + volume up).
-6. Go back to the scenario and record **Pass**, **Fail**, **Blocked** or **Needs a retest**. Say what happened, and name the screenshot.
-7. If something is wrong, tap **Report a defect** first. You get a reference such as FLX-UAT-0001. Put it in the result.
+6. If something is wrong, tap **Report a problem** under the reply. You get a reference such as FLX-UAT-0001.
+7. Go back to **My scenarios** and record **Passed**, **Failed**, **Blocked** or **Test again**. Say what happened and name the screenshot. A failure needs the reference from step 6.
 8. When you finish, tap **Sign out**. For another day, ask for a new link.
 
 Do not type a real name, phone number, email address, payment detail or password into the chat.
@@ -69,4 +69,4 @@ Before sending: the owner approves the names, the wording and any payment or tha
 ## 5. Not verified yet
 
 - No person has used a tester account. All 65 UAT scenarios remain not carried out.
-- No real phone has opened the tester workspace. The screens were checked at phone width in a desktop browser only.
+- No real phone has opened the tester workspace. The screens were checked at phone width (390 px) in a desktop browser only.

@@ -216,7 +216,7 @@ export const adminKnowledgeModelQuestions = route('get', '/model/questions',
   'Staff (any knowledge permission): the frozen synthetic engineering questions the comparison lab may run. Query: language, q.',
   req => ai3b.modelQuestions(req.user, req.query || {}));
 export const adminKnowledgeModelCompare = route('post', '/model/compare',
-  'Staff (`knowledge_author`, `knowledge_review` or `knowledge_publish`): one frozen engineering question through the four configurations: A deterministic rules, B rules with proposed language (simulation), C design D2 with OpenAI, D design D2 with Anthropic. Body: { questionId }. A typed question is refused: only the synthetic collection can be sent. C and D do not run while the connector is shut and say why.',
+  'Staff (`knowledge_author`, `knowledge_review` or `knowledge_publish`): one frozen engineering question through the six configurations: A deterministic rules, B rules with proposed language (simulation), C design D2 with OpenAI, D design D2 with Anthropic. Body: { questionId }. A typed question is refused: only the synthetic collection can be sent. C and D do not run while the connector is shut and say why.',
   req => ai3b.modelCompare(req.user, req.body || {}), { questionId: 'ai3b.en.registration.01' });
 
 
