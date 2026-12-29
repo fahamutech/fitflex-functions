@@ -88,7 +88,7 @@ test('adapters: verified model identifiers, strict schema output, no sampling se
   // The instructions hold no rule, price, internal note or person.
   assert.doesNotMatch(SYSTEM_INSTRUCTIONS, /TSh|TZS|admin|permission|flag|database|staff|\d{3,}/i);
   // Reading replies.
-  assert.deepEqual(anthropic.readResponse(anthropicOk('{"x":1}')), { ok: true, text: '{"x":1}', usage: { inputTokens: 900, cachedInputTokens: 0, outputTokens: 30 }, requestId: 'req_fixture_1' });
+  assert.deepEqual(anthropic.readResponse(anthropicOk('{"x":1}')), { ok: true, text: '{"x":1}', usage: { inputTokens: 900, cachedInputTokens: 0, outputTokens: 30 }, requestId: 'req_fixture_1', servedModel: 'claude-haiku-5-5' });
   assert.deepEqual(openai.readResponse(openaiOk('{"x":1}', { input_tokens: 900, input_tokens_details: { cached_tokens: 400 }, output_tokens: 30 })).usage, { inputTokens: 500, cachedInputTokens: 400, outputTokens: 30 });
   for (const stop of ['refusal', 'max_tokens', 'schema_enforcement_failed', 'tool_use', 'pause_turn']) { const r = anthropic.readResponse({ status: 200, headers: {}, json: { stop_reason: stop, content: [{ type: 'text', text: SELECT('renew-pass') }], usage: {} } }); assert.deepEqual([r.ok, r.reason, r.retryable], [false, `stopped_${stop}`, false]); }
   assert.equal(openai.readResponse({ status: 200, headers: {}, json: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] } }).reason, 'status_incomplete_max_output_tokens');
@@ -175,7 +175,10 @@ test('one consultation: bounded retries, usage and cost accounted, an audit reco
   const dump = JSON.stringify(h.audits);
   assert.ok(!dump.includes(question) && !dump.includes(SECRET) && !dump.includes('Renewing your pass'), 'no message, credential or candidate text in the audit record');
   // AI-3B.2: a request is one attempt sent to the provider. The retry counts: two requests, one consultation.
-  assert.deepEqual(await h.ledger.totals(), { consultations: 1, requests: 2, requestsLastMinute: 2, spentUsd: 0.00012, reservedUsd: 0 });
+  // AI-3B.3: the refused attempt reported no usage, so ONE attempt's worst case is counted for it beside the measured cost.
+  assert.deepEqual(r.outcomes, { succeeded: 1, failed: 1, timedOut: 0, unresolved: 1 });
+  assert.ok(r.countedUsd > r.costUsd && r.countedUsd < 0.0015);
+  assert.deepEqual(await h.ledger.totals(), { consultations: 1, requests: 2, requestsLastMinute: 2, spentUsd: r.countedUsd, reservedUsd: 0 });
   // Retries stop at the limit; the rules' outcome is what the caller keeps.
   const down = harness({ ...OPEN, FLEXI_MODEL_MAX_RETRIES: '2' }, [{ status: 503, headers: {}, json: null }]);
   const d = await down.connector.consult({ question, candidates: CANDS });
@@ -325,7 +328,7 @@ test('nothing in the model layer is reachable from a customer route, uses an SDK
   // Only the staff lab and the offline evaluation import the layer.
   const walk = dir => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name.endsWith('.mjs') ? [`${dir}/${e.name}`] : []));
   const importers = [...walk('src'), ...walk('functions')].filter(f => !f.startsWith('src/assistant/llm/') && /assistant\/llm\/|\.\/llm\//.test(read(f)));
-  assert.deepEqual(importers.sort(), ['build-ai3b-comparison', 'build-ai3b2-comparison', 'run-provider-trial', 'sanitised-trial-collection', 'six-configurations'].map(f => `src/assistant/evaluation/${f}.mjs`).concat('src/assistant/knowledge/review-workspace-ai3b.mjs'));
+  assert.deepEqual(importers.sort(), ['build-ai3b-comparison', 'build-ai3b2-comparison', 'build-trial-manifest', 'run-provider-trial', 'sanitised-trial-collection', 'six-configurations', 'trial-manifest'].sort().map(f => `src/assistant/evaluation/${f}.mjs`).concat('src/assistant/knowledge/review-workspace-ai3b.mjs'));
   // The real transport exists and is not used by any test: it needs a fetch, and gets a fake here to prove its shape only.
   assert.equal(typeof fetchTransport(async () => ({ status: 200, json: async () => ({}), headers: { get: () => null } })), 'function');
 });

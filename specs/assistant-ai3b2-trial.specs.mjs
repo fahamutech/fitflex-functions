@@ -61,10 +61,8 @@ test('§12 the hash covers everything that would be sent: one changed letter is 
   assert.equal(TRIAL_WIRE.out({ articleKey: 'partner-vs-listed-gym' }), null);
 });
 
-test('§9 the generated files are current and the 272-question benchmark is the one AI-3B.1 froze', () => {
-  node('src/assistant/evaluation/build-trial-collection.mjs', '--check');
-  node('src/assistant/evaluation/build-ai3b2-comparison.mjs', '--check');
-  node('src/assistant/evaluation/build-evaluation-version.mjs', 'ai3b2-v1', '--check');
+test('§9 no provider result is claimed and the 272-question benchmark is the one AI-3B.1 froze', () => {
+  // AI-3B.3: the AI-3B.2 files are history; specs/assistant-ai3b3.specs.mjs holds each by hash.
   assert.equal(syntheticCollection(drafts).sha256, 'f0e784cc4bb1fcb99a0ee1ca7ae6092df34345f6f18171317f3d719c4ab504b3');
   const r = JSON.parse(read('src/assistant/evaluation/ai3b2-comparison.json'));
   assert.deepEqual([r.realProviderRequests, r.actualExpenditureUsd, r.questions.benchmark], [0, 0, 272]);

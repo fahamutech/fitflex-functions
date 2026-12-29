@@ -44,6 +44,8 @@ const num = v => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
 export function readResponse({ status, json, headers = {} }) {
   const requestId = typeof headers['request-id'] === 'string' ? headers['request-id'].slice(0, 80) : null;
   const u = json?.usage ?? {};
+  // The model that really answered, by the provider's own word. A trial stops when it is not the approved one.
+  const servedModel = typeof json?.model === 'string' ? json.model.slice(0, 80) : null;
   const usage = { inputTokens: num(u.input_tokens) + num(u.cache_creation_input_tokens), cachedInputTokens: num(u.cache_read_input_tokens), outputTokens: num(u.output_tokens) };
   if (status !== 200) {
     const type = typeof json?.error?.type === 'string' ? json.error.type : 'unknown_error';
@@ -51,10 +53,10 @@ export function readResponse({ status, json, headers = {} }) {
     const retryAfter = Number(headers['retry-after']);
     const told = String(headers['x-should-retry'] ?? '').toLowerCase(); // the provider's own instruction, followed when it says no
     const retryable = !spendCap && told !== 'false' && (status === 429 || status === 529 || status === 500 || status === 503 || status === 504) && !(status === 429 && !Number.isFinite(retryAfter));
-    return { ok: false, reason: spendCap ? 'provider_spend_cap' : `http_${status}_${type}`.slice(0, 60), retryable, retryAfterMs: Number.isFinite(retryAfter) ? Math.min(retryAfter * 1000, 10000) : null, usage, requestId };
+    return { ok: false, reason: spendCap ? 'provider_spend_cap' : `http_${status}_${type}`.slice(0, 60), retryable, retryAfterMs: Number.isFinite(retryAfter) ? Math.min(retryAfter * 1000, 10000) : null, usage, requestId, servedModel };
   }
-  if (json?.stop_reason !== 'end_turn') return { ok: false, reason: `stopped_${String(json?.stop_reason ?? 'unknown').slice(0, 40)}`, retryable: false, retryAfterMs: null, usage, requestId };
+  if (json?.stop_reason !== 'end_turn') return { ok: false, reason: `stopped_${String(json?.stop_reason ?? 'unknown').slice(0, 40)}`, retryable: false, retryAfterMs: null, usage, requestId, servedModel };
   const texts = (Array.isArray(json.content) ? json.content : []).filter(b => b?.type === 'text' && typeof b.text === 'string');
-  if (texts.length !== 1) return { ok: false, reason: 'no_single_text_block', retryable: false, retryAfterMs: null, usage, requestId };
-  return { ok: true, text: texts[0].text, usage, requestId };
+  if (texts.length !== 1) return { ok: false, reason: 'no_single_text_block', retryable: false, retryAfterMs: null, usage, requestId, servedModel };
+  return { ok: true, text: texts[0].text, usage, requestId, servedModel };
 }

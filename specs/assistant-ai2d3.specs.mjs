@@ -99,10 +99,10 @@ test('payment concerns: seven classes read from the words of the enquiry, never 
     payment_pending: ['What happens if my payment is pending?', 'Is my payment still processing?', 'my payment is on hold'],
     payment_failed: ['My payment failed', 'payment declined, should I try again', 'my card was rejected', 'The payment did not go through'],
     duplicate_deduction: ['I paid twice, where is my refund?', 'Money was deducted two times', 'I was charged more than once for my pass'],
-    missing_payment_confirmation: ['I was charged but my pass is not showing', 'I paid and got no confirmation message', 'Money was deducted but nothing happened'],
+    missing_payment_confirmation: ['I was charged but my pass is not showing', 'I paid and got no confirmation message', 'Money was deducted but nothing happened', 'Nimelipa lakini sijapata pasi'], // the last since AI-3B.3, which reads the Kiswahili
     refund_enquiry: ['How do I get a refund?', 'Can I get my money back', 'How long does a refund take?', 'Naomba marejesho'],
     missing_receipt: ['Where do I find my receipt?', 'I need a receipt for my payment', 'Sijapata risiti'],
-    unknown_payment_status: ['Did my payment go through?', 'payment status', 'I have a question about my payment', 'Nimelipa lakini sijapata pasi'],
+    unknown_payment_status: ['Did my payment go through?', 'payment status', 'I have a question about my payment'],
   };
   for (const [want, texts] of Object.entries(cases)) for (const t of texts) assert.equal(paymentConcern(t), want, t);
   // A general question about paying is not a concern about a payment; other subjects are not payment questions.
@@ -234,7 +234,7 @@ test('evaluation honesty: synthetic results are not customer accuracy, and nothi
 test('AI-2D3 documents are current: Wave 1 results, review pack, Kiswahili workbook, evaluation framework', () => {
   const cwd = fileURLToPath(new URL('..', import.meta.url));
   execFileSync('python3', ['scripts/assistant/build-ai2d3-knowledge.py', '--check'], { cwd });
-  for (const js of ['src/assistant/evaluation/build-ai2d4-quality-docs.mjs', 'src/assistant/planning/build-kiswahili-ai2d4-pack.mjs', 'src/assistant/evaluation/build-coverage-matrix.mjs', 'src/assistant/planning/build-planning-data.mjs']) execFileSync('node', [js, '--check'], { cwd });
+  for (const js of ['src/assistant/planning/build-kiswahili-ai2d4-pack.mjs', 'src/assistant/evaluation/build-coverage-matrix.mjs', 'src/assistant/planning/build-planning-data.mjs']) execFileSync('node', [js, '--check'], { cwd });
 });
 
 test('Wave 1: twelve drafts and twelve kept blocked; a wording alternative is not an article; nothing is approved', () => {

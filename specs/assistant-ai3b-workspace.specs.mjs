@@ -18,7 +18,8 @@ import { currentDrafts } from '../src/assistant/planning/knowledge-draft-source.
 import { fixtureRow, openRegister } from '../src/assistant/evaluation/real-draft-evaluation.mjs';
 import { ai3bSource } from '../src/assistant/evaluation/unseen-ai3b-scenarios.mjs';
 import { syntheticCollection } from '../src/assistant/evaluation/synthetic-evaluation-collection.mjs';
-import { trialCollection, withinTrialCollection, TRIAL_WIRE } from '../src/assistant/evaluation/sanitised-trial-collection.mjs';
+import { withinTrialCollection, TRIAL_WIRE } from '../src/assistant/evaluation/sanitised-trial-collection.mjs';
+import { trialManifest, V1_SHA256 } from '../src/assistant/evaluation/trial-manifest.mjs';
 import { createKnowledgeStore } from '../src/assistant/knowledge/knowledge-store.mjs';
 import { createKnowledgeRetrieval } from '../src/assistant/knowledge/knowledge-retrieval.mjs';
 import { createKnowledgeAdminService } from '../src/assistant/knowledge/knowledge-admin-service.mjs';
@@ -127,7 +128,7 @@ const lab = createReviewWorkspaceAi3a({ db, admin, base, now, readPermissions, e
 const u = name => ({ sub: `${run}_${name}`, userType: 'admin' });
 const viewer = u('viewer'); const author = u('author'); const translator = u('translator'); const native = u('native'); const stranger = u('nobody');
 const ok = (out, what = '') => { assert.equal(out.error, undefined, `${what} ${JSON.stringify(out).slice(0, 400)}`); return out; };
-const collection = trialCollection();   // AI-3B.2: what may be sent is the sanitised collection
+const collection = trialManifest();   // AI-3B.3: what may be sent is manifest version 2, scenario by scenario
 const SECRET = 'sk-fixture-NOT-A-REAL-KEY-0000';
 const OPEN = { FLEXI_MODEL_CONNECTOR: 'true', AI_LIVE_INFERENCE: 'true', FITFLEX_USE_CI_DB: '1', FLEXI_MODEL_TRIAL_ENVIRONMENT: 'test', FLEXI_MODEL_PAYLOAD: 'synthetic_only', FLEXI_MODEL_PAYLOAD_SHA256: collection.sha256,
   FLEXI_MODEL_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: SECRET, FLEXI_MODEL_TRIAL_REQUEST_LIMIT: '3', FLEXI_MODEL_SPEND_CAP_USD: '1' };
@@ -175,7 +176,7 @@ test('customer copy of the preview: every control in both languages, Kiswahili a
     assert.ok(ui[k]?.en && ui[k]?.sw, `${k} has both languages`);
     assert.notEqual(ui[k].en, ui[k].sw, `${k}: the Kiswahili is not the English`);
   }
-  assert.equal(Object.keys(ui).length, new Set([...Object.keys(CUSTOMER_UI), ...Object.keys(CUSTOMER_UI_AI3B2)]).size, 'AI-3B.2 adds its own');
+  assert.equal(Object.keys(ui).length, new Set([...Object.keys(CUSTOMER_UI), ...Object.keys(CUSTOMER_UI_AI3B2), 'didThisSolveIt', 'solvedYes', 'solvedNo']).size, 'each phase adds its own');
   assert.equal(out.customer.kiswahiliStatus, 'ai_generated_draft');
   assert.match(out.customer.kiswahiliNote, /AI-generated\. Not reviewed by a native speaker\. Not approved\. Shown to staff only\./);
   assert.deepEqual(out.roles.map(r => r.key), ['guest', 'member', 'gym_owner', 'trainer', 'vendor', 'organisation']);
@@ -240,7 +241,7 @@ test('Kiswahili engineering review: generated, current, changes no draft and app
 // ── §9, §10, §12 · the model connector behind the staff lab ─────────────────────────────────────────────────────────
 test('model status: shut by default, says which switch stops it, returns no credential, and counts usage from the table', async () => {
   const s = ok(await shut.ai3b.modelStatus(viewer));
-  assert.deepEqual([s.open, s.closedBecause, s.realRequestsAuthorised, s.phase], [false, 'connector_off', false, 'AI-3B.2']);
+  assert.deepEqual([s.open, s.closedBecause, s.realRequestsAuthorised, s.phase], [false, 'connector_off', false, 'AI-3B.3']);
   assert.deepEqual(s.gates.map(g => g.code), CONNECTOR_GATES.map(g => g[0]));
   assert.deepEqual([s.gates[0].state, s.gates[1].state], ['stops_here', 'not_checked']);
   assert.deepEqual([s.configuration.trialRequestLimit, s.configuration.spendCapUsd, s.configuration.provider], [0, 0, null]);
@@ -259,6 +260,7 @@ test('model status: shut by default, says which switch stops it, returns no cred
   }
   assert.equal(ok(await workspace({ ...OPEN, FLEXI_MODEL_KILL_SWITCH: 'true' }).ai3b.modelStatus(viewer)).closedBecause, 'kill_switch');
   assert.equal(ok(await workspace({ ...OPEN, FLEXI_MODEL_PAYLOAD_SHA256: 'b'.repeat(64) }).ai3b.modelStatus(viewer)).closedBecause, 'approved_payload_is_not_this_collection');
+  assert.equal(ok(await workspace({ ...OPEN, FLEXI_MODEL_PAYLOAD_SHA256: V1_SHA256 }).ai3b.modelStatus(viewer)).closedBecause, 'approved_payload_is_not_this_collection', 'approving version 1 does not approve version 2');
 });
 
 const CONSULTED = 'ai3b.en.confusion.11';   // "How long does a pass last?": the rules find nothing, so design D2 may consult

@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import { versionInForce, servableContent, translationProblem, NOT_SERVABLE, KB_LOCALES, needsOwnLanguage } from './knowledge-rules.mjs';
 import { evaluateAvailability, REASONS } from '../product-availability.mjs';
 import { understand, compareFrames, unknownProductName, isKnownWord, ACTIVE_LEXICON as LANGUAGE } from './query-understanding.mjs';
+import { readPaymentIntention, CONCERN_OF_INTENTION } from './payment-intention.mjs';
 import { readRegistration, journeyArticles, journeyByCode, JOURNEY_SETS } from './registration-intent.mjs';
 
 /** Internal outcome of a retrieval (admin diagnostics and logs). */
@@ -383,7 +384,7 @@ const C = NOT_SERVABLE;
  * Payment questions get the conservative payment wording whenever Flexi has no answer to give (AI-2D2 §4.3): it never
  * states a payment's status and never suggests paying again. Matching words only; nothing here is shown to a customer.
  */
-const PAYMENT_WORDS = /\b(pay|pays|paid|paying|payment|payments|refund|refunds|refunded|deducted|deduction|charged|debited|receipt|receipts|transaction|billed|overcharged|amount taken|money back|my money|card (was |is |got )?(declined|rejected)|malipo|lipa|nimelipa|kulipa|rejesho|marejesho|risiti|imekatwa)\b/;
+const PAYMENT_WORDS = /\b(pay|pays|paid|paying|payment|payments|refund|refunds|refunded|deducted|deduction|charged|debited|receipt|receipts|transaction|billed|overcharged|amount taken|money back|my money|card (was |is |got )?(declined|rejected)|malipo|lipa|nimelipa|kulipa|rejesho|marejesho|risiti|imekatwa|pesa (yangu|zangu|imekatwa)|nimetuma pesa|hela (yangu|zangu)|nimekatwa|nimetozwa|nimelipia|nililipa|kurudishiwa|nirudishiwe)\b/;
 export const isPaymentQuestion = text => PAYMENT_WORDS.test(core(text ?? ''));
 /**
  * AI-2D3 · the KIND OF CONCERN a payment question raises, read from its words alone. It classifies the enquiry, not a
@@ -394,7 +395,7 @@ export const isPaymentQuestion = text => PAYMENT_WORDS.test(core(text ?? ''));
 export const PAYMENT_CONCERNS = Object.freeze(['duplicate_deduction', 'refund_enquiry', 'missing_receipt', 'payment_pending', 'payment_failed', 'missing_payment_confirmation', 'unknown_payment_status']);
 const CONCERN_RULES = [
   ['duplicate_deduction', /\b(twice|two times|2 times|double|doubled|duplicate|more than once|charged again|deducted again|paid again|second time)\b/],
-  ['refund_enquiry', /\b(refund|refunds|refunded|money back|my money|reimburse|reimbursed|reimbursement|rejesho|marejesho)\b/],
+  ['refund_enquiry', /\b(refund|refunds|refunded|money back|reimburse|reimbursed|reimbursement|rejesho|marejesho)\b/], // AI-3B.3: not "my money"; asking whether money left is not asking for it back
   ['missing_receipt', /\b(receipt|receipts|risiti|proof of payment)\b/],
   ['payment_pending', /\b(pending|processing|in progress|still waiting|on hold)\b/],
   ['payment_failed', /\b(card (was |is |got )?(declined|rejected)|fail|fails|failed|failing|failure|declined|rejected|unsuccessful|error|not go through|didnt go through|did not go through|not going through|wont go through|cannot pay|cant pay|unable to pay)\b/],
@@ -406,6 +407,9 @@ export function paymentConcern(text) {
   const flat = core(text ?? '');
   if (!PAYMENT_WORDS.test(flat)) return null;
   for (const [name, re] of CONCERN_RULES) if (re.test(flat)) return name;
+  // AI-3B.3 (§5): the ten payment intentions also read "Malipo yangu yamefanikiwa?" and "did you take my money?".
+  const intention = readPaymentIntention(flat);
+  if (intention) return CONCERN_OF_INTENTION[intention];
   // About the person's own payment, with nothing more specific said. A general question ("how can I pay?") is not a
   // concern about a payment and gets the ordinary reply.
   return OWN_PAYMENT.test(flat) ? 'unknown_payment_status' : null;
@@ -440,8 +444,13 @@ export function sensitiveTopic(text) {
   for (const [name, re] of TOPIC_RULES) if (re.test(flat)) return name;
   return null;
 }
+/** Which of the ten payment intentions (payment-intention.mjs) a question has, or null. Chooses a sentence, never an article. */
+export const paymentIntention = text => (isPaymentQuestion(text) ? readPaymentIntention(core(text ?? '')) : null);
+const WHETHER = /\b((did|have|has|was|were) (you|fitflex|my|the|it|money|i)|is my (payment|money))\b/;
+const asksWhetherPaid = text => ['payment_status', 'money_deducted'].includes(paymentIntention(text)) && WHETHER.test(core(text ?? ''));
+const withIntention = (query) => { const intention = paymentIntention(query); return intention ? { intention } : {}; };
 /** The payment fields of a customer result that has no approved answer to give. */
-const paymentFallback = (query) => { const concern = paymentConcern(query); return concern ? { topic: 'payment', concern } : {}; };
+const paymentFallback = (query) => { const concern = paymentConcern(query); return concern ? { topic: 'payment', concern, ...withIntention(query) } : {}; };
 const PAYMENT_CARE_KINDS = new Set(['no_answer', 'not_available', 'unavailable_now']);
 /** Why a blocked article is blocked, reduced to the one safe thing a customer may be told. Most specific first. */
 function customerKindFor(reasons) {
@@ -625,7 +634,7 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
   const topic = topicRead === 'insurance' && frame.speaker === 'insurance' ? null : topicRead;
   // What is said when there is no approved answer: the conservative wording for a payment concern or a sensitive
   // subject where there is one, otherwise "no information" with the way to support.
-  const nothing = (reason, extra = {}) => done(OUTCOMES.NO_MATCH, { kind: 'no_answer', ...(topic && !STRICT_CONCERNS.has(concern) ? { topic: 'sensitive', concern: topic } : isPaymentQuestion(query) ? paymentFallback(query) : {}) }, { reasonCodes: [reason], ...extra });
+  const nothing = (reason, extra = {}) => done(OUTCOMES.NO_MATCH, { kind: 'no_answer', ...(topic && !STRICT_CONCERNS.has(concern) ? { topic: 'sensitive', concern: topic, ...(MONEY_REQUESTS.includes(topic) ? withIntention(query) : {}) } : isPaymentQuestion(query) ? paymentFallback(query) : {}) }, { reasonCodes: [reason], ...extra });
   // Articles that ask the same thing about the same thing as the question (never a vague, "broad" fit).
   const agreeing = ranked.filter(c => c.frame && c.frame.agree >= FRAME_POINTS.direct && !c.frame.broad);
   const fitting = ranked.filter(c => c.frame && c.frame.agree > 0).sort((a, b) => b.frame.agree - a.frame.agree || b.score - a.score);
@@ -664,12 +673,18 @@ function decideOnce({ rows = [], query = '', key = null, filters = {}, locale = 
     }
     const howTo = instruction && !frame.restricted.length && !concern && !topic ? agreeing[0] : null;
     const alone = Boolean(howTo) && (!agreeing[1] || howTo.score - agreeing[1].score >= T.lead);
-    return done(OUTCOMES.UNSUPPORTED, { kind: 'unsupported', ...(topic ? { topic: 'sensitive', concern: topic } : {}), ...(alone ? { options: [option(howTo)] } : {}) }, { reasonCodes: ['unsupported_request', ...(alone ? ['explains_how_not_performed'] : [])] });
+    return done(OUTCOMES.UNSUPPORTED, { kind: 'unsupported', ...(topic ? { topic: 'sensitive', concern: topic } : {}), ...((topic ? MONEY_REQUESTS.includes(topic) : concern) ? withIntention(query) : {}), ...(alone ? { options: [option(howTo)] } : {}) }, { reasonCodes: ['unsupported_request', ...(alone ? ['explains_how_not_performed'] : [])] });
   }
   // A product name the knowledge never mentions ("FitFlex Gold") is not answered from an article about something else.
   if (!key && !exact) {
     const stranger = unknownProductName(query, knownPairs(rows));
     if (stranger && !hiddenMatch()) return nothing('unknown_product_name');
+  }
+  // AI-3B.3 (§5) · "did you take my money?", "did my payment go through?" asks for a fact only a person who can see the
+  // payment has. An article about failed or pending payments does not answer it, so none is put in its place.
+  if (!key && !exact && !hiddenMatch() && asksWhetherPaid(query)) {
+    for (const c of ranked) diagnostics.notOffered.push({ articleKey: c.articleKey, reason: 'not_about_the_payment_concern' });
+    return nothing('payment_status_needs_a_person');
   }
   // A transaction the person says was not theirs, was wrong, was taken twice or should be reversed, and the state of
   // a refund: only people who can see the transaction may speak to it. No article is offered in its place.

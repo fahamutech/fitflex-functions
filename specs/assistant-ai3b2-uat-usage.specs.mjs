@@ -133,7 +133,7 @@ test('what a tester may not do is refused by the server: every staff service ans
   const testerRoutes = fs.readFileSync(path.join(root, 'functions/assistant-knowledge-tester.mjs'), 'utf8');
   assert.ok(!staffRoutes.includes('knowledge_test\''), 'no staff route lets a tester in');
   assert.match(testerRoutes, /chain\(requireAiKnowledgeAdmin, requireAuth\('admin'\), requireAcl\('knowledge_test'\), requireUatBackend\)/);
-  assert.equal((testerRoutes.match(/= route\(/g) ?? []).length, 9);
+  assert.equal((testerRoutes.match(/= route\(/g) ?? []).length, 10);
   for (const forbidden of ['publish', 'approve', '/model', '/usage', 'translations', '/versions', 'emergency']) assert.ok(!new RegExp(`route\\('(get|post|put)', '[^']*${forbidden}`).test(testerRoutes), `no tester route for ${forbidden}`);
 
   // Not a UAT backend: nothing exists, for anyone.
@@ -267,14 +267,14 @@ test('a conversation is a session with a question: empty openings, resets, 30 mi
 
   const r = ok(await reportFor());
   assert.deepEqual(r.adoption, { identifiedUsers: 1, anonymousSessions: 2, sessionsOpened: 5, sessionsWithAQuestion: 4, emptyOpenings: 1, conversations: 6, questions: 9, responses: 8, questionsWithoutAReply: 1, resets: 1,
-    questionsPerConversation: 1.5, byLanguage: { en: 6, sw: 3 }, byPersona: { guest: 3, member: 6 }, daily: r.adoption.daily });
+    questionsPerConversation: 1.5, byLanguage: { en: 6, sw: 3 }, byQuestionLanguage: { en: 0, sw: 0, mixed: 0, unclassified: 0, notWritten: 9 }, byPersona: { guest: 3, member: 6 }, daily: r.adoption.daily });
   assert.deepEqual(r.adoption.daily.map(d => [d.day, d.questions]), [['2031-03-10', 9]]);
   const i = r.intelligence;
   assert.deepEqual([i.answeredByRules, i.modelAssisted, i.modelConsultationRate, i.answers, i.clarifications, i.noMatch, i.unsupported, i.handovers, i.partnershipEnquiries, i.escalationRequests],
     [3, 0, 0, 3, 1, 1, 1, 1, 1, 1]);
-  assert.deepEqual([i.clarificationRate, i.noMatchRate, i.knowledgeCoverage.questionsMatchedToKnowledge, i.knowledgeCoverage.articlesUsed, i.feedback], [0.1111, 0.1111, 4, 3, { helpful: 1, unhelpful: 1, incorrect: 1, total: 3, satisfactionRate: 0.3333 }]);
-  // A reply being shown is not a resolved enquiry: only the answer marked helpful is.
-  assert.equal(r.financial.confirmedResolved, 1);
+  assert.deepEqual([i.clarificationRate, i.noMatchRate, i.knowledgeCoverage.questionsMatchedToKnowledge, i.knowledgeCoverage.articlesUsed, i.feedback], [0.1111, 0.1111, 4, 3, { helpful: 1, unhelpful: 1, incorrect: 1, total: 3, satisfactionRate: 0.3333, repliesRated: 3, repliesNotRated: 5, participationRate: 0.375 }]);
+  // A reply being shown is not a resolved enquiry, and (AI-3B.3) neither is an answer marked helpful: nobody was asked, so it is not measured.
+  assert.deepEqual([r.financial.confirmedResolved, i.resolution.measured, i.support.requested, i.support.handoverCompleted], [null, false, 1, null]);
   assert.deepEqual(r.commercial.signals.find(s => s.signal === 'gym_discovery_shown'), { signal: 'gym_discovery_shown', shown: 1 });
   assert.equal(r.commercial.conversionTracked, false);
   assert.match(r.commercial.note, /No sign-up, purchase, booking or partnership is measured/);
@@ -298,7 +298,7 @@ test('classes are never added together, customer traffic is empty, periods are E
 
   // What the table can hold. There is no column for a question, a reply, a name, a contact or an account.
   const columns = (await db.raw('select column_name from information_schema.columns where table_name = ?', ['AssistantUsageEvent'])).rows.map(c => c.column_name).sort();
-  assert.deepEqual(columns, ['articleKey', 'at', 'conversationNo', 'environment', 'eventKey', 'feedback', 'id', 'locale', 'modelConsulted', 'persona', 'reasonCode', 'replyKind', 'seq', 'sessionRef', 'signal', 'topic', 'trafficClass', 'turnRef', 'type', 'userRef', 'visitorKind']);
+  assert.deepEqual(columns, ['articleKey', 'at', 'conversationNo', 'environment', 'eventKey', 'feedback', 'id', 'locale', 'modelConsulted', 'persona', 'questionLanguage', 'reasonCode', 'replyKind', 'resolution', 'seq', 'sessionRef', 'signal', 'topic', 'trafficClass', 'turnRef', 'type', 'userRef', 'visitorKind']);
   const stored = await db('AssistantUsageEvent').where('at', '>=', new Date('2031-01-01T00:00:00Z'));
   const dump = JSON.stringify(stored);
   for (const never of ['How do I check in', 'Pasi ya FitFlex', TESTER, 'usr_one', `sess_${run}`, '@example.test']) assert.ok(!dump.includes(never), never);
@@ -330,7 +330,7 @@ test('cost is only what the ledger measured: no figure without a provider reques
     const m = ok(await reportFor()).financial;
     assert.deepEqual([m.measured, m.consultations, m.providerRequests, m.retries, m.inputTokens, m.outputTokens, m.cost.usd, m.heldForRequestsInFlight.usd], [true, 4, 6, 1, 20000, 800, 0.0027, 0.002]);
     assert.deepEqual(m.byProviderModel.map(x => [x.provider, x.model, x.providerRequests, x.cost.usd]), [['anthropic', 'claude-haiku-5-5', 5, 0.0018], ['openai', 'gpt-6-luna', 1, 0.0009]]);
-    assert.deepEqual([m.costPerConversation.usd, m.costPerQuestion.usd, m.costPerIdentifiedUser.usd, m.costPerConfirmedResolved.usd], [0.00045, 0.0003, 0.0027, 0.0027]);
+    assert.deepEqual([m.costPerConversation.usd, m.costPerQuestion.usd, m.costPerIdentifiedUser.usd, m.costPerConfirmedResolved.usd], [0.00045, 0.0003, 0.0027, null]);
     assert.deepEqual([m.cost.tzs, m.budget.capUsd, m.budget.requestLimit, m.budget.set], [null, 10, 1000, true]);
     assert.ok(m.budget.used.usd >= 0.5047 && m.budget.percentConsumed >= 5.04, 'the cap counts every class, and money held for a request in flight');
     assert.equal(ok(await reportFor('staff_simulation')).financial.cost.usd, 0.5, 'the staff lab\'s spend is its own class');
@@ -374,7 +374,8 @@ test('a retry is a request: it counts towards the request limit, the per-minute 
   // Two attempts, one consultation: two requests.
   const a = await trial({ script: [busy, reply()] });
   const r = await a.consult(1);
-  assert.deepEqual([r.consulted, r.attempts, a.sent.length, await a.used()], [true, 2, 2, { requests: 2, consultations: 1, usd: 0.00012, reservedUsd: 0 }]);
+  assert.deepEqual([r.consulted, r.attempts, a.sent.length, await a.used()], [true, 2, 2, { requests: 2, consultations: 1, usd: r.countedUsd, reservedUsd: 0 }]);
+  assert.ok(r.costUsd === 0.00012 && r.countedUsd > r.costUsd, 'AI-3B.3: the refused attempt reported no usage, so the most it can have cost is counted beside the measured cost');
   // Room for three requests; every consultation fails once and is retried. The first takes two, the second gets ONE attempt, the third nothing.
   const b = await trial({ requests: 3, script: [busy] });
   const outcomes = [];

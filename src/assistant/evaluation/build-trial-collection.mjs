@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { TRIAL_FILE, TRIAL_WIRE, TRIAL_COLLECTION_NAME, TRIAL_COLLECTION_VERSION, hashOf, sentContent } from './sanitised-trial-collection.mjs';
 import { evaluationSets, runRules, reachOf } from './six-configurations.mjs';
 
+// AI-3B.3: FROZEN. Version 1 is history (it and its document are held by hash in a spec); version 2 is built by
+// build-trial-manifest.mjs. Running this writes nothing.
+console.error('Version 1 of the trial collection is history and is not written again. See build-trial-manifest.mjs.'); process.exit(1);
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const all = evaluationSets().flatMap(s => s.scenarios.map(x => ({ x, set: s.key })));
 const runs = runRules(all.map(a => a.x));

@@ -22,13 +22,15 @@ import { customerReply } from './knowledge-copy.mjs';
 import { JOURNEY_SETS } from './registration-intent.mjs';
 import { customerUiCopy, WORDING_CATEGORIES, categoryOfKey } from '../planning/ai3b-customer-wording.mjs';
 import { customerUiCopyAi3b2, PERSONA_STARTERS } from '../planning/ai3b2-customer-wording.mjs';
+import { customerUiCopyAi3b3 } from '../planning/ai3b3-customer-wording.mjs';
 import { currentDrafts } from '../planning/knowledge-draft-source.mjs';
 import { fixtureRow } from '../evaluation/real-draft-evaluation.mjs';
 import { syntheticCollection } from '../evaluation/synthetic-evaluation-collection.mjs';
-import { trialCollection, withinTrialCollection, TRIAL_WIRE } from '../evaluation/sanitised-trial-collection.mjs';
+import { TRIAL_WIRE } from '../evaluation/sanitised-trial-collection.mjs';
+import { trialManifest, payloadProblem } from '../evaluation/trial-manifest.mjs';
 import { classify } from '../evaluation/quality-targets.mjs';
 import { isCorrect } from '../evaluation/evaluation-metrics.mjs';
-import { readConnectorConfig, connectorClosed, createModelConnector, fetchTransport, PROVIDERS } from '../llm/model-connector.mjs';
+import { readConnectorConfig, connectorClosed, createModelConnector, PROVIDERS } from '../llm/model-connector.mjs';
 import { createDbLedger } from '../llm/usage-ledger.mjs';
 import { discoveryWithModel } from '../llm/controlled-discovery.mjs';
 import { CONTRACT_VERSION, LIMITS } from '../llm/selection-contract.mjs';
@@ -57,7 +59,7 @@ export const CONNECTOR_GATES = Object.freeze([
 
 /**
  * @param {object} deps { db, admin, lab (the AI-3A workspace), readPermissions, env?, transport?, now? }
- *   `transport` is for specs only: the fixture that stands in for a provider. In the product it is the built-in fetch.
+ *   `transport` is for specs only: the fixture that stands in for a provider. The product passes none, and then nothing can be sent from here.
  */
 export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env = process.env, transport = null, now = () => new Date() }) {
   async function as(user, needed, work) {
@@ -87,7 +89,7 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
     const asked = (s) => { const v = s.from === 'ai3b' ? copy.organisationStarters[s.q] : more.starterQuestions[s.q]; return v ? { id: s.q, text: v } : null; };
     const starters = Object.fromEntries(Object.entries(PERSONA_STARTERS).map(([persona, list]) => [persona, list.map(s => (s.a ? own(s.a) : asked(s))).filter(Boolean)]));
     return { ...options, staffOnly: true,
-      customer: { ...copy, ui: { ...copy.ui, ...more.ui } },
+      customer: { ...copy, ui: { ...copy.ui, ...more.ui, ...customerUiCopyAi3b3() } },
       greetings: Object.fromEntries(Object.keys(PERSONA_STARTERS).map(p => [p, more.ui[`greeting_${p}`]])),
       starters,
       avatar: { asset: '/brand/fitflex-icon.png', source: 'The existing FitFlex mark (public/brand). No new artwork or colour.' },
@@ -158,20 +160,22 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
   const ledger = createDbLedger(db);
   // AI-3B.2 (§12): what may be SENT is the sanitised trial collection (stand-ins, no draft heading, no article key). The
   // picker still lists the whole 272-question benchmark; a question outside the trial collection is answered by the rules only.
-  const collection = () => trialCollection();
+  // AI-3B.3 (§2): the manifest approves ONE sender, the trial runner. This screen never sends to a real provider, even with
+  // every switch on; a spec's fixture is the only thing that can stand behind it, and it is held to the same mapping.
+  const collection = () => trialManifest();
   const benchmark = () => syntheticCollection();
   /** A connector for one provider. Its combined cap and request limit are the database ledger's, shared by both providers. */
-  function connectorFor(provider) {
+  function connectorFor(provider, scenarioId = null, configuration = null) {
     const read = readConnectorConfig(env);
     const config = Object.freeze({ ...read, provider, providerProblem: null, credentialPresent: Boolean(String(env[PROVIDERS[provider].meta.credentialEnv] ?? '').trim()) });
     const col = collection();
-    const closed = connectorClosed(config) ?? (read.provider !== provider ? 'not_the_configured_provider' : null) ?? (config.approvedPayloadSha256 !== col.sha256 ? 'approved_payload_is_not_this_collection' : null);
-    const inner = createModelConnector({ config, env, transport: transport ?? fetchTransport(), ledger });
+    const closed = connectorClosed(config) ?? (read.provider !== provider ? 'not_the_configured_provider' : null) ?? (config.approvedPayloadSha256 !== col.sha256 ? 'approved_payload_is_not_this_collection' : null) ?? (transport ? null : 'only_the_trial_runner_may_send');
+    const inner = createModelConnector({ config, env, transport, ledger });
     // The one thing that may leave: a question and candidates of the approved collection, exactly as they are in it.
     const consult = async (payload) => {
       if (closed) return { consulted: false, reason: closed };
-      if (!withinTrialCollection(col, payload)) return { consulted: false, reason: 'payload_is_not_in_the_approved_collection' };
-      return inner.consult(payload);
+      const problem = payloadProblem(col, { ...payload, scenarioId, configuration });
+      return problem ? { consulted: false, reason: problem } : inner.consult(payload);
     };
     return { config, closed, consult };
   }
@@ -182,8 +186,9 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
     let usage; try { usage = await ledger.describe(20); } catch { usage = { requests: null, spentUsd: null, reservedUsd: null, recent: [], unavailable: true }; }
     const order = CONNECTOR_GATES.map(g => g[0]); const at = closed ? order.indexOf(closed === 'provider_not_recognised' ? 'no_provider_chosen' : closed) : order.length;
     return {
-      staffOnly: true, open: closed === null && config.approvedPayloadSha256 === col.sha256, closedBecause: closed ?? (config.approvedPayloadSha256 !== col.sha256 ? 'approved_payload_is_not_this_collection' : null),
-      phase: 'AI-3B.2', realRequestsAuthorised: false, statement: 'No request has been sent to any provider. A connected trial needs the owner\'s separate, explicit approval.',
+      // This screen holds no way to reach a provider (AI-3B.3), so in the product it is never "open", whatever is configured.
+      staffOnly: true, open: closed === null && config.approvedPayloadSha256 === col.sha256 && transport !== null, closedBecause: closed ?? (config.approvedPayloadSha256 !== col.sha256 ? 'approved_payload_is_not_this_collection' : transport ? null : 'only_the_trial_runner_may_send'),
+      phase: 'AI-3B.3', realRequestsAuthorised: false, statement: 'No request has been sent to any provider. A connected trial needs the owner\'s separate, explicit approval.',
       gates: CONNECTOR_GATES.map(([code, setting, what], i) => ({ code, setting, what, state: i < at ? 'set' : i === at ? 'stops_here' : 'not_checked' })),
       configuration: { environment: config.environment, trialEnvironment: config.trialEnvironment, provider: config.provider, models: config.models, timeoutMs: config.timeoutMs, maxRetries: config.maxRetries, ratePerMinute: config.ratePerMinute,
         maxInputTokens: config.maxInputTokens, maxOutputTokens: config.maxOutputTokens, trialRequestLimit: config.trialRequestLimit, spendCapUsd: config.spendCapUsd, killSwitch: config.killSwitch, credentialPresent: config.credentialPresent },
@@ -255,7 +260,7 @@ export function createReviewWorkspaceAi3b({ db, admin, lab, readPermissions, env
     for (const [design, provider, language] of [['C', 'openai', 'in_use'], ['D', 'anthropic', 'in_use'], ['E', 'openai', 'proposed'], ['F', 'anthropic', 'proposed']]) {
       const simulation = language === 'proposed';
       const name = simulation ? `Proposed language with ${PROVIDER_NAMES[provider]} (staff simulation)` : `D2 with ${PROVIDER_NAMES[provider]}`;
-      const connector = connectorFor(provider);
+      const connector = connectorFor(provider, question.id, design);
       if (connector.closed) { results.push({ design, name, simulation, ran: false, notRun: connector.closed, provider, model: connector.config.models[provider] }); continue; }
       const r = await discoveryWithModel({ decide: simulation ? a => decide({ ...a, lexicon: proposed }) : decide, connector, wire: TRIAL_WIRE, cautious: a => decide({ ...a, lexicon: proposed }) })(args, { purpose: 'lab' });
       const m = r.diagnostics.model ?? {};

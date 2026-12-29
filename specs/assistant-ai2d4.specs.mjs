@@ -192,7 +192,7 @@ test('terminology follows the owner\'s direction and rules out the replaced term
 });
 
 test('the AI-2D4 generated files are current', () => {
-  for (const js of ['src/assistant/planning/build-kiswahili-review-pack.mjs', 'src/assistant/planning/build-knowledge-review-pack.mjs', 'src/assistant/planning/build-kiswahili-ai2d4-pack.mjs', 'src/assistant/evaluation/build-ai2d4-quality-docs.mjs', 'src/assistant/evaluation/build-coverage-matrix.mjs']) execFileSync('node', [js, '--check'], { cwd: ROOT });
+  for (const js of ['src/assistant/planning/build-kiswahili-review-pack.mjs', 'src/assistant/planning/build-knowledge-review-pack.mjs', 'src/assistant/planning/build-kiswahili-ai2d4-pack.mjs', 'src/assistant/evaluation/build-coverage-matrix.mjs']) execFileSync('node', [js, '--check'], { cwd: ROOT });
 });
 
 // ── Part 2 (brief §7–§12): quality targets, the real-draft evaluation, the pilot, payment wording, the reviewer set ──

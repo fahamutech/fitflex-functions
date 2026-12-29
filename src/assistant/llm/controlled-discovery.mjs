@@ -65,7 +65,8 @@ export function discoveryWithModel({ decide, connector, maxCandidates = 60, caut
     try { reply = await connector.consult({ question: args.query, locale: args.locale ?? 'en', candidates, purpose }); }
     catch { return note(base, { consulted: false, reason: 'connector_failed' }); }
     if (reply.decision) reply = { ...reply, decision: { ...reply.decision, articleKey: reply.decision.articleKey == null ? null : wire.back(reply.decision.articleKey) ?? null, candidateKeys: reply.decision.candidateKeys.map(wire.back).filter(Boolean) } };
-    const seen = { consulted: reply.consulted, candidates: candidates.length, usage: reply.usage ?? null, costUsd: reply.costUsd ?? 0, latencyMs: reply.latencyMs ?? null, attempts: reply.attempts ?? 0, requestId: reply.requestId ?? null };
+    const seen = { consulted: reply.consulted, candidates: candidates.length, usage: reply.usage ?? null, costUsd: reply.costUsd ?? 0, latencyMs: reply.latencyMs ?? null, attempts: reply.attempts ?? 0, requestId: reply.requestId ?? null,
+      ...(reply.outcomes ? { outcomes: reply.outcomes, servedModel: reply.servedModel ?? null, countedUsd: reply.countedUsd ?? null } : {}) };
     if (!reply.decision) return note(base, { ...seen, used: false, reason: reply.reason ?? 'no_decision' });
     // Revalidate at the moment of answering: the article goes back through the rules by key, with the same caller.
     const served = (key) => { if (!eligible.has(key)) return null; const r = decide({ ...args, query: undefined, key }); return r.customer.kind === 'answer' && r.customer.article?.articleKey === key ? r : null; };

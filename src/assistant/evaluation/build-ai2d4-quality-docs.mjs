@@ -6,6 +6,9 @@
 //   docs/ai/flexi-ai2d4-independent-evaluation-procedure-2026-12-27.md   how a reviewer's 300 questions are imported, frozen, run and recorded
 // Run: node src/assistant/evaluation/build-ai2d4-quality-docs.mjs [--check]
 // Response times differ run to run, so they are measured only on a writing run and kept in real-draft-latency.json.
+// AI-3B.3: FROZEN. The payment sentences were replaced by the ten of payment-intention.mjs, so the four documents are
+// history (held by hash in specs/assistant-ai3b3.specs.mjs). Running this writes nothing.
+console.error('The AI-2D4 quality documents are history (frozen by AI-3B.3) and are not written again.'); process.exit(1);
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

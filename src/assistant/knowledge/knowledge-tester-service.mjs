@@ -107,6 +107,9 @@ export function createKnowledgeTesterService({ db, readAccount, work, lab, ai3b,
     return usage ? usage.tracked({ trafficClass: 'uat_tester', userId: actor.id, body: b }, run) : run();
   });
 
+  /** What the preview reports on its own (opened, reset, support pressed, "Did this solve it?"). Always the class "uat_tester". */
+  const event = (user, body) => asTester(user, async actor => (usage ? usage.clientEvent({ trafficClass: 'uat_tester', userId: actor.id, body: body ?? {} }) : { recorded: false, reason: 'usage_not_available' }));
+
   const feedback = (user, body) => asTester(user, async (actor) => {
     const b = body ?? {};
     if (!TESTER_MODES.includes(b.mode)) return fail('mode', 400, { allowed: TESTER_MODES });
@@ -175,7 +178,7 @@ export function createKnowledgeTesterService({ db, readAccount, work, lab, ai3b,
   /** For staff (the route checks a knowledge permission first): every reported defect. Codes and the reporter's words only. */
   const allDefects = async () => ({ defects: await db(X).orderBy('seq', 'desc').limit(500).select('reference', 'at', 'reportedBy', 'reporterKind', 'scenarioId', 'severity', 'summary', 'steps', 'expected', 'actual', 'evidence', 'locale', 'persona', 'mode', 'replyKind', 'matchedArticleKey', 'device', 'status') });
 
-  return { me, preview, message, feedback, scenarios, scenario, record, reportDefect, mine, allDefects };
+  return { me, preview, message, event, feedback, scenarios, scenario, record, reportDefect, mine, allDefects };
 }
 
 /** The assignment rows the operator script writes: each UAT scenario to one tester. `only`: scenario ids, or null for all. */
