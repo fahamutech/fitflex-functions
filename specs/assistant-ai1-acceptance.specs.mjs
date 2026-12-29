@@ -755,7 +755,9 @@ test('AC-25: nothing existing uses the assistant, and it adds no route', () => {
   // rule as the other two: it must not reach the customer assistant.
   // AI-3B.2 (brief §7) adds the restricted UAT tester's routes. The operator script
   // makes the tester accounts and assigns their scenarios (rows built by the tester service); it calls no route.
-  assert.deepEqual(users.sort(), ['functions/assistant-knowledge-admin.mjs', 'functions/assistant-knowledge-tester.mjs', 'scripts/assistant/import-knowledge-drafts.mjs', 'scripts/uat-staff.mjs', 'src/bootstrap/services.mjs'], 'only the staff knowledge API, and the local staff tool that calls it, use the assistant');
+  // AI-3B.3 (brief §7): the local UAT host's `flexi` command runs that same importer. It imports no assistant module.
+  assert.deepEqual(importsOf(readFileSync(join(root, 'scripts', 'uat', 'uat.mjs'), 'utf8')).filter(i => i.includes('assistant')), []);
+  assert.deepEqual(users.sort(), ['functions/assistant-knowledge-admin.mjs', 'functions/assistant-knowledge-tester.mjs', 'scripts/assistant/import-knowledge-drafts.mjs', 'scripts/uat-staff.mjs', 'scripts/uat/uat.mjs', 'src/bootstrap/services.mjs'], 'only the staff knowledge API, and the local staff tool that calls it, use the assistant');
   const importer = readFileSync(join(root, 'scripts', 'assistant', 'import-knowledge-drafts.mjs'), 'utf8');
   assert.deepEqual(importsOf(importer).filter(i => !i.startsWith('node:')), [], 'the import tool imports nothing but Node built-ins: no assistant module, no database');
   assert.match(importer, /const LOCAL = \/\^http:\\\/\\\/\(localhost\|127\\\.0\\\.0\\\.1\|\\\[::1\\\]\)/, 'local addresses only');

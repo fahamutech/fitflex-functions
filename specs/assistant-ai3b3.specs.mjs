@@ -1,6 +1,7 @@
 // Flexi AI-3B.3 · payment replies (§5), the trial manifest (§2), the runner's stops and restarts (§9, §10), reconciled usage
 // figures (§3, §4) and the comparison report for a future trial (§11). Isolated CI database, made-up accounts, fixture
 // replies. NO PROVIDER IS CALLED anywhere in this file, and no figure here is a result for any provider.
+import { spawnSync } from 'node:child_process';
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -316,4 +317,11 @@ test('the comparison: nothing is claimed without results; C and D are read again
   assert.throws(() => compareTrial([rowsAll[0], rowsAll[0]]), /recorded twice/);
   assert.deepEqual([percentile([5, 1, 3, 2, 4], 50), percentile([5, 1, 3, 2, 4], 95), percentile([], 50)], [3, 5, null]);
   const text = reportText(r, { simulated: true }); assert.match(text, /SIMULATED REPLIES/); assert.match(text, /Few questions reach a model/); assert.match(text, /not a forecast/); assert.ok(!/SIMULATED/.test(reportText(none)));
+});
+
+test('§10: the trial runner\'s own emergency stop needs a reason and refuses any database but the trial\'s', () => {
+  const run = (...a) => spawnSync(process.execPath, ['src/assistant/evaluation/run-provider-trial.mjs', ...a], { cwd: new URL('..', import.meta.url).pathname, env: process.env, encoding: 'utf8' });
+  assert.equal(run('--stop').status, 2);
+  const other = run('--stop', '--reason=drill');
+  assert.equal(other.status, 1); assert.match(other.stderr, /is not the trial database/);
 });

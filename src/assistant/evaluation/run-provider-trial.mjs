@@ -3,6 +3,7 @@
 //
 //   node src/assistant/evaluation/run-provider-trial.mjs --dry-run              fixtures only: no network, no credential, USD 0
 //   node src/assistant/evaluation/run-provider-trial.mjs --connected --provider=anthropic --out=<file.jsonl>
+//   node src/assistant/evaluation/run-provider-trial.mjs --stop --reason="..."     the emergency stop, from any window (--lift-stop undoes it)
 //
 // NOT AUTHORISED: --connected needs the owner's separate approval. Every gate of the connector must also be open in the
 // trial environment (model-connector.mjs), and the approved hash must be this manifest's. Nothing here opens a gate.
@@ -69,13 +70,16 @@ export async function runTrial({ connectorFor, configurations = ['C', 'D', 'E', 
   return { results, ended: null, skipped };
 }
 
+/** The only databases the trial may use. */
+export const TRIAL_DATABASE = /^fitflex_ci_flexi_trial(_[a-z0-9]+)?$/;
+
 /**
  * Why the trial's own database may not be used, or null. The counts and the money live in it, so it is one database kept for
  * the trial alone: not one that test runs drop and make again. If answers are recorded that its ledger does not know, the
  * database was replaced, the counts would start again from nothing, and nothing is sent.
  */
 export function ledgerProblem({ databaseName, consultations, otherPurposes, recorded }) {
-  if (!/^fitflex_ci_flexi_trial(_[a-z0-9]+)?$/.test(databaseName ?? '')) return 'not_the_trial_database';
+  if (!TRIAL_DATABASE.test(databaseName ?? '')) return 'not_the_trial_database';
   if (otherPurposes > 0) return 'the_trial_database_holds_other_records';
   if (recorded > consultations) return 'the_ledger_lost_records';
   return null;
@@ -91,6 +95,22 @@ export const FIXTURE_TRANSPORT = async ({ url }) => {
 export const DRY_RUN_ENV = Object.freeze({ FLEXI_MODEL_CONNECTOR: 'true', AI_LIVE_INFERENCE: 'true', FITFLEX_USE_CI_DB: '1', FLEXI_MODEL_TRIAL_ENVIRONMENT: 'test', FLEXI_MODEL_PAYLOAD: 'synthetic_only',
   FLEXI_MODEL_TRIAL_REQUEST_LIMIT: '1000', FLEXI_MODEL_SPEND_CAP_USD: '10', OPENAI_API_KEY: 'fixture-no-credential', ANTHROPIC_API_KEY: 'fixture-no-credential' });
 
+/**
+ * The emergency stop from any window, on the trial's own database (which has no portal). Needs no key and sends nothing.
+ * Both together mean stop. Lifting it opens no other gate.
+ */
+async function emergencyStop({ stop, reason }) {
+  if (!reason || reason.trim().length < 3) { console.error('Say why: --reason="...".'); return 2; }
+  const { db } = await import('../../infra/knex-store.mjs'); const { createDbLedger } = await import('../llm/usage-ledger.mjs');
+  try {
+    const [{ name }] = (await db.raw('select current_database() as name')).rows;
+    if (!TRIAL_DATABASE.test(name)) { console.error(`Refused: "${name}" is not the trial database.`); return 1; }
+    const c = await createDbLedger(db).setStopped(stop, { by: 'trial-operator', reason: reason.trim() });
+    console.log(c.stopped ? `STOPPED on ${name}: no further request can be sent, also after a restart.` : `The stop is lifted on ${name}. Every other gate is unchanged.`);
+    return 0;
+  } finally { await db.destroy(); }
+}
+
 async function main() {
   const arg = n => process.argv.find(a => a.startsWith(`--${n}=`))?.split('=').slice(1).join('=') ?? null;
   const manifest = trialManifest();
@@ -101,6 +121,7 @@ async function main() {
     console.log(`DRY RUN, FIXTURE REPLIES. Not a result for any provider. ${out.results.length} answers, ${t.requests} fixture requests, ended: ${out.ended ?? 'complete'}. Nothing was sent. USD 0.`);
     return;
   }
+  if (process.argv.includes('--stop') || process.argv.includes('--lift-stop')) { process.exitCode = await emergencyStop({ stop: process.argv.includes('--stop'), reason: arg('reason') }); return; }
   if (!process.argv.includes('--connected')) { console.error('Say --dry-run (fixtures) or --connected (needs the owner\'s approval).'); process.exit(2); }
   const provider = arg('provider'); const file = arg('out'); const config = readConnectorConfig(process.env);
   const closed = connectorClosed(config) ?? (config.provider !== provider ? 'not_the_configured_provider' : null) ?? (config.approvedPayloadSha256 !== manifest.sha256 ? 'approved_payload_is_not_this_collection' : null) ?? configurationProblem(config) ?? (!file ? 'no_output_file' : null);
