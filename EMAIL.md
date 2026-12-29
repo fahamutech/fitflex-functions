@@ -1,17 +1,20 @@
 # Email sending
 
-FitFlex sends its own codes by email, through Mailgun. Nothing is sent until these are set in the backend's settings (BFast); the values never go into code, chat or tickets.
+FitFlex sends its own codes by email, through Resend (chosen on 30 Dec 2026; Mailgun also works). Nothing is sent until these are set in the backend's settings (BFast); the values never go into code, chat or tickets.
 
 | Setting | What it is |
 |---|---|
-| `VERIFICATION_EMAIL_PROVIDER` | `mailgun` switches email codes on. Remove it to switch them off again. |
-| `MAILGUN_API_KEY` | A sending key made for this domain in Mailgun. |
-| `MAILGUN_DOMAIN` | The sending domain verified in Mailgun, for example `mail.fitflex.africa`. A name of its own keeps the support mailbox's mail records untouched. |
-| `MAILGUN_API_URL` | Only for an EU Mailgun account: `https://api.eu.mailgun.net`. |
-| `VERIFICATION_EMAIL_FROM` | Optional. Default `FitFlex <no-reply@MAILGUN_DOMAIN>`. |
+| `VERIFICATION_EMAIL_PROVIDER` | `resend` switches email codes on. Remove it to switch them off again. |
+| `RESEND_API_KEY` | A key made in Resend with **Sending access**, limited to the sending domain. It can send, and read nothing. |
+| `RESEND_DOMAIN` | The sending domain verified in Resend, for example `mail.fitflex.africa`. A name of its own keeps the support mailbox's mail records untouched. |
+| `VERIFICATION_EMAIL_FROM` | Optional. Default `FitFlex <no-reply@` the sending domain`>`. |
 | `VERIFICATION_EMAIL_REPLY_TO` | Optional. Default `support@fitflex.africa`. |
 | `EMAIL_NOTICES` | `true` also lets jobs send their own emails (organisation invites and reminders, statements, event and alert emails). Off by default, so switching codes on starts none of these. |
 | `FIREBASE_WEB_API_KEY` | The public key the apps already ship with. Set it before switching codes on: it lets people who signed up with email and a PIN before keep that PIN. Without it they are told the PIN is wrong and have to use Forgot PIN once. |
+
+Resend's free plan sends 100 emails a day and 3,000 a month. Past that a code is not sent and the app says to try again later; the log line `email not accepted` names the reason.
+
+To use Mailgun instead: `VERIFICATION_EMAIL_PROVIDER=mailgun` with `MAILGUN_API_KEY` and `MAILGUN_DOMAIN` (and `MAILGUN_API_URL=https://api.eu.mailgun.net` for an EU account).
 
 ## What switching codes on changes
 

@@ -83,6 +83,35 @@ test('with a real provider only codes and invitations go out until EMAIL_NOTICES
   });
 });
 
+test('Resend: needs a key and a domain, sends text and HTML, and reports a refusal', async () => {
+  const env = { VERIFICATION_EMAIL_PROVIDER: 'resend', RESEND_API_KEY: ' re_key\n', RESEND_DOMAIN: 'mail.example.com', EMAIL_NOTICES: null, VERIFICATION_EMAIL_FROM: null, VERIFICATION_EMAIL_REPLY_TO: null, NODE_ENV: 'production' };
+  await withEnv({ ...env, RESEND_DOMAIN: null }, async () => assert.equal(emailSender().configured, false));
+  await withEnv({ ...env, RESEND_API_KEY: null }, async () => assert.equal(emailSender().configured, false));
+  await withEnv(env, async () => {
+    assert.equal(emailSender().configured, true);
+    assert.equal(noticeEmailSender().configured, false, 'job emails stay off');
+    const mail = codeEmail({ code: '123456', minutes: 10, purpose: 'register', locale: 'sw' });
+    const original = { fetch: globalThis.fetch, warn: console.warn };
+    const logged = [];
+    let call;
+    const answer = (status, body) => { globalThis.fetch = async (url, init) => { call = { url, ...init }; return { ok: status < 300, status, json: async () => body }; }; };
+    console.warn = (...parts) => logged.push(parts.join(' '));
+    try {
+      answer(200, { id: 'e1' });
+      assert.deepEqual(await emailSender().send('person@example.com', mail), { ok: true });
+      assert.equal(call.url, 'https://api.resend.com/emails');
+      assert.equal(call.headers.Authorization, 'Bearer re_key');
+      assert.deepEqual(JSON.parse(call.body), { from: 'FitFlex <no-reply@mail.example.com>', to: ['person@example.com'], reply_to: 'support@fitflex.africa', ...mail });
+      answer(429, { name: 'daily_quota_exceeded', message: 'for person@example.com' });
+      assert.deepEqual(await emailSender().send('person@example.com', mail), { ok: false, error: 'provider_rejected' });
+      globalThis.fetch = async () => { throw new Error('network down'); };
+      assert.deepEqual(await emailSender().send('person@example.com', mail), { ok: false, error: 'provider_unreachable' });
+    } finally { globalThis.fetch = original.fetch; console.warn = original.warn; }
+    assert.match(logged[0], /daily_quota_exceeded/);
+    assert.doesNotMatch(logged.join('\n'), /123456|person@example/, 'neither the code nor the address is logged');
+  });
+});
+
 test('an account made earlier with someone else\'s email stops opening once the owner proves it', async () => {
   await withEnv(ON, async () => {
     const email = `${uniq('owner')}@example.com`;

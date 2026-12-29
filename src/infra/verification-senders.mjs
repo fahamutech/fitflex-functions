@@ -3,7 +3,7 @@
 // Nothing is sent unless a provider is named in the environment; a deploy on
 // its own never starts sending (or paying for) messages.
 //   VERIFICATION_SMS_PROVIDER    'beem' | 'fake' (never in production)
-//   VERIFICATION_EMAIL_PROVIDER  'mailgun' | 'fake' (never in production)
+//   VERIFICATION_EMAIL_PROVIDER  'resend' | 'mailgun' | 'fake' (never in production)
 // Credentials come from the environment only.
 //
 // Two kinds of email use this. emailSender() carries what a person is waiting
@@ -89,6 +89,41 @@ function mailgunEmail() {
   };
 }
 
+/**
+ * Resend email (the owner's choice of 30 Dec 2026, instead of Mailgun).
+ * RESEND_API_KEY: a "Sending access" key limited to the sending domain, so it
+ * can send and read nothing. RESEND_DOMAIN: the domain verified in Resend.
+ * VERIFICATION_EMAIL_FROM / _REPLY_TO as for Mailgun. Open and click tracking
+ * are settings of the domain in Resend, off unless switched on there.
+ */
+function resendEmail() {
+  const apiKey = setting('RESEND_API_KEY');
+  const domain = setting('RESEND_DOMAIN');
+  if (!apiKey || !domain) return notConfigured;
+  const from = setting('VERIFICATION_EMAIL_FROM') || `FitFlex <no-reply@${domain}>`;
+  const replyTo = setting('VERIFICATION_EMAIL_REPLY_TO') || 'support@fitflex.africa';
+  return {
+    configured: true,
+    send: async (to, { subject, text, html }) => {
+      try {
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({ from, to: [to], subject, text, ...(html ? { html } : {}), reply_to: replyTo }),
+        });
+        if (response.ok) return { ok: true };
+        // The reason's name (e.g. daily_quota_exceeded) tells a full quota from a wrong key. Never the address or the code.
+        const reason = (await response.json().catch(() => null))?.name;
+        console.warn('[verification] email not accepted:', response.status, typeof reason === 'string' ? reason.slice(0, 60) : '');
+        return { ok: false, error: 'provider_rejected' };
+      } catch (err) {
+        console.warn('[verification] email send failed:', err?.message);
+        return { ok: false, error: 'provider_unreachable' };
+      }
+    },
+  };
+}
+
 export function smsSender() {
   const provider = String(process.env.VERIFICATION_SMS_PROVIDER || '').trim().toLowerCase();
   if (provider === 'beem') return beemSms();
@@ -98,6 +133,7 @@ export function smsSender() {
 
 export function emailSender() {
   const provider = String(process.env.VERIFICATION_EMAIL_PROVIDER || '').trim().toLowerCase();
+  if (provider === 'resend') return resendEmail();
   if (provider === 'mailgun') return mailgunEmail();
   if (provider === 'fake' && !IS_PROD()) return fake('email');
   return notConfigured;
