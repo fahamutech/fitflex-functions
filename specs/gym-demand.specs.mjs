@@ -141,6 +141,9 @@ test('GD-08 the owner sees how many and what for their own gyms, never who, and 
   assert.equal(now.minimum, OWNER_MIN_REQUESTS);
   assert.deepEqual(now.gyms, [{ id: g.id, name: g.name, few: false, requests: 5, interests: { fitflex_pass: 1, gym_plans: 0, classes: 5, personal_training: 0, corporate_wellness: 0 } }]);
   for (const p of people) assert.equal(JSON.stringify(now).includes(p.sub), false);
+  // Still shown while FitFlex sets the gym up; gone once it is open.
+  await db('Gym').where({ id: g.id }).update({ commercialStatus: 'onboarding', ownershipStatus: 'claimed', tier: 'midtier', commissionRate: 12, perVisitRate: 0, ratePerDay: 0, ratePerWeek: 0, ratePerMonth: 0 }); assert.equal((await see()).gyms.length, 1);
+  await db('Gym').where({ id: g.id }).update({ commercialStatus: 'active' }); assert.deepEqual((await see()).gyms, []);
   assert.deepEqual(must(await call(demand.ownerGymDemand, { sub: uid('own'), userType: 'gym_operator' })).gyms, []);
 });
 
