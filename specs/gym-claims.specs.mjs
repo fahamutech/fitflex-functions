@@ -1,8 +1,9 @@
 // Gym directory Phase 4 · owner claims (GYM_CLAIMS; docs/gym-claims.md). Through the real routes and guards, on the CI database;
-// document storage is a stand-in, so nothing leaves the test. Synthetic data, removed afterwards.
+// papers are kept in that database, so nothing leaves the test. Synthetic data, removed afterwards.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
@@ -75,11 +76,9 @@ const claimOf = async (as, gymId, extra) => must(await submit(as, gymId, extra),
 const decide = (id, body, as = SUPERVISOR) => call(claims.adminGymClaimDecision, as, { id, body });
 const statusOf = async id => (await gymRow(id)).ownershipStatus;
 
-/** The same service with a storage that keeps files in memory. */
-const files = new Map();
-const store = { provider: 'memory', async put(buffer, name) { const key = `k/${randomUUID()}/${name}`; files.set(key, buffer); return { provider: 'memory', key }; }, async get(key) { return files.get(key); } };
+/** The same service, with the notices kept here. */
 const told = [];
-const withFiles = createGymClaimService({ db, gyms, enabled: () => true, documentStore: store, verifiedContactsOf: async () => [{ type: 'phone', value: 'x' }], notify: async (userId, m) => { told.push({ userId, ...m }); } });
+const withFiles = createGymClaimService({ db, gyms, enabled: () => true, verifiedContactsOf: async () => [{ type: 'phone', value: 'x' }], notify: async (userId, m) => { told.push({ userId, ...m }); } });
 const picture = () => sharp({ create: { width: 40, height: 30, channels: 3, background: '#335577' } }).jpeg().toBuffer();
 async function addPaper(as, id, kind = 'business_licence') {
   const out = await withFiles.addEvidence({ id, kind, file: { buffer: await picture(), filename: '../../licence é.jpg' }, actor: as });
@@ -182,6 +181,34 @@ test('CL-06 papers: private, cleaned, at most five, only on my open claim; every
   const looks = await db('AuditLog').where({ target: c.id, action: 'gym_claim_document_viewed' });
   assert.deepEqual(looks.map(l => l.actor), [SUPERVISOR.sub]);
   assert.equal(JSON.stringify(must(await call(claims.adminGymClaim, SUPERVISOR, { id: c.id }))).includes('storageKey'), false);
+});
+
+test('CL-06b a paper sent as the portal sends it is saved with the claim, opens byte for byte, and needs no file storage service', async () => {
+  const storage = process.env.ZEBRA_BASE_URL; delete process.env.ZEBRA_BASE_URL;
+  try {
+    const g = await listing(); const as = await owner(); const c = await claimOf(as, g.id);
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from(Array.from({ length: 200_000 }, (_, i) => i % 256)), Buffer.from('\n%%EOF')]);
+    const send = async (kind, bytes, name) => {
+      const form = new FormData(); form.append('kind', kind); form.append('file', new Blob([bytes], { type: 'application/pdf' }), name);
+      const web = new Request('http://localhost/x', { method: 'POST', body: form });
+      const req = Object.assign(Readable.from([Buffer.from(await web.arrayBuffer())]), { method: 'POST', headers: { authorization: `Bearer ${sign(as)}`, 'content-type': web.headers.get('content-type') }, params: { id: c.id }, query: {} });
+      const out = res();
+      for (const guard of guardList(claims.ownerGymClaimEvidence.onGuard)) { let ok = false; await guard(req, out, () => { ok = true; }); if (!ok) return out; }
+      await claims.ownerGymClaimEvidence.onRequest(req, out);
+      return out;
+    };
+    const { claim } = must(await send('business_licence', pdf, 'leseni.pdf'), 201);
+    assert.deepEqual(claim.evidence.map(e => [e.kind, e.fileName, e.mimeType, e.sizeBytes, e.status]), [['business_licence', 'leseni.pdf', 'application/pdf', pdf.length, 'pending']]);
+    let sent = null; const out = Object.assign(res(), { end(b) { sent = b; } });
+    const req = { method: 'GET', headers: { authorization: `Bearer ${sign(SUPERVISOR)}` }, params: { id: c.id, evidenceId: claim.evidence[0].id }, query: {} };
+    for (const guard of guardList(claims.adminGymClaimEvidenceFile.onGuard)) { let ok = false; await guard(req, out, () => { ok = true; }); assert.ok(ok, JSON.stringify(out.body)); }
+    await claims.adminGymClaimEvidenceFile.onRequest(req, out);
+    assert.equal(out.statusCode, 200); assert.ok(Buffer.isBuffer(sent) && sent.equals(pdf));
+    refused(await send('other', Buffer.from('just some words here'), 'x.pdf'), 400, 'unsupported_file_type');
+    // The paper goes with its record.
+    await db('GymClaimEvidence').where({ id: claim.evidence[0].id }).del();
+    assert.equal(await db('GymClaimEvidenceFile').where({ evidenceId: claim.evidence[0].id }).first(), undefined);
+  } finally { if (storage !== undefined) process.env.ZEBRA_BASE_URL = storage; }
 });
 
 test('CL-07 approval needs real checks: a visit, or an accepted paper and a call to the number on the listing', async () => {

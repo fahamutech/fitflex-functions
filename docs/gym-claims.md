@@ -40,7 +40,7 @@ Either a **site visit**, or both an **accepted document** and a **call to the ph
 
 ## Personal data
 
-Documents go to the same private storage as partner verification papers. Storage keys never leave the service. When an account is deleted, its open claims are withdrawn and its contact details and message are cleared. The files are kept, as verification papers are, until a retention rule is decided.
+Documents are kept in this database (`GymClaimEvidenceFile`), not in the shared file storage, so a paper is saved with its record or not at all and can be deleted. Only a reviewer can open one, and each look is recorded. When an account is deleted, its open claims are withdrawn and its contact details and message are cleared. The files are kept, as verification papers are, until a retention rule is decided.
 
 ## Assumptions to confirm
 
