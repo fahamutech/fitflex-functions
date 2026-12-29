@@ -69,7 +69,7 @@ export function activationChecks({ gym, ownerIds, kyc }) {
   ];
 }
 
-export function createGymActivationService({ db, gyms, enabled = () => false, kycOf = async () => null, notify = async () => {}, now = () => new Date(), logger = console }) {
+export function createGymActivationService({ db, gyms, enabled = () => false, kycOf = async () => null, notify = async () => {}, onOpened = async () => {}, now = () => new Date(), logger = console }) {
   const guard = actor => (!enabled() ? fail('feature_disabled', 404) : mayManagePartners(actor) ? null : needsScope('gyms'));
   const ownersOf = (q, id) => q('User').where({ userType: 'gym_operator' }).whereRaw('("gymId" = ? OR ? = ANY(COALESCE("gymIds", ARRAY[]::text[])))', [id, id])
     .where(b => b.whereNull('accountStatus').orWhereNotIn('accountStatus', ['suspended', 'deleted'])).orderBy('createdAt').orderBy('id').select('id', 'displayName', 'phone', 'email');
@@ -159,6 +159,8 @@ export function createGymActivationService({ db, gyms, enabled = () => false, ky
     await gyms.refreshByIdAsync?.(told.id);
     const answer = await detail(told);
     await tell(answer.gym.owners, told, key);
+    // Members who asked to know (Phase 6). Never undoes the opening.
+    if (key === 'gym_now_partner') try { await onOpened(told); } catch (err) { logger.warn?.('[gym-activation] members not told:', err?.message); }
     return answer;
   }
 

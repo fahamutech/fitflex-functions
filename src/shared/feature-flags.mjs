@@ -1005,6 +1005,11 @@ export const gymClaimsOn = () => gymDirectoryOn() && on('GYM_CLAIMS');
  * as a listing becomes active only through its checklist, also from the older state route and after KYC approval.
  */
 export const gymActivationOn = () => gymDirectoryOn() && on('GYM_ACTIVATION');
+/**
+ * Gym directory Phase 6 · members ask for a listed gym or report a mistake (GYM_DEMAND; docs/gym-demand.md). Needs GYM_DIRECTORY
+ * and GYM_DIRECTORY_PUBLIC too: there is nothing to ask for while nobody can see the listings. Off: 404 feature_disabled.
+ */
+export const gymDemandOn = () => gymDirectoryOn() && on('GYM_DIRECTORY_PUBLIC') && on('GYM_DEMAND');
 
 /**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
