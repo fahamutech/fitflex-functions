@@ -55,7 +55,7 @@ const privacyPolicyHtml = `<!doctype html>
 <body>
   <main>
     <h1>FitFlex Privacy Policy</h1>
-    <p class="muted">Last updated: October 30, 2026</p>
+    <p class="muted">Last updated: December 30, 2026</p>
 
     <p>FitFlex provides fitness membership, gym access, trainer booking, payment, and check-in services. This Privacy Policy explains how FitFlex collects, uses, shares, and protects information when you use the FitFlex mobile app, portals, websites, and related services.</p>
 
@@ -81,7 +81,7 @@ const privacyPolicyHtml = `<!doctype html>
     <p>We do not sell personal information. We may share information with gyms, trainers, payment processors, authentication providers, hosting providers, analytics or crash reporting providers, support tools, professional advisers, regulators, or law enforcement when needed to operate FitFlex, process transactions, protect rights and safety, or comply with law. Gym operators receive only the information needed to provide access and manage memberships. QR scan flows are designed to use masked member identifiers where possible.</p>
 
     <h2>Employers, Insurers and Other Sponsors</h2>
-    <p>An employer, insurer, club or other organisation (a "sponsor") may give you benefits through FitFlex. While you are on a sponsor's list, that sponsor can see your FitFlex activity: your name and status on its list, the benefits you hold and how much of them you have used, your gym check-ins and trainer sessions with the date and place, the workouts and activities you record (type, date, duration, distance, steps and active minutes), and your progress in challenges and groups the sponsor runs. A sponsor cannot see your weight, height, calories, notes, recorded routes, payment details, or any benefit, challenge or group that another sponsor gives you. FitFlex tells you in the app when a sponsor adds you, and the Benefits screen lists what your sponsor can see. If you do not want a sponsor to see this information, ask the sponsor to remove you from its list or write to privacy@fitflex.af; you will stop receiving that sponsor's benefits.</p>
+    <p>An employer, insurer, club or other organisation (a "sponsor") may give you benefits through FitFlex. While you are on a sponsor's list, that sponsor can see your FitFlex activity: your name and status on its list, the benefits you hold and how much of them you have used, your gym check-ins and trainer sessions with the date and place, the workouts and activities you record (type, date, duration, distance, steps and active minutes), and your progress in challenges and groups the sponsor runs. A sponsor cannot see your weight, height, calories, notes, recorded routes, payment details, or any benefit, challenge or group that another sponsor gives you. FitFlex tells you in the app when a sponsor adds you, and the Benefits screen lists what your sponsor can see. If you do not want a sponsor to see this information, ask the sponsor to remove you from its list or write to support@fitflex.africa; you will stop receiving that sponsor's benefits.</p>
 
     <h2>Payments</h2>
     <p>FitFlex may use third-party payment partners to process subscriptions, payouts, credits, refunds, and related financial transactions. Payment partners may collect and process payment details under their own terms and privacy notices. FitFlex stores transaction references, statuses, amounts, and related account records needed to operate the service.</p>
@@ -108,14 +108,14 @@ const privacyPolicyHtml = `<!doctype html>
     <p>We may update this Privacy Policy from time to time. If changes are material, we will provide notice through the app, website, or other appropriate channels. The updated date above shows when the policy was last revised.</p>
 
     <h2>Contact</h2>
-    <p>For privacy questions or requests, contact FitFlex at privacy@fitflex.af.</p>
+    <p>For privacy questions or requests, contact FitFlex at support@fitflex.africa.</p>
 
     <section class="section-divider" lang="sw">
       <h1>Sera ya Faragha ya FitFlex</h1>
-      <p class="muted">Ilisasishwa mwisho: Oktoba 30, 2026</p>
+      <p class="muted">Ilisasishwa mwisho: Desemba 30, 2026</p>
       <p>FitFlex hukusanya na kutumia taarifa zinazohitajika kutoa huduma za uanachama wa mazoezi, kuingia gym kwa QR, malipo, vipindi na ma-trainer, usaidizi kwa wateja, usalama, na uboreshaji wa huduma.</p>
       <p>Hatuiuzi taarifa binafsi. Tunaweza kushiriki taarifa zinazohitajika na gym, ma-trainer, watoa huduma za malipo, uthibitisho, hosting, usaidizi, au mamlaka pale inapohitajika kuendesha huduma, kulinda watumiaji, au kutimiza matakwa ya kisheria.</p>
-      <p>Mwajiri, kampuni ya bima, klabu au taasisi nyingine ("mdhamini") inaweza kukupa benefits kupitia FitFlex. Ukiwa kwenye orodha ya mdhamini, mdhamini huyo anaweza kuona shughuli zako za FitFlex: jina na hali yako kwenye orodha yake, benefits ulizonazo na kiasi ulichotumia, kuingia kwako gym na vipindi vya ma-trainer pamoja na tarehe na mahali, mazoezi na shughuli unazorekodi, na maendeleo yako kwenye challenge na vikundi vya mdhamini. Mdhamini hawezi kuona uzito wako, urefu wako, kalori, maelezo, njia ulizorekodi, taarifa za malipo, wala benefits, challenge au kikundi cha mdhamini mwingine. Usipotaka mdhamini aone taarifa hizi, mwombe akuondoe kwenye orodha yake au tuandikie kupitia privacy@fitflex.af; utaacha kupata benefits za mdhamini huyo.</p>
+      <p>Mwajiri, kampuni ya bima, klabu au taasisi nyingine ("mdhamini") inaweza kukupa benefits kupitia FitFlex. Ukiwa kwenye orodha ya mdhamini, mdhamini huyo anaweza kuona shughuli zako za FitFlex: jina na hali yako kwenye orodha yake, benefits ulizonazo na kiasi ulichotumia, kuingia kwako gym na vipindi vya ma-trainer pamoja na tarehe na mahali, mazoezi na shughuli unazorekodi, na maendeleo yako kwenye challenge na vikundi vya mdhamini. Mdhamini hawezi kuona uzito wako, urefu wako, kalori, maelezo, njia ulizorekodi, taarifa za malipo, wala benefits, challenge au kikundi cha mdhamini mwingine. Usipotaka mdhamini aone taarifa hizi, mwombe akuondoe kwenye orodha yake au tuandikie kupitia support@fitflex.africa; utaacha kupata benefits za mdhamini huyo.</p>
       <!-- Swahili: needs native review. Legal text: draft pending Tanzanian counsel. -->
       <p>Unaweza kufuta akaunti yako mwenyewe ndani ya app (Wasifu, kisha Futa akaunti), au utuombe kupitia WhatsApp <a href="https://wa.me/255786670499">+255 786 670 499</a>. Taarifa zako binafsi huondolewa. Kumbukumbu za malipo, ankara, usajili, kuingia gym, booking na oda huhifadhiwa bila jina wala mawasiliano yako, kwa sababu jumla za fedha na ziara za gym, ma-trainer na wauzaji zinategemea kumbukumbu hizo. Baadhi ya kumbukumbu nyingine zinaweza kuhifadhiwa kwa muda unaohitajika kwa sheria, uhasibu, usalama, kuzuia udanganyifu, au kutatua migogoro. Maelezo kamili yapo kwenye <a href="/delete-account">ukurasa wa kufuta akaunti</a>. Kusahihisha taarifa zako, tuandikie kupitia WhatsApp hiyo hiyo.</p>
     </section>
