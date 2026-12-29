@@ -41,7 +41,7 @@ export function pageReturnUrls(target, request, env = process.env) {
 /**
  * The page a payer lands on after AzamPay's page when they paid from the mobile app. Static text only: the
  * one thing read from the address is `result`, and only to pick one of two fixed sentences (anything else is
- * 'failed'). English with Swahili placeholders, pending native review.
+ * 'failed'). English and Swahili; the Swahili is a draft written at the owner's request (29 Dec 2026).
  */
 export function appReturnPage(result) {
   const ok = result === 'success';
@@ -49,8 +49,8 @@ export function appReturnPage(result) {
     ? 'Thank you. Go back to the FitFlex app: your payment will show there once AzamPay confirms it.'
     : 'The payment was not completed. Go back to the FitFlex app to try again.';
   const sw = ok
-    ? '[SW-PENDING] Thank you. Go back to the FitFlex app: your payment will show there once AzamPay confirms it.'
-    : '[SW-PENDING] The payment was not completed. Go back to the FitFlex app to try again.';
+    ? 'Asante. Rudi kwenye app ya FitFlex: malipo yako yataonekana hapo AzamPay wakiyathibitisha.'
+    : 'Malipo hayajakamilika. Rudi kwenye app ya FitFlex ujaribu tena.';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
 <title>FitFlex</title>

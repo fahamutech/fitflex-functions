@@ -83,11 +83,13 @@ test('return addresses come from the server\'s configuration only: app → this 
   assert.equal(new URL(odd.successUrl).searchParams.get('next'), null);
 });
 
-test('the app return page is static: two fixed sentences in English with a marked Swahili placeholder, nothing from the address', () => {
+test('the app return page is static: two fixed sentences in English and Swahili, nothing from the address', () => {
   const ok = appReturnPage('success'); const no = appReturnPage('failed');
   assert.match(ok, /Go back to the FitFlex app: your payment will show there once AzamPay confirms it\./);
   assert.match(no, /The payment was not completed\./);
-  for (const html of [ok, no]) { assert.match(html, /lang="sw">\[SW-PENDING\]/); assert.ok(!html.includes('<script')); }
+  assert.match(ok, /lang="sw">Asante\. Rudi kwenye app ya FitFlex/);
+  assert.match(no, /lang="sw">Malipo hayajakamilika\./);
+  for (const html of [ok, no]) { assert.ok(!html.includes('[SW')); assert.ok(!html.includes('<script')); }
   assert.equal(appReturnPage('<script>alert(1)</script>'), no, 'anything but "success" is the failed page');
 });
 
