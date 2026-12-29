@@ -1560,9 +1560,10 @@ export const partnerKycService = createPartnerKycService({
   onCaseStatusChanged: (kycCase, change) => eventsOrganizerService.syncOrganizerStatus(kycCase, { reasonNote: change?.reasonNote ?? null }),
   opensOnApproval: gym => !(gymActivationOn() && activatesHere(gym)),
 });
-// Gym directory Phase 4: a gym owner claims the listing of their gym (GYM_CLAIMS, off by default). Papers are stored as KYC's are.
+// Gym directory Phase 4: a gym owner claims the listing of their gym (GYM_CLAIMS, off by default). Papers are kept in the database.
 export const gymClaimService = createGymClaimService({
-  db, gyms, enabled: gymClaimsOn, documentStore: createZebraDocumentStore(), verifiedContactsOf: userId => verifiedContacts.contactsFor(userId),
+  db, gyms, enabled: gymClaimsOn, verifiedContactsOf: userId => verifiedContacts.contactsFor(userId),
+  users, identityLink: identityLinkService, assertPartnerAge: ({ user }) => personalDetailsService.assertPartnerAge({ user }),
   notify: (userId, message) => notificationService.notify(userId, message), afterLink: userId => orgMembershipService.syncUser(userId),
 });
 // Gym directory Phase 6: members ask for a listed gym or report a mistake (GYM_DEMAND, off by default).

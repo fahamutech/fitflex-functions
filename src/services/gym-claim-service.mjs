@@ -7,7 +7,7 @@
 //   - Approval links the claimant's account to the existing gym. It never makes the gym a partner: nothing can be sold there
 //     until FitFlex activates it (the next phase), and no prices, tier or payment details are set.
 //   - Only a listing that is shown to the public can be found or claimed here, with only the details already shown.
-//   - Papers go to private storage. Their keys never leave this service, and every look at one is recorded.
+//   - Papers are kept in this database, never in the shared file storage. Every look at one is recorded.
 //
 // Lock order, everywhere: the gym, then its claims.
 import { randomUUID } from 'node:crypto';
@@ -23,9 +23,12 @@ const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const iso = v => (v ? new Date(v).toISOString() : null);
 const newId = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
 const PAGE = 25;
+/** Accounts that may open a gym owner role here to claim a gym. FitFlex and portal staff never can. */
+const MAY_START = new Set(['member', 'trainer', 'vendor', 'event_organizer']);
 
 export function createGymClaimService({
-  db, gyms, enabled = () => false, documentStore = null, verifiedContactsOf = async () => [],
+  db, gyms, enabled = () => false, verifiedContactsOf = async () => [],
+  users = null, identityLink = null, assertPartnerAge = async () => null,
   notify = async () => {}, afterLink = async () => {}, now = () => new Date(), logger = console,
 }) {
   const off = () => fail('feature_disabled', 404);
@@ -41,6 +44,39 @@ export function createGymClaimService({
         ...notificationText(key, { gym: gym?.name ?? null, note: claim.claimantNote ?? null }),
       });
     } catch (err) { logger.warn?.(`[gym-claims] ${key} not sent: ${err?.message}`); }
+  }
+
+  // ── Someone with no gym owner role yet ────────────────────────────────────
+  /**
+   * Gives a signed-in person a gym owner role with no gym, so that they can claim one that is already listed. Registering in
+   * the app always adds a new gym, which would be a second copy of the listing. The role holds nothing until a claim is
+   * approved. Asking again gives back the same role. → { personaId, created }
+   */
+  async function start({ actor }) {
+    if (!enabled()) return off();
+    const caller = await users.findByIdAsync(actor.sub);
+    if (!caller) return fail('user_not_found', 404);
+    if (caller.userType === 'gym_operator') return { personaId: caller.id, created: false };
+    if (!MAY_START.has(caller.userType) || caller.portalUser === true || !caller.personId || !identityLink) return fail('persona_not_allowed', 403);
+    if ((await identityLink.personOf(caller.personId))?.status !== 'active') return fail('persona_not_allowed', 403);
+    const mine = async () => (await identityLink.personasOf(caller.personId)).find(p => p.userType === 'gym_operator') ?? null;
+    let persona = await mine(); let created = false;
+    if (!persona) {
+      const young = await assertPartnerAge({ user: caller });
+      if (young) return young;
+      const made = await identityLink.createPersona({ person: { id: caller.personId }, source: caller, userType: 'gym_operator', approvalStatus: 'approved' });
+      // Pressed twice: the other request made it. Otherwise another person's gym owner account holds this email.
+      persona = made.error ? await mine() : made.row;
+      if (!persona) return fail('persona_identifier_in_use', 409);
+      created = !made.error;
+    }
+    if (['suspended', 'deleted', 'closed'].includes(persona.accountStatus)) return fail('account_not_allowed', 403);
+    if (created) {
+      // Without this the app would send them to the registration that asks for a new gym.
+      await users.updateByIdAsync(persona.id, { onboardingCompleted: true, updatedAt: now().toISOString() });
+      await db('AuditLog').insert({ id: randomUUID(), at: now(), actor: caller.id, action: 'persona_added', target: persona.id, before: null, after: JSON.stringify({ personId: caller.personId, userType: 'gym_operator', via: 'gym_claim' }) });
+    }
+    return { personaId: persona.id, created };
   }
 
   // ── What an owner can find ────────────────────────────────────────────────
@@ -163,17 +199,12 @@ export function createGymClaimService({
     if (await count(db) >= MAX_EVIDENCE) return fail('too_many_documents', 409, { max: MAX_EVIDENCE });
     const clean = await prepareDocumentFile(file.buffer, { truncated: file.truncated });
     if (clean.error) return fail(clean.error, clean.error === 'file_too_large' ? 413 : 400);
-    if (!documentStore) return fail('storage_service_unavailable', 503);
     const fileName = displayFileName(file.filename, clean.ext);
-    let stored;
-    try { stored = await documentStore.put(clean.buffer, fileName, clean.mimeType); } catch (err) {
-      logger.error?.('[gym-claims] a document was not stored:', err?.message);
-      return fail('storage_service_unavailable', 503);
-    }
     return onOwn(open.id, actor, async (q, claim) => {
       if (await count(q) >= MAX_EVIDENCE) return fail('too_many_documents', 409, { max: MAX_EVIDENCE });
       const evidenceId = newId('gce');
-      await q('GymClaimEvidence').insert({ id: evidenceId, claimId: claim.id, kind, fileName, mimeType: clean.mimeType, sizeBytes: clean.sizeBytes, sha256: clean.sha256, storageProvider: stored.provider, storageKey: stored.key, createdAt: now() });
+      await q('GymClaimEvidence').insert({ id: evidenceId, claimId: claim.id, kind, fileName, mimeType: clean.mimeType, sizeBytes: clean.sizeBytes, sha256: clean.sha256, storageProvider: 'database', storageKey: evidenceId, createdAt: now() });
+      await q('GymClaimEvidenceFile').insert({ evidenceId, data: clean.buffer });
       await q('GymClaim').where({ id: claim.id }).update({ updatedAt: now() });
       await audit(q, { actorId: actor.sub, action: 'gym_claim_document_added', claim, after: { evidenceId, kind } });
       return undefined;
@@ -238,13 +269,10 @@ export function createGymClaimService({
     if (no) return no;
     const e = await db('GymClaimEvidence as e').join('GymClaim as c', 'c.id', 'e.claimId').where({ 'e.id': String(evidenceId), 'c.id': String(id) }).first('e.*', 'c.gymId');
     if (!e) return fail('document_not_found', 404);
-    let buffer;
-    try { buffer = await documentStore.get(e.storageKey); } catch (err) {
-      logger.error?.('[gym-claims] a document was not read:', err?.message);
-      return fail('storage_service_unavailable', 503);
-    }
+    const kept = await db('GymClaimEvidenceFile').where({ evidenceId: e.id }).first('data');
+    if (!kept) return fail('document_not_found', 404);
     await audit(db, { actorId: actor.sub, action: 'gym_claim_document_viewed', claim: { id: String(id), gymId: e.gymId }, after: { evidenceId: e.id } });
-    return { file: { buffer, mimeType: e.mimeType, fileName: e.fileName } };
+    return { file: { buffer: kept.data, mimeType: e.mimeType, fileName: e.fileName } };
   }
 
   /** Lock an open claim and its gym, run `fn(q, claim, gym)`, and answer with the claim as saved. `fn` may return { after }, run once everything is saved (never named `then`: an async function that returns one waits for it forever). */
@@ -299,7 +327,7 @@ export function createGymClaimService({
       .update({ status: 'rejected', reasonCode: 'another_owner_approved', claimantNote: null, decidedBy: actor.sub, decidedAt: at, updatedAt: at }).returning('*');
     await q('Gym').where({ id: gym.id }).update({ ownershipStatus: OWNERSHIP.CLAIMED });
     const gymIds = [...new Set([...(user.gymIds ?? []), user.gymId, gym.id].filter(Boolean))];
-    await q('User').where({ id: user.id }).update({ gymIds, gymId: user.gymId ?? gym.id, updatedAt: at });
+    await q('User').where({ id: user.id }).update({ gymIds, gymId: user.gymId ?? gym.id, onboardingCompleted: true, updatedAt: at });
     await audit(q, { actorId: actor.sub, action: 'gym_claim_approved', claim, before: { status: claim.status }, after: { ownerId: user.id, checks }, reason: internal });
     for (const o of others) await audit(q, { actorId: actor.sub, action: 'gym_claim_rejected', claim: o, after: { reasonCode: o.reasonCode, approvedClaimId: claim.id } });
     return {
@@ -331,5 +359,5 @@ export function createGymClaimService({
     return { after: () => tell({ ...claim, ...patch }, gym, reject ? 'gym_claim_rejected' : 'gym_claim_info_requested') };
   });
 
-  return { search, mine, submit, withdraw, reply, addEvidence, queue, get, evidenceFile, reviewEvidence, decide };
+  return { start, search, mine, submit, withdraw, reply, addEvidence, queue, get, evidenceFile, reviewEvidence, decide };
 }

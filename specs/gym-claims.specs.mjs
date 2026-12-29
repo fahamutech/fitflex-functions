@@ -1,8 +1,9 @@
 // Gym directory Phase 4 · owner claims (GYM_CLAIMS; docs/gym-claims.md). Through the real routes and guards, on the CI database;
-// document storage is a stand-in, so nothing leaves the test. Synthetic data, removed afterwards.
+// papers are kept in that database, so nothing leaves the test. Synthetic data, removed afterwards.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
@@ -75,11 +76,9 @@ const claimOf = async (as, gymId, extra) => must(await submit(as, gymId, extra),
 const decide = (id, body, as = SUPERVISOR) => call(claims.adminGymClaimDecision, as, { id, body });
 const statusOf = async id => (await gymRow(id)).ownershipStatus;
 
-/** The same service with a storage that keeps files in memory. */
-const files = new Map();
-const store = { provider: 'memory', async put(buffer, name) { const key = `k/${randomUUID()}/${name}`; files.set(key, buffer); return { provider: 'memory', key }; }, async get(key) { return files.get(key); } };
+/** The same service, with the notices kept here. */
 const told = [];
-const withFiles = createGymClaimService({ db, gyms, enabled: () => true, documentStore: store, verifiedContactsOf: async () => [{ type: 'phone', value: 'x' }], notify: async (userId, m) => { told.push({ userId, ...m }); } });
+const withFiles = createGymClaimService({ db, gyms, enabled: () => true, verifiedContactsOf: async () => [{ type: 'phone', value: 'x' }], notify: async (userId, m) => { told.push({ userId, ...m }); } });
 const picture = () => sharp({ create: { width: 40, height: 30, channels: 3, background: '#335577' } }).jpeg().toBuffer();
 async function addPaper(as, id, kind = 'business_licence') {
   const out = await withFiles.addEvidence({ id, kind, file: { buffer: await picture(), filename: '../../licence é.jpg' }, actor: as });
@@ -102,7 +101,7 @@ test('CL-01 off by default: every route answers 404 until both switches are on, 
 test('CL-02 who may use what: owners their own side, supervisors the review; nobody else', async () => {
   const as = await owner(); const member = { sub: uid('mem'), userType: 'member' };
   for (const [name, route] of Object.entries(claims)) {
-    if (!route?.path) continue;
+    if (!route?.path || name === 'meGymOwnerStart') continue; // open to other roles: CL-06c
     const isAdmin = name.startsWith('admin'); const at = { params: { id: 'x', evidenceId: 'y' } };
     assert.equal((await call(route, null, at)).statusCode, 401, name);
     assert.equal((await call(route, member, at)).statusCode, 403, name);
@@ -182,6 +181,66 @@ test('CL-06 papers: private, cleaned, at most five, only on my open claim; every
   const looks = await db('AuditLog').where({ target: c.id, action: 'gym_claim_document_viewed' });
   assert.deepEqual(looks.map(l => l.actor), [SUPERVISOR.sub]);
   assert.equal(JSON.stringify(must(await call(claims.adminGymClaim, SUPERVISOR, { id: c.id }))).includes('storageKey'), false);
+});
+
+test('CL-06b a paper sent as the portal sends it is saved with the claim, opens byte for byte, and needs no file storage service', async () => {
+  const storage = process.env.ZEBRA_BASE_URL; delete process.env.ZEBRA_BASE_URL;
+  try {
+    const g = await listing(); const as = await owner(); const c = await claimOf(as, g.id);
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from(Array.from({ length: 200_000 }, (_, i) => i % 256)), Buffer.from('\n%%EOF')]);
+    const send = async (kind, bytes, name) => {
+      const form = new FormData(); form.append('kind', kind); form.append('file', new Blob([bytes], { type: 'application/pdf' }), name);
+      const web = new Request('http://localhost/x', { method: 'POST', body: form });
+      const req = Object.assign(Readable.from([Buffer.from(await web.arrayBuffer())]), { method: 'POST', headers: { authorization: `Bearer ${sign(as)}`, 'content-type': web.headers.get('content-type') }, params: { id: c.id }, query: {} });
+      const out = res();
+      for (const guard of guardList(claims.ownerGymClaimEvidence.onGuard)) { let ok = false; await guard(req, out, () => { ok = true; }); if (!ok) return out; }
+      await claims.ownerGymClaimEvidence.onRequest(req, out);
+      return out;
+    };
+    const { claim } = must(await send('business_licence', pdf, 'leseni.pdf'), 201);
+    assert.deepEqual(claim.evidence.map(e => [e.kind, e.fileName, e.mimeType, e.sizeBytes, e.status]), [['business_licence', 'leseni.pdf', 'application/pdf', pdf.length, 'pending']]);
+    let sent = null; const out = Object.assign(res(), { end(b) { sent = b; } });
+    const req = { method: 'GET', headers: { authorization: `Bearer ${sign(SUPERVISOR)}` }, params: { id: c.id, evidenceId: claim.evidence[0].id }, query: {} };
+    for (const guard of guardList(claims.adminGymClaimEvidenceFile.onGuard)) { let ok = false; await guard(req, out, () => { ok = true; }); assert.ok(ok, JSON.stringify(out.body)); }
+    await claims.adminGymClaimEvidenceFile.onRequest(req, out);
+    assert.equal(out.statusCode, 200); assert.ok(Buffer.isBuffer(sent) && sent.equals(pdf));
+    refused(await send('other', Buffer.from('just some words here'), 'x.pdf'), 400, 'unsupported_file_type');
+    // The paper goes with its record.
+    await db('GymClaimEvidence').where({ id: claim.evidence[0].id }).del();
+    assert.equal(await db('GymClaimEvidenceFile').where({ evidenceId: claim.evidence[0].id }).first(), undefined);
+  } finally { if (storage !== undefined) process.env.ZEBRA_BASE_URL = storage; }
+});
+
+test('CL-06c someone with no gym owner role opens one, claims a listed gym with it, and is linked to that gym only', async () => {
+  const person = uid('per'); const id = uid('mem');
+  const phone = `+2557${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`; const email = `${id}@example.test`;
+  await db('Person').insert({ id: person, status: 'active' }); made.persons.push(person);
+  await db('User').insert({ id, userType: 'member', displayName: 'Asha Member', personId: person, accountStatus: 'active', approvalStatus: 'approved', phone, email, updatedAt: new Date() }); made.users.push(id);
+  await db('LoginIdentifier').insert({ id: uid('lid'), personId: person, type: 'phone', value: phone, normalizedValue: phone, verifiedAt: new Date(), status: 'active' });
+  const member = { sub: id, userType: 'member' };
+  const start = as => call(claims.meGymOwnerStart, as);
+  refused(await start(null), 401, 'unauthenticated');
+  refused(await start(SUPERVISOR), 404, 'user_not_found');
+  const g = await listing();
+  refused(await call(claims.ownerGymClaims, member), 403, 'forbidden');
+
+  const first = must(await start(member)); made.users.push(first.personaId);
+  assert.equal(first.created, true);
+  // Asked again, by the member or by the new role: the same role, and never a second one.
+  assert.deepEqual(must(await start(member)), { personaId: first.personaId, created: false });
+  const as = { sub: first.personaId, userType: 'gym_operator' };
+  assert.deepEqual(must(await start(as)), { personaId: first.personaId, created: false });
+  const row = await db('User').where({ id: first.personaId }).first();
+  assert.deepEqual([row.userType, row.personId, row.email, row.gymId, row.onboardingCompleted, (row.gymIds ?? []).length], ['gym_operator', person, email, null, true, 0]);
+  assert.equal((await db('AuditLog').where({ target: first.personaId, action: 'persona_added' })).length, 1);
+
+  const c = await claimOf(as, g.id);
+  must(await decide(c.id, { decision: 'approve', checks: ['site_visit'] }));
+  assert.deepEqual((await db('User').where({ id: first.personaId }).first()).gymIds, [g.id]);
+  assert.equal((await db('User').where({ id }).first()).gymId, null);
+
+  await db('User').where({ id: first.personaId }).update({ accountStatus: 'suspended' });
+  refused(await start(member), 403, 'account_not_allowed');
 });
 
 test('CL-07 approval needs real checks: a visit, or an accepted paper and a call to the number on the listing', async () => {

@@ -14,7 +14,7 @@ A gym owner finds the listing of their gym, says it is theirs and sends papers. 
 
 ## Who can claim what
 
-- A signed-in gym owner (`gym_operator`) with a verified phone or email.
+- A signed-in gym owner (`gym_operator`) with a verified phone or email. Someone with another FitFlex account (member, trainer, vendor, event organizer) opens a gym owner role first with `POST /me/gym-owner`. That role has no gym until a claim is approved. Registering as a gym owner in the app always adds a new gym, so it is not the way to claim a listed one.
 - Only listings the public can already see: published, with the owner's recorded permission, not merged or archived, and with nobody running them.
 - One open claim per person and gym, 5 open claims per person, and 7 days before claiming again after a refusal.
 - A person is never told that someone else has claimed the same gym.
@@ -27,6 +27,7 @@ Either a **site visit**, or both an **accepted document** and a **call to the ph
 
 | Who | Route | What |
 |---|---|---|
+| Anyone signed in | `POST /me/gym-owner` | open a gym owner role with no gym |
 | Owner | `GET /owner/claimable-gyms?q=` | find my gym |
 | Owner | `GET /owner/gym-claims` | my claims |
 | Owner | `POST /owner/gym-claims` | claim a gym |
@@ -40,7 +41,7 @@ Either a **site visit**, or both an **accepted document** and a **call to the ph
 
 ## Personal data
 
-Documents go to the same private storage as partner verification papers. Storage keys never leave the service. When an account is deleted, its open claims are withdrawn and its contact details and message are cleared. The files are kept, as verification papers are, until a retention rule is decided.
+Documents are kept in this database (`GymClaimEvidenceFile`), not in the shared file storage, so a paper is saved with its record or not at all and can be deleted. Only a reviewer can open one, and each look is recorded. When an account is deleted, its open claims are withdrawn and its contact details and message are cleared. The files are kept, as verification papers are, until a retention rule is decided.
 
 ## Assumptions to confirm
 
