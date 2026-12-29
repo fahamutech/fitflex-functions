@@ -54,7 +54,7 @@ export const ownerGymClaimWithdraw = own('post', '/owner/gym-claims/:id/withdraw
 export const ownerGymClaimReply = own('post', '/owner/gym-claims/:id/reply', `I have sent what FitFlex asked for: the claim goes back to the queue. Body: message (optional). ${CLAIM} 409 nothing_asked | claim_closed.`, a => svc.reply(a), { limit: 'write' });
 export const ownerGymClaimEvidence = {
   created, method: 'post', path: '/owner/gym-claims/:id/evidence',
-  description: `Owner (GYM_CLAIMS): add a document to my open claim, at most 5. multipart/form-data: file (PDF, JPEG, PNG or WebP, up to 10 MB; the type is read from the file itself), kind = business_licence | tax_certificate | lease_or_bill | letter_of_authority | other. Kept in private storage; only FitFlex reviewers can open it. ${CLAIM} 400 no_file_provided | unsupported_file_type | encrypted_pdf | pdf_with_active_content | unreadable_image; 409 claim_closed | too_many_documents { max }; 413 file_too_large; 429 rate_limited; 503 storage_service_unavailable.`,
+  description: `Owner (GYM_CLAIMS): add a document to my open claim, at most 5. multipart/form-data: file (PDF, JPEG, PNG or WebP, up to 10 MB; the type is read from the file itself), kind = business_licence | tax_certificate | lease_or_bill | letter_of_authority | other. Kept privately in the database; only FitFlex reviewers can open it. ${CLAIM} 400 no_file_provided | unsupported_file_type | encrypted_pdf | pdf_with_active_content | unreadable_image; 409 claim_closed | too_many_documents { max }; 413 file_too_large; 429 rate_limited.`,
   onGuard: routeGuard('post', [...owner('POST /owner/gym-claims/:id/evidence'), limited('upload')]),
   onRequest: async (req, res) => {
     let parsed;
@@ -76,7 +76,7 @@ export const adminGymClaimDecision = admin('post', '/admin/gym-claims/:id/decisi
   `decide. Body: decision = approve | reject | request_info; internalNote (staff only). approve: checks [] = document | called_listed_phone | site_visit; a visit is enough by itself, otherwise an accepted document AND a call to the listing's own number. It links the account to this gym, refuses the other open claims on it, and does NOT let the gym sell anything. reject: reasonCode = not_the_owner | evidence_not_enough | wrong_gym | not_reachable | other, note (shown to the claimant). request_info: reasonCode = document_missing | document_unreadable | document_does_not_match | contact_needed | other, note (required). ${ADMIN_CLAIM} 403 own_claim; 409 claim_closed | gym_not_claimable | gym_has_owner | claimant_not_allowed | checks_required | checks_not_enough | no_accepted_document | listing_has_no_phone.`, a => svc.decide(a));
 export const adminGymClaimEvidenceFile = {
   created, method: 'get', path: '/admin/gym-claims/:id/evidence/:evidenceId/file',
-  description: 'Admin (GYM_CLAIMS), directory_manage only: open a document. Streamed from private storage, never cached; every look is recorded in the audit log. 404 document_not_found; 503 storage_service_unavailable.',
+  description: 'Admin (GYM_CLAIMS), directory_manage only: open a document. Never cached; every look is recorded in the audit log. 404 document_not_found.',
   onGuard: routeGuard('get', staff),
   onRequest: async (req, res) => {
     try {
