@@ -123,6 +123,9 @@ import { createWorkoutExerciseService } from '../services/training/workout-exerc
 import { createTrainerPlanService } from '../services/training/trainer-plan-service.mjs';
 import { createExerciseAdminService } from '../services/training/exercise-admin-service.mjs';
 import { createSocialService } from '../services/social-service.mjs';
+import { createSocialReportTargets } from '../services/social-report-targets.mjs';
+import { forgetReportsAbout } from '../services/social-report-erasure.mjs';
+import { ugcReportsExtendedOn } from '../shared/feature-flags.mjs';
 import { createUsernameService } from '../services/username-service.mjs';
 import { createFriendInvitationService } from '../services/friend-invitation-service.mjs';
 import { createGymPassService } from '../services/gym-pass-service.mjs';
@@ -212,6 +215,8 @@ import { createPgShopPreferenceStore, forgetShopPreference } from '../infra/shop
 import { signServedToken } from '../auth/promotion-token.mjs';
 import { createPromotionEventsService } from '../services/promotion-events-service.mjs';
 import { createWebsiteIntakeService } from '../services/website-intake-service.mjs';
+import { createAcquisitionService } from '../services/acquisition-service.mjs';
+import { acquisitionGatewayOn } from '../shared/feature-flags.mjs';
 import { createPromotionAnalyticsService } from '../services/promotion-analytics-service.mjs';
 import { createZebraDocumentStore, createZebraPublicStore } from '../infra/storage-client.mjs';
 import { createPgEventCatalogueStore } from '../infra/event-catalogue-store-pg.mjs';
@@ -828,6 +833,9 @@ const accountErasure = createAccountErasure({
     (trx, { userId, personId }) => forgetShopPreference(trx, { userId, personId }),
     // Partner DOB slice 2: the declared date of birth and gender go with the last persona.
     (trx, { personId }) => forgetPersonDetails(trx, { personId }),
+    // Reports ABOUT the person (the account, a review they wrote, a thread they were in): open ones go, resolved
+    // ones lose the reporter's words (src/services/social-report-erasure.mjs).
+    (trx, { userId }) => forgetReportsAbout(trx, { userId }),
   ],
 });
 export const accountService = createAccountService({
@@ -1171,7 +1179,13 @@ export const favoriteService = createFavoriteService({ users, gyms });
 export const companyDirectory = createCompanyDirectory({ users, corporateEmployees, beneficiaries: b2bBeneficiaries });
 // Member usernames (flag MEMBER_USERNAMES): the endpoints are off until it is set.
 export const usernameService = createUsernameService({ memberUsernames, usernameReleases, users, trainers, gyms, auditLog });
+// Reviews and enquiry threads as report targets (UGC_REPORTS_EXTENDED; UGC_REPORTS.md).
+export const socialReportTargets = createSocialReportTargets({
+  gymReviews, trainerReviews, productReviews, trainerEngagements, marketplaceEnquiries,
+  gyms, trainers, products, users, gymReviewService, trainerReviewService, shopService,
+});
 export const socialService = createSocialService({
+  extendedTargets: socialReportTargets, extendedReportsOn: ugcReportsExtendedOn,
   usernames: usernameService, directory: companyDirectory, trainers,
   users, activities, follows, blocks, profiles: socialProfiles, groups: socialGroups,
   groupMembers: socialGroupMembers, kudos: activityKudos, comments: activityComments, views: activityViews, reports: socialReports,
@@ -2145,6 +2159,20 @@ export const loyaltyRedemptionCaseService = createLoyaltyRedemptionCaseService({
 // Website intake (dormant: routes behind WEBSITE_INTAKE): the public website's lead forms and button counts, moved here
 // from the website's own Supabase project. WEBSITE_INTAKE.md.
 export const websiteIntakeService = createWebsiteIntakeService({ db, sms: smsService });
+
+// Acquisition gateway (initiative IOS; dormant: everything behind ACQUISITION_GATEWAY): the permanent install link's
+// store addresses, the /join page's cookie-less events, a person's own source and the funnel report. ACQUISITION_GATEWAY.md.
+export const acquisitionService = createAcquisitionService({ db, enabled: acquisitionGatewayOn });
+opsService.register({
+  name: 'testflight-expiry-check', hidden: () => !acquisitionGatewayOn(), title: 'TestFlight build expiry check', schedule: { type: 'daily', utc: '05:10' }, quiet: true,
+  description: 'Acquisition gateway: while TestFlight is the iPhone install channel and switched on, raises one high-severity exception per build when its recorded expiry is 30, 14 and 7 days away and when it has expired (the staff alert job emails OPS_ALERT_EMAILS), and a medium one when no expiry date is recorded. Closes alerts that no longer apply. Does nothing unless ACQUISITION_GATEWAY is on.',
+  run: ctx => acquisitionService.checkTestflightExpiry({ raise: e => ctx.raise(e), clear: (key, why) => ctx.clear(key, why) }),
+});
+opsService.register({
+  name: 'acquisition-event-purge', hidden: () => !acquisitionGatewayOn(), title: 'Acquisition event retention', schedule: { type: 'daily', utc: '02:40' }, quiet: true,
+  description: 'Acquisition gateway: deletes /join page event rows (AcquisitionEvent) older than 400 days (EVENT_RETENTION_DAYS in src/shared/acquisition.mjs). Does nothing unless ACQUISITION_GATEWAY is on.',
+  run: () => acquisitionService.purgeOldEvents(),
+});
 
 // Flexi knowledge base (AI-2B). Dormant: its only routes (functions/assistant-knowledge-admin.mjs) answer 404 unless
 // AI_KNOWLEDGE_ADMIN is on, and no customer-facing route, job or assistant endpoint uses it. Staff permissions are

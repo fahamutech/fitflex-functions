@@ -780,7 +780,7 @@ const ALLOWED_FIELDS = {
   shop_orders:      new Set(['id','buyerId','buyerRole','items','totalTzs','status','deliveryMethod','pickupGymId','deliveryAddress','paymentMethod','paymentStatus','paymentReference','timeline','settlementStatus','note','idempotencyKey','idempotencyFingerprint','stockState','reservationExpiresAt','reservationCycle','fulfilments','paidAt','createdAt','updatedAt']),
   marketplace_enquiries: new Set(['id','buyerId','vendorId','productId','subject','status','messages','createdAt','updatedAt']),
   marketplace_notifications: new Set(['id','userId','type','data','read','createdAt']),
-  product_reviews:  new Set(['id','buyerId','orderId','productId','rating','comment','createdAt']),
+  product_reviews:  new Set(['id','buyerId','orderId','productId','rating','comment','status','moderatedBy','moderatedAt','createdAt']),
   gym_reviews:      new Set(['id','gymId','memberId','rating','text','status','moderatedBy','moderatedAt','createdAt','updatedAt']),
   trainer_reviews:  new Set(['id','trainerId','memberId','rating','text','status','moderatedBy','moderatedAt','createdAt','updatedAt']),
   device_tokens:    new Set(['id','userId','token','platform','createdAt','lastSeenAt']),

@@ -4,8 +4,11 @@
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { requireGymAccess, effectiveOperator } from '../src/auth/org-authz.mjs';
-import { socialService as svc, corporateService, resolveRequestUser, trainers, b2bEngagementAccess } from '../src/bootstrap/services.mjs';
+import { socialService as svc, corporateService, resolveRequestUser, trainers, b2bEngagementAccess, shopService } from '../src/bootstrap/services.mjs';
 import { chain } from '../src/shared/route-guard.mjs';
+import { ugcReportsExtendedOn } from '../src/shared/feature-flags.mjs';
+import { EXTENDED_REPORT_TARGETS, EXTENDED_REPORTER_ROLES, ANY_ROLE_REPORT_TARGETS, extendedReportLimiter } from '../src/services/social-report-targets.mjs';
+import { limitOrNull } from '../src/shared/vendor-rate-limit.mjs';
 
 const created = new Date().toISOString();
 const member = requireAuth('member');
@@ -43,7 +46,48 @@ export const takeBackKudos = route('delete', '/social/activities/:id/kudos', 'Me
 export const activityComments = route('get', '/social/activities/:id/comments', 'Member: comments on a shared activity.', req => svc.listComments(me(req), req.params.id));
 export const addActivityComment = route('post', '/social/activities/:id/comments', 'Member: comment. { text }', req => svc.addComment(me(req), req.params.id, req.body || {}), member, { createdStatus: true });
 export const deleteActivityComment = route('delete', '/social/comments/:id', 'Member: delete your comment, or one on your activity.', req => svc.deleteComment(me(req), req.params.id));
-export const reportSocial = route('post', '/social/reports', 'Member: report a person, activity, comment or group. { targetType, targetId, reason? }', req => svc.report(me(req), req.body || {}), member, { createdStatus: true });
+// Reports. A person, activity, comment or group: members only, as always. With UGC_REPORTS_EXTENDED on, a review or
+// an enquiry thread (EXTENDED_REPORT_TARGETS) can also be reported by trainers, vendors and gym accounts; off, those
+// types are unknown (400 invalid_report) and this guard is `member` for every request. UGC_REPORTS.md.
+const isExtendedReport = req => ugcReportsExtendedOn() && EXTENDED_REPORT_TARGETS.includes(req.body?.targetType);
+// Vendor staff act only while an active staff member of the vendor in their token (as on the vendor routes).
+async function activeVendorStaff(req, res, next) {
+  if (req.user?.userType !== 'vendor_staff') return next();
+  try {
+    if (await shopService.isActiveStaff(req.user)) return next();
+  } catch (error) {
+    console.error('[social] staff lookup failed', { staffId: req.user.sub, error: error.message });
+    return res.status(503).json({ error: 'authorization_unavailable' });
+  }
+  return res.status(403).json({ error: 'vendor_staff_inactive' });
+}
+const extendedReporter = chain(requireAuth(...EXTENDED_REPORTER_ROLES), activeVendorStaff);
+// A shop enquiry thread: any signed-in role can be its buyer (POST /me/marketplace-enquiries asks for a session, no
+// role), so any signed-in role may report one. Being a party to the thread is checked in the service and is the gate.
+const anyRoleReporter = chain(requireAuth(), activeVendorStaff);
+const reportGuard = (req, res, next) => {
+  if (!isExtendedReport(req)) return member(req, res, next);
+  return (ANY_ROLE_REPORT_TARGETS.includes(req.body.targetType) ? anyRoleReporter : extendedReporter)(req, res, next);
+};
+// The vendor whose enquiry threads the caller is party to: the vendor account itself, or staff who hold `customers`
+// (the permission the vendor enquiry routes ask for). Anyone else is party only to threads they started.
+async function reporterOf(req) {
+  if (!isExtendedReport(req)) return {};
+  if (req.user.userType === 'vendor') return { vendorId: req.user.sub };
+  if (req.user.userType === 'vendor_staff') return { vendorId: (await shopService.authorizeStaff(req.user, 'customers')) ? req.user.vendorId : null };
+  return {};
+}
+export const reportSocial = {
+  created, method: 'post', path: '/social/reports', onGuard: reportGuard,
+  description: 'Member: report a person, activity, comment or group. { targetType: user|activity|comment|group, targetId, reason? } → 201 { report: { id, status } }. With UGC_REPORTS_EXTENDED on, also targetType gym_review | trainer_review | product_review | trainer_enquiry | shop_enquiry, from a member, trainer, vendor, vendor staff or gym account (shop_enquiry: any signed-in role, since any role can be the buyer): 404 not_found when the review does not exist (or is already hidden) or the thread is not the caller\'s own; 400 own_content when the review is the caller\'s own; a second report while the first is open → 200 with the first report; more than 10 a minute → 429 rate_limited { retryAfterSeconds }; 20 open reports on these types already → 429 too_many_open_reports { limit }; a session with no account row → 403 reporter_account_required. Flag off: those types → 400 invalid_report.',
+  onRequest: async (req, res) => {
+    // 10 a minute per reporter on the new types; the four original targets are not limited (unchanged).
+    if (isExtendedReport(req) && limitOrNull(extendedReportLimiter, me(req), res)) return;
+    const { existing, ...result } = await svc.report(me(req), req.body || {}, await reporterOf(req));
+    if (result.error === 'too_many_open_reports') return res.status(result.status).json({ error: result.error, limit: result.limit });
+    send(res, result, existing ? 200 : 201);
+  },
+};
 
 // ── Groups (members) ────────────────────────────────────────────────────
 const asMember = req => ({ userId: me(req), ownerType: 'member' });
@@ -111,5 +155,13 @@ export const organizationUpdateGroup = og.update; export const organizationArchi
 
 // ── Moderation (admin) ──────────────────────────────────────────────────
 const adminGuard = chain(requireAuth('admin'), requireAcl('social'));
-export const adminSocialReports = route('get', '/admin/social/reports', 'Admin: reports (?status=open|actioned|dismissed).', req => svc.listReports({ status: req.query?.status ?? 'open' }), adminGuard);
-export const adminResolveSocialReport = route('post', '/admin/social/reports/:id/resolve', 'Admin: remove what was reported (hide comment, close group, make activity private) or dismiss. { action: remove|dismiss|clear_username } (clear_username: a reported user\'s username goes; needs MEMBER_USERNAMES)', req => svc.resolveReport(me(req), req.params.id, req.body || {}), adminGuard);
+export const adminSocialReports = {
+  created, method: 'get', path: '/admin/social/reports', onGuard: adminGuard,
+  description: 'Admin: reports (?status=open|actioned|dismissed, default open). Open reports come OLDEST first, the other statuses newest first. ?limit (default and at most 200), ?cursor (the nextCursor of the page before) → { reports: [...], nextCursor } with nextCursor null on the last page; 400 invalid_filter { field: "cursor" }. Each report has `target`: what was reported (UGC_REPORTS.md for a review or an enquiry thread; a thread\'s messages and subject are included only while the report is open). A report on a review or thread also has reporterRole, reporterIsSubjectOwner (reviews: the reporter is the reviewed vendor, trainer or gym\'s own account; else null) and reporterParty (threads: member|trainer|customer|vendor; else null).',
+  onRequest: async (req, res) => {
+    const result = await svc.listReports({ status: req.query?.status ?? 'open', limit: req.query?.limit, cursor: req.query?.cursor });
+    if (result.error) return res.status(result.status).json({ error: result.error, field: result.field });
+    res.status(200).json(result);
+  },
+};
+export const adminResolveSocialReport = route('post', '/admin/social/reports/:id/resolve', 'Admin: remove what was reported (hide comment, close group, make activity private; hide a reported review, close a reported enquiry thread) or dismiss. { action: remove|dismiss|clear_username } (clear_username: a reported user\'s username goes; needs MEMBER_USERNAMES)', req => svc.resolveReport(me(req), req.params.id, req.body || {}), adminGuard);

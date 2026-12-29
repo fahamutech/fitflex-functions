@@ -303,7 +303,8 @@ export function createAccountErasure({ db, steps = [], now = () => new Date() })
       // The rest goes with the row (ON DELETE CASCADE): device tokens, notifications, messages and
       // preferences, activity and routes, comments, kudos, follows, blocks, social profile and group
       // memberships, goals, workouts, plans, challenge entries and rewards, friend invitations, company
-      // and organizer staff links. Partner KYC cases also go this way; see the open question in the PR.
+      // and organizer staff links, and what the person said about how they heard of FitFlex (UserAcquisition).
+      // Partner KYC cases also go this way; see the open question in the PR.
       await trx('User').where({ id: user.id }).del();
 
       if (lastPersona && user.personId) await closePerson(trx, user.personId, at);
