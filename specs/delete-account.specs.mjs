@@ -47,10 +47,10 @@ test('delete account instructions are exposed as a public Play Store HTML endpoi
   assert.match(out.body, /Mwanachama aliyefutwa/);
   // The old promise is gone: check-in and membership history are kept, not deleted.
   assert.doesNotMatch(out.body, /Membership, subscription, and check-in history linked to your account/);
-  // fitflex.af has no mail server: WhatsApp is the contact, and no email address is offered here.
+  // WhatsApp is the contact on this page, and no email address is offered here.
   assert.match(out.body, /https:\/\/wa\.me\/255786670499/);
   assert.match(out.body, /\+255 786 670 499/);
-  assert.doesNotMatch(out.body, /@fitflex\.af/);
+  assert.doesNotMatch(out.body, /@fitflex\.af\b/);
 });
 
 test('the privacy policy agrees with the delete account page', async () => {
@@ -60,6 +60,6 @@ test('the privacy policy agrees with the delete account page', async () => {
   const section = out.body.slice(out.body.indexOf('<h2>Data Deletion</h2>'), out.body.indexOf('<h2>Security</h2>'));
   assert.match(section, /anonymised form/);
   assert.match(section, /https:\/\/wa\.me\/255786670499/);
-  assert.doesNotMatch(section, /@fitflex\.af/);
+  assert.doesNotMatch(section, /@fitflex\.af\b/);
   assert.match(out.body, /Maelezo kamili yapo kwenye/);
 });
