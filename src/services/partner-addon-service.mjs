@@ -493,7 +493,7 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     if (role !== 'admin' && !selfServiceOn()) return fail('self_service_disabled', 409);
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { billingAccountId, subjectType, subjectId }, actor);
-      await authorisedIn(trx, authorize ?? commitmentGuard(account, await trx('PartnerAddOnVersion').where({ id: addOnVersionId }).first('kind', 'grants')));
+      await authorisedIn(trx, typeof authorize === 'function' ? authorize : commitmentGuard(account, await trx('PartnerAddOnVersion').where({ id: addOnVersionId }).first('kind', 'grants')));
       const policy = await policyAt(now(), trx);
       if (!policy) refuse('billing_policy_missing', 409);
       const full = await versionFull(addOnVersionId, trx);
@@ -700,7 +700,9 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     return run(async (trx) => {
       const i = await trx('PartnerAddOnInstance').where({ id }).forUpdate().first();
       if (!i || (billingAccountId && i.billingAccountId !== billingAccountId)) refuse('not_found', 404);
-      await authorisedIn(trx, authorize);
+      // Withdrawing a booked end renews a commitment (re-review M-2): the same authority as the partner's own (H-1: only a
+      // function from FitFlex code replaces the check).
+      await authorisedIn(trx, typeof authorize === 'function' ? authorize : commitmentGuard(await trx('PartnerBillingAccount').where({ id: i.billingAccountId }).first('subjectType', 'subjectId'), await trx('PartnerAddOnVersion').where({ id: i.addOnVersionId }).first('kind', 'grants')));
       if (i.status !== 'active' || !i.cancelAtPeriodEnd || new Date(i.currentPeriodEnd) <= now()) refuse('nothing_to_resume', 409);
       const [u] = await trx('PartnerAddOnInstance').where({ id }).update({ cancelAtPeriodEnd: false, cancelReason: null, updatedAt: now() }).returning('*');
       await event(trx, { kind: 'addon_cancellation_withdrawn', billingAccountId: i.billingAccountId, addOnId: i.addOnId, refType: 'addon_instance', refId: id, actor });
@@ -760,7 +762,7 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     const out = await run(async (trx) => {
       const i = await trx('PartnerAddOnInstance').where({ id }).forUpdate().first();
       if (!i || (billingAccountId && i.billingAccountId !== billingAccountId)) refuse('not_found', 404);
-      await authorisedIn(trx, authorize ?? commitmentGuard(await trx('PartnerBillingAccount').where({ id: i.billingAccountId }).first('subjectType', 'subjectId'), await trx('PartnerAddOnVersion').where({ id: i.addOnVersionId }).first('kind', 'grants')));
+      await authorisedIn(trx, typeof authorize === 'function' ? authorize : commitmentGuard(await trx('PartnerBillingAccount').where({ id: i.billingAccountId }).first('subjectType', 'subjectId'), await trx('PartnerAddOnVersion').where({ id: i.addOnVersionId }).first('kind', 'grants')));
       const v = await trx('PartnerAddOnVersion').where({ id: i.addOnVersionId }).first();
       if (i.status !== 'active' || i.source !== 'purchase' || v.billingModel !== 'recurring' || i.cancelAtPeriodEnd || i.renewalStopped) refuse('not_renewable', 409, { instanceStatus: i.status });
       if (i.alignedSubscriptionId) refuse('renews_with_subscription', 409);

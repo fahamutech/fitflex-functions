@@ -1123,6 +1123,9 @@ export function createPartnerBillingService({
       },
     },
     debit_adjustment: {
+      // Re-review M-1: a new debit is a new commitment, like a one-time charge. What a reversed payment left owed (named by
+      // reversalNoticeId) is an existing obligation being restored, and is not refused.
+      commitment: (q, prepared) => (prepared.payload.reversalNoticeId ? null : accountSubject(q, prepared.billingAccountId)),
       async prepare(q, p) {
         const description = str(p.description, 200);
         if (!description) refuse('invalid_field', 400, { field: 'description' });
@@ -1510,6 +1513,11 @@ export function createPartnerBillingService({
       },
     },
     subscription_period_correction: {
+      // Re-review L-1: moving a period end LATER is more time on the plan; correcting it earlier is not a commitment.
+      commitment: async (q, prepared) => {
+        const sub = await q('PartnerSubscription').where({ id: prepared.payload.subscriptionId }).first('currentPeriodEnd');
+        return sub?.currentPeriodEnd && new Date(prepared.payload.currentPeriodEnd) <= new Date(sub.currentPeriodEnd) ? null : accountSubject(q, prepared.billingAccountId);
+      },
       async prepare(q, p) {
         const sub = await q('PartnerSubscription').where({ id: String(p.subscriptionId || '') }).first();
         if (!sub) refuse('subscription_not_found', 404);
@@ -1579,10 +1587,13 @@ export function createPartnerBillingService({
   }
   async function commitmentRefusal(trx, handler, prepared) {
     if (typeof handler?.commitment !== 'function') return null;
-    const c = await handler.commitment(trx, prepared);
-    if (!c) return null;
-    if (typeof plans?.commitmentAuthority !== 'function') return { error: 'billing_authority_unavailable', status: 409 };
-    return plans.commitmentAuthority(c.subjectType, c.subjectId, { usageOnly: c.usageOnly === true, trx });
+    const found = await handler.commitment(trx, prepared);
+    for (const c of (Array.isArray(found) ? found : found ? [found] : [])) {
+      if (typeof plans?.commitmentAuthority !== 'function') return { error: 'billing_authority_unavailable', status: 409 };
+      const denied = await plans.commitmentAuthority(c.subjectType, c.subjectId, { usageOnly: c.usageOnly === true, trx });
+      if (denied) return denied;
+    }
+    return null;
   }
   async function createRequest({ kind, payload, reason, documentRef, actor, idempotencyKey = null }) {
     if (!flags.billing()) return off();

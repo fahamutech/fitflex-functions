@@ -43,6 +43,10 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   const commitmentGuard = account => trx => (typeof plans?.commitmentAuthority === 'function'
     ? plans.commitmentAuthority(account.subjectType, account.subjectId, { trx })
     : { error: 'billing_authority_unavailable', status: 409 });
+  // Independent re-review H-1: a guard is only ever a function passed by FitFlex code (the partner routes). Anything else,
+  // such as a value an admin request body carries, never replaces the check.
+  const guardOr = (authorize, fallback) => (typeof authorize === 'function' ? authorize : fallback);
+  const accountOfSub = (trx, sub) => trx('PartnerBillingAccount').where({ id: sub.billingAccountId }).first('subjectType', 'subjectId');
   const liveSub = (q, accountId) => q('PartnerSubscription').where({ billingAccountId: accountId }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).forUpdate().first();
   async function move(trx, sub, to, patch, { actor = SYSTEM, kind, data = {} }) {
     if (!canTransition(sub.status, to)) throw new Error(`subscription ${sub.id}: ${sub.status} → ${to} is not a permitted transition`);
@@ -59,7 +63,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     if (!flags.billing()) return off();
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { subjectType, subjectId }, actor);
-      await authorised(trx, authorize ?? commitmentGuard(account));
+      await authorised(trx, guardOr(authorize, commitmentGuard(account)));
       const policy = await policyAt(now(), trx);
       if (!policy) refuse('billing_policy_missing', 409);
       if (policy.rules.trialDays < 1) refuse('trials_not_offered', 409);
@@ -91,7 +95,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     if (!flags.billing()) return off();
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { subjectType, subjectId }, actor);
-      await authorised(trx, authorize ?? commitmentGuard(account));
+      await authorised(trx, guardOr(authorize, commitmentGuard(account)));
       const policy = await policyAt(now(), trx);
       if (!policy) refuse('billing_policy_missing', 409);
       const target = await sellable(planVersionId, billingPeriod, trx);
@@ -172,7 +176,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     return run(async (trx) => {
       const sub = await trx('PartnerSubscription').where({ id }).forUpdate().first();
       if (!sub) refuse('not_found', 404);
-      await authorised(trx, authorize);
+      // Withdrawing a booked cancellation renews a commitment (re-review M-2): the same authority as the partner's own.
+      await authorised(trx, guardOr(authorize, commitmentGuard(await accountOfSub(trx, sub))));
       if (!['active', 'trialing'].includes(sub.status) || !sub.cancelAtPeriodEnd) refuse('nothing_to_resume', 409);
       if (new Date(sub.currentPeriodEnd) <= now()) refuse('period_already_ended', 409);
       const [updated] = await trx('PartnerSubscription').where({ id }).update({ cancelAtPeriodEnd: false, cancelReason: null, updatedAt: now() }).returning('*');
@@ -187,7 +192,8 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     return run(async (trx) => {
       const sub = await trx('PartnerSubscription').where({ id }).forUpdate().first();
       if (!sub) refuse('not_found', 404);
-      await authorised(trx, authorize);
+      // Booking a lower plan reduces; clearing a booked downgrade keeps the higher price (re-review M-2): authority needed.
+      await authorised(trx, guardOr(authorize, planVersionId == null ? commitmentGuard(await accountOfSub(trx, sub)) : null));
       if (sub.status !== 'active') refuse('subscription_not_active', 409, { subscriptionStatus: sub.status });
       if (planVersionId == null) {
         const [cleared] = await trx('PartnerSubscription').where({ id }).update({ pendingPlanVersionId: null, updatedAt: now() }).returning('*');

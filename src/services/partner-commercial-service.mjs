@@ -430,11 +430,15 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
   const GRANT_KINDS = ['plan_grant', 'grandfather', 'feature_grant'];
   const one = prepared => (prepared?.subjectType && prepared?.subjectId ? [{ subjectType: prepared.subjectType, subjectId: prepared.subjectId }] : []);
   async function cohortOwners(q, cohortId) {
+    // Re-review M-4: a grant to a cohort and a member joining it are serialised on the cohort, so neither check can miss
+    // the other's uncommitted change.
+    await lockCohort(q, cohortId);
     const at = now();
     return q('PartnerCohortMember as m').join('PartnerBillingAccount as a', 'a.id', 'm.billingAccountId')
       .where('m.cohortId', cohortId).where('a.subjectType', 'gym_owner')
       .where(b => b.whereNull('m.endsAt').orWhere('m.endsAt', '>', at)).orderBy('a.subjectId').select('a.subjectType', 'a.subjectId');
   }
+  const lockCohort = (q, cohortId) => (typeof q.raw === 'function' && q.isTransaction ? q.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner_cohort:${cohortId}`]) : null);
   async function commitmentRefusal(q, kind, prepared, trx = null) {
     const h = handlers[kind];
     if (typeof h?.commitment !== 'function') return null;
@@ -792,7 +796,10 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
 
     cohort_member_add: {
       // Joining a cohort that carries a plan or feature grant is receiving that grant.
-      commitment: async (q, prepared) => ((await q('PartnerCommercialArrangement').where({ cohortId: prepared.payload.cohortId, status: 'approved' }).whereIn('kind', GRANT_KINDS).first('id')) ? one(prepared) : []),
+      commitment: async (q, prepared) => {
+        await lockCohort(q, prepared.payload.cohortId);
+        return (await q('PartnerCommercialArrangement').where({ cohortId: prepared.payload.cohortId, status: 'approved' }).whereIn('kind', GRANT_KINDS).first('id')) ? one(prepared) : [];
+      },
       async prepare(p, { q }) {
         const cohort = await q('PartnerCohort').where({ id: p.cohortId }).first();
         if (!cohort) return fail('cohort_not_found', 404);
@@ -945,11 +952,15 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     arrangement_amend: {
       // An amendment that changes what a grant gives, or lengthens it, is held to the same authority; shortening is not.
       commitment: async (q, prepared) => {
-        const a = await q('PartnerCommercialArrangement').where({ id: prepared.payload.arrangementId }).first('kind', 'scope', 'cohortId');
+        const a = await q('PartnerCommercialArrangement').where({ id: prepared.payload.arrangementId }).first('kind', 'scope', 'cohortId', 'startBasis', 'startsAt');
+        if (!a || !GRANT_KINDS.includes(a.kind)) return [];
+        // Re-review M-3: applying ANY amendment restarts the grant on fixed dates from its effective date, so only one that
+        // just brings a known end date forward, on a grant that has already started on fixed dates, is not a commitment.
         const c = prepared.payload.changes || {};
         const cur = prepared.payload.currentEndsAt ? new Date(prepared.payload.currentEndsAt) : null;
-        const longer = ('endsAt' in c && (!c.endsAt || !cur || new Date(c.endsAt) > cur)) || 'durationDays' in c;
-        if (!a || !GRANT_KINDS.includes(a.kind) || !(c.terms || longer)) return [];
+        const started = a.startBasis === 'fixed' && a.startsAt && new Date(a.startsAt) <= now();
+        const onlyShorter = !c.terms && !('durationDays' in c) && 'endsAt' in c && c.endsAt && cur && new Date(c.endsAt) < cur;
+        if (started && onlyShorter) return [];
         return a.scope === 'cohort' ? cohortOwners(q, a.cohortId) : one(prepared);
       },
       async prepare(p, { q, effectiveFrom }) {

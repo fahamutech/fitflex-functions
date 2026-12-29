@@ -694,6 +694,29 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       },
     },
     usage_allowance_set: {
+      // Re-review L-2: an allowance given to one account (or a cohort) is free usage for it: usage-scoped authority (OD-1).
+      // Allowances that belong to a plan or add-on version are catalogue configuration and follow that product's own rules.
+      commitment: async (q, prepared) => {
+        const p = prepared.payload;
+        let accountId = p.sourceType === 'account' ? p.sourceId : null;
+        let cohortId = p.sourceType === 'cohort' ? p.sourceId : null;
+        if (p.sourceType === 'arrangement') {
+          const arr = await q('PartnerCommercialArrangement').where({ id: p.sourceId }).first('billingAccountId', 'cohortId');
+          accountId = arr?.billingAccountId ?? null; cohortId = arr?.cohortId ?? null;
+        }
+        if (accountId) {
+          const a = await q('PartnerBillingAccount').where({ id: accountId }).first('subjectType', 'subjectId');
+          return a ? { subjectType: a.subjectType, subjectId: a.subjectId, usageOnly: true } : null;
+        }
+        if (cohortId) {
+          await q.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner_cohort:${cohortId}`]);
+          const at = new Date();
+          const rows = await q('PartnerCohortMember as m').join('PartnerBillingAccount as a', 'a.id', 'm.billingAccountId').where('m.cohortId', cohortId)
+            .where('a.subjectType', 'gym_owner').where(b => b.whereNull('m.endsAt').orWhere('m.endsAt', '>', at)).orderBy('a.subjectId').select('a.subjectType', 'a.subjectId');
+          return rows.map(r => ({ ...r, usageOnly: true }));
+        }
+        return null;
+      },
       async prepare(q, p) {
         const meter = await q('PartnerUsageMeter').where({ id: String(p.meterId || '') }).first();
         if (!meter) refuse('not_found', 404);

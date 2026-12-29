@@ -95,6 +95,13 @@ const grant = (p, extra = {}) => ({ subjectType: p.subjectType, subjectId: p.sub
 const subsOf = accountId => db('PartnerSubscription').where({ billingAccountId: accountId });
 /** The owner's designation at one gym ends with no successor: that gym is undecided, so account-wide authority is gone. */
 const undecide = async gymId => { await db('PartnerGymBillingOwner').where({ gymId }).whereNull('endsAt').update({ endsAt: new Date() }); partnerPlanService.invalidate(); };
+/** Issue an invoice and pay it in full: recorded and verified by two TEST verifiers, approved by a third. */
+async function payInvoice(invoiceId) {
+  const issued = ok(await api('POST', `${B}/invoices/${invoiceId}/issue`, A.billing)).invoice;
+  const notice = ok(await api('POST', `${B}/invoices/${invoiceId}/payment-notices`, A.verifier, { amountTzs: issued.totalTzs, method: 'bank_transfer', reference: `AUREF${Date.now()}${tag()}`, paidOn: new Date().toISOString().slice(0, 10) }), 201).notice;
+  ok(await api('POST', `${B}/payment-notices/${notice.id}/verify`, A.verifier2, {}));
+  ok(await api('POST', `${B}/payment-notices/${notice.id}/decide`, A.approver, { decision: 'approve' }));
+}
 const settled = p => Promise.race([p.then(() => true, () => true), new Promise(r => setTimeout(() => r(false), 400))]);
 
 function on() {
@@ -141,7 +148,7 @@ before(async () => {
   // A usage-only product: a prepaid pack of a TEST meter, granting no entitlement.
   const key = `au.meter_${tag()}`;
   const m = ok(await api('POST', `${U}/meters`, A.cfgMaker, { key, name: `AU meter ${tag()}`, partnerTypes: ['gym'], unit: 'unit', sourceSystem: 'spec', sourceEventType: 'unit_used' }), 201).meter;
-  made.meters.push(m.id);
+  made.meters.push(m.id); K.meter = m.id;
   const mv = ok(await api('POST', `${U}/meters/${m.id}/versions`, A.cfgMaker, { implementationStatus: 'implemented', billable: true, quantityPrecision: 0, completionRule: 'completed', reconciliationPolicy: 'internal_record' }), 201).version;
   await finance('usage_meter_version_publish', { versionId: mv.id }, { config: true });
   const pack = ok(await api('POST', `${X}/catalogue`, A.cfgMaker, { key: `au.pack_${tag()}`, name: `AU pack ${tag()}`, family: 'engagement', partnerTypes: ['gym'] }), 201).addOn;
@@ -358,4 +365,58 @@ test('P7.0 §2 (8): an existing invoice of an owner who has since lost designati
   ok(await api('POST', `${B}/payment-notices/${notice.id}/decide`, A.approver, { decision: 'approve' }));
   assert.equal((await db('PartnerInvoice').where({ id: invoiceId }).first()).status, 'paid');
   assert.equal((await db('PartnerSubscription').where({ id: s.subscription.id }).first()).status, 'active', 'the obligation it paid for is applied');
+});
+
+// ── Independent re-review (30 Dec 2026): H-1, M-1, M-2, M-3, L-1, L-2 ──────────
+test('P7.0 §2 re-review: no request field switches the check off; debits, resumes, cleared downgrades, restarting amendments, later period ends and account allowances are held to authority', async () => {
+  // H-1: a body field named `authorize` never replaces the check.
+  const some = await owner('some');
+  for (const authorize of [true, {}, 'yes', 1]) {
+    refused(await api('POST', `${B}/subscriptions`, A.billing, { subjectType: 'gym_owner', subjectId: some.subjectId, planVersionId: K.gymPlan, billingPeriod: 'monthly', authorize }));
+    refused(await api('POST', `${B}/subscriptions/trial`, A.billing, { subjectType: 'gym_owner', subjectId: some.subjectId, planVersionId: K.gymPlan, billingPeriod: 'monthly', authorize }));
+    refused(await api('POST', `${X}/orders`, A.billing, { subjectType: 'gym_owner', subjectId: some.subjectId, addOnVersionId: K.capacity, authorize }));
+  }
+  assert.equal((await subsOf(some.accountId)).length, 0);
+  // M-1: a new debit adjustment is a new commitment (one restoring what a reversed payment left owed is not; P5c specs).
+  const none = await owner('none');
+  refused(await fileFinance('debit_adjustment', { subjectType: 'gym_owner', subjectId: none.subjectId, description: 'TEST debit', amountTzs: 5000 }));
+  // L-2: free usage given to one account needs usage-scoped authority; a partly designated owner has it (OD-1).
+  refused(await fileFinance('usage_allowance_set', { meterId: K.meter, sourceType: 'account', sourceId: none.accountId, quantity: 50 }, { config: true }));
+  ok(await fileFinance('usage_allowance_set', { meterId: K.meter, sourceType: 'account', sourceId: some.accountId, quantity: 50 }, { config: true }), 201);
+
+  // A fully designated owner with a paid, active plan and a paid, recurring add-on.
+  const p = await owner('all');
+  const s = ok(await subscribe(p, K.gymPlan), 201);
+  await payInvoice(s.invoice?.id ?? (await db('PartnerInvoice').where({ billingAccountId: p.accountId }).first()).id);
+  assert.equal((await db('PartnerSubscription').where({ id: s.subscription.id }).first()).status, 'active');
+  const o = ok(await order(p, K.capacity), 201);
+  await payInvoice(o.invoice.id);
+  const instanceId = o.instance?.id ?? o.addOn?.id ?? (await db('PartnerAddOnInstance').where({ billingAccountId: p.accountId }).first()).id;
+  ok(await api('POST', `${B}/subscriptions/${s.subscription.id}/cancel`, A.billing, { reason: 'Spec: partner asked to stop' }));
+  ok(await api('POST', `${X}/instances/${instanceId}/cancel`, A.billing, { reason: 'Spec: partner asked to stop' }));
+  // Grants for the amendment checks: one waits for the partner's activation date, one has started on fixed dates.
+  const waiting = await commercial('arrangement_create', { scope: 'account', subjectType: 'gym_owner', subjectId: p.subjectId, kind: 'feature_grant', title: 'Spec waiting grant', terms: { limits: { 'gym.locations': 3 } }, startBasis: 'activation', durationDays: 90 });
+  const running = await commercial('arrangement_create', { scope: 'account', subjectType: 'gym_owner', subjectId: p.subjectId, kind: 'feature_grant', title: 'Spec running grant', terms: { limits: { 'gym.locations': 2 } }, startBasis: 'fixed', startsAt: new Date(Date.now() - 86400000).toISOString(), endsAt: new Date(Date.now() + 60 * 86400000).toISOString() });
+  await undecide(p.gB);
+  // M-2: withdrawing a booked cancellation renews the commitment: refused for an admin as it is for the partner.
+  refused(await api('POST', `${B}/subscriptions/${s.subscription.id}/resume`, A.billing, {}));
+  refused(await api('POST', `${X}/instances/${instanceId}/resume`, A.billing, {}));
+  assert.equal((await db('PartnerSubscription').where({ id: s.subscription.id }).first()).cancelAtPeriodEnd, true, 'still ends at the period end');
+  // L-1: a later period end is more time on the plan; an earlier one is a correction.
+  const end = new Date((await db('PartnerSubscription').where({ id: s.subscription.id }).first()).currentPeriodEnd);
+  refused(await fileFinance('subscription_period_correction', { subscriptionId: s.subscription.id, currentPeriodEnd: new Date(+end + 30 * 86400000).toISOString() }));
+  ok(await fileFinance('subscription_period_correction', { subscriptionId: s.subscription.id, currentPeriodEnd: new Date(+end - 86400000).toISOString() }), 201);
+  // M-3: an amendment restarts the grant from its effective date, so even a title change to a grant that has not started
+  // is held to authority; bringing forward the known end of a grant that has started is not.
+  const soon = new Date(Date.now() + 86400000).toISOString();
+  refused(await fileCommercial('arrangement_amend', { arrangementId: waiting.targetId, changes: { title: 'Spec renamed' }, documentRef: 'SPEC-DOC-4' }, soon));
+  ok(await fileCommercial('arrangement_amend', { arrangementId: running.targetId, changes: { endsAt: new Date(Date.now() + 10 * 86400000).toISOString() }, documentRef: 'SPEC-DOC-5' }, soon), 201);
+  // Clearing a booked downgrade keeps the higher price: refused for an admin without the owner's authority.
+  await designate(p.gB, p.subjectId);
+  ok(await api('POST', `${B}/subscriptions/${s.subscription.id}/resume`, A.billing, {}));
+  const low = await plan('gym', { monthly: 10000 }, 30, { 'gym.locations': 1 });
+  ok(await api('POST', `${B}/subscriptions/${s.subscription.id}/scheduled-change`, A.billing, { planVersionId: low }));
+  await undecide(p.gB);
+  refused(await api('POST', `${B}/subscriptions/${s.subscription.id}/scheduled-change`, A.billing, { planVersionId: null }));
+  assert.equal((await db('PartnerSubscription').where({ id: s.subscription.id }).first()).pendingPlanVersionId, low, 'the booked downgrade stands');
 });
