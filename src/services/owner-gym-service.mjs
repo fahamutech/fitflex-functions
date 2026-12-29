@@ -9,6 +9,7 @@ import { hashPassword } from '../auth/password-credentials.mjs';
 import { normalizePhone } from '../shared/identifiers.mjs';
 import { checkMediaFields, storedMedia } from '../shared/media-src.mjs';
 import { trainerMedia, PROFILE_LIMITS } from './trainer-service.mjs';
+import { isDirectoryOnly } from '../shared/gym-state.mjs';
 
 // Gym photos are shown to every member: data URI or our own storage path only (media-src.mjs).
 // At most GYM_MAX_IMAGES of each, counted before anything is decoded. A gym stored with more before
@@ -201,6 +202,8 @@ export function createOwnerGymService({ gyms, users, trainers, invoices, auditLo
     if (!ids.includes(gymId)) return { error: 'not_your_gym', status: 403 };
     const prior = gyms.find(g => g.id === gymId);
     if (!prior) return { error: 'gym_not_found', status: 404 };
+    // A listing its owner has claimed is not a partner yet: it has no prices to set, and FitFlex keeps its public details.
+    if (isDirectoryOnly(prior)) return { error: 'gym_not_active_yet', status: 409 };
     // The classification is FitFlex's, set after inspection: an owner may
     // propose one when adding a gym, but never change it afterwards. A gym
     // leaving free-online mode goes back to Standard until FitFlex classifies it.
