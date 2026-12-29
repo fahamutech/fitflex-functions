@@ -1123,9 +1123,21 @@ export function createPartnerBillingService({
       },
     },
     debit_adjustment: {
-      // Re-review M-1: a new debit is a new commitment, like a one-time charge. What a reversed payment left owed (named by
-      // reversalNoticeId) is an existing obligation being restored, and is not refused.
-      commitment: (q, prepared) => (prepared.payload.reversalNoticeId ? null : accountSubject(q, prepared.billingAccountId)),
+      // Re-review M-1: a new debit is a new commitment, like a one-time charge. Restoring what a reversed payment left owed
+      // (named by reversalNoticeId) is an existing obligation and is not refused, up to what that reversal left owed less
+      // the debits already raised for it; anything beyond that needs the owner's authority.
+      commitment: async (q, prepared) => {
+        const p = prepared.payload;
+        if (p.reversalNoticeId) {
+          const rc = await q('PartnerReversalReconciliation').where({ noticeId: p.reversalNoticeId, billingAccountId: prepared.billingAccountId }).first('consumedCreditTzs', 'creditNoteHoldTzs', 'creditNoteConsumedTzs');
+          const owed = n(rc?.consumedCreditTzs) + n(rc?.creditNoteHoldTzs) + n(rc?.creditNoteConsumedTzs);
+          const raised = await q('PartnerFinancialAdjustment as fa').join('PartnerCharge as c', 'c.id', 'fa.chargeId')
+            .where({ 'fa.noticeId': p.reversalNoticeId, 'fa.kind': 'debit_adjustment', 'fa.status': 'applied' }).whereNotIn('c.status', ['cancelled', 'void'])
+            .sum({ s: 'fa.amountTzs' }).first();
+          if (n(p.amountTzs) <= owed - n(raised?.s)) return null;
+        }
+        return accountSubject(q, prepared.billingAccountId);
+      },
       async prepare(q, p) {
         const description = str(p.description, 200);
         if (!description) refuse('invalid_field', 400, { field: 'description' });
