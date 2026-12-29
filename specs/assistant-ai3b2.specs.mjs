@@ -121,6 +121,16 @@ test('partnership enquiries: acknowledged and pointed to the support route; no p
   assert.notEqual(terms.customer.kind, 'answer'); assert.doesNotMatch(said(terms).text, /\d/);
   // A member's own insurance question is still the sensitive topic, not a partnership.
   assert.notEqual(ask('Am I insured if I get injured at a gym?', { role: 'member' }).customer.kind, 'enquiry');
+  // An equipment supplier is not a gym: vendor or partnership is an open business decision, so the person is asked which
+  // describes the business (both are among the choices), and is never answered with how a gym joins.
+  for (const q of ['We supply gym equipment, can we partner with FitFlex?', 'We are a fitness equipment supplier and want to work with you']) {
+    const r = ask(q); const s = said(r);
+    assert.deepEqual([r.customer.kind, r.customer.about], ['clarify', 'business'], q);
+    assert.ok(s.journeys.some(j => j.code === 'vendor') && s.journeys.some(j => j.code === 'other_partnership'));
+  }
+  // A vendor who sells to people is still the vendor journey; naming equipment does not make a member a supplier.
+  assert.equal(ask('I want to sell fitness equipment on FitFlex').customer.article?.articleKey, 'become-vendor');
+  assert.notEqual(ask('Does my gym have good equipment?', { role: 'member' }).customer.kind, 'enquiry');
   // Business registration and corporate wellness are told apart.
   assert.equal(ask('How do I register my business as a gym?').customer.article?.articleKey, 'owner-join');
   assert.equal(ask('Is FitFlex available as a staff wellness benefit?').customer.article?.articleKey, 'corporate-what');

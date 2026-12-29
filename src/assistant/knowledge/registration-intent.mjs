@@ -47,6 +47,9 @@ const PARTNER = /\b(partnership|partnerships|partnering|partner with|partner up|
 const HOSPITALITY = /\b(hotel|hotels|lodge|lodges|resort|resorts|guest ?house|guest ?houses|hostel|hostels|serviced apartments?|hospitality)\b/;
 const GUESTS = /\b(our|my) (hotel )?guests\b/;
 const INSURER = /\b(insurance (company|firm|provider|business)|insurer|insurers|underwriter)\b/;
+// AI-3B.2 (§6): a business that SUPPLIES gyms or the trade (equipment, machines, flooring) is not a gym and not a shop vendor.
+// Whether it is a vendor or a partnership is a business decision; until it is taken, it is a partnership enquiry.
+const SUPPLIER = /\b(supply|supplies|supplying|supplier|suppliers|distribute|distributes|distributor|distributors|manufacture|manufactures|manufacturer|manufacturers|wholesale|wholesaler|wholesalers|import|importer|importers)\b.{0,40}\b(equipment|machines|machinery|treadmills?|weights|flooring|gear|kit)\b|\b(equipment|machine) (supplier|suppliers|distributor|distributors|manufacturer|manufacturers|company|business)\b/;
 const EVENTS = /\b(organi[sz]e|organi[sz]es|organi[sz]ing|organi[sz]er|organi[sz]ers|host|hosts|hosting|put on|stage)\b.{0,30}\b(event|events|marathon|marathons|race|races|run|runs|tournament|tournaments|competition|competitions)\b/;
 const SIGN_UP = /\bsign (me|us|him|her|them|(my|our|the|a|an) [a-z]+( [a-z]+)?) up\b|\bget (started|on board|onboard|onboarded)\b|\bonboard(ing)?\b/;
 const SUPPLY = /\b(supply|supplies|supplier|suppliers|distribute|distributor|distributors|manufacture|manufacturer|manufacturers|wholesale|wholesaler|import|importer)\b/;
@@ -86,15 +89,19 @@ export function readRegistration({ query, frame, understood = null, role = null 
   const hospitality = frame.speaker === 'hotel' || (HOSPITALITY.test(t) && self) || GUESTS.test(t);
   const insurer = frame.speaker === 'insurance' || (INSURER.test(t) && self);
   const events = EVENTS.test(t) && self;
+  const supplier = SUPPLIER.test(t) && self;
   const orgAsks = ORG_SELF.test(t) && ORG_ASKS.test(t);
   // AI-3B.2: a corporate wellness term names the corporate product whoever asks ("Is FitFlex available as a staff wellness benefit?").
-  if (!(wantsOn || orgBenefit || hospitality || insurer || events || orgAsks || CORPORATE.test(t))) return null;
+  if (!(wantsOn || orgBenefit || hospitality || insurer || events || supplier || orgAsks || CORPORATE.test(t))) return null;
   // A price, a fee, a discount, a promise of acceptance, or any intention Flexi has no approved knowledge for by design.
   if (PROMISE.test(t) || PRICE.test(t) || (frame.restricted ?? []).length) return { kind: 'no_commitment' };
   if (CONTACT.test(t)) return { kind: 'no_route' };
   if (hospitality) return { kind: 'unconfirmed', journey: 'hospitality' };
   if (insurer) return { kind: 'unconfirmed', journey: 'insurance' };
   if (events) return { kind: 'unconfirmed', journey: 'events' };
+  // Vendor (sells in the shop) or partnership (supplies gyms)? The business has not decided, and the sentence does not say:
+  // the person is asked which describes the business, and both choices are among the six.
+  if (supplier) return { kind: 'business_unclear' };
 
   const things = (frame.objects ?? []).filter(o => !SUBJECTS.has(o) && !(verifying && o === 'badge'));
   if (things.length) return null; // about something else (a pass, a challenge, an order): the general rules read it

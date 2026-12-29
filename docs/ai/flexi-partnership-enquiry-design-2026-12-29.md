@@ -13,6 +13,7 @@ invented: where the business has not confirmed something, the wording says so.
 | "We organise marathons, can we partner with you?" | Same | Same |
 | "Who do I contact about a partnership?" | Thanks them and names the support page as the way to reach FitFlex; says it has no other contact to give | No approved contact exists |
 | "What commission would a hotel partner get?" | Declines: no price, fee or term is given, and the support page is offered | Commercial terms are never stated |
+| "We supply gym equipment, can we partner with FitFlex?" | Asks which of six describes the business; "Fitness product or equipment vendor" and "Other partnership enquiry" are both offered | Vendor or partnership is an open business decision (PE-3) |
 | "My gym wants to join" / "I want to become a trainer" / "I want to sell on FitFlex" / "FitFlex for our staff" | The existing journey for that role (draft articles `owner-join`, `become-trainer`, `become-vendor`, `corporate-what`) | These journeys exist in the app |
 | "I want to register my business" (nothing says which kind) | Asks which of six describes the business | Owner decision, AI-3B |
 
@@ -33,7 +34,7 @@ nothing and sends nothing.
 | Corporate organisations | Company enquiry | Draft `corporate-what` | Pricing stays "to confirm"; no figure is stated |
 | Hotels and hospitality | Support page | Proposed `partnership-hotel` | Is there a hotel offer? Does a hotel with its own gym use the gym journey? |
 | Insurers | Support page | Proposed `partnership-insurer` | Is an insurer partnership intended? Legal review of any insurance wording |
-| Equipment suppliers | Vendor journey if they sell to people; otherwise support page | Proposed `partnership-equipment-supplier` | **Vendor or partnership?** May FitFlex introduce suppliers to gyms? |
+| Equipment suppliers | Asked which describes the business (vendor, or another partnership enquiry); never answered as a gym | Proposed `partnership-equipment-supplier` | **Vendor or partnership?** May FitFlex introduce suppliers to gyms? |
 | Event organisers | Support page | Proposed `partnership-event-organiser` | Is organiser onboarding open, by invitation or case by case? |
 | Other strategic partnerships | Support page | Proposed `partnership-other`, `partnership-enquiry` | Which categories may be named |
 
