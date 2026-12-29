@@ -1,16 +1,20 @@
 // Gym directory Phase 6 · what members say about a gym that is only listed (GYM_DEMAND, off by default; docs/gym-demand.md).
-//   - "I want this gym on FitFlex": one request per member and gym, changed or taken back at any time. Staff see numbers,
-//     never who asked. A member who ticked "tell me" gets one message when the gym opens as a partner.
+//   - "I want this gym on FitFlex": one request per member and gym, changed or taken back at any time. Directory staff see
+//     how many asked, and can open the list of who (owner's decision, 2026-12-29); each look is in the audit log. The gym's
+//     owner sees how many and what they want, never who, and nothing below OWNER_MIN_REQUESTS, where a number could point at
+//     one person. "Tell me" brings one message when the gym opens as a partner.
 //   - "something here is wrong": goes to a staff list. It never changes the listing by itself.
 // Only listings the public can see can be asked for or reported; nothing here says whether a hidden one exists.
 import { randomUUID } from 'node:crypto';
-import { COMMERCIAL, LISTING } from '../shared/gym-state.mjs';
+import { COMMERCIAL, LISTING, ORIGIN } from '../shared/gym-state.mjs';
 import { DIRECTORY, mayContributeListings, needsScope } from '../shared/directory-access.mjs';
 import { notificationText } from '../shared/notification-texts.mjs';
 
 export const INTERESTS = Object.freeze(['fitflex_pass', 'gym_plans', 'classes', 'personal_training', 'corporate_wellness']);
 export const REPORT_KINDS = Object.freeze(['wrong_details', 'closed', 'moved', 'duplicate', 'other']);
 export const REPORT_STATUSES = Object.freeze(['open', 'done', 'dismissed']);
+/** Below this, an owner is told only that there are few: with one or two requests, a number is almost a name. */
+export const OWNER_MIN_REQUESTS = 5;
 const TEXT_MAX = 500; const PAGE = 25; const OPEN_REPORTS_MAX = 20;
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const iso = v => (v ? new Date(v).toISOString() : null);
@@ -65,7 +69,7 @@ export function createGymDemandService({ db, enabled = () => false, notify = asy
 
   // ── Staff ─────────────────────────────────────────────────────────────────
   const staff = actor => (!enabled() ? off() : mayContributeListings(actor) ? null : needsScope(DIRECTORY));
-  /** Most wanted first. Counts only: no list of who asked exists, here or in any export. */
+  /** Most wanted first. Counts only; who asked is `people`, one gym at a time. */
   async function demand({ query = {}, actor }) {
     const no = staff(actor);
     if (no) return no;
@@ -82,6 +86,23 @@ export function createGymDemandService({ db, enabled = () => false, notify = asy
       gyms: rows.map(g => ({ id: g.id, name: g.name, area: { region: g.region ?? null, district: g.district ?? null }, claimed: g.ownershipStatus === 'claimed', stage: { none: 'listed', onboarding: 'setup', active: 'live', suspended: 'paused' }[g.commercialStatus], requests: g.requests, wantToKnow: g.wantToKnow, interests: Object.fromEntries(INTERESTS.map(i => [i, g[`i_${i}`]])) })),
       total: totals.gyms, requests: totals.requests, page, limit: PAGE,
     };
+  }
+  /** The gym and the records merged into it: a request on any of them stands for this gym. */
+  const recordsOf = id => db('Gym').where({ id }).orWhere({ mergedIntoGymId: id }).select('id');
+  /** Who asked for one gym, newest first, each member once. Names only, no contact details. Every look is recorded. */
+  async function people({ id, query = {}, actor }) {
+    const no = staff(actor);
+    if (no) return no;
+    const gym = await db('Gym').where({ id: String(id) }).whereNull('mergedIntoGymId').first('id', 'name');
+    if (!gym) return fail('gym_not_found', 404);
+    const page = pageOf(query);
+    const each = db('GymRequest').whereIn('gymId', recordsOf(gym.id)).distinctOn('userId').orderBy([{ column: 'userId' }, { column: 'updatedAt', order: 'desc' }]).select('userId', 'interests', 'notify', 'createdAt').as('r');
+    const [rows, [{ n }]] = await Promise.all([
+      db(each).join('User as u', 'u.id', 'r.userId').orderBy('r.createdAt', 'desc').orderBy('r.userId').limit(PAGE).offset((page - 1) * PAGE).select('r.*', 'u.displayName'),
+      db('GymRequest').whereIn('gymId', recordsOf(gym.id)).countDistinct({ n: 'userId' }),
+    ]);
+    await db('AuditLog').insert({ id: randomUUID(), at: now(), actor: actor.sub, action: 'gym_requests_people_viewed', target: gym.id, reason: null, before: null, after: JSON.stringify({ page, shown: rows.length }) });
+    return { gym, people: rows.map(r => ({ id: r.userId, name: r.displayName ?? null, interests: r.interests ?? [], notify: r.notify, askedAt: iso(r.createdAt) })), total: Number(n), page, limit: PAGE };
   }
   async function reports({ query = {}, actor }) {
     const no = staff(actor);
@@ -113,6 +134,29 @@ export function createGymDemandService({ db, enabled = () => false, notify = asy
     });
   }
 
+  // ── The gym's owner ───────────────────────────────────────────────────────
+  /**
+   * For each directory gym I own that is not open yet: how many members asked and what they want. Never who, and no figure
+   * while they are few. Once the gym sells on FitFlex nobody can ask for it any more, so it is left out.
+   */
+  async function ownerDemand({ actor }) {
+    if (!enabled()) return off();
+    const owner = await db('User').where({ id: actor.sub, userType: 'gym_operator' }).first('gymId', 'gymIds');
+    const ids = [...new Set([...(owner?.gymIds ?? []), owner?.gymId].filter(Boolean))];
+    if (!ids.length) return { gyms: [], minimum: OWNER_MIN_REQUESTS };
+    const rows = await db('Gym as g').whereIn('g.id', ids).where({ 'g.listingOrigin': ORIGIN.DIRECTORY }).whereIn('g.commercialStatus', [COMMERCIAL.NONE, COMMERCIAL.ONBOARDING]).whereNull('g.mergedIntoGymId')
+      .joinRaw('LEFT JOIN "Gym" w ON w.id = g.id OR w."mergedIntoGymId" = g.id').joinRaw('LEFT JOIN "GymRequest" r ON r."gymId" = w.id')
+      .groupBy('g.id').orderBy('g.name').orderBy('g.id')
+      .select('g.id', 'g.name', db.raw('count(DISTINCT r."userId")::int AS requests'), ...INTERESTS.map(i => db.raw(`count(DISTINCT r."userId") FILTER (WHERE ? = ANY(r.interests))::int AS ??`, [i, `i_${i}`])));
+    return {
+      gyms: rows.map((g) => {
+        const few = g.requests < OWNER_MIN_REQUESTS;
+        return { id: g.id, name: g.name, few, requests: few ? null : g.requests, interests: few ? null : Object.fromEntries(INTERESTS.map(i => [i, g[`i_${i}`]])) };
+      }),
+      minimum: OWNER_MIN_REQUESTS,
+    };
+  }
+
   // ── When the gym opens as a partner ───────────────────────────────────────
   /** One message each, only to those who asked for it. Marked first, so running it twice never tells anyone twice. */
   async function opened(gym) {
@@ -125,5 +169,5 @@ export function createGymDemandService({ db, enabled = () => false, notify = asy
     return people.length;
   }
 
-  return { mine, ask, takeBack, report, demand, reports, handle, opened };
+  return { mine, ask, takeBack, report, demand, people, reports, handle, ownerDemand, opened };
 }
