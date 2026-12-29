@@ -38,7 +38,9 @@ export function createDbLedger(knex) {
         const granted = Math.min(mayMake, maxRequests - now.requests, ratePerMinute - now.requestsLastMinute);
         if (now.spentUsd + now.reservedUsd + worstCaseUsd > capUsd + 1e-9) return { ok: false, reason: 'spending_cap_reached' };
         const id = `amu_${randomUUID()}`;
-        await trx('AssistantModelUsage').insert({ id, state: 'reserved', purpose: SAFE.test(record.purpose ?? '') ? record.purpose : 'lab', environment: record.environment, provider: record.provider, model: record.model,
+        // AI-3B.3 (§2): one approved question, once. Checked under the lock, and held by a unique index as well.
+        if (record.trialRef && await trx('AssistantModelUsage').where({ trialRef: record.trialRef }).first('id')) return { ok: false, reason: 'already_sent' };
+        await trx('AssistantModelUsage').insert({ id, state: 'reserved', trialRef: record.trialRef ?? null, purpose: SAFE.test(record.purpose ?? '') ? record.purpose : 'lab', environment: record.environment, provider: record.provider, model: record.model,
           contract: record.contract, questionSha256: record.questionSha256, questionChars: record.questionChars, locale: record.locale === 'sw' ? 'sw' : 'en',
           candidateCount: (record.candidateKeys ?? []).length, reservedUsd: round6(worstCaseUsd), reservedAttempts: granted });
         return { ok: true, id, attempts: granted };
@@ -49,6 +51,7 @@ export function createDbLedger(knex) {
       const outcome = record.decision ?? record.reason ?? null;
       await knex('AssistantModelUsage').where({ id, state: 'reserved' }).update({ state: 'settled', actualUsd: round6(Math.max(actualUsd, 0)),
         inputTokens: record.inputTokens ?? null, cachedInputTokens: record.cachedInputTokens ?? null, outputTokens: record.outputTokens ?? null, attempts: record.attempts ?? null,
+        ...(record.outcomes ? { succeededAttempts: record.outcomes.succeeded, failedAttempts: record.outcomes.failed, timedOutAttempts: record.outcomes.timedOut, unresolvedAttempts: record.outcomes.unresolved } : {}),
         latencyMs: record.latencyMs ?? null, outcome: typeof outcome === 'string' && SAFE.test(outcome) ? outcome : null, articleKey: record.articleKey ?? null,
         offeredKeys: record.offeredKeys?.length ? JSON.stringify(record.offeredKeys) : null, requestId: typeof record.requestId === 'string' ? record.requestId.slice(0, 80) : null });
     },

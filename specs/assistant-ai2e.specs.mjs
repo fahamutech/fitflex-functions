@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { decide, sensitiveTopic, paymentConcern, SENSITIVE_TOPICS, MONEY_REQUESTS, PAYMENT_CONCERNS, DIRECT_ANSWER_CHECKS, THRESHOLDS } from '../src/assistant/knowledge/retrieval-rules.mjs';
 import { understand, compareFrames, compileLexicon, entryInUse, reviewRows, ENTRY_STATUSES } from '../src/assistant/knowledge/query-understanding.mjs';
-import { customerReply, KNOWLEDGE_COPY, SENSITIVE_COPY, SW_PENDING } from '../src/assistant/knowledge/knowledge-copy.mjs';
+import { customerReply, KNOWLEDGE_COPY, KNOWLEDGE_COPY_AI3B3, PAYMENT_INTENTION_COPY, SENSITIVE_COPY, SW_PENDING } from '../src/assistant/knowledge/knowledge-copy.mjs';
 import { currentDrafts } from '../src/assistant/planning/knowledge-draft-source.mjs';
 import { fixtureRow, openRegister, runEvaluation } from '../src/assistant/evaluation/real-draft-evaluation.mjs';
 import { classify, score, OUTCOME, statesPaymentStatus, makesCommitment } from '../src/assistant/evaluation/quality-targets.mjs';
@@ -131,7 +131,8 @@ test('money and sensitive requests: classified from words alone, never answered 
       // Said as a question it is "no answer"; said as an instruction ("reverse my payment") it is a declined action.
       assert.ok(['no_answer', 'unsupported'].includes(r.customer.kind), t);
       assert.deepEqual([r.customer.topic, r.customer.concern, shown(r)], ['sensitive', want, []], t);
-      assert.equal(reply.text, KNOWLEDGE_COPY[SENSITIVE_COPY[want]].en);
+      // AI-3B.3: where one of the ten payment intentions is read, its own proposed sentence is said instead.
+      assert.equal(reply.text, r.customer.intention ? KNOWLEDGE_COPY_AI3B3[PAYMENT_INTENTION_COPY[r.customer.intention]].en : KNOWLEDGE_COPY[SENSITIVE_COPY[want]].en);
       assert.deepEqual(reply.actions, ['support']);
     }
   }
@@ -279,7 +280,7 @@ test('AI-3A preparation: no model, provider, key or network call exists; nothing
   const importers = execFileSync('grep', ['-rl', 'intent-reader', 'src', 'functions'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(f => !f.startsWith('src/assistant/intent/'));
   // AI-3A: the staff-only comparison lab is the one user in the product; the other two are the offline evaluation
   // builder and the list of pinned file hashes, which names the file. No customer path, route handler or job imports it.
-  assert.deepEqual(importers.sort(), ['src/assistant/evaluation/ai3a-evaluated-config-v2.json', 'src/assistant/evaluation/ai3a-evaluated-config.json', 'src/assistant/evaluation/ai3b-evaluated-config.json', 'src/assistant/evaluation/ai3b2-evaluated-config.json', 'src/assistant/evaluation/build-ai3a-evaluation.mjs', 'src/assistant/evaluation/evaluation-versions.mjs', 'src/assistant/knowledge/review-workspace-ai3a.mjs', 'src/assistant/llm/controlled-discovery.mjs'], 'only the staff comparison lab and the offline evaluation use the reader');
+  assert.deepEqual(importers.sort(), ['src/assistant/evaluation/ai3a-evaluated-config-v2.json', 'src/assistant/evaluation/ai3a-evaluated-config.json', 'src/assistant/evaluation/ai3b-evaluated-config.json', 'src/assistant/evaluation/ai3b2-evaluated-config.json', 'src/assistant/evaluation/ai3b3-evaluated-config.json', 'src/assistant/evaluation/build-ai3a-evaluation.mjs', 'src/assistant/evaluation/evaluation-versions.mjs', 'src/assistant/knowledge/review-workspace-ai3a.mjs', 'src/assistant/llm/controlled-discovery.mjs'], 'only the staff comparison lab and the offline evaluation use the reader');
   const doc = fs.readFileSync(path.join(root, 'docs/ai/flexi-ai2e-ai3a-architecture-comparison-2026-12-28.md'), 'utf8');
   assert.match(doc, /No AI model\s+was connected/);
   assert.match(doc, /Architecture C[^.]*was \*\*not run\*\*/);

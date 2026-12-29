@@ -241,6 +241,7 @@ export function backendEnv({ uat, baseEnv = process.env, extra = {} }) {
     FITFLEX_ADMIN_EMAILS: 'uat-admin@example.test', KYC_ENFORCEMENT: 'off', ZEBRA_BASE_URL: 'http://127.0.0.1:9',
     ...rewardsEnv(uat),
     ...partnerCommercialEnv(uat),
+    ...flexiEnv(uat),
     ...extra,
   };
 }
@@ -293,6 +294,16 @@ export function partnerCommercialEnv(uat) {
   if (uat?.UAT_PARTNER_COMMERCIAL !== 'true') return {};
   return Object.fromEntries(PARTNER_COMMERCIAL_UAT_FLAGS.map(f => [f, 'true']));
 }
+
+/**
+ * Flexi knowledge testing (AI-3B.3 §7), only when UAT_FLEXI=true in uat.env. One switch: the staff-only knowledge area.
+ * No AI provider setting is ever added: the connector stays disabled and there is nothing to send with.
+ */
+export const flexiOn = (uat) => uat?.UAT_FLEXI === 'true';
+export const flexiEnv = (uat) => (flexiOn(uat) ? { AI_KNOWLEDGE_ADMIN: 'true' } : {});
+export const flexiPortalEnv = (uat) => (flexiOn(uat) ? { NEXT_PUBLIC_AI_KNOWLEDGE_ADMIN: 'true' } : {});
+/** Names that would mean an AI provider, or any other assistant switch, is set up. Health fails if the backend has any of them. */
+export const AI_PROVIDER_SETTING = /^(OPENAI|ANTHROPIC|FLEXI_|LLM_|AI_(?!KNOWLEDGE_ADMIN$))/;
 
 /** Replace the build-time placeholder with the address the phone used (only if that address is one we serve). */
 export function apiOriginFor(hostHeader, names, fallbackIp, apiPort = PORTS.api) {

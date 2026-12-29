@@ -89,6 +89,27 @@ export const KNOWLEDGE_COPY_AI3B2 = Object.freeze({
   registerNotPerformed: pending('I can\'t register you from here, and nothing has been registered. You register yourself in the FitFlex app. Which of these describes you?'),
 });
 
+// AI-3B.3 (§5) · one sentence set for each of the ten payment intentions (payment-intention.mjs). PROPOSED wording:
+// Finance, Operations and a native reviewer decide it; nobody has approved a word. It replaces, for these ten, the
+// AI-2D3 / AI-2E sentences above, which stay as the record of what was proposed before. Refunds are mentioned only where
+// the person asked about one. None states a status, promises anything, gives a time, or asks for a code or card details.
+export const KNOWLEDGE_COPY_AI3B3 = Object.freeze({
+  payStatus: pending('I can\'t confirm a payment from this chat. If money has left your account but you have no confirmation, please don\'t pay again. Contact FitFlex support through the support page.'),
+  payDeducted: pending('I can\'t see from this chat whether money left your account. Check the message or statement from your mobile money provider or bank. If it shows a deduction, please don\'t pay again, and contact FitFlex support through the support page.'),
+  payFailed: pending('I can\'t see from this chat why a payment did not go through. Before you try again, check that no money left your account. If it did, please don\'t pay again, and contact FitFlex support through the support page.'),
+  payPending: pending('I can\'t see the state of a payment from this chat. While it shows as pending, please don\'t pay again for the same thing. If it stays pending, contact FitFlex support through the support page.'),
+  payNotActivated: pending('I can\'t see your pass or your payment from this chat. If money has left your account but your pass is not active, please don\'t pay again. Contact FitFlex support through the support page.'),
+  payDuplicate: pending('I can\'t see from this chat what was charged. If your messages show more than one deduction, please don\'t pay again. Keep the messages from your mobile money provider or bank, and contact FitFlex support through the support page.'),
+  payRefundRequest: pending('I can\'t start or approve a refund from this chat, and none has been requested. To ask for one, contact FitFlex support through the support page.'),
+  payRefundStatus: pending('I can\'t see refunds from this chat, so I can\'t say where yours stands or when it will arrive. Please contact FitFlex support through the support page.'),
+  payReversal: pending('I can\'t reverse or move a payment from this chat, and nothing has been reversed. Contact FitFlex support through the support page. Your mobile money provider or bank can also tell you what they can do.'),
+  payUnauthorised: pending('I can\'t see or stop payments from this chat. If a payment was made that you did not make, contact your mobile money provider or bank straight away, then tell FitFlex support through the support page. Never share your PIN or a one-time code.'),
+});
+export const PAYMENT_INTENTION_COPY = Object.freeze({
+  payment_status: 'payStatus', money_deducted: 'payDeducted', failed_payment: 'payFailed', pending_payment: 'payPending', missing_activation: 'payNotActivated', duplicate_deduction: 'payDuplicate',
+  refund_request: 'payRefundRequest', refund_status: 'payRefundStatus', reversal_request: 'payReversal', unauthorised_transaction: 'payUnauthorised',
+});
+
 /** payment concern (retrieval-rules.mjs `paymentConcern`) → the sentence set for it. */
 export const PAYMENT_COPY = Object.freeze({
   payment_pending: 'paymentPending', payment_failed: 'paymentFailed', duplicate_deduction: 'paymentDuplicate', missing_payment_confirmation: 'paymentNoConfirmation',
@@ -120,7 +141,7 @@ const PLAN = Object.freeze({
  */
 export function customerReply(customer) {
   const locale = customer.locale === 'sw' ? 'sw' : 'en';
-  const say = key => (KNOWLEDGE_COPY[key] ?? KNOWLEDGE_COPY_AI3B[key] ?? KNOWLEDGE_COPY_AI3B2[key])[locale];
+  const say = key => (KNOWLEDGE_COPY[key] ?? KNOWLEDGE_COPY_AI3B[key] ?? KNOWLEDGE_COPY_AI3B2[key] ?? KNOWLEDGE_COPY_AI3B3[key])[locale];
   if (customer.kind === 'answer') {
     const a = customer.article;
     const notice = customer.notice === 'english_only' ? say('englishOnly') : null;
@@ -152,6 +173,10 @@ export function customerReply(customer) {
     return { kind: 'clarify', locale, text: say(customer.offer === 'support' ? 'problemSupport' : options.length === 1 ? 'clarifyOne' : 'clarifyMany'), notice: null, article: null, options, actions: ['support'] };
   }
   const plan = PLAN[customer.kind] ?? PLAN.no_answer;
+  // AI-3B.3 · a payment question whose intention was read: the sentence for that intention, always with the support page.
+  if (Object.hasOwn(PAYMENT_INTENTION_COPY, customer.intention ?? '') && ['no_answer', 'unsupported', 'not_available', 'unavailable_now'].includes(customer.kind)) {
+    return { kind: customer.kind, locale, text: say(PAYMENT_INTENTION_COPY[customer.intention]), notice: null, article: null, options: [], actions: ['support'] };
+  }
   // A payment question Flexi cannot answer: the conservative wording for that kind of concern, with the support
   // destination. An unrecognised concern gets the general payment sentence.
   if (customer.topic === 'payment' && ['no_answer', 'not_available', 'unavailable_now'].includes(customer.kind)) {

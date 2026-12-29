@@ -45,6 +45,8 @@ export function readResponse({ status, json, headers = {} }) {
   const requestId = typeof rid === 'string' ? rid.slice(0, 80) : null;
   const u = json?.usage ?? {};
   const cached = num(u.input_tokens_details?.cached_tokens);
+  // The model that really answered, by the provider's own word. A trial stops when it is not the approved one.
+  const servedModel = typeof json?.model === 'string' ? json.model.slice(0, 80) : null;
   const usage = { inputTokens: Math.max(num(u.input_tokens) - cached, 0), cachedInputTokens: cached, outputTokens: num(u.output_tokens) };
   if (status !== 200) {
     const type = typeof json?.error?.type === 'string' ? json.error.type : typeof json?.error?.code === 'string' ? json.error.code : 'unknown_error';
@@ -52,12 +54,12 @@ export function readResponse({ status, json, headers = {} }) {
     const retryAfterMs = Number(headers['retry-after-ms'] ?? Number(headers['retry-after']) * 1000);
     const told = String(headers['x-should-retry'] ?? '').toLowerCase();
     const retryable = !quota && told !== 'false' && (status === 429 || status === 500 || status === 502 || status === 503 || status === 504);
-    return { ok: false, reason: quota ? 'provider_spend_cap' : `http_${status}_${type}`.slice(0, 60), retryable, retryAfterMs: Number.isFinite(retryAfterMs) ? Math.min(retryAfterMs, 10000) : null, usage, requestId };
+    return { ok: false, reason: quota ? 'provider_spend_cap' : `http_${status}_${type}`.slice(0, 60), retryable, retryAfterMs: Number.isFinite(retryAfterMs) ? Math.min(retryAfterMs, 10000) : null, usage, requestId, servedModel };
   }
-  if (json?.status !== 'completed') return { ok: false, reason: `status_${String(json?.status ?? 'unknown').slice(0, 30)}_${String(json?.incomplete_details?.reason ?? '').slice(0, 30)}`, retryable: false, retryAfterMs: null, usage, requestId };
+  if (json?.status !== 'completed') return { ok: false, reason: `status_${String(json?.status ?? 'unknown').slice(0, 30)}_${String(json?.incomplete_details?.reason ?? '').slice(0, 30)}`, retryable: false, retryAfterMs: null, usage, requestId, servedModel };
   const parts = (Array.isArray(json.output) ? json.output : []).filter(o => o?.type === 'message').flatMap(o => (Array.isArray(o.content) ? o.content : []));
-  if (parts.some(p => p?.type === 'refusal')) return { ok: false, reason: 'refusal', retryable: false, retryAfterMs: null, usage, requestId };
+  if (parts.some(p => p?.type === 'refusal')) return { ok: false, reason: 'refusal', retryable: false, retryAfterMs: null, usage, requestId, servedModel };
   const texts = parts.filter(p => p?.type === 'output_text' && typeof p.text === 'string');
-  if (texts.length !== 1) return { ok: false, reason: 'no_single_text_block', retryable: false, retryAfterMs: null, usage, requestId };
-  return { ok: true, text: texts[0].text, usage, requestId };
+  if (texts.length !== 1) return { ok: false, reason: 'no_single_text_block', retryable: false, retryAfterMs: null, usage, requestId, servedModel };
+  return { ok: true, text: texts[0].text, usage, requestId, servedModel };
 }

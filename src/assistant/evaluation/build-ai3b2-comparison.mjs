@@ -15,6 +15,8 @@ import { syntheticCollection } from './synthetic-evaluation-collection.mjs';
 import { OPENAI } from '../llm/providers/openai.mjs';
 import { ANTHROPIC } from '../llm/providers/anthropic.mjs';
 
+// AI-3B.3: FROZEN. The payment rules changed after this comparison was written, so it is history, held by hash in a spec.
+console.error('The AI-3B.2 comparison is history (frozen by AI-3B.3) and is not written again. See trial-comparison.mjs.'); process.exit(1);
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const DOC = 'docs/ai/flexi-ai3b2-six-configurations-2026-12-29.md'; const OUT = 'src/assistant/evaluation/ai3b2-comparison.json';
 const read = rel => (fs.existsSync(path.join(ROOT, rel)) ? fs.readFileSync(path.join(ROOT, rel), 'utf8') : null);

@@ -13,22 +13,27 @@
 //   de-duplication every event has a key made of the class, the session, the turn number and the event type. The same
 //                  turn sent twice (a retry, a double tap, an interrupted request sent again) is stored once. A refresh
 //                  starts a new session, which is an empty opening until a question is asked.
-//   traffic class  customer · staff_simulation · uat_tester · automated_test · independent_evaluation ·
+//   traffic class  customer · staff_simulation · uat_tester · automated_test · provider_evaluation · independent_evaluation ·
 //                  synthetic_fixture. They are never added together. Flexi has no customer route, so "customer" is empty.
 //   identified user  a signed-in account. An anonymous visitor is counted as a SESSION, never as a person.
-//   resolved       a reply being shown is NOT a resolved enquiry. "Confirmed resolved" counts only answers the person
-//                  marked helpful.
+//   resolved       a reply being shown is NOT a resolved enquiry, and since AI-3B.3 neither is an answer marked helpful:
+//                  "confirmed resolved" counts only conversations where the person answered yes to "Did this solve it?".
+//   consultation   one time the model was asked about one question. A request is one attempt sent to a provider, so
+//                  requests = consultations + retries - consultations stopped before anything was sent.
+//   not measured   where nothing is reported back (a handover to a person completing, a sign-up), the figure is null and
+//                  the screen says "Not measured". It is never shown as zero.
 //   cost           only what the provider reported and the ledger recorded (AssistantModelUsage). Nothing is estimated
 //                  from question counts. With no provider request there is no cost figure, not a zero dressed as one.
 import { createHash, randomUUID } from 'node:crypto';
+import { questionLanguage, QUESTION_LANGUAGES } from './question-language.mjs';
 
-export const TRAFFIC_CLASSES = Object.freeze(['customer', 'staff_simulation', 'uat_tester', 'automated_test', 'independent_evaluation', 'synthetic_fixture']);
-export const EVENT_TYPES = Object.freeze(['session_opened', 'question', 'response', 'reset', 'feedback', 'escalation_requested', 'commercial_signal']);
+export const TRAFFIC_CLASSES = Object.freeze(['customer', 'staff_simulation', 'uat_tester', 'automated_test', 'provider_evaluation', 'independent_evaluation', 'synthetic_fixture']);
+export const EVENT_TYPES = Object.freeze(['session_opened', 'question', 'response', 'reset', 'feedback', 'escalation_requested', 'commercial_signal', 'resolution']);
 export const CONVERSATION_GAP_MINUTES = 30;
 export const REPORT_PERIODS = Object.freeze(['day', 'week', 'month', 'custom']);
 export const TIMEZONE = 'Africa/Dar_es_Salaam'; const EAT_MS = 3 * 3600_000; // East Africa Time: UTC+3, no daylight saving
 /** Which ledger purposes belong to which class. A purpose not listed here is shown under automated_test. */
-export const PURPOSE_CLASS = Object.freeze({ lab: 'staff_simulation', tester: 'uat_tester', evaluation: 'automated_test', trial: 'automated_test', spec: 'automated_test', independent: 'independent_evaluation', fixture: 'synthetic_fixture', customer: 'customer' });
+export const PURPOSE_CLASS = Object.freeze({ lab: 'staff_simulation', tester: 'uat_tester', evaluation: 'provider_evaluation', trial: 'provider_evaluation', spec: 'automated_test', independent: 'independent_evaluation', fixture: 'synthetic_fixture', customer: 'customer' });
 /** Things a reply can show that the business may care about. They are SIGNALS OF INTEREST, never conversions. */
 export const COMMERCIAL_SIGNALS = Object.freeze(['registration_journey_shown', 'partnership_enquiry', 'pass_information_shown', 'gym_discovery_shown', 'trainer_discovery_shown', 'corporate_information_shown', 'support_handover_shown']);
 export const DEFINITIONS = Object.freeze({
@@ -37,8 +42,13 @@ export const DEFINITIONS = Object.freeze({
   identifiedUser: 'A signed-in account, counted once however many sessions it had.',
   anonymousSession: 'A visitor who is not signed in is counted as a session. A session is not a person: the same person may be many sessions.',
   deduplication: 'A turn sent twice (a retry, a double tap, an interrupted request sent again) is stored once.',
+  consultation: 'One time a model was asked about one question. It may take more than one request.',
   llmRequest: 'One request sent to a model provider. A retry is a further request and is counted as one.',
-  confirmedResolved: 'An answer the person marked helpful. A reply being shown is not counted as a resolved enquiry.',
+  billable: 'Requests for which the provider reported usage. Where it reported none (a timeout, a refused request), the cost is unknown and the most the request can have cost is counted.',
+  confirmedResolved: 'A conversation in which the person answered yes to "Did this solve it?". An answer being shown, or marked helpful, is not counted as solved.',
+  supportRequested: 'The person pressed the button for support. Whether a person then helped them is not reported back, so it is not measured.',
+  repeatedUnresolved: 'A conversation in which the same topic got no answer twice or more.',
+  questionLanguage: 'The language the question was written in, read by simple rules when it arrives. It is not the language of the screen. The question itself is not kept.',
   cost: 'Only what the provider reported and the ledger recorded. Nothing is estimated from question counts.',
   conversion: 'Not measured. The apps do not report a sign-up, purchase or booking back to Flexi, so no conversion figure is shown.',
 });
@@ -98,7 +108,7 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
       const eventKey = sha(`${turnRef ?? sessionRef}|${e.type}${extra}`);
       const userRef = typeof e.userId === 'string' && e.userId ? sha(`flexi_usage_user|${e.userId}`) : null;
       const base = { id: `aue_${randomUUID()}`, eventKey, at: now(), trafficClass: e.trafficClass, environment: env, type: e.type, sessionRef, turnRef, visitorKind: userRef ? 'identified' : 'anonymous', userRef,
-        locale: ['en', 'sw'].includes(e.locale) ? e.locale : null, persona: code(e.persona), replyKind: null, modelConsulted: false, articleKey: null, reasonCode: null, topic: null, feedback: null, signal: null, conversationNo: null };
+        locale: ['en', 'sw'].includes(e.locale) ? e.locale : null, persona: code(e.persona), replyKind: null, modelConsulted: false, articleKey: null, reasonCode: null, topic: null, feedback: null, signal: null, questionLanguage: null, resolution: null, conversationNo: null };
       const put = async (q, row) => { const done = await q(E).insert(row).onConflict('eventKey').ignore().returning('id'); return done.length > 0; };
 
       if (e.type === 'session_opened' || e.type === 'reset') return (await put(db, base)) ? { recorded: true } : { recorded: false, reason: 'duplicate' };
@@ -111,7 +121,7 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
           const [{ top }] = await trx(E).where({ sessionRef }).max({ top: 'conversationNo' });
           const stale = last?.type === 'question' && +base.at - +new Date(last.at) > CONVERSATION_GAP_MINUTES * 60_000;
           const conversationNo = !last ? 1 : last.type === 'reset' || stale ? Number(top ?? 0) + 1 : Number(last.conversationNo);
-          await trx(E).insert({ ...base, conversationNo });
+          await trx(E).insert({ ...base, conversationNo, questionLanguage: QUESTION_LANGUAGES.includes(e.questionLanguage) ? e.questionLanguage : null });
           return { recorded: true, conversationNo };
         });
       }
@@ -124,6 +134,7 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
         const reply = await db(E).where({ turnRef, type: 'response' }).first('replyKind', 'articleKey', 'modelConsulted');
         Object.assign(row, { replyKind: reply?.replyKind ?? null, articleKey: reply?.articleKey ?? null, modelConsulted: reply?.modelConsulted === true });
         if (e.type === 'feedback') { if (!['helpful', 'unhelpful', 'incorrect'].includes(e.feedback)) return { recorded: false, reason: 'feedback' }; row.feedback = e.feedback; }
+        if (e.type === 'resolution') { if (!['solved', 'not_solved'].includes(e.resolution)) return { recorded: false, reason: 'resolution' }; row.resolution = e.resolution; }
         if (e.type === 'commercial_signal') { if (!COMMERCIAL_SIGNALS.includes(e.signal)) return { recorded: false, reason: 'signal' }; row.signal = e.signal; }
       }
       return (await put(db, row)) ? { recorded: true, conversationNo: row.conversationNo } : { recorded: false, reason: 'duplicate' };
@@ -142,7 +153,9 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
     const u = body?.usage;
     if (!u || typeof u.session !== 'string' || !SESSION.test(u.session) || !Number.isInteger(Number(u.turn))) return run();
     const at = { trafficClass, session: u.session, turn: Number(u.turn) };
-    await record({ ...at, type: 'question', userId, locale: body.locale ?? 'en', persona: body.as ?? 'guest' });
+    await record({ ...at, type: 'question', userId, locale: body.locale ?? 'en', persona: body.as ?? 'guest',
+      // Read here and forgotten: only the label is stored. A tapped suggestion was not written by the person.
+      questionLanguage: typeof body.query === 'string' && body.query.trim() && !body.select && !body.journey ? questionLanguage(body.query) : null });
     const out = await run();
     if (out?.error || !out?.preview) return out;
     const p = out.preview; const d = out.diagnostics ?? {};
@@ -157,11 +170,12 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
     if (!u || !value) return { recorded: false, reason: 'not_counted' };
     return record({ trafficClass, type: 'feedback', session: u.session, turn: u.turn, feedback: value });
   }
-  /** What a screen may report on its own: the chat was opened, reset, or the support button was pressed. */
+  /** What a screen may report on its own: the chat was opened, reset, the support button was pressed, or "Did this solve it?" was answered. */
   async function clientEvent({ trafficClass, userId = null, body }) {
     const b = body ?? {};
-    if (!['session_opened', 'reset', 'escalation_requested'].includes(b.type)) return fail('type', 400, { allowed: ['session_opened', 'reset', 'escalation_requested'] });
-    const out = await record({ trafficClass, type: b.type, session: b.session, turn: b.turn, resetNo: b.resetNo, userId, locale: b.locale, persona: b.as });
+    const allowed = ['session_opened', 'reset', 'escalation_requested', 'resolution'];
+    if (!allowed.includes(b.type)) return fail('type', 400, { allowed });
+    const out = await record({ trafficClass, type: b.type, session: b.session, turn: b.turn, resetNo: b.resetNo, resolution: b.resolution, userId, locale: b.locale, persona: b.as });
     return out.recorded || ['duplicate', 'question_not_recorded'].includes(out.reason) ? { accepted: true, counted: out.recorded } : fail(out.reason === 'usage_unavailable' ? 'usage_unavailable' : out.reason, out.reason === 'usage_unavailable' ? 503 : 400);
   }
 
@@ -210,17 +224,23 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
     const day = `(("at" AT TIME ZONE '${TIMEZONE}')::date)::text`;
     const inRange = q => q.where('at', '>=', start).where('at', '<', end);
 
-    const cube = (await inRange(db(E)).where({ trafficClass }).select(db.raw(`${day} AS day`), 'type', 'replyKind', 'modelConsulted', 'locale', 'persona', 'feedback', 'signal').count({ n: '*' })
-      .groupByRaw(`${day}, type, "replyKind", "modelConsulted", locale, persona, feedback, signal`)).map(r => ({ ...r, n: Number(r.n) }));
+    const cube = (await inRange(db(E)).where({ trafficClass }).select(db.raw(`${day} AS day`), 'type', 'replyKind', 'modelConsulted', 'locale', 'persona', 'feedback', 'signal', 'questionLanguage', 'resolution', 'topic').count({ n: '*' })
+      .groupByRaw(`${day}, type, "replyKind", "modelConsulted", locale, persona, feedback, signal, "questionLanguage", resolution, topic`)).map(r => ({ ...r, n: Number(r.n) }));
     const distinct = `count(DISTINCT "sessionRef") FILTER (WHERE type = 'session_opened' OR type = 'question')::int AS sessions,
       count(DISTINCT "sessionRef") FILTER (WHERE type = 'question')::int AS asked,
       count(DISTINCT "userRef") FILTER (WHERE type = 'question' AND "visitorKind" = 'identified')::int AS users,
       count(DISTINCT "sessionRef") FILTER (WHERE type = 'question' AND "visitorKind" = 'anonymous')::int AS anonymous,
       count(DISTINCT ("sessionRef", "conversationNo")) FILTER (WHERE type = 'question')::int AS conversations,
       count(DISTINCT "articleKey") FILTER (WHERE type = 'response' AND "replyKind" = 'answer')::int AS articles,
-      count(DISTINCT "turnRef") FILTER (WHERE type = 'feedback' AND feedback = 'helpful' AND "replyKind" = 'answer')::int AS resolved`;
+      count(DISTINCT ("sessionRef", "conversationNo")) FILTER (WHERE type = 'resolution' AND resolution = 'solved')::int AS resolved,
+      count(DISTINCT ("sessionRef", "conversationNo")) FILTER (WHERE type = 'resolution')::int AS "resolutionAsked",
+      count(DISTINCT "turnRef") FILTER (WHERE type = 'response')::int AS replied,
+      count(DISTINCT "turnRef") FILTER (WHERE type = 'feedback')::int AS rated`;
     const [whole] = await inRange(db(E)).where({ trafficClass }).select(db.raw(distinct));
     const perDay = await inRange(db(E)).where({ trafficClass }).select(db.raw(`${day} AS day`), db.raw(distinct)).groupByRaw(day).orderByRaw(day);
+    // The same topic without an answer twice or more in one conversation. A topic the rules could not name is left out.
+    const repeated = (await inRange(db(E)).where({ trafficClass, type: 'response', replyKind: 'no_answer' }).whereNotNull('topic').select('sessionRef', 'conversationNo', 'topic').count({ n: '*' })
+      .groupBy('sessionRef', 'conversationNo', 'topic').havingRaw('count(*) >= 2'));
     const byClass = await inRange(db(E)).select('trafficClass', db.raw(`count(*) FILTER (WHERE type = 'question')::int AS questions`), db.raw(`count(DISTINCT ("sessionRef", "conversationNo")) FILTER (WHERE type = 'question')::int AS conversations`)).groupBy('trafficClass');
 
     const count = pick => cube.filter(pick).reduce((a, r) => a + r.n, 0);
@@ -237,6 +257,9 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
     const others = Object.keys(PURPOSE_CLASS);
     const ofClass = q => q.where(w => { w.whereIn('purpose', purposes); if (trafficClass === 'automated_test') w.orWhereNotIn('purpose', others); });
     const money = `count(*)::int AS consultations, coalesce(sum(coalesce(attempts, "reservedAttempts")), 0)::int AS requests, coalesce(sum(greatest(coalesce(attempts, 1) - 1, 0)), 0)::int AS retries,
+      count(*) FILTER (WHERE attempts = 0)::int AS "notSent", coalesce(sum("reservedAttempts") FILTER (WHERE attempts IS NULL), 0)::int AS "inFlight",
+      coalesce(sum("succeededAttempts"), 0)::int AS succeeded, coalesce(sum("failedAttempts"), 0)::int AS failed, coalesce(sum("timedOutAttempts"), 0)::int AS "timedOut",
+      coalesce(sum("unresolvedAttempts"), 0)::int AS unresolved, coalesce(sum(attempts) FILTER (WHERE "succeededAttempts" IS NULL AND attempts IS NOT NULL), 0)::int AS "noDetail",
       coalesce(sum("inputTokens"), 0)::int AS input, coalesce(sum("cachedInputTokens"), 0)::int AS cached, coalesce(sum("outputTokens"), 0)::int AS output,
       coalesce(sum(CASE WHEN state = 'settled' THEN "actualUsd" ELSE 0 END), 0)::float8 AS spent, coalesce(sum(CASE WHEN state = 'reserved' THEN "reservedUsd" ELSE 0 END), 0)::float8 AS held`;
     const [total] = await ofClass(inRange(db(M))).select(db.raw(money));
@@ -244,7 +267,12 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
     const moneyDaily = await ofClass(inRange(db(M))).select(db.raw(`${day} AS day`), db.raw(money)).groupByRaw(day).orderByRaw(day);
     const monthStart = `${eatDay(now()).slice(0, 8)}01`;
     const [month] = await ofClass(db(M).where('at', '>=', eatStart(monthStart))).select(db.raw(money));
-    const [all] = await db(M).select(db.raw(money)); // the cap is ONE cap for every provider and every class
+    // The cap is ONE cap for every provider and every real class. Made-up rows are money nobody spent: they are shown
+    // against the cap only on the made-up screen, and never against a real one. (The ledger itself is stricter still: it
+    // counts every row before it lets a request go.)
+    const madeUp = trafficClass === 'synthetic_fixture';
+    const [all] = await db(M).where(w => (madeUp ? w.where('purpose', 'fixture') : w.whereNot('purpose', 'fixture'))).select(db.raw(money));
+    const spendByPurpose = await inRange(db(M)).select('purpose', db.raw(money)).groupBy('purpose');
     const rate = await rateOn(range.to);
     const tzs = usd => (rate && usd != null ? Math.round(usd * rate.tzsPerUsd * 100) / 100 : null);
     const cost = round(total.spent); const measured = total.consultations > 0;
@@ -253,31 +281,54 @@ export function createUsageAnalytics({ db, environment = () => 'development', bu
     const limits = budget(); const cap = Number(limits.capUsd) || 0; const used = round(all.spent + all.held);
     const usd = v => ({ usd: v, tzs: tzs(v) });
 
+    const classOf = p => PURPOSE_CLASS[p] ?? 'automated_test'; const paid = c => spendByPurpose.filter(x => classOf(x.purpose) === c);
+    const topicsOf = pick => { const m = new Map(); for (const x of cube.filter(pick)) m.set(x.topic ?? null, (m.get(x.topic ?? null) ?? 0) + x.n); return [...m].filter(([t]) => t).map(([topic, n]) => ({ topic, questions: n })).sort((x, y) => y.questions - x.questions || (x.topic < y.topic ? -1 : 1)); };
+    const topics = topicsOf(x => x.type === 'response'); const unresolvedTopics = topicsOf(x => x.type === 'response' && ['no_answer', 'not_available', 'unavailable_now', 'unsupported', 'handoff'].includes(x.replyKind));
+    const noTopic = cube.filter(x => x.type === 'response' && !x.topic).reduce((n, x) => n + x.n, 0);
+    // How the model figures fit together. Every line is counted from its own table; "balanced" is worked out, not assumed.
+    const settledRequests = total.succeeded + total.failed + total.timedOut + total.noDetail;
+    const outsideChat = total.consultations - consulted;
+    const reconciliation = {
+      customerQuestions: questions, repliesThatConsultedAModel: consulted, consultations: total.consultations, consultationsOutsideAConversation: Math.max(outsideChat, 0), repliesWithoutALedgerRecord: Math.max(-outsideChat, 0),
+      providerRequests: total.requests, retries: total.retries, stoppedBeforeSending: total.notSent, inFlight: total.inFlight,
+      successful: total.succeeded, failed: total.failed, timedOut: total.timedOut, outcomeNotRecorded: total.noDetail, billable: settledRequests - total.unresolved - total.noDetail, billingUnresolved: total.unresolved,
+      balanced: outsideChat >= 0 && settledRequests + total.inFlight === total.requests && (total.inFlight > 0 || total.requests === total.consultations + total.retries - total.notSent),
+      explanation: total.consultations === 0 ? 'no_model_used' : total.retries > 0 || total.notSent > 0 ? 'requests_differ_because_of_retries' : 'one_request_each' };
+    const resolvedAsked = whole.resolutionAsked > 0; const resolved = resolvedAsked ? whole.resolved : null;
     return {
       period: range.period, range: { from: range.from, to: range.to, timezone: TIMEZONE }, trafficClass, definitions: DEFINITIONS, conversationGapMinutes: CONVERSATION_GAP_MINUTES,
       customerTraffic: { live: false, note: 'Flexi has no customer route. The class "customer" stays empty until one is approved and switched on.' },
       classNote: { customer: 'Future customer traffic. Empty: Flexi is not available to customers.', staff_simulation: 'Staff trying Flexi in the Customer Preview. Not customers.', uat_tester: 'UAT testers in the isolated test workspace. Not customers.',
-        automated_test: 'Automated test cases. Not people.', independent_evaluation: 'The independent evaluation, when people run it. Not customers.', synthetic_fixture: 'MADE-UP figures loaded to show this screen. They measure nothing.' }[trafficClass],
-      byClass: TRAFFIC_CLASSES.map(c => ({ trafficClass: c, questions: Number(byClass.find(r => r.trafficClass === c)?.questions ?? 0), conversations: Number(byClass.find(r => r.trafficClass === c)?.conversations ?? 0) })),
+        automated_test: 'Automated test cases. Not people.', provider_evaluation: 'The controlled model trial. Not people. Empty until the owner approves one.', independent_evaluation: 'The independent evaluation, when people run it. Not customers.', synthetic_fixture: 'MADE-UP figures loaded to show this screen. They measure nothing.' }[trafficClass],
+      byClass: TRAFFIC_CLASSES.map(c => ({ trafficClass: c, questions: Number(byClass.find(r => r.trafficClass === c)?.questions ?? 0), conversations: Number(byClass.find(r => r.trafficClass === c)?.conversations ?? 0),
+        providerRequests: paid(c).reduce((n, x) => n + x.requests, 0), costUsd: paid(c).length ? round(paid(c).reduce((n, x) => n + x.spent, 0)) : null })),
+      reconciliation,
+      founder: { identifiedUsers: whole.users, anonymousSessions: whole.anonymous, conversations: whole.conversations, questions, confirmedResolutions: resolved, modelConsultationRate: ratio(consulted, questions),
+        expenditure: usd(measured ? cost : null), topTopics: topics.slice(0, 5), topUnresolvedTopics: unresolvedTopics.slice(0, 5), questionsWithoutATopic: noTopic },
       adoption: { identifiedUsers: whole.users, anonymousSessions: whole.anonymous, sessionsOpened: whole.sessions, sessionsWithAQuestion: whole.asked, emptyOpenings: Math.max(whole.sessions - whole.asked, 0), conversations: whole.conversations,
         questions, responses, questionsWithoutAReply: Math.max(questions - responses, 0), resets: count(r => r.type === 'reset'), questionsPerConversation: ratio(questions, whole.conversations),
-        byLanguage: by('locale', 'question'), byPersona: by('persona', 'question'),
+        byLanguage: by('locale', 'question'), byQuestionLanguage: { ...Object.fromEntries(QUESTION_LANGUAGES.map(l => [l, count(x => x.type === 'question' && x.questionLanguage === l)])), notWritten: count(x => x.type === 'question' && !x.questionLanguage) }, byPersona: by('persona', 'question'),
         daily: perDay.map(r => ({ day: r.day, conversations: r.conversations, questions: count(c => c.day === r.day && c.type === 'question'), identifiedUsers: r.users, anonymousSessions: r.anonymous })) },
       intelligence: { answeredByRules: count(r => r.type === 'response' && r.replyKind === 'answer' && r.modelConsulted !== true), modelAssisted: consulted, modelConsultationRate: ratio(consulted, questions),
         answers, clarifications: reply('clarify'), clarificationRate: ratio(reply('clarify'), questions), noMatch: reply('no_answer'), noMatchRate: ratio(reply('no_answer'), questions),
         unsupported: reply(['unsupported', 'not_for_role', 'sign_in_required']), handovers: reply('handoff'), partnershipEnquiries: reply('enquiry'), byReplyKind: by('replyKind', 'response'),
         knowledgeCoverage: { questionsMatchedToKnowledge: matched, rate: ratio(matched, questions), articlesUsed: whole.articles, note: 'The share of questions that reached an eligible article (answered, or offered as a choice).' },
-        feedback: { helpful, unhelpful, incorrect, total: helpful + unhelpful + incorrect, satisfactionRate: ratio(helpful, helpful + unhelpful + incorrect) }, escalationRequests: count(r => r.type === 'escalation_requested') },
+        feedback: { helpful, unhelpful, incorrect, total: helpful + unhelpful + incorrect, satisfactionRate: ratio(helpful, helpful + unhelpful + incorrect),
+          repliesRated: whole.rated, repliesNotRated: Math.max(whole.replied - whole.rated, 0), participationRate: ratio(whole.rated, whole.replied) },
+        escalationRequests: count(r => r.type === 'escalation_requested'),
+        resolution: { measured: resolvedAsked, conversationsAnswering: whole.resolutionAsked, solved: resolved, notSolved: resolvedAsked ? whole.resolutionAsked - whole.resolved : null },
+        support: { requested: count(r => r.type === 'escalation_requested'), handoverCompleted: null, handoverNote: 'Not measured: the support desk does not report back to Flexi that a person was helped.' },
+        repeatedUnresolved: { conversations: new Set(repeated.map(x => `${x.sessionRef}|${x.conversationNo}`)).size, byTopic: Object.entries(repeated.reduce((o, x) => ({ ...o, [x.topic]: (o[x.topic] ?? 0) + 1 }), {})).map(([topic, n]) => ({ topic, conversations: n })), note: 'Only questions whose topic was recognised can be counted.' } },
       financial: { measured, note: measured ? 'Measured provider usage, from the ledger.' : 'No request has been made to a model provider in this class and period, so there is no cost to show.',
-        consultations: total.consultations, providerRequests: total.requests, retries: total.retries, inputTokens: total.input, cachedInputTokens: total.cached, outputTokens: total.output,
+        consultations: total.consultations, providerRequests: total.requests, retries: total.retries, successful: total.succeeded, failed: total.failed, timedOut: total.timedOut, billable: reconciliation.billable, billingUnresolved: total.unresolved, inputTokens: total.input, cachedInputTokens: total.cached, outputTokens: total.output,
         cost: usd(measured ? cost : null), heldForRequestsInFlight: usd(measured ? round(total.held) : null),
         byProviderModel: byModel.map(r => ({ provider: r.provider, model: r.model, consultations: r.consultations, providerRequests: r.requests, retries: r.retries, inputTokens: r.input, outputTokens: r.output, cost: usd(round(r.spent)) })),
         daily: moneyDaily.map(r => ({ day: r.day, providerRequests: r.requests, cost: usd(round(r.spent)) })),
-        costPerConversation: usd(per(whole.conversations)), costPerQuestion: usd(per(questions)), costPerIdentifiedUser: usd(per(whole.users)), costPerConfirmedResolved: usd(per(whole.resolved)), confirmedResolved: whole.resolved,
+        costPerConversation: usd(per(whole.conversations)), costPerQuestion: usd(per(questions)), costPerIdentifiedUser: usd(per(whole.users)), costPerConfirmedResolved: usd(resolvedAsked ? per(whole.resolved) : null), confirmedResolved: resolved,
         monthToDate: usd(month.consultations > 0 ? round(month.spent) : null), projectedMonthEnd: usd(month.consultations > 0 ? round(month.spent / elapsed * inMonth) : null),
         projectionNote: 'Month to date divided by the days so far, times the days in the month. A projection, not a forecast of demand.',
         budget: { capUsd: cap, set: cap > 0, used: usd(used), remaining: usd(cap > 0 ? round(Math.max(cap - used, 0)) : null), percentConsumed: cap > 0 ? round(used / cap * 100, 2) : null, requestLimit: Number(limits.requestLimit) || 0, requestsUsed: all.requests,
-          note: 'One cap for every provider and every class together. Money held for a request in flight counts as used.' },
+          note: madeUp ? 'MADE-UP. No money was spent.' : 'One cap for every provider and every real class together. Money held for a request in flight counts as used. Made-up figures are left out.' },
         exchangeRate: rate, exchangeRateNote: rate ? null : 'No USD to TZS rate has been set, so no shilling figure is shown.' },
       commercial: { signals: COMMERCIAL_SIGNALS.map(s => ({ signal: s, shown: count(r => r.type === 'commercial_signal' && r.signal === s) })), conversionTracked: false,
         note: 'These count how often a reply SHOWED something. They are signals of interest. No sign-up, purchase, booking or partnership is measured, because the apps do not report one back to Flexi.',

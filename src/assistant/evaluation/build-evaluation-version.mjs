@@ -23,7 +23,7 @@ import { runEvaluation, fixtureRow, openRegister } from './real-draft-evaluation
 import { classify } from './quality-targets.mjs';
 import { evaluationGroups } from './ai2e-groups.mjs';
 import { summary, measures, changes, isCorrect, directError, DIRECT_ERROR, DIRECT_ERROR_NAMES, LANGUAGES, LANGUAGE_NAME, PERSONA_NAME, CORRECT } from './evaluation-metrics.mjs';
-import { EVALUATION_VERSIONS, CONFIG_FILES as BASE_CONFIG_FILES, CONFIG_FILES_AI3B } from './evaluation-versions.mjs';
+import { EVALUATION_VERSIONS, CONFIG_FILES as BASE_CONFIG_FILES, CONFIG_FILES_AI3B, CONFIG_FILES_AI3B3 } from './evaluation-versions.mjs';
 import { JOURNEY_SETS as EXPECTED_JOURNEYS } from './unseen-ai3b-scenarios.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -35,7 +35,7 @@ const V = EVALUATION_VERSIONS[versionKey];
 if (!V) { console.error(`unknown version "${versionKey}". Known: ${Object.keys(EVALUATION_VERSIONS).join(', ')}`); process.exit(2); }
 if (V.frozen) { console.error(`${versionKey} is frozen: its report and results are historical and are not regenerated.`); process.exit(2); }
 
-const CONFIG_FILES = V.configFiles === 'ai3b' ? CONFIG_FILES_AI3B : BASE_CONFIG_FILES;
+const CONFIG_FILES = V.configFiles === 'ai3b3' ? CONFIG_FILES_AI3B3 : V.configFiles === 'ai3b' ? CONFIG_FILES_AI3B : BASE_CONFIG_FILES;
 const PK = V.previous?.keys ?? { unseen: 'ai3aUnseen', sim: 'ai3aUnseenWithProposedLanguage', turns: 'ai3aConversationTurns' };
 const hashesNow = Object.fromEntries(CONFIG_FILES.map(f => [f, sha(read(f))]));
 if (flags.includes('--freeze')) {

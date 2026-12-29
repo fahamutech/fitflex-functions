@@ -120,7 +120,7 @@ const ROUTES = [
   ['GET', '/review/items/x/notes'], ['GET', '/review/uat-summary'],
   // AI-3B.2: usage and cost, UAT defects, the emergency stop; then the tester's own nine
   ['POST', '/usage/events'], ['GET', '/usage/report'], ['GET', '/usage/rates'], ['POST', '/usage/rates'], ['GET', '/review/uat-defects'], ['POST', '/model/emergency-stop'],
-  ['GET', '/tester/me'], ['GET', '/tester/preview'], ['POST', '/tester/messages'], ['POST', '/tester/feedback'], ['GET', '/tester/scenarios'], ['GET', '/tester/scenarios/x'],
+  ['GET', '/tester/me'], ['GET', '/tester/preview'], ['POST', '/tester/messages'], ['POST', '/tester/events'], ['POST', '/tester/feedback'], ['GET', '/tester/scenarios'], ['GET', '/tester/scenarios/x'],
   ['POST', '/tester/scenarios/x/results'], ['POST', '/tester/defects'], ['GET', '/tester/mine'],
 ];
 const isTester = r => r[1].startsWith('/tester/');
@@ -128,11 +128,11 @@ const isTester = r => r[1].startsWith('/tester/');
 async function asUat(work) { const was = process.env.FITFLEX_ENV; process.env.FITFLEX_ENV = 'uat'; try { await work(); } finally { if (was === undefined) delete process.env.FITFLEX_ENV; else process.env.FITFLEX_ENV = was; } }
 const hit = ([method, url], as) => call(method, `${BASE}${url}`, { as, ...(method === 'GET' ? {} : { body: {} }) });
 
-test('route discovery: exactly 73 knowledge routes are mounted, all under /admin, and no customer assistant route exists', async () => {
+test('route discovery: exactly 74 knowledge routes are mounted, all under /admin, and no customer assistant route exists', async () => {
   const mounted = Object.values(functions).filter(f => f.onRequest && typeof f.path === 'string');
   const knowledge = mounted.filter(f => f.path.startsWith(BASE));
-  assert.equal(knowledge.length, 73);   // 39 to AI-2E + 13 in AI-3A + 6 in AI-3B.1 + 6 staff and 9 tester routes in AI-3B.2
-  assert.equal(ROUTES.length, 73, 'this spec calls every one of them');
+  assert.equal(knowledge.length, 74);   // 39 to AI-2E + 13 in AI-3A + 6 in AI-3B.1 + 6 staff and 9 tester routes in AI-3B.2 + 1 tester route in AI-3B.3
+  assert.equal(ROUTES.length, 74, 'this spec calls every one of them');
   assert.deepEqual(knowledge.map(f => `${f.method.toUpperCase()} ${f.path.replace(BASE, '').replace(/:[A-Za-z]+/g, 'x').replace('translations/x', 'translations/en')}`).sort(), ROUTES.map(r => r.join(' ')).sort());
   for (const f of knowledge) assert.ok(f.onGuard, `${f.path} has a guard`);
   // No route anywhere in the backend is a customer-facing assistant, chat or AI endpoint.

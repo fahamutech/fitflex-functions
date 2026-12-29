@@ -50,6 +50,9 @@ export const knowledgeTesterMessage = route('post', '/messages',
 export const knowledgeTesterFeedback = route('post', '/feedback',
   'Tester: judge a reply. Body: { classification, mode, locale, as, query, replyKind, matchedArticleKey?, note?, scenarioId? (an assigned scenario), keepQuestion? }. The question is stored as a hash; its text only when keepQuestion is true.',
   req => tester.feedback(req.user, req.body || {}), { classification: 'correct', mode: 'draft', locale: 'en', as: 'member', query: 'Synthetic', replyKind: 'answer' });
+export const knowledgeTesterEvent = route('post', '/events',
+  'Tester: what the preview reports on its own, counted in the class "uat_tester" (never another). Body: { type: session_opened | reset | escalation_requested | resolution, session, turn?, resetNo?, resolution?: solved | not_solved, locale?, as? }. Codes only: no question, no reply.',
+  req => tester.event(req.user, req.body || {}), { type: 'session_opened', session: 'a1b2c3d4e5f6' });
 export const knowledgeTesterScenarios = route('get', '/scenarios',
   'Tester: the UAT scenarios assigned to this tester, each with its present result.',
   req => tester.scenarios(req.user));

@@ -275,6 +275,7 @@ import { createReviewWorkspaceAi3a } from '../assistant/knowledge/review-workspa
 import { createReviewWorkspaceAi3b, connectorBudget } from '../assistant/knowledge/review-workspace-ai3b.mjs';
 import { ai3bWordingEntries } from '../assistant/planning/ai3b-customer-wording.mjs';
 import { ai3b2WordingEntries } from '../assistant/planning/ai3b2-customer-wording.mjs';
+import { ai3b3WordingEntries } from '../assistant/planning/ai3b3-customer-wording.mjs';
 import { PRODUCT_REGISTER } from '../assistant/product-availability.mjs';
 import { RUNTIME_CONTROL_NAMES, wireRuntimeProbes, resolveEnvironment } from '../assistant/runtime-controls.mjs';
 import { createUsageAnalytics } from '../assistant/analytics/usage-analytics.mjs';
@@ -2198,7 +2199,7 @@ export const assistantReviewWorkspace = createReviewWorkspace({
 // states, reviewer assignment and the UAT summary. Staff only, same switch and permissions; no model is called.
 export const assistantReviewWorkspaceAi3a = createReviewWorkspaceAi3a({
   db, admin: assistantKnowledgeAdminService, base: assistantReviewWorkspace, readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
-  extraEntries: () => [...ai3bWordingEntries(), ...ai3b2WordingEntries()],
+  extraEntries: () => [...ai3bWordingEntries(), ...ai3b2WordingEntries(), ...ai3b3WordingEntries()],
 });
 // AI-3B.1: the customer-facing copy of the preview, the reconciled translation dashboard, the Kiswahili engineering
 // review, and the model connector's status and comparison lab. Staff only, same switch and permissions. The model
@@ -2217,6 +2218,6 @@ export const assistantUsageAnalytics = createUsageAnalytics({
 const readAccount = id => users.findByIdAsync(id);
 const testerAdmin = createKnowledgeAdminService({ store: assistantKnowledgeStore, retrieval: createKnowledgeRetrieval({ db }), db, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.preview) });
 const testerWork = createReviewWorkspace({ db, admin: testerAdmin, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.results) });
-const testerLab = createReviewWorkspaceAi3a({ db, admin: testerAdmin, base: testerWork, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.preview), extraEntries: () => [...ai3bWordingEntries(), ...ai3b2WordingEntries()] });
+const testerLab = createReviewWorkspaceAi3a({ db, admin: testerAdmin, base: testerWork, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.preview), extraEntries: () => [...ai3bWordingEntries(), ...ai3b2WordingEntries(), ...ai3b3WordingEntries()] });
 const testerAi3b = createReviewWorkspaceAi3b({ db, admin: testerAdmin, lab: testerLab, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.preview) });
 export const assistantKnowledgeTester = createKnowledgeTesterService({ db, readAccount, work: testerWork, lab: testerLab, ai3b: testerAi3b, usage: assistantUsageAnalytics });
