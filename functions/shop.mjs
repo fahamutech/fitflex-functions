@@ -123,11 +123,11 @@ async function withBadge(req, rows) {
 
 export const getShopProduct = {
   created, method: 'get', path: '/shop/products/:id',
-  description: 'Buyer: product details (with vendorName), vendor, reviews and similar products (rows as in GET /shop/products). SHOP_NEAR_YOU: header X-FF-Area as on GET /shop/products → deliversToViewerArea: true on the product and on similarProducts rows when it applies; otherwise the body is unchanged.',
+  description: 'Buyer: product details (with vendorName), vendor, reviews ({ id, productId, rating, comment, createdAt, mine } — mine: true on the review the caller wrote; the author is never named) and similar products (rows as in GET /shop/products). SHOP_NEAR_YOU: header X-FF-Area as on GET /shop/products → deliversToViewerArea: true on the product and on similarProducts rows when it applies; otherwise the body is unchanged.',
   onGuard: routeGuard('get', [areaRedactGuard, requireAuth()]),
   onRequest: async (req, res) => {
     redactAreaId(req);
-    const product = await shopService.getProduct(req.params.id);
+    const product = await shopService.getProduct(req.params.id, { viewerId: req.user.sub });
     if (!product) return res.status(404).json({ error: 'product_not_found' });
     if (!shopFlashSalesOn()) return res.json(await withBadge(req, product));
     const serverNow = stampServerNow(res);
@@ -138,9 +138,9 @@ export const getShopProduct = {
 
 export const getVendorStore = {
   created, method: 'get', path: '/shop/vendors/:id',
-  description: 'Buyer: public vendor storefront.', onGuard: routeGuard('get', requireAuth()),
+  description: 'Buyer: public vendor storefront. reviews rows are { id, productId, rating, comment, createdAt, mine } (mine: true on a review the caller wrote; the author is never named).', onGuard: routeGuard('get', requireAuth()),
   onRequest: async (req, res) => {
-    const store = await shopService.getVendorStore(req.params.id);
+    const store = await shopService.getVendorStore(req.params.id, { viewerId: req.user.sub });
     if (!store) return res.status(404).json({ error: 'vendor_not_found' });
     if (!shopFlashSalesOn()) return res.json(store);
     const serverNow = stampServerNow(res);
@@ -432,9 +432,21 @@ export const adminMarketplaceRepairPayment = {
   },
 };
 
+export const adminModerateProductReview = {
+  created, method: 'post', path: '/admin/product-reviews/:id/moderate',
+  description: 'Admin (scope `social`, as /admin/gym-reviews/:id/moderate): moderate a product review — { action: hide | restore }. hide: status hidden, it leaves the product page, the store page and the rating; restore: published again. Product.rating / reviewCount are worked out again from the published reviews either way. → 200 { ok: true, reviewId, status: hidden|published }. 400 invalid_action, 404 review_not_found. Audited: product_review_hide | product_review_restore. Not behind a flag: it is how a review hidden from the reports queue (UGC_REPORTS.md) is put back.',
+  requestSample: { action: 'restore' },
+  onGuard: routeGuard('post', [requireAuth('admin'), requireAcl('social')]),
+  onRequest: async (req, res) => {
+    const result = await shopService.moderateProductReview({ reviewId: req.params.id, action: req.body?.action, adminId: req.user?.sub });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json(result);
+  },
+};
+
 export const adminRecomputeProductStats = {
   created, method: 'post', path: '/admin/shop/product-stats/recompute',
-  description: 'Admin (scope `shop`, as /admin/products): recompute each product\'s rating, reviewCount and soldCount from the records, as the server keeps them — rating = plain average of its ProductReview rows (stored to 2 decimals), reviewCount = number of those rows (none → 0 / 0), soldCount = sum of line qty over orders still holding their stock (stockState reserved: paid or unpaid, any fulfilment status; cancelled/expired orders that gave stock back do not count). Nothing else on the product is touched. Body { apply?: boolean (default false = dry run, writes nothing), productIds?: string[] (optional subset, 1–1000) }. → 200 { dryRun, checked, changed: [{ productId, name, vendorId, before: { rating, reviewCount, soldCount }, after: { … } }], unchanged, appliedAt?, runId? } (appliedAt/runId only when applied; runId = the AuditLog id, action admin_product_stats_recomputed). Apply is one transaction; a second apply while one runs → 409 recompute_in_progress. 400 invalid_apply | invalid_product_ids | too_many_product_ids. Vendors, members, everyone else → 403.',
+  description: 'Admin (scope `shop`, as /admin/products): recompute each product\'s rating, reviewCount and soldCount from the records, as the server keeps them — rating = plain average of its published ProductReview rows (stored to 2 decimals; a review a moderator hid is left out), reviewCount = number of those rows (none → 0 / 0), soldCount = sum of line qty over orders still holding their stock (stockState reserved: paid or unpaid, any fulfilment status; cancelled/expired orders that gave stock back do not count). Nothing else on the product is touched. Body { apply?: boolean (default false = dry run, writes nothing), productIds?: string[] (optional subset, 1–1000) }. → 200 { dryRun, checked, changed: [{ productId, name, vendorId, before: { rating, reviewCount, soldCount }, after: { … } }], unchanged, appliedAt?, runId? } (appliedAt/runId only when applied; runId = the AuditLog id, action admin_product_stats_recomputed). Apply is one transaction; a second apply while one runs → 409 recompute_in_progress. 400 invalid_apply | invalid_product_ids | too_many_product_ids. Vendors, members, everyone else → 403.',
   requestSample: { apply: false },
   onGuard: routeGuard('post', [requireAuth('admin'), requireAcl('shop')]),
   onRequest: async (req, res) => {

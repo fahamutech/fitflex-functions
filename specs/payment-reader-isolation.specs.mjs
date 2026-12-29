@@ -28,6 +28,7 @@ const READERS = {
   'src/services/account-recovery-service.mjs': 'helper',      // "recent payments" shown when recovering an account
   'src/services/held-payments-service.mjs': 'helper',         // refunding money held for a member payment
   'src/services/refund-service.mjs': 'helper',                // member and admin refund requests by payment id
+  'src/services/acquisition-service.mjs': 'helper',           // acquisition report: "has an approved member payment" per new member (a count, no amounts)
   // Follows a product's own reference only (subscriptionId, orderId, eventOrderId, bookingGroupId, passPurchaseId, or an id it stored).
   'src/services/member-management-service.mjs': 'by_reference',
   'src/services/b2b-billing-service.mjs': 'by_reference',

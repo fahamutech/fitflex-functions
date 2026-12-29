@@ -52,6 +52,8 @@ export const PORTAL_ACL_SCOPES = [
   'directory', 'directory_manage',
   // Read-only audit log viewer (GET /admin/audit-log).
   'audit',
+  // Acquisition gateway (ACQUISITION_GATEWAY): the install link's store addresses and the acquisition report.
+  'growth',
   // Refunds: deciding and paying are separate grants once REFUND_SPLIT_SCOPES is on (listing/raising stay `payments`).
   'refunds_approve', 'refunds_pay',
   // Security incidents: members' "this check-in was not me" reports (GET/POST /admin/security-incidents*).
