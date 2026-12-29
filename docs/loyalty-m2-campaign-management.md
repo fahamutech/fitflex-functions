@@ -1,7 +1,7 @@
 # FitFlex Rewards (Loyalty) · M2 — campaign management, approval and lifecycle
 
 Owner instructions of 2026-12-17 (M2, founder decisions D-R17 to D-R20, plus D-R01 to D-R16 from M1).
-Backend only. Everything is **dormant**: the routes answer `404 feature_disabled` unless `LOYALTY` and `LOYALTY_CAMPAIGNS` are on. The processor runs only when `LOYALTY_LIFECYCLE` is also on, and only when called. **No schedule is registered.**
+Backend only. Everything is **dormant**: the routes answer `404 feature_disabled` unless `LOYALTY` and `LOYALTY_CAMPAIGNS` are on. The processor runs only when `LOYALTY_LIFECYCLE` is also on, and only when called. Since 2026-12-27 an hourly job calls it, only while `LOYALTY_LIFECYCLE_JOB` is on (off by default): `docs/loyalty-rollout.md`.
 
 M1 is described in `docs/loyalty-m1-foundation.md`. Where the two differ, this document wins. The campaign state machine changed (§5).
 
@@ -248,7 +248,7 @@ Blocking never moves the cost of a reward to FitFlex (no FitFlex liability is cr
 |---|---|---|
 | `LOYALTY` | off | umbrella |
 | `LOYALTY_CAMPAIGNS` | off | M2 partner and admin campaign routes |
-| `LOYALTY_LIFECYCLE` | off | processor run route; no schedule |
+| `LOYALTY_LIFECYCLE` | off | processor run route; the hourly job also needs `LOYALTY_LIFECYCLE_JOB` |
 | `LOYALTY_STAMPS`, `LOYALTY_REDEEM`, `LOYALTY_NOTIFICATIONS`, `LOYALTY_PLATFORM_MEMBERS`, `LOYALTY_SPONSORED_MEMBERS` | off | as in M1 |
 
 No flag was turned on anywhere. No production configuration was touched.
@@ -290,5 +290,5 @@ Member enrolment endpoints, automatic stamps, check-in integration, the reconcil
 ## 16. Known limitations
 
 - Programme-off periods (`LOYALTY` off) are not recorded automatically, because the processor stops too (§2).
-- No schedule exists. Someone with the `loyalty` ACL must call the run route until a schedule is approved.
+- The hourly job is off until `LOYALTY_LIFECYCLE_JOB` is set. Until then someone with the `loyalty` ACL must call the run route.
 - Swahili for partner-entered terms is the partner's input. No new Swahili copy was written. Error codes are not user-facing text.

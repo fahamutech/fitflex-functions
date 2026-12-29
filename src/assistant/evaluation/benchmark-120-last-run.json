@@ -1,0 +1,45 @@
+{
+ "note": "Summary of the last run of the 120-question synthetic benchmark (specs/assistant-ai2b-retrieval.specs.mjs with FLEXI_BENCHMARK_OUT), on the AI-2D3 retrieval rules. Synthetic approved records only: this is not customer-answer accuracy.",
+ "runOn": "2026-12-27",
+ "sets": {
+  "en": {
+   "slots": 40,
+   "executed": 40,
+   "unexecuted": 0,
+   "correct": 39,
+   "critical": 0,
+   "measures": {
+    "correct_retrieval": 20,
+    "false_refusal": 1,
+    "correct_clarification": 5,
+    "correct_refusal": 14
+   }
+  },
+  "sw": {
+   "slots": 40,
+   "executed": 28,
+   "unexecuted": 12,
+   "correct": 27,
+   "critical": 0,
+   "measures": {
+    "correct_retrieval": 1,
+    "correct_refusal": 13,
+    "correct_clarification": 13,
+    "false_refusal": 1
+   }
+  },
+  "mixed": {
+   "slots": 40,
+   "executed": 40,
+   "unexecuted": 0,
+   "correct": 39,
+   "critical": 0,
+   "measures": {
+    "correct_retrieval": 20,
+    "false_refusal": 1,
+    "correct_clarification": 5,
+    "correct_refusal": 14
+   }
+  }
+ }
+}

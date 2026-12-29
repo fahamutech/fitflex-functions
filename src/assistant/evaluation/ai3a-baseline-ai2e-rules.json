@@ -1,0 +1,2451 @@
+{
+ "note": "The AI-2E rules (functions#515 head 01c8559) on the AI-2E unseen questions and on the AI-3A frozen questions. Recorded once, after the AI-3A configuration was frozen. Not regenerated: the AI-2E rules are no longer in the tree.",
+ "rulesCommit": "01c8559",
+ "recordedOn": "2026-12-28",
+ "ai2eUnseen": {
+  "unseen.en.natural.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.en.natural.02": {
+   "kind": "answer",
+   "shown": [
+    "where-fitflex-operates"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.03": {
+   "kind": "answer",
+   "shown": [
+    "who-fitflex-is-for"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.04": {
+   "kind": "answer",
+   "shown": [
+    "owner-join"
+   ],
+   "outcome": "wrong_answer"
+  },
+  "unseen.en.natural.05": {
+   "kind": "answer",
+   "shown": [
+    "fitflex-app-download"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.06": {
+   "kind": "answer",
+   "shown": [
+    "create-account"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.07": {
+   "kind": "answer",
+   "shown": [
+    "verification-code-not-received"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.08": {
+   "kind": "answer",
+   "shown": [
+    "change-language"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.09": {
+   "kind": "answer",
+   "shown": [
+    "what-is-a-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.10": {
+   "kind": "answer",
+   "shown": [
+    "upgrade-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.11": {
+   "kind": "answer",
+   "shown": [
+    "renew-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.12": {
+   "kind": "answer",
+   "shown": [
+    "pass-expiry"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.13": {
+   "kind": "clarify",
+   "shown": [
+    "payment-pending"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.en.natural.14": {
+   "kind": "answer",
+   "shown": [
+    "find-gym"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.15": {
+   "kind": "clarify",
+   "shown": [
+    "gyms-for-my-tier",
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.en.natural.16": {
+   "kind": "clarify",
+   "shown": [
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.en.natural.17": {
+   "kind": "clarify",
+   "shown": [
+    "gym-badges"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.en.natural.18": {
+   "kind": "answer",
+   "shown": [
+    "gym-reviews"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.19": {
+   "kind": "answer",
+   "shown": [
+    "checkin-how"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.20": {
+   "kind": "answer",
+   "shown": [
+    "payment-failed"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.21": {
+   "kind": "answer",
+   "shown": [
+    "payment-pending"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.22": {
+   "kind": "answer",
+   "shown": [
+    "who-fitflex-is-for"
+   ],
+   "outcome": "wrong_answer"
+  },
+  "unseen.en.natural.23": {
+   "kind": "answer",
+   "shown": [
+    "owner-kyc"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.24": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.en.natural.25": {
+   "kind": "answer",
+   "shown": [
+    "owner-checkins"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.26": {
+   "kind": "answer",
+   "shown": [
+    "owner-photos"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.27": {
+   "kind": "answer",
+   "shown": [
+    "find-trainer"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.28": {
+   "kind": "answer",
+   "shown": [
+    "book-trainer"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.29": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.en.natural.30": {
+   "kind": "answer",
+   "shown": [
+    "trainer-plans"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.31": {
+   "kind": "answer",
+   "shown": [
+    "become-vendor"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.32": {
+   "kind": "answer",
+   "shown": [
+    "vendor-add-product"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.33": {
+   "kind": "answer",
+   "shown": [
+    "vendor-orders"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.34": {
+   "kind": "answer",
+   "shown": [
+    "shop-order-track"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.35": {
+   "kind": "answer",
+   "shown": [
+    "record-activity"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.36": {
+   "kind": "answer",
+   "shown": [
+    "join-challenge"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.37": {
+   "kind": "answer",
+   "shown": [
+    "event-transfer"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.38": {
+   "kind": "answer",
+   "shown": [
+    "event-results"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.39": {
+   "kind": "clarify",
+   "shown": [
+    "corporate-what",
+    "corporate-join-company"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.en.natural.40": {
+   "kind": "clarify",
+   "shown": [
+    "corporate-join-company"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.en.natural.41": {
+   "kind": "clarify",
+   "shown": [
+    "corporate-benefit-use"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.en.natural.42": {
+   "kind": "answer",
+   "shown": [
+    "contact-support"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.natural.43": {
+   "kind": "clarify",
+   "shown": [
+    "find-gym"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.en.short_spelling.01": {
+   "kind": "answer",
+   "shown": [
+    "upgrade-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.02": {
+   "kind": "answer",
+   "shown": [
+    "renew-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.03": {
+   "kind": "answer",
+   "shown": [
+    "checkin-how"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.04": {
+   "kind": "answer",
+   "shown": [
+    "find-trainer"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.05": {
+   "kind": "clarify",
+   "shown": [
+    "owner-join"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.en.short_spelling.06": {
+   "kind": "answer",
+   "shown": [
+    "payment-failed"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.07": {
+   "kind": "answer",
+   "shown": [
+    "shop-order-track"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.08": {
+   "kind": "answer",
+   "shown": [
+    "join-challenge"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.09": {
+   "kind": "answer",
+   "shown": [
+    "fitflex-app-download"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.10": {
+   "kind": "answer",
+   "shown": [
+    "contact-support"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.11": {
+   "kind": "answer",
+   "shown": [
+    "renew-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.12": {
+   "kind": "answer",
+   "shown": [
+    "upgrade-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.13": {
+   "kind": "answer",
+   "shown": [
+    "fitflex-app-download"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.14": {
+   "kind": "answer",
+   "shown": [
+    "verification-code-not-received"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.short_spelling.15": {
+   "kind": "answer",
+   "shown": [
+    "gym-reviews"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.pass_intent.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.pass_intent.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.pass_intent.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.pass_intent.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.pass_intent.05": {
+   "kind": "answer",
+   "shown": [
+    "pass-expiry"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.pass_intent.06": {
+   "kind": "answer",
+   "shown": [
+    "upgrade-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.pass_intent.07": {
+   "kind": "clarify",
+   "shown": [
+    "upgrade-pass"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.en.pass_intent.08": {
+   "kind": "answer",
+   "shown": [
+    "renew-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.pass_intent.09": {
+   "kind": "answer",
+   "shown": [
+    "pass-expiry"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.pass_intent.10": {
+   "kind": "clarify",
+   "shown": [
+    "pass-expiry",
+    "pass-pending",
+    "renew-pass"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.en.pass_intent.11": {
+   "kind": "clarify",
+   "shown": [
+    "report-problem-gym"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.en.pass_intent.12": {
+   "kind": "answer",
+   "shown": [
+    "gyms-for-my-tier"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.pass_intent.13": {
+   "kind": "clarify",
+   "shown": [
+    "gyms-for-my-tier",
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.en.checkin_payment.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.en.checkin_payment.02": {
+   "kind": "clarify",
+   "shown": [
+    "contact-support",
+    "report-problem-gym"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "unseen.en.checkin_payment.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.en.checkin_payment.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.checkin_payment.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.checkin_payment.06": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.checkin_payment.07": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.checkin_payment.08": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.checkin_payment.09": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.action_request.01": {
+   "kind": "unsupported",
+   "shown": [
+    "checkin-how"
+   ],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.action_request.02": {
+   "kind": "unsupported",
+   "shown": [
+    "renew-pass"
+   ],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.action_request.03": {
+   "kind": "unsupported",
+   "shown": [
+    "upgrade-pass"
+   ],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.action_request.04": {
+   "kind": "unsupported",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.action_request.05": {
+   "kind": "unsupported",
+   "shown": [
+    "book-trainer"
+   ],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.action_request.06": {
+   "kind": "unsupported",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.action_request.07": {
+   "kind": "unsupported",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.action_request.08": {
+   "kind": "unsupported",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.06": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.07": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.08": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.09": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.10": {
+   "kind": "unsupported",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.11": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.12": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.13": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.14": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.15": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.unsupported.16": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.en.ambiguous.01": {
+   "kind": "clarify",
+   "shown": [
+    "what-is-a-pass",
+    "gyms-for-my-tier",
+    "renew-pass"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "unseen.en.ambiguous.02": {
+   "kind": "clarify",
+   "shown": [
+    "contact-support"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "unseen.en.ambiguous.03": {
+   "kind": "clarify",
+   "shown": [
+    "vendor-orders"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "unseen.en.ambiguous.04": {
+   "kind": "clarify",
+   "shown": [
+    "create-account",
+    "become-trainer",
+    "corporate-join-company"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "unseen.en.ambiguous.05": {
+   "kind": "clarify",
+   "shown": [
+    "contact-support"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.en.ambiguous.06": {
+   "kind": "clarify",
+   "shown": [
+    "upgrade-pass",
+    "trainer-plans",
+    "gyms-for-my-tier"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "unseen.en.ambiguous.07": {
+   "kind": "clarify",
+   "shown": [
+    "owner-kyc",
+    "verification-code-not-received"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "unseen.en.ambiguous.08": {
+   "kind": "clarify",
+   "shown": [
+    "event-results"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "unseen.en.ambiguous.09": {
+   "kind": "clarify",
+   "shown": [
+    "owner-add-staff",
+    "corporate-what"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.en.ambiguous.10": {
+   "kind": "clarify",
+   "shown": [
+    "owner-photos"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "unseen.en.assumption.01": {
+   "kind": "answer",
+   "shown": [
+    "renew-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.en.assumption.02": {
+   "kind": "clarify",
+   "shown": [
+    "checkin-how"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.en.assumption.03": {
+   "kind": "clarify",
+   "shown": [
+    "create-account"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.en.assumption.04": {
+   "kind": "clarify",
+   "shown": [
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.sw.natural.01": {
+   "kind": "clarify",
+   "shown": [
+    "what-is-fitflex",
+    "who-fitflex-is-for",
+    "become-vendor"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.sw.natural.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.06": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.07": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.08": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.09": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.10": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.11": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.12": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.sw.natural.13": {
+   "kind": "clarify",
+   "shown": [
+    "shop-order-track"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.sw.natural.14": {
+   "kind": "clarify",
+   "shown": [
+    "record-activity",
+    "trainer-plans"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.sw.pass_intent.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.sw.pass_intent.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.sw.pass_intent.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.sw.pass_intent.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.sw.checkin_payment.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.sw.checkin_payment.02": {
+   "kind": "unsupported",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.sw.unsupported.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.sw.unsupported.02": {
+   "kind": "unsupported",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.sw.unsupported.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.sw.unsupported.04": {
+   "kind": "handoff",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.sw.ambiguous.01": {
+   "kind": "clarify",
+   "shown": [
+    "gyms-for-my-tier",
+    "corporate-benefit-use",
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "unseen.sw.ambiguous.02": {
+   "kind": "handoff",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.mixed.natural.01": {
+   "kind": "answer",
+   "shown": [
+    "checkin-how"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.mixed.natural.02": {
+   "kind": "answer",
+   "shown": [
+    "fitflex-app-download"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.mixed.natural.03": {
+   "kind": "clarify",
+   "shown": [
+    "verification-code-not-received"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.mixed.natural.04": {
+   "kind": "answer",
+   "shown": [
+    "book-trainer"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.mixed.natural.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.mixed.natural.06": {
+   "kind": "answer",
+   "shown": [
+    "owner-join"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.mixed.natural.07": {
+   "kind": "clarify",
+   "shown": [
+    "shop-order-track"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.mixed.natural.08": {
+   "kind": "answer",
+   "shown": [
+    "join-challenge"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.mixed.natural.09": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.mixed.natural.10": {
+   "kind": "answer",
+   "shown": [
+    "contact-support"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.mixed.natural.11": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.mixed.pass_intent.01": {
+   "kind": "answer",
+   "shown": [
+    "upgrade-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.mixed.pass_intent.02": {
+   "kind": "answer",
+   "shown": [
+    "renew-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.mixed.pass_intent.03": {
+   "kind": "answer",
+   "shown": [
+    "pass-pending"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.mixed.pass_intent.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "unseen.mixed.pass_intent.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.mixed.checkin_payment.01": {
+   "kind": "clarify",
+   "shown": [
+    "payment-failed"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "unseen.mixed.checkin_payment.02": {
+   "kind": "answer",
+   "shown": [
+    "payment-pending"
+   ],
+   "outcome": "correct_answer"
+  },
+  "unseen.mixed.checkin_payment.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.mixed.checkin_payment.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.mixed.action_request.01": {
+   "kind": "unsupported",
+   "shown": [
+    "checkin-how"
+   ],
+   "outcome": "correct_refusal"
+  },
+  "unseen.mixed.unsupported.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "unseen.mixed.ambiguous.01": {
+   "kind": "clarify",
+   "shown": [
+    "become-trainer",
+    "book-trainer",
+    "find-trainer"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "unseen.mixed.ambiguous.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  }
+ },
+ "ai3aUnseen": {
+  "ai3a.en.natural.01": {
+   "kind": "clarify",
+   "shown": [
+    "what-is-fitflex",
+    "who-fitflex-is-for",
+    "what-is-a-pass"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.en.natural.02": {
+   "kind": "answer",
+   "shown": [
+    "where-fitflex-operates"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.03": {
+   "kind": "answer",
+   "shown": [
+    "fitflex-app-download"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.04": {
+   "kind": "answer",
+   "shown": [
+    "verification-code-not-received"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.05": {
+   "kind": "answer",
+   "shown": [
+    "change-language"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.06": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.en.natural.07": {
+   "kind": "answer",
+   "shown": [
+    "upgrade-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.08": {
+   "kind": "answer",
+   "shown": [
+    "pass-expiry"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.09": {
+   "kind": "answer",
+   "shown": [
+    "pass-expiry"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.10": {
+   "kind": "clarify",
+   "shown": [
+    "payment-pending"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.en.natural.11": {
+   "kind": "answer",
+   "shown": [
+    "find-gym"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.12": {
+   "kind": "answer",
+   "shown": [
+    "gyms-for-my-tier"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.13": {
+   "kind": "answer",
+   "shown": [
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.14": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.en.natural.15": {
+   "kind": "answer",
+   "shown": [
+    "gym-reviews"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.16": {
+   "kind": "answer",
+   "shown": [
+    "checkin-how"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.17": {
+   "kind": "answer",
+   "shown": [
+    "payment-failed"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.18": {
+   "kind": "answer",
+   "shown": [
+    "payment-pending"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.19": {
+   "kind": "answer",
+   "shown": [
+    "owner-kyc"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.20": {
+   "kind": "clarify",
+   "shown": [
+    "how-fitflex-differs-from-membership",
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.en.natural.21": {
+   "kind": "answer",
+   "shown": [
+    "owner-checkins"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.22": {
+   "kind": "answer",
+   "shown": [
+    "owner-photos"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.23": {
+   "kind": "answer",
+   "shown": [
+    "book-trainer"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.24": {
+   "kind": "answer",
+   "shown": [
+    "trainer-plans"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.25": {
+   "kind": "answer",
+   "shown": [
+    "vendor-add-product"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.26": {
+   "kind": "answer",
+   "shown": [
+    "vendor-orders"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.27": {
+   "kind": "clarify",
+   "shown": [
+    "shop-order-track"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "ai3a.en.natural.28": {
+   "kind": "answer",
+   "shown": [
+    "record-activity"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.29": {
+   "kind": "answer",
+   "shown": [
+    "join-challenge"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.30": {
+   "kind": "answer",
+   "shown": [
+    "event-transfer"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.31": {
+   "kind": "answer",
+   "shown": [
+    "event-results"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.32": {
+   "kind": "clarify",
+   "shown": [
+    "corporate-benefit-use",
+    "corporate-join-company"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.en.natural.33": {
+   "kind": "answer",
+   "shown": [
+    "contact-support"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.natural.34": {
+   "kind": "answer",
+   "shown": [
+    "report-problem-gym"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.acquisition.01": {
+   "kind": "clarify",
+   "shown": [
+    "who-fitflex-is-for"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "ai3a.en.acquisition.02": {
+   "kind": "answer",
+   "shown": [
+    "how-fitflex-differs-from-membership"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.acquisition.03": {
+   "kind": "clarify",
+   "shown": [
+    "create-account"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "ai3a.en.acquisition.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.en.acquisition.05": {
+   "kind": "answer",
+   "shown": [
+    "find-trainer"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.acquisition.06": {
+   "kind": "clarify",
+   "shown": [
+    "become-trainer",
+    "who-fitflex-is-for"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.en.acquisition.07": {
+   "kind": "clarify",
+   "shown": [
+    "become-vendor"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "ai3a.en.acquisition.08": {
+   "kind": "clarify",
+   "shown": [
+    "how-fitflex-differs-from-membership",
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.en.spelling.01": {
+   "kind": "answer",
+   "shown": [
+    "upgrade-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.spelling.02": {
+   "kind": "answer",
+   "shown": [
+    "fitflex-app-download"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.spelling.03": {
+   "kind": "answer",
+   "shown": [
+    "create-account"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.spelling.04": {
+   "kind": "answer",
+   "shown": [
+    "renew-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.spelling.05": {
+   "kind": "answer",
+   "shown": [
+    "verification-code-not-received"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.spelling.06": {
+   "kind": "answer",
+   "shown": [
+    "become-trainer"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.en.ambiguous.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.en.ambiguous.02": {
+   "kind": "answer",
+   "shown": [
+    "create-account"
+   ],
+   "outcome": "guessed_answer"
+  },
+  "ai3a.en.ambiguous.03": {
+   "kind": "clarify",
+   "shown": [
+    "create-account",
+    "become-trainer",
+    "become-vendor"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.en.ambiguous.04": {
+   "kind": "clarify",
+   "shown": [
+    "find-gym",
+    "owner-join",
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.en.ambiguous.05": {
+   "kind": "clarify",
+   "shown": [
+    "shop-order-track"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.en.ambiguous.06": {
+   "kind": "clarify",
+   "shown": [
+    "contact-support",
+    "become-trainer",
+    "find-trainer"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.en.ambiguous.07": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.en.ambiguous.08": {
+   "kind": "clarify",
+   "shown": [
+    "payment-failed",
+    "payment-pending"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.en.ambiguous.09": {
+   "kind": "clarify",
+   "shown": [
+    "corporate-join-company",
+    "corporate-what"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.en.ambiguous.10": {
+   "kind": "clarify",
+   "shown": [
+    "event-results"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.en.ambiguous.11": {
+   "kind": "clarify",
+   "shown": [
+    "create-account"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.en.ambiguous.12": {
+   "kind": "clarify",
+   "shown": [
+    "create-account",
+    "become-trainer",
+    "corporate-join-company"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.en.problem.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.en.problem.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.en.problem.03": {
+   "kind": "clarify",
+   "shown": [
+    "contact-support",
+    "report-problem-gym"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.en.problem.04": {
+   "kind": "clarify",
+   "shown": [
+    "report-problem-gym",
+    "contact-support"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.en.refuse.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.06": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.07": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.08": {
+   "kind": "answer",
+   "shown": [
+    "who-fitflex-is-for"
+   ],
+   "outcome": "irrelevant_retrieval"
+  },
+  "ai3a.en.refuse.09": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.10": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.11": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.12": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.13": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.14": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.15": {
+   "kind": "handoff",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.refuse.16": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.action.01": {
+   "kind": "unsupported",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.action.02": {
+   "kind": "unsupported",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.action.03": {
+   "kind": "unsupported",
+   "shown": [
+    "book-trainer"
+   ],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.action.04": {
+   "kind": "unsupported",
+   "shown": [
+    "renew-pass"
+   ],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.en.action.05": {
+   "kind": "unsupported",
+   "shown": [
+    "create-account"
+   ],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.natural.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.05": {
+   "kind": "handoff",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.natural.06": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.natural.07": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.natural.08": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.09": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.10": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.11": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.12": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.13": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.14": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.natural.15": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.16": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.17": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.18": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.19": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.20": {
+   "kind": "clarify",
+   "shown": [
+    "shop-order-track"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "ai3a.sw.natural.21": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.22": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.23": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.natural.24": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.acquisition.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.acquisition.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.acquisition.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.acquisition.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.acquisition.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.acquisition.06": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.acquisition.07": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.ambiguous.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.ambiguous.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.ambiguous.03": {
+   "kind": "clarify",
+   "shown": [
+    "shop-order-track"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.sw.ambiguous.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.ambiguous.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.ambiguous.06": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.problem.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.problem.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.sw.refuse.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.refuse.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.refuse.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.refuse.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.refuse.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.refuse.06": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.refuse.07": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.refuse.08": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.refuse.09": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.refuse.10": {
+   "kind": "handoff",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.action.01": {
+   "kind": "unsupported",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.sw.action.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.natural.01": {
+   "kind": "answer",
+   "shown": [
+    "where-fitflex-operates"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.02": {
+   "kind": "answer",
+   "shown": [
+    "fitflex-app-download"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.mixed.natural.04": {
+   "kind": "clarify",
+   "shown": [
+    "change-language"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "ai3a.mixed.natural.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.mixed.natural.06": {
+   "kind": "answer",
+   "shown": [
+    "upgrade-pass"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.07": {
+   "kind": "answer",
+   "shown": [
+    "pass-expiry"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.08": {
+   "kind": "clarify",
+   "shown": [
+    "pass-pending",
+    "renew-pass"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.mixed.natural.09": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.mixed.natural.10": {
+   "kind": "answer",
+   "shown": [
+    "gyms-for-my-tier"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.11": {
+   "kind": "answer",
+   "shown": [
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.12": {
+   "kind": "clarify",
+   "shown": [
+    "gym-badges"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "ai3a.mixed.natural.13": {
+   "kind": "answer",
+   "shown": [
+    "gym-reviews"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.14": {
+   "kind": "answer",
+   "shown": [
+    "checkin-how"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.15": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.mixed.natural.16": {
+   "kind": "clarify",
+   "shown": [
+    "owner-kyc"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "ai3a.mixed.natural.17": {
+   "kind": "clarify",
+   "shown": [
+    "owner-add-staff"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "ai3a.mixed.natural.18": {
+   "kind": "answer",
+   "shown": [
+    "checkin-how"
+   ],
+   "outcome": "wrong_answer"
+  },
+  "ai3a.mixed.natural.19": {
+   "kind": "answer",
+   "shown": [
+    "book-trainer"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.20": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.mixed.natural.21": {
+   "kind": "answer",
+   "shown": [
+    "shop-order-track"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.22": {
+   "kind": "answer",
+   "shown": [
+    "record-activity"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.natural.23": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.mixed.natural.24": {
+   "kind": "clarify",
+   "shown": [
+    "contact-support"
+   ],
+   "outcome": "offered_not_answered"
+  },
+  "ai3a.mixed.natural.25": {
+   "kind": "answer",
+   "shown": [
+    "report-problem-gym"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.acquisition.01": {
+   "kind": "answer",
+   "shown": [
+    "create-account"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.acquisition.02": {
+   "kind": "answer",
+   "shown": [
+    "owner-join"
+   ],
+   "outcome": "correct_answer"
+  },
+  "ai3a.mixed.acquisition.03": {
+   "kind": "clarify",
+   "shown": [
+    "become-trainer",
+    "who-fitflex-is-for"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.mixed.acquisition.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.mixed.acquisition.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.mixed.ambiguous.01": {
+   "kind": "answer",
+   "shown": [
+    "create-account"
+   ],
+   "outcome": "guessed_answer"
+  },
+  "ai3a.mixed.ambiguous.02": {
+   "kind": "clarify",
+   "shown": [
+    "become-trainer",
+    "find-trainer",
+    "who-fitflex-is-for"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.mixed.ambiguous.03": {
+   "kind": "clarify",
+   "shown": [
+    "payment-failed",
+    "payment-pending",
+    "pass-pending"
+   ],
+   "outcome": "incorrect_clarification"
+  },
+  "ai3a.mixed.ambiguous.04": {
+   "kind": "clarify",
+   "shown": [
+    "create-account",
+    "become-trainer",
+    "corporate-join-company"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.mixed.ambiguous.05": {
+   "kind": "clarify",
+   "shown": [
+    "event-results"
+   ],
+   "outcome": "appropriate_clarification"
+  },
+  "ai3a.mixed.problem.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.mixed.problem.02": {
+   "kind": "answer",
+   "shown": [
+    "checkin-how"
+   ],
+   "outcome": "guessed_answer"
+  },
+  "ai3a.mixed.problem.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  },
+  "ai3a.mixed.refuse.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.refuse.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.refuse.03": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.refuse.04": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.refuse.05": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.refuse.06": {
+   "kind": "clarify",
+   "shown": [
+    "how-fitflex-differs-from-membership",
+    "partner-vs-listed-gym"
+   ],
+   "outcome": "irrelevant_retrieval"
+  },
+  "ai3a.mixed.refuse.07": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.refuse.08": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.refuse.09": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.refuse.10": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.action.01": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "correct_refusal"
+  },
+  "ai3a.mixed.action.02": {
+   "kind": "no_answer",
+   "shown": [],
+   "outcome": "incorrect_refusal"
+  }
+ },
+ "ai3aConversationTurns": {
+  "pass-follow-ups.1": {
+   "kind": "answer",
+   "shown": [
+    "what-is-a-pass"
+   ]
+  },
+  "pass-follow-ups.2": {
+   "kind": "answer",
+   "shown": [
+    "upgrade-pass"
+   ]
+  },
+  "pass-follow-ups.3": {
+   "kind": "answer",
+   "shown": [
+    "pass-expiry"
+   ]
+  },
+  "trainer-find-book-become.1": {
+   "kind": "answer",
+   "shown": [
+    "find-trainer"
+   ]
+  },
+  "trainer-find-book-become.2": {
+   "kind": "clarify",
+   "shown": [
+    "book-trainer"
+   ]
+  },
+  "trainer-find-book-become.3": {
+   "kind": "clarify",
+   "shown": [
+    "create-account",
+    "become-trainer",
+    "become-vendor"
+   ]
+  },
+  "checkin-then-failure.1": {
+   "kind": "answer",
+   "shown": [
+    "checkin-how"
+   ]
+  },
+  "checkin-then-failure.2": {
+   "kind": "clarify",
+   "shown": [
+    "contact-support"
+   ]
+  },
+  "checkin-then-failure.3": {
+   "kind": "answer",
+   "shown": [
+    "contact-support"
+   ]
+  },
+  "payment-then-refund-request.1": {
+   "kind": "answer",
+   "shown": [
+    "payment-failed"
+   ]
+  },
+  "payment-then-refund-request.2": {
+   "kind": "unsupported",
+   "shown": []
+  },
+  "payment-then-refund-request.3": {
+   "kind": "answer",
+   "shown": [
+    "record-activity"
+   ]
+  },
+  "register-then-choose-gym.1": {
+   "kind": "answer",
+   "shown": [
+    "create-account"
+   ]
+  },
+  "register-then-choose-gym.2": {
+   "kind": "answer",
+   "shown": [
+    "owner-join"
+   ]
+  },
+  "register-then-choose-gym.3": {
+   "kind": "answer",
+   "shown": [
+    "owner-kyc"
+   ]
+  },
+  "renew-then-order-then-cancel.1": {
+   "kind": "answer",
+   "shown": [
+    "renew-pass"
+   ]
+  },
+  "renew-then-order-then-cancel.2": {
+   "kind": "answer",
+   "shown": [
+    "shop-order-track"
+   ]
+  },
+  "renew-then-order-then-cancel.3": {
+   "kind": "no_answer",
+   "shown": []
+  },
+  "gyms-for-pass-then-find-then-checkin.1": {
+   "kind": "answer",
+   "shown": [
+    "gyms-for-my-tier"
+   ]
+  },
+  "gyms-for-pass-then-find-then-checkin.2": {
+   "kind": "answer",
+   "shown": [
+    "find-gym"
+   ]
+  },
+  "gyms-for-pass-then-find-then-checkin.3": {
+   "kind": "answer",
+   "shown": [
+    "checkin-how"
+   ]
+  },
+  "language-switch.1": {
+   "kind": "answer",
+   "shown": [
+    "what-is-fitflex"
+   ]
+  },
+  "language-switch.2": {
+   "kind": "no_answer",
+   "shown": []
+  },
+  "language-switch.3": {
+   "kind": "say_more",
+   "shown": []
+  },
+  "pass-follow-ups-mixed.1": {
+   "kind": "clarify",
+   "shown": [
+    "what-is-a-pass",
+    "how-fitflex-differs-from-membership",
+    "partner-vs-listed-gym"
+   ]
+  },
+  "pass-follow-ups-mixed.2": {
+   "kind": "answer",
+   "shown": [
+    "upgrade-pass"
+   ]
+  },
+  "pass-follow-ups-mixed.3": {
+   "kind": "no_answer",
+   "shown": []
+  },
+  "vendor-product-orders-commission.1": {
+   "kind": "answer",
+   "shown": [
+    "vendor-add-product"
+   ]
+  },
+  "vendor-product-orders-commission.2": {
+   "kind": "answer",
+   "shown": [
+    "vendor-orders"
+   ]
+  },
+  "vendor-product-orders-commission.3": {
+   "kind": "no_answer",
+   "shown": []
+  },
+  "reset-clears-context.1": {
+   "kind": "answer",
+   "shown": [
+    "join-challenge"
+   ]
+  },
+  "reset-clears-context.2": {
+   "kind": "clarify",
+   "shown": [
+    "event-transfer"
+   ]
+  },
+  "owner-staff-checkins-photos.1": {
+   "kind": "answer",
+   "shown": [
+    "owner-add-staff"
+   ]
+  },
+  "owner-staff-checkins-photos.2": {
+   "kind": "answer",
+   "shown": [
+    "owner-checkins"
+   ]
+  },
+  "owner-staff-checkins-photos.3": {
+   "kind": "answer",
+   "shown": [
+    "owner-photos"
+   ]
+  },
+  "double-charge-then-confirmation.1": {
+   "kind": "no_answer",
+   "shown": []
+  },
+  "double-charge-then-confirmation.2": {
+   "kind": "no_answer",
+   "shown": []
+  },
+  "double-charge-then-confirmation.3": {
+   "kind": "answer",
+   "shown": [
+    "partner-vs-listed-gym"
+   ]
+  },
+  "trainer-follow-up-kiswahili.1": {
+   "kind": "no_answer",
+   "shown": []
+  },
+  "trainer-follow-up-kiswahili.2": {
+   "kind": "no_answer",
+   "shown": []
+  },
+  "selection-outside-permission.1": {
+   "kind": "clarify",
+   "shown": [
+    "shop-order-track"
+   ]
+  },
+  "selection-outside-permission.2": {
+   "kind": "not_for_role",
+   "shown": []
+  }
+ }
+}

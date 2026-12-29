@@ -42,9 +42,6 @@ const WORDS = {
   },
 };
 
-// Marks Swahili text that is a placeholder awaiting native-speaker review (custom gym passes, gym-pass-texts.mjs).
-export const SW_PENDING = '[SW pending review]';
-
 /** The "a member" word for a missing name, in the reader's language (the existing WORDS table; no new wording). */
 export const aMemberWord = locale => (locale === 'sw' ? WORDS.sw : WORDS.en).aMember;
 
@@ -228,6 +225,34 @@ export const NOTIFICATION_TEXTS = Object.freeze({
         ? { title: `${cap(name)}: muda wake unaisha baada ya siku ${daysLeft}`, body: `Muda wa ${name} unaisha tarehe ${expiresOn}. Pakia hati mpya kwenye Uthibitisho.` }
         : { title: `${cap(name)}: muda wake umeisha`, body: `Muda wa ${name} uliisha tarehe ${expiresOn}. Pakia hati mpya kwenye Uthibitisho.` };
     },
+  },
+
+  // ── Gym directory: an owner's claim (GYM_CLAIMS). `note` is the reviewer's own words. SW: needs native review ──
+  gym_claim_approved: {
+    en: ({ gym }) => ({ title: 'Your gym is confirmed', body: `${gym ?? WORDS.en.aGym} is now linked to your account. FitFlex will contact you about the next steps to become a partner.` }),
+    sw: ({ gym }) => ({ title: 'Gym yako imethibitishwa', body: `${gym ?? WORDS.sw.aGym} sasa imeunganishwa na akaunti yako. FitFlex itawasiliana nawe kuhusu hatua za kuwa mshirika.` }),
+  },
+  gym_claim_rejected: {
+    en: ({ gym, note }) => ({ title: 'Your gym claim was not approved', body: note || `FitFlex could not confirm that you run ${gym ?? 'this gym'}. Open the claim to see why.` }),
+    sw: ({ gym, note }) => ({ title: 'Ombi lako la gym halijaidhinishwa', body: note || `FitFlex haikuweza kuthibitisha kuwa unaendesha ${gym ?? 'gym hii'}. Fungua ombi uone sababu.` }),
+  },
+  gym_claim_info_requested: {
+    en: ({ gym, note }) => ({ title: 'More information needed for your gym', body: note || `FitFlex needs more information about ${gym ?? 'your gym'}. Open the claim to see what to send.` }),
+    sw: ({ gym, note }) => ({ title: 'Taarifa zaidi zinahitajika kuhusu gym yako', body: note || `FitFlex inahitaji taarifa zaidi kuhusu ${gym ?? 'gym yako'}. Fungua ombi uone cha kutuma.` }),
+  },
+  // ── Gym directory: a claimed gym becomes a partner (GYM_ACTIVATION). SW: needs native review ──
+  gym_setup_started: {
+    en: ({ gym }) => ({ title: 'Let’s set up your gym', body: `FitFlex has started setting up ${gym ?? 'your gym'}. Complete the gym’s profile and your verification so it can open.` }),
+    sw: ({ gym }) => ({ title: 'Tuandae gym yako', body: `FitFlex imeanza kuandaa ${gym ?? 'gym yako'}. Kamilisha taarifa za gym na uthibitisho wako ili ifunguliwe.` }),
+  },
+  gym_now_partner: {
+    en: ({ gym }) => ({ title: 'Your gym is now a FitFlex partner', body: `${gym ?? 'Your gym'} is open to FitFlex members.` }),
+    sw: ({ gym }) => ({ title: 'Gym yako sasa ni mshirika wa FitFlex', body: `${gym ?? 'Gym yako'} iko wazi kwa wanachama wa FitFlex.` }),
+  },
+  // ── Gym directory: a gym a member asked for is open (GYM_DEMAND; only to those who asked to know). SW: needs native review ──
+  gym_opened: {
+    en: ({ gym }) => ({ title: 'A gym you asked for is on FitFlex', body: `${gym ?? 'It'} is now open to FitFlex members. Have a look in the app.` }),
+    sw: ({ gym }) => ({ title: 'Gym uliyoiomba iko FitFlex', body: `${gym ?? 'Gym hiyo'} sasa iko wazi kwa wanachama wa FitFlex. Iangalie kwenye app.` }),
   },
 
   // ── Social ───────────────────────────────────────────────────────────────

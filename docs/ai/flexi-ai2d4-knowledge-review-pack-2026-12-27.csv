@@ -1,0 +1,117 @@
+FAQ ID,Article key,Product,Audience,Primary question,Proposed final English answer,Wording version,Main review class,All review classes,Decisions it waits for,Approval route,Reviewer decision,Reviewer comment
+1,what-is-fitflex,Company information,Anyone,What is FitFlex?,"FitFlex Africa is a fitness and wellness platform in Tanzania that brings gyms, personal trainers, fitness shops, challenges and workplace wellness together in one app.
+Members use it to find gyms, check in with a QR code, book personal trainers, buy fitness products and record their activity. Gym owners, personal trainers and fitness vendors use it to offer their services and manage their work. Employers and other organisations can give their people wellness benefits through it.
+The app shows what is available to you.",batch-1.r1,A Standard editorial review only,A,RD-01,Standard: author and a different reviewer,,
+2,where-fitflex-operates,Company information,Anyone,Where does FitFlex operate?,"FitFlex Africa is starting in Tanzania.
+What you can use depends on where you are, on the gyms and other partners taking part near you, and on which FitFlex services are open. The app shows the gyms and services available to you.",wave-1.r0,A Standard editorial review only,A,RD-01,Standard: author and a different reviewer,,
+3,who-fitflex-is-for,Company information,Anyone,Who is FitFlex for?,"FitFlex is for gym members, gym owners, personal trainers and fitness vendors, and for organisations that give their people wellness benefits.
+Gym members find gyms, book trainers and shop for gear. Gym owners manage their gym and connect with members. Personal trainers offer their services and manage their clients. Fitness vendors sell health gear and supplements. An employer, insurer or club can give its people benefits through FitFlex.",batch-1.r1,A Standard editorial review only,A,RD-01,Standard: author and a different reviewer,,
+4,how-fitflex-differs-from-membership,Company information,Anyone,How is FitFlex different from a gym membership?,"A traditional gym membership is for one gym. A FitFlex pass is for a network: it lets you visit the participating gyms that accept your pass, without joining each one.
+Not every gym accepts every pass. The app shows which gyms you can visit with yours.
+A FitFlex pass does not renew by itself: you pay again when you are ready.",wave-1.r0,C Commercial confirmation,C,RD-03,"Enhanced: verified source, a publisher who is not the author, a named commercial approver",,
+5,fitflex-app-download,Company information,Anyone,Where can I get the FitFlex app?,"Android: FitFlex is on Google Play. Search for ""Fitflex Af"" in the Play Store on your phone and install it.
+iPhone: the FitFlex app is not on the App Store yet. It is being tested, and only invited testers can install the test version.",wave-1.r0,A Standard editorial review only,A D,RD-01,Standard: author and a different reviewer,,
+6,create-account,Registration,Anyone,How do I create an account?,"Open the FitFlex app and sign up with your email address or with Google.
+1. Choose your language.
+2. Tell us who you are: gym member, gym owner, personal trainer or fitness vendor.
+3. Tap Sign up, then enter your email address or tap Continue with Google.
+4. If you signed up with email, open the verification link we send you, then come back to the app and continue.
+5. Complete your profile.
+Signing up with only a mobile number is not available yet.",batch-1.r2,B Product confirmation,B,RD-02,Standard: author and a different reviewer,,
+10,verification-code-not-received,Registration,Anyone,I did not receive my verification code. What should I do?,"Check that the email address or mobile number is correct, then ask for a new one.
+1. For email, look in your inbox and your spam folder.
+2. Tap Resend the link, or Send a new code. You may have to wait a short moment before you can ask again.
+3. Enter the newest code. An older code may have expired.
+4. If the app says too many codes were requested, try again later.
+If it still does not arrive, tap Contact support in the app.",batch-1.r1,D Operational verification,D B,RD-07 RD-02,Standard: author and a different reviewer,,
+12,change-language,Registration,Anyone,How do I change the app language?,"Tap the language button in the app. It reads Switch to Swahili or Switch to English, and the app changes straight away. You also choose a language the first time you open the app. Your choice is kept on your device.",batch-1.r1,B Product confirmation,B,RD-02,Standard: author and a different reviewer,,
+13,what-is-a-pass,FitFlex pass,Anyone,What is a FitFlex pass?,"A FitFlex pass lets you visit partner gyms that accept it without joining each gym separately.
+A pass has a number of visits and an end date; your pass shows how many visits you have left and the date it ends. There are several passes, and a higher pass includes the gyms of the passes below it. Nothing renews by itself: you pay again when you are ready.
+Before you pay, the app shows the price of each pass and the gyms you can visit with it.",batch-1.r1,C Commercial confirmation,C,RD-03,"Enhanced: verified source, a publisher who is not the author, a named commercial approver",,
+17,upgrade-pass,FitFlex pass,Signed in as member,How do I upgrade my pass?,"Open your pass in the app, choose a higher plan and pay the difference shown.
+You pay only the difference. Your new plan ends on the same date as your current plan, and the visits you have already used still count. The upgrade starts once your payment is confirmed.
+You can upgrade only while your current plan is running. If it ends soon, you can also wait and choose the higher plan when you pay again. If you are already on the highest plan, there is nothing to upgrade to.",batch-1.r1,C Commercial confirmation,C,RD-03,"Enhanced: verified source, a publisher who is not the author, a named commercial approver",,
+18,renew-pass,FitFlex pass,Signed in as member,How do I renew my pass?,"Choose a pass in the app and pay again. Nothing renews by itself and no payment is taken automatically.
+When your pass is ending or has ended, the app shows this on your pass with a Pay again button. If you pay for the next pass before the current one ends, the app shows the date the next pass starts.",batch-1.r1,C Commercial confirmation,C,RD-03,"Enhanced: verified source, a publisher who is not the author, a named commercial approver",,
+20,pass-expiry,FitFlex pass,Signed in as member,What happens when my pass ends?,"Your pass stops on the end date shown on it. Nothing renews by itself and no payment is taken automatically.
+If you use all the visits on your pass before that date, the app shows that no visits are left. To keep visiting gyms with FitFlex, choose a pass and pay again.",batch-1.r1,C Commercial confirmation,C,RD-03,"Enhanced: verified source, a publisher who is not the author, a named commercial approver",,
+22,pass-pending,FitFlex pass,Signed in as member,Why does my pass show as pending?,"It means we are still confirming your payment. Your check-in QR unlocks as soon as the payment is confirmed.
+While a payment is being checked you cannot buy another pass. You can open View payment on your pass to see it. If money has already left your account, do not pay again: tap Contact support in the app.",batch-1.r1,E Finance or legal review,E C F,RD-04 RD-06,"Enhanced: verified source, a publisher who is not the author, a named commercial approver",,
+23,find-gym,Gym discovery,Anyone,How do I find a gym near me?,"Open the gyms list in the app and search by the name of the gym or the area you are in. Open a gym to see its details. A Verified label shows that FitFlex has verified the gym.
+To see which gyms you can visit with a FitFlex pass, open a pass and tap View gyms.",batch-1.r1,B Product confirmation,B,RD-05,Standard: author and a different reviewer,,
+24,gyms-for-my-tier,Gym discovery,Signed in as member,Which gyms can I use with my pass?,"Open your pass, or a pass you are thinking of buying, and tap View gyms. The list shows the gyms you can visit with that pass. Only active gyms are listed, and a higher pass includes the gyms of the passes below it. If the list is empty, there are no active gyms for that pass yet.",batch-1.r1,A Standard editorial review only,A,None,Standard: author and a different reviewer,,
+25,partner-vs-listed-gym,Gym directory,Anyone,What is the difference between a partner gym and a listed gym?,"A participating FitFlex gym takes part in FitFlex: you can check in there with a FitFlex pass that the gym accepts.
+A listed gym is shown for information only. A listing does not mean that you can use a FitFlex pass or check in there.
+Even at a participating gym, not every pass is accepted. The app shows which gyms you can visit with your pass.
+A Verified label shows that FitFlex has verified the gym. On its own it does not tell you that the gym takes part or that your pass is accepted there.",wave-1.r0,B Product confirmation,B D,RD-05,Standard: author and a different reviewer,,
+27,gym-badges,Gym discovery,Anyone,What do the badges on a gym mean?,"A Verified label shows that FitFlex has verified the gym.
+On its own it does not tell you that the gym accepts FitFlex passes, or that your pass can be used there. To see where you can use your pass, open the list of gyms for your pass in the app.",wave-1.r0,B Product confirmation,B,RD-05,Standard: author and a different reviewer,,
+28,gym-reviews,Gym discovery,Anyone,How do gym reviews work?,"Members who have checked in at a gym can rate it and write a short review. Check in at the gym first, then open the gym and tap Write a review. You can delete your review later; your rating is then removed from the average. If you have chosen a username, other people see it instead of your name.",batch-1.r1,A Standard editorial review only,A,None,Standard: author and a different reviewer,,
+29,checkin-how,Check-in,Anyone,How do I check in at a gym?,"Show your FitFlex QR code at reception, or scan the QR code at the gym entrance.
+1. Open Gym check-in in the app.
+2. Tap Show my QR and let reception scan it, or tap Scan gym QR and point your camera at the code at the entrance.
+3. The app confirms that you are checked in.
+If you have just paid for a pass, your QR code unlocks as soon as the payment is confirmed. To scan, the app needs permission to use your camera.",batch-1.r1,F Physical gym UAT,F D,RD-06,Standard: author and a different reviewer,,
+36,payment-failed,Payments,Signed in as member,My payment failed. What should I do?,"What to do depends on what the app shows.
+- Payment did not go through: the app tells you no money was taken. You can try again.
+- The payment request has ended: it was not approved on your phone, or it timed out. You can send the request again.
+- Still waiting: do not start a second payment. If you approved it, your plan updates shortly.
+- We received your payment: it needs a check by our team. You do not need to pay again.
+If money has already left your account and the app does not show the payment, do not pay again: tap Contact support in the app.",batch-1.r1,E Finance or legal review,E C,RD-04,"Enhanced: verified source, a publisher who is not the author, a named commercial approver",,
+37,payment-pending,Payments,Signed in as member,My payment says pending. What does that mean?,"It means the payment has not been confirmed yet. Do not start a second payment.
+- If you were asked to approve the payment on your phone, approve it there; the page in the app updates by itself.
+- If the app says it is still waiting and you have approved the payment, your plan updates shortly. You can close the page.
+- If the app says we received your payment and it needs a check by our team, you do not need to pay again.
+If money has left your account and nothing changes, do not pay again: tap Contact support in the app.",batch-1.r1,E Finance or legal review,E C,RD-04,"Enhanced: verified source, a publisher who is not the author, a named commercial approver",,
+44,owner-join,Gym owner tools,Anyone,How does my gym join FitFlex?,"Register in the FitFlex app and choose Gym Owner. Add your gym's details, complete each item on the Verification screen, then submit it for review.
+FitFlex checks your details and documents and lets you know the outcome. Approval is not automatic, and the app tells you while your gym is not approved yet.",wave-1.r0,C Commercial confirmation,C B,RD-08 RD-02,Standard: author and a different reviewer,,
+45,owner-kyc,Gym owner tools,Anyone,What documents does my gym need to provide?,"The Verification screen in the app lists what your gym needs to provide. Add each document as a clear photo or PDF, up to 10 MB, with all corners visible and nothing covered.
+When every item is complete, submit it for review. If FitFlex needs more information, the app asks you to update the items and submit again.",wave-1.r0,E Finance or legal review,E,RD-08,Standard: author and a different reviewer,,
+46,owner-add-staff,Gym owner tools,Signed in as gym operator,How do I add staff to my gym?,"Open Manage staff and tap Add staff. Enter the person's details, create a 4-digit login PIN for them, and choose which owner features they can access.
+A staff member can use only the features you choose. You can change what they can access, or remove them, at any time from the same screen.",batch-1.r1,B Product confirmation,B,RD-02,Standard: author and a different reviewer,,
+47,owner-checkins,Gym owner tools,Signed in as gym operator,How do I see who checked in?,"Open Check-ins in your gym's dashboard. It shows today's check-ins, this month's, and the most recent ones, and separates visits from your own members from visits through FitFlex. To check a member in yourself, tap Scan Member QR and point the camera at their code.",batch-1.r1,F Physical gym UAT,F D,RD-06,Standard: author and a different reviewer,,
+51,owner-photos,Gym owner tools,Signed in as gym operator,How do I change my gym's photos?,Open Home photo and logo in your settings and add or replace the photo. It shows on your home straight away. FitFlex checks new photos and may take one down if it breaks the photo rules shown on that screen; we tell you why.,batch-1.r1,D Operational verification,D,RD-09,Standard: author and a different reviewer,,
+52,find-trainer,Trainers,Anyone,How do I find a trainer?,"Tap Find a trainer in the app. You can search the list of trainers, and a gym's page also shows the trainers at that gym. Open a trainer to see their profile.",batch-1.r1,A Standard editorial review only,A,None,Standard: author and a different reviewer,,
+53,book-trainer,Trainers,Signed in as member,How do I book a session with a trainer?,"Open the trainer and tap Book a session.
+1. Pick the time slots you want.
+2. Check the booking summary and confirm.
+3. Pay.
+Until your payment is confirmed the booking shows as requested; your sessions are confirmed once the payment is confirmed. If a slot was just taken by someone else, pick another one. A trainer who has not set a session price yet cannot be booked.",batch-1.r1,E Finance or legal review,E,RD-04,Standard: author and a different reviewer,,
+56,become-trainer,Trainers,Anyone,How do I become a trainer on FitFlex?,"Register in the FitFlex app and choose Personal Trainer. If you already have a FitFlex account, use Become a trainer.
+Complete your profile and each item on the Verification screen, then submit it for review. FitFlex checks your details and documents and lets you know the outcome. Approval is not automatic.",wave-1.r0,C Commercial confirmation,C B,RD-08 RD-02,Standard: author and a different reviewer,,
+58,trainer-plans,Trainers,Signed in as member,How do training plans from a trainer work?,"Your trainer can make a plan for you and send it to you in the app. Nothing changes until you accept it.
+When a plan arrives, tap Take a look, then Accept plan or No thanks. If you accept, it becomes your plan and its sessions become your workouts. Your trainer may take a plan back or send you a newer one before you answer.",batch-1.r1,A Standard editorial review only,A,None,Standard: author and a different reviewer,,
+59,become-vendor,Vendor tools,Anyone,How do I sell on FitFlex?,"Register in the FitFlex app and choose Fitness Vendor. If you already have a FitFlex account, use Open a store.
+Complete each item on the Verification screen and submit it for review. FitFlex checks your details and documents and lets you know the outcome. Approval is not automatic.
+You can add your products while you wait. They appear in the shop once your verification is approved.",wave-1.r0,C Commercial confirmation,C,RD-08,Standard: author and a different reviewer,,
+60,vendor-add-product,Vendor tools,Signed in as vendor,How do I add a product?,"In your vendor tools, tap Add product, fill in the product's details and save it.",batch-1.r1,D Operational verification,D,RD-09,Standard: author and a different reviewer,,
+61,vendor-orders,Vendor tools,Signed in as vendor,How do I manage my orders?,"Open your orders in your vendor tools. An order reaches you once the member's payment is confirmed; until then it shows as awaiting payment confirmation. Then move the order through its steps as you work on it: Accepted, Being prepared, Packed, then On the way or Ready for pickup, and Delivered. The member sees each step.",batch-1.r1,D Operational verification,D,RD-09,Standard: author and a different reviewer,,
+65,shop-order-track,Shop,Signed in as member,How do I track my order?,"Open My orders in the shop and tap the order. Order progress shows where it is: Pending, Accepted, Being prepared, Packed, then On the way or Ready for pickup, and Delivered. Your order goes to the vendor once your payment is confirmed.",batch-1.r1,D Operational verification,D,RD-09,Standard: author and a different reviewer,,
+73,record-activity,Activities,Signed in as member,How do I record an activity?,"Open Activity in the app and tap Log activity, then say what you did and save it.
+To record a run as you go, open Run and press Start. You can lock your screen; the run keeps recording, and your phone shows a notification while it does. Press Finish, review it, then save or discard it. Recording a run needs permission to use your location.
+You can also turn on step counting. FitFlex then reads your phone's own step counter and adds each day's steps to your activity; turning it off stops the counting.
+After a gym visit you can also log what you did during that visit.",batch-1.r1,A Standard editorial review only,A,None,Standard: author and a different reviewer,,
+75,join-challenge,Activities,Signed in as member,How do I join a challenge?,"Open the challenge in the app and tap Join challenge. Challenges from FitFlex, your trainer, your gym or your company appear in your challenges list. A challenge that is paused is not taking new people for now.",batch-1.r1,A Standard editorial review only,A,None,Standard: author and a different reviewer,,
+79,event-transfer,Events,Signed in as member,Can I give my place to someone else?,"Yes, if you bought the place and it has not been claimed yet.
+1. Open the place in your event registration and tap Change runner.
+2. Enter the new runner's details and confirm that you have their permission.
+3. Save.
+The old link and ticket QR stop working, and the new runner gets a new link by SMS. You can change the runner a limited number of times, shown in the app, and only until registration closes. A place cannot be changed once it has been claimed or its kit has been collected.",batch-1.r1,B Product confirmation,B,RD-10,Standard: author and a different reviewer,,
+80,event-results,Events,Signed in as member,Where do I see my event results?,"Open the event in the app and look at Your result. Results appear once the organizer publishes them. If you finished and there is no result for you, ask the organizer.",batch-1.r1,A Standard editorial review only,A,None,Standard: author and a different reviewer,,
+81,corporate-what,FitFlex for Business,Anyone,What is FitFlex for companies?,"FitFlex for Business lets an organisation, such as an employer, give its people wellness benefits through FitFlex, for example gym visits and sessions with a trainer.
+It is set up through an arrangement between the organisation and FitFlex, and what is included depends on that arrangement.
+If your organisation already works with FitFlex, the app shows your benefits under ""From your employer, insurer or club"".
+To ask about an arrangement for your organisation, contact FitFlex through the support page.",wave-1.r0,C Commercial confirmation,C D,RD-11 RD-07,Standard: author and a different reviewer,,
+82,corporate-join-company,FitFlex for Business,Anyone,My employer uses FitFlex. How do I join?,"Create a FitFlex account, or sign in, then confirm the email address or mobile number your organisation has for you. Your benefits are added once you confirm it, and they show under My wellness benefits. If your organisation sent you an invitation, you can also accept it under Invitations in the app.",batch-1.r1,B Product confirmation,B,RD-11,Standard: author and a different reviewer,,
+83,corporate-benefit-use,FitFlex for Business,Signed in as member,How do I use a benefit my company pays for?,"You do not need to do anything special: a benefit is used automatically when you check in at a gym or finish a trainer session. When a benefit runs out, your own pass is used.
+For some sponsored passes you pay your own share once before you can use the pass for the month; the app shows the amount.
+You can see what you have used under My wellness benefits. The same page has What your sponsor can see, which explains what is shared with your organisation.",batch-1.r1,E Finance or legal review,E F,RD-11 RD-06,Standard: author and a different reviewer,,
+93,contact-support,Support,Anyone,How do I contact FitFlex support?,"Tap Contact support in the FitFlex app.
+Tell us what happened and, where it helps, when it happened and at which gym.
+Please do not send your PIN, your password or your card details.",wave-1.r0,D Operational verification,D,RD-07,Standard: author and a different reviewer,,
+95,report-problem-gym,Support,Anyone,How do I report a problem with a gym?,"Tap Contact support in the FitFlex app and tell us about it.
+It helps to include:
+- the gym's name and where it is
+- the date of your visit
+- a short description of what happened
+Please do not include your PIN, your password or your card details.",wave-1.r0,D Operational verification,D,RD-07,Standard: author and a different reviewer,,

@@ -1,5 +1,6 @@
 // Zebra storage client, shared by the public image uploads (functions/
-// storage.mjs) and private partner KYC documents.
+// storage.mjs) and private files. Partner KYC documents are kept in the
+// database now; the ones sent before that are still read from here.
 //
 // Zebra serves any stored file to whoever knows its content ID. Public images
 // hand that address out on purpose. KYC documents never do: their content ID

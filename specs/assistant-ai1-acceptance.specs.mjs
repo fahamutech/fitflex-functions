@@ -746,10 +746,33 @@ test('AC-25: nothing existing uses the assistant, and it adds no route', () => {
       if (/assistant\/|aiAssistantFlag|AI_ASSISTANT/.test(text) && !file.endsWith(join('shared', 'feature-flags.mjs'))) users.push(file.slice(root.length));
     }
   }
-  assert.deepEqual(users, [], 'no route, service, job or script imports the assistant or reads its switches');
+  // AI-2B (owner authorisation of 24 Dec 2026, §7) adds exactly two users, both for STAFF: the knowledge
+  // administration routes and the start-up code that builds their service. No customer route, job or script uses
+  // the assistant, and nothing reads the customer-facing switches.
+  // AI-2D1 (owner authorisation "AI-2D1 Implementation", §8: "a repeatable, idempotent local draft import procedure")
+  // adds one more, also for STAFF: a local tool that calls the staff knowledge API over HTTP as a signed-in author.
+  // It imports no assistant module (checked below), refuses any address but this machine, and is held to the same
+  // rule as the other two: it must not reach the customer assistant.
+  // AI-3B.2 (brief §7) adds the restricted UAT tester's routes. The operator script
+  // makes the tester accounts and assigns their scenarios (rows built by the tester service); it calls no route.
+  assert.deepEqual(users.sort(), ['functions/assistant-knowledge-admin.mjs', 'functions/assistant-knowledge-tester.mjs', 'scripts/assistant/import-knowledge-drafts.mjs', 'scripts/uat-staff.mjs', 'src/bootstrap/services.mjs'], 'only the staff knowledge API, and the local staff tool that calls it, use the assistant');
+  const importer = readFileSync(join(root, 'scripts', 'assistant', 'import-knowledge-drafts.mjs'), 'utf8');
+  assert.deepEqual(importsOf(importer).filter(i => !i.startsWith('node:')), [], 'the import tool imports nothing but Node built-ins: no assistant module, no database');
+  assert.match(importer, /const LOCAL = \/\^http:\\\/\\\/\(localhost\|127\\\.0\\\.0\\\.1\|\\\[::1\\\]\)/, 'local addresses only');
+  assert.deepEqual([...importer.matchAll(/request\('(GET|POST|PUT|DELETE)', `\$\{BASE\}([^`?]*)/g)].map(m => `${m[1]} ${m[2]}`).sort(), ['GET /articles', 'POST /articles'], 'it reads the list and creates drafts; it calls no other route');
+  for (const file of users) assert.doesNotMatch(readFileSync(join(root, file), 'utf8'), /aiAssistantFlag|AI_ASSISTANT|assistant-service|createAssistantService|assistant\/mock-|assistant\/provider/, `${file} must not reach the customer assistant`);
   // bfast mounts exported objects that have a path and a handler. The assistant exports none.
   for (const file of assistantFiles()) assert.doesNotMatch(source(file), /\bonRequest\b|\bonGuard\b|method:\s*'(get|post|put|delete)'/, file);
-  assert.ok(!readdirSync(join(root, 'functions')).some(f => /assistant|flexi|\bai\b/i.test(f)));
+  assert.deepEqual(readdirSync(join(root, 'functions')).filter(f => /assistant|flexi|\bai\b/i.test(f)), ['assistant-knowledge-admin.mjs', 'assistant-knowledge-tester.mjs']);
+  const testerRoutes = readFileSync(join(root, 'functions', 'assistant-knowledge-tester.mjs'), 'utf8');
+  assert.match(testerRoutes, /chain\(requireAiKnowledgeAdmin, requireAuth\('admin'\), requireAcl\('knowledge_test'\), requireUatBackend\)/);
+  assert.equal([...testerRoutes.matchAll(/onGuard:/g)].length, 1, 'one guard, shared by every tester route');
+  // Every route in that file is an /admin route behind the default-off switch, the admin sign-in and the ACL.
+  const routes = readFileSync(join(root, 'functions', 'assistant-knowledge-admin.mjs'), 'utf8');
+  assert.match(routes, /const BASE = '\/admin\/assistant\/knowledge';/);
+  assert.match(routes, /chain\(requireAiKnowledgeAdmin, requireAuth\('admin'\), requireAcl\(/);
+  assert.equal([...routes.matchAll(/onGuard:/g)].length, 1, 'one guard, shared by every route');
+  assert.doesNotMatch(routes, /method:\s*'(get|post|put|delete)'/, 'no route is declared outside route()');
   // AI-1 added no migration. AI-2A adds exactly one: the dormant knowledge tables (specs/assistant-ai2a-knowledge-db.specs.mjs).
-  assert.deepEqual(readdirSync(join(root, 'db', 'migrations')).filter(f => /assistant|flexi/i.test(f)), ['20270503100000-assistant-knowledge.cjs']);
+  assert.deepEqual(readdirSync(join(root, 'db', 'migrations')).filter(f => /assistant|flexi/i.test(f)), ['20270503100000-assistant-knowledge.cjs', '20270504100000-assistant-review-workspace.cjs', '20270505100000-assistant-ai3a-workspace.cjs', '20270506100000-assistant-ai3b-model-usage.cjs', '20270507100000-assistant-ai3b2-usage-uat.cjs']);   // the third: AI-3A Kiswahili draft states and review notes (three staff-only tables);   // the second: AI-2E staff review workspace (three staff-only tables)
 });

@@ -114,7 +114,7 @@ import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-s
 import { createLoyaltyRedemptionCaseService } from '../services/loyalty-redemption-case-service.mjs';
 import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
-import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
+import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymClaimsOn, gymDemandOn, gymDirectoryOn, gymImportOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -123,6 +123,9 @@ import { createWorkoutExerciseService } from '../services/training/workout-exerc
 import { createTrainerPlanService } from '../services/training/trainer-plan-service.mjs';
 import { createExerciseAdminService } from '../services/training/exercise-admin-service.mjs';
 import { createSocialService } from '../services/social-service.mjs';
+import { createSocialReportTargets } from '../services/social-report-targets.mjs';
+import { forgetReportsAbout } from '../services/social-report-erasure.mjs';
+import { ugcReportsExtendedOn } from '../shared/feature-flags.mjs';
 import { createUsernameService } from '../services/username-service.mjs';
 import { createFriendInvitationService } from '../services/friend-invitation-service.mjs';
 import { createGymPassService } from '../services/gym-pass-service.mjs';
@@ -212,8 +215,11 @@ import { createPgShopPreferenceStore, forgetShopPreference } from '../infra/shop
 import { signServedToken } from '../auth/promotion-token.mjs';
 import { createPromotionEventsService } from '../services/promotion-events-service.mjs';
 import { createWebsiteIntakeService } from '../services/website-intake-service.mjs';
+import { createAcquisitionService } from '../services/acquisition-service.mjs';
+import { acquisitionGatewayOn } from '../shared/feature-flags.mjs';
 import { createPromotionAnalyticsService } from '../services/promotion-analytics-service.mjs';
 import { createZebraDocumentStore, createZebraPublicStore } from '../infra/storage-client.mjs';
+import { createPgPartnerDocumentFiles } from '../infra/partner-document-files-pg.mjs';
 import { createPgEventCatalogueStore } from '../infra/event-catalogue-store-pg.mjs';
 import { createEventsOrganizerService } from '../services/events-organizer-service.mjs';
 import { createEventsAdminService } from '../services/events-admin-service.mjs';
@@ -261,6 +267,18 @@ import { mustChangeStartCredential } from '../shared/credential-change.mjs';
 import { createHeroImageService } from '../services/hero-image-service.mjs';
 import { createPgHeroImageStore } from '../infra/hero-image-store-pg.mjs';
 import { db } from '../infra/knex-store.mjs';
+import { createKnowledgeStore } from '../assistant/knowledge/knowledge-store.mjs';
+import { createKnowledgeRetrieval } from '../assistant/knowledge/knowledge-retrieval.mjs';
+import { createKnowledgeAdminService } from '../assistant/knowledge/knowledge-admin-service.mjs';
+import { createReviewWorkspace } from '../assistant/knowledge/review-workspace-service.mjs';
+import { createReviewWorkspaceAi3a } from '../assistant/knowledge/review-workspace-ai3a.mjs';
+import { createReviewWorkspaceAi3b, connectorBudget } from '../assistant/knowledge/review-workspace-ai3b.mjs';
+import { ai3bWordingEntries } from '../assistant/planning/ai3b-customer-wording.mjs';
+import { ai3b2WordingEntries } from '../assistant/planning/ai3b2-customer-wording.mjs';
+import { PRODUCT_REGISTER } from '../assistant/product-availability.mjs';
+import { RUNTIME_CONTROL_NAMES, wireRuntimeProbes, resolveEnvironment } from '../assistant/runtime-controls.mjs';
+import { createUsageAnalytics } from '../assistant/analytics/usage-analytics.mjs';
+import { createKnowledgeTesterService, delegatedReader, TESTER_DELEGATION } from '../assistant/knowledge/knowledge-tester-service.mjs';
 import knexFactory from 'knex';
 import { createGymReferences } from '../infra/gym-references-pg.mjs';
 import { createGymVisibility } from '../services/gym-visibility.mjs';
@@ -268,6 +286,10 @@ import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
 import { createGymCommerceGate } from '../services/gym-commerce-gate.mjs';
 import { createGymStateService } from '../services/gym-state-service.mjs';
 import { createGymDirectoryService } from '../services/gym-directory-service.mjs';
+import { createGymClaimService } from '../services/gym-claim-service.mjs';
+import { activatesHere, createGymActivationService } from '../services/gym-activation-service.mjs';
+import { createGymDemandService } from '../services/gym-demand-service.mjs';
+import { createGymImportService } from '../services/gym-import-service.mjs';
 import { createPgTrainerOutcomeStore } from '../infra/trainer-outcome-store-pg.mjs';
 import { createPgTrainerSlotStore } from '../infra/trainer-slot-store-pg.mjs';
 import { createPersonalDetailsService } from '../services/personal-details-service.mjs';
@@ -385,6 +407,8 @@ export const gymGate = createGymCommerceGate({
 export const gymStateService = createGymStateService({
   gyms, auditLog, gymService, enabled: gymDirectoryOn,
   ownerKycApproved: gymOwnerKycApproved, publicationCheckOf: (...a) => gymDirectoryService.publicationCheckOf(...a),
+  // gymActivationService is defined later in this file; it's only called later.
+  activationProblemsOf: gym => gymActivationService.problemsOf(gym),
 });
 // Gym directory Phase 2: the admin's tools for listings (permissions `directory` and `directory_manage`).
 export const gymDirectoryService = createGymDirectoryService({ db, gyms, gymService, enabled: gymDirectoryOn, imageGate: createJobGate(), bases: directoryPublicationBases, months: directoryReverifyMonths });
@@ -813,6 +837,9 @@ const accountErasure = createAccountErasure({
     (trx, { userId, personId }) => forgetShopPreference(trx, { userId, personId }),
     // Partner DOB slice 2: the declared date of birth and gender go with the last persona.
     (trx, { personId }) => forgetPersonDetails(trx, { personId }),
+    // Reports ABOUT the person (the account, a review they wrote, a thread they were in): open ones go, resolved
+    // ones lose the reporter's words (src/services/social-report-erasure.mjs).
+    (trx, { userId }) => forgetReportsAbout(trx, { userId }),
   ],
 });
 export const accountService = createAccountService({
@@ -1156,7 +1183,13 @@ export const favoriteService = createFavoriteService({ users, gyms });
 export const companyDirectory = createCompanyDirectory({ users, corporateEmployees, beneficiaries: b2bBeneficiaries });
 // Member usernames (flag MEMBER_USERNAMES): the endpoints are off until it is set.
 export const usernameService = createUsernameService({ memberUsernames, usernameReleases, users, trainers, gyms, auditLog });
+// Reviews and enquiry threads as report targets (UGC_REPORTS_EXTENDED; UGC_REPORTS.md).
+export const socialReportTargets = createSocialReportTargets({
+  gymReviews, trainerReviews, productReviews, trainerEngagements, marketplaceEnquiries,
+  gyms, trainers, products, users, gymReviewService, trainerReviewService, shopService,
+});
 export const socialService = createSocialService({
+  extendedTargets: socialReportTargets, extendedReportsOn: ugcReportsExtendedOn,
   usernames: usernameService, directory: companyDirectory, trainers,
   users, activities, follows, blocks, profiles: socialProfiles, groups: socialGroups,
   groupMembers: socialGroupMembers, kudos: activityKudos, comments: activityComments, views: activityViews, reports: socialReports,
@@ -1541,12 +1574,32 @@ export const partnerKycService = createPartnerKycService({
   partnerSettlementAccounts, partnerAgreements, partnerKycEvents, auditLog,
   // notificationService is defined earlier in this file; it's only called later.
   notify: (userId, message) => notificationService.notify(userId, message),
-  // KYC documents stay private on Zebra; the API streams them after its own checks.
-  documentStore: createZebraDocumentStore(),
+  // KYC documents stay private in the database; the API streams them after its own checks. Ones sent before that are on Zebra.
+  documentFiles: createPgPartnerDocumentFiles({ db }),
+  olderDocumentStore: createZebraDocumentStore(),
   // Events · S2: the organizer record its checklist reads, and the hook that keeps EventOrganizer.status
   // derived from the case (eventsOrganizerService is declared below; only called later).
   eventOrganizerOf: userId => eventCatalogueStore.organizerOfOwner(userId),
   onCaseStatusChanged: (kycCase, change) => eventsOrganizerService.syncOrganizerStatus(kycCase, { reasonNote: change?.reasonNote ?? null }),
+  opensOnApproval: gym => !(gymActivationOn() && activatesHere(gym)),
+});
+// Gym directory Phase 4: a gym owner claims the listing of their gym (GYM_CLAIMS, off by default). Papers are kept in the database.
+export const gymClaimService = createGymClaimService({
+  db, gyms, enabled: gymClaimsOn, verifiedContactsOf: userId => verifiedContacts.contactsFor(userId),
+  users, identityLink: identityLinkService, assertPartnerAge: ({ user }) => personalDetailsService.assertPartnerAge({ user }),
+  notify: (userId, message) => notificationService.notify(userId, message), afterLink: userId => orgMembershipService.syncUser(userId),
+});
+// Gym directory Phase 6: members ask for a listed gym or report a mistake (GYM_DEMAND, off by default).
+export const gymDemandService = createGymDemandService({ db, enabled: gymDemandOn, notify: (userId, message) => notificationService.notify(userId, message) });
+// Gym directory Phase 8: many draft listings from one file (GYM_IMPORT, off by default).
+export const gymImportService = createGymImportService({ db, gyms, directory: gymDirectoryService, enabled: gymImportOn });
+// Gym directory Phase 5: a claimed listing becomes a partner gym (GYM_ACTIVATION, off by default).
+export const gymActivationService = createGymActivationService({
+  db, gyms, enabled: gymActivationOn, onOpened: gym => gymDemandService.opened(gym), notify: (userId, message) => notificationService.notify(userId, message),
+  kycOf: async (userId) => {
+    const partner = await partnerKycService.resolvePartner('gym_owner', userId);
+    return partner.error ? null : partnerKycService.overview(partner, { audience: 'admin' });
+  },
 });
 // Phase B · B4a: one partner progress tracker on GET /me/kyc (flag PARTNER_PROGRESS; read-only).
 export const partnerProgressService = createPartnerProgressService({ gyms, trainers, partnerGate, payoutEligibility });
@@ -2112,3 +2165,58 @@ export const loyaltyRedemptionCaseService = createLoyaltyRedemptionCaseService({
 // Website intake (dormant: routes behind WEBSITE_INTAKE): the public website's lead forms and button counts, moved here
 // from the website's own Supabase project. WEBSITE_INTAKE.md.
 export const websiteIntakeService = createWebsiteIntakeService({ db, sms: smsService });
+
+// Acquisition gateway (initiative IOS; dormant: everything behind ACQUISITION_GATEWAY): the permanent install link's
+// store addresses, the /join page's cookie-less events, a person's own source and the funnel report. ACQUISITION_GATEWAY.md.
+export const acquisitionService = createAcquisitionService({ db, enabled: acquisitionGatewayOn });
+opsService.register({
+  name: 'testflight-expiry-check', hidden: () => !acquisitionGatewayOn(), title: 'TestFlight build expiry check', schedule: { type: 'daily', utc: '05:10' }, quiet: true,
+  description: 'Acquisition gateway: while TestFlight is the iPhone install channel and switched on, raises one high-severity exception per build when its recorded expiry is 30, 14 and 7 days away and when it has expired (the staff alert job emails OPS_ALERT_EMAILS), and a medium one when no expiry date is recorded. Closes alerts that no longer apply. Does nothing unless ACQUISITION_GATEWAY is on.',
+  run: ctx => acquisitionService.checkTestflightExpiry({ raise: e => ctx.raise(e), clear: (key, why) => ctx.clear(key, why) }),
+});
+opsService.register({
+  name: 'acquisition-event-purge', hidden: () => !acquisitionGatewayOn(), title: 'Acquisition event retention', schedule: { type: 'daily', utc: '02:40' }, quiet: true,
+  description: 'Acquisition gateway: deletes /join page event rows (AcquisitionEvent) older than 400 days (EVENT_RETENTION_DAYS in src/shared/acquisition.mjs). Does nothing unless ACQUISITION_GATEWAY is on.',
+  run: () => acquisitionService.purgeOldEvents(),
+});
+
+// Flexi knowledge base (AI-2B). Dormant: its only routes (functions/assistant-knowledge-admin.mjs) answer 404 unless
+// AI_KNOWLEDGE_ADMIN is on, and no customer-facing route, job or assistant endpoint uses it. Staff permissions are
+// read from the stored account on every request; nobody has one until it is granted.
+wireRuntimeProbes({ liveCollection: () => azampaySettings()?.environment === 'live', rewardsOn: () => loyaltyFlags().loyalty === true });
+const assistantKnowledgeStore = createKnowledgeStore({ db, knownProducts: Object.keys(PRODUCT_REGISTER), knownControls: RUNTIME_CONTROL_NAMES });
+export const assistantKnowledgeAdminService = createKnowledgeAdminService({
+  store: assistantKnowledgeStore, retrieval: createKnowledgeRetrieval({ db }), db,
+  readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
+});
+// AI-2E: the staff review workspace (decisions, Playground feedback, supplied customer phrasing). Same switch, same
+// permissions; it calls the admin service's simulator and never the article lifecycle.
+export const assistantReviewWorkspace = createReviewWorkspace({
+  db, admin: assistantKnowledgeAdminService, readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
+});
+// AI-3A: the Customer Preview conversation, the proposed-language simulation, the comparison lab, Kiswahili draft
+// states, reviewer assignment and the UAT summary. Staff only, same switch and permissions; no model is called.
+export const assistantReviewWorkspaceAi3a = createReviewWorkspaceAi3a({
+  db, admin: assistantKnowledgeAdminService, base: assistantReviewWorkspace, readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
+  extraEntries: () => [...ai3bWordingEntries(), ...ai3b2WordingEntries()],
+});
+// AI-3B.1: the customer-facing copy of the preview, the reconciled translation dashboard, the Kiswahili engineering
+// review, and the model connector's status and comparison lab. Staff only, same switch and permissions. The model
+// connector is shut unless every one of its own switches is set in an approved non-production trial environment.
+export const assistantReviewWorkspaceAi3b = createReviewWorkspaceAi3b({
+  db, admin: assistantKnowledgeAdminService, lab: assistantReviewWorkspaceAi3a, readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
+});
+// AI-3B.2 · usage and cost analytics (codes only; no question, reply or account is stored) and the restricted UAT
+// knowledge tester. The tester's own routes exist only on a UAT backend. The three "tester-scoped" services below are
+// the same workspace built a second time with a permission reader that answers ONLY for a verified made-up tester
+// account; nothing but assistantKnowledgeTester holds them.
+export const assistantUsageAnalytics = createUsageAnalytics({
+  db, environment: () => resolveEnvironment(process.env).environment ?? 'unknown',
+  budget: () => connectorBudget(process.env),
+});
+const readAccount = id => users.findByIdAsync(id);
+const testerAdmin = createKnowledgeAdminService({ store: assistantKnowledgeStore, retrieval: createKnowledgeRetrieval({ db }), db, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.preview) });
+const testerWork = createReviewWorkspace({ db, admin: testerAdmin, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.results) });
+const testerLab = createReviewWorkspaceAi3a({ db, admin: testerAdmin, base: testerWork, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.preview), extraEntries: () => [...ai3bWordingEntries(), ...ai3b2WordingEntries()] });
+const testerAi3b = createReviewWorkspaceAi3b({ db, admin: testerAdmin, lab: testerLab, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.preview) });
+export const assistantKnowledgeTester = createKnowledgeTesterService({ db, readAccount, work: testerWork, lab: testerLab, ai3b: testerAi3b, usage: assistantUsageAnalytics });

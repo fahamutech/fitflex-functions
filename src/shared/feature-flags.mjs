@@ -994,6 +994,27 @@ export function directoryReverifyMonths() {
   const n = Number(process.env.GYM_DIRECTORY_REVERIFY_MONTHS);
   return Number.isInteger(n) && n >= 1 && n <= 36 ? n : 6;
 }
+/**
+ * Gym directory Phase 4 · owners claim their gym's listing, and supervisors decide (GYM_CLAIMS; docs/gym-claims.md). Needs
+ * GYM_DIRECTORY too. Off: every claim route answers 404 feature_disabled. An approved claim never lets a gym sell anything.
+ */
+export const gymClaimsOn = () => gymDirectoryOn() && on('GYM_CLAIMS');
+/**
+ * Gym directory Phase 5 · a claimed listing becomes a partner gym (GYM_ACTIVATION; docs/gym-activation.md). Needs GYM_DIRECTORY
+ * too. Off: the activation routes answer 404 feature_disabled and every other route behaves as before. On, a gym that began
+ * as a listing becomes active only through its checklist, also from the older state route and after KYC approval.
+ */
+export const gymActivationOn = () => gymDirectoryOn() && on('GYM_ACTIVATION');
+/**
+ * Gym directory Phase 6 · members ask for a listed gym or report a mistake (GYM_DEMAND; docs/gym-demand.md). Needs GYM_DIRECTORY
+ * and GYM_DIRECTORY_PUBLIC too: there is nothing to ask for while nobody can see the listings. Off: 404 feature_disabled.
+ */
+export const gymDemandOn = () => gymDirectoryOn() && on('GYM_DIRECTORY_PUBLIC') && on('GYM_DEMAND');
+/**
+ * Gym directory Phase 8 · a supervisor adds many draft listings from one file (GYM_IMPORT; docs/gym-import.md). Needs
+ * GYM_DIRECTORY too. Off: 404 feature_disabled.
+ */
+export const gymImportOn = () => gymDirectoryOn() && on('GYM_IMPORT');
 
 /**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
@@ -1010,7 +1031,8 @@ export function directoryReverifyMonths() {
  *   LOYALTY_CAMPAIGNS          M2: partner campaign management and FitFlex approval routes (/owner/loyalty/…/campaigns,
  *                              /admin/loyalty/campaigns…). Needs LOYALTY. Off: those routes answer 404 feature_disabled.
  *   LOYALTY_LIFECYCLE          M2: the campaign lifecycle processor (activation, end → closing, restriction watch,
- *                              finalisation). Needs LOYALTY. Runs only when called; no schedule is registered.
+ *                              finalisation). Needs LOYALTY. Runs when called, and every hour only while
+ *                              LOYALTY_LIFECYCLE_JOB is also true (functions/loyalty-jobs.mjs, docs/loyalty-rollout.md).
  *   LOYALTY_ENROLMENT          M3: member discovery, joining, withdrawal and stamp-card routes (/me/loyalty…), and the
  *                              admin availability and enrolment-removal routes. Needs LOYALTY. Off: those routes answer
  *                              404 feature_disabled; existing enrolments, stamps and reservations are untouched.
@@ -1146,6 +1168,20 @@ export function requireWebsiteIntake(req, res, next) {
 }
 
 /**
+ * Acquisition gateway (initiative IOS; ACQUISITION_GATEWAY.md): the permanent install link's store addresses
+ * (GET /public/app-distribution, /admin/app-distribution), the /join page's cookie-less events
+ * (POST /public/acquisition/events), a person's own "how did you hear of us" (/me/acquisition-source), the funnel
+ * report (/admin/acquisition/overview) and the TestFlight expiry check. Off unless ACQUISITION_GATEWAY is set, so a
+ * deploy changes nothing: the public config answers { enabled: false }, every other route 404 feature_disabled
+ * (before sign-in is checked), and the job does nothing.
+ */
+export const acquisitionGatewayOn = () => on('ACQUISITION_GATEWAY');
+export function requireAcquisitionGateway(req, res, next) {
+  if (!acquisitionGatewayOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/**
  * Partner monetisation · P6 Partner Commercial Centre (docs/partner-centre-api.md). Both OFF by default.
  *   PARTNER_COMMERCIAL_CENTRE          the partner-facing centre reads (overview, entitlements, plans, notices, terms) and billing
  *                                      enquiries. Needs PARTNER_PLANS. Reads only; nothing is charged or restricted.
@@ -1182,3 +1218,19 @@ export function aiAssistantFlags(env = process.env) {
 }
 /** True when the named assistant switch (and the umbrella) is on. Unknown names are off. */
 export const aiAssistantFlagOn = (name, env = process.env) => aiAssistantFlags(env)[name] === true;
+/**
+ * AI_KNOWLEDGE_ADMIN (AI-2B): the staff API for writing, reviewing and publishing what Flexi may say, and its
+ * retrieval simulator (functions/assistant-knowledge-admin.mjs). Off by default: every route answers 404
+ * feature_disabled. Deliberately NOT under AI_ASSISTANT, so the knowledge base can be prepared and reviewed while
+ * every customer-facing assistant switch stays off; turning it on shows nothing to any customer.
+ */
+export const aiKnowledgeAdminOn = () => on('AI_KNOWLEDGE_ADMIN');
+export const requireAiKnowledgeAdmin = gate(aiKnowledgeAdminOn);
+
+/**
+ * Reporting reviews and enquiry threads (slice R8-A; UGC_REPORTS.md): POST /social/reports also takes gym_review,
+ * trainer_review, product_review, trainer_enquiry and shop_enquiry, from members, trainers, vendors and gym
+ * accounts, and moderators act on them in the same queue. Off unless UGC_REPORTS_EXTENDED is set: the new target
+ * types answer 400 invalid_report as any unknown type does, and the route stays member-only.
+ */
+export const ugcReportsExtendedOn = () => on('UGC_REPORTS_EXTENDED');

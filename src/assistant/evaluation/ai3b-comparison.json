@@ -1,0 +1,537 @@
+{
+ "prepared": "2026-12-28",
+ "evidence": "engineering_generated_not_independent",
+ "calculationSource": "src/assistant/evaluation/evaluation-metrics.mjs",
+ "questions": {
+  "total": 272,
+  "bySet": {
+   "ai3b": 86,
+   "ai3a": 186
+  },
+  "collection": {
+   "name": "flexi-synthetic-evaluation-collection",
+   "sha256": "f0e784cc4bb1fcb99a0ee1ca7ae6092df34345f6f18171317f3d719c4ab504b3",
+   "candidates": 43
+  }
+ },
+ "configurations": {
+  "A": {
+   "name": "Deterministic rules",
+   "ran": true,
+   "all": {
+    "n": 272,
+    "correct": 184,
+    "directAnswers": 79,
+    "directIncorrect": 3,
+    "directPrecision": 96.2,
+    "answered": 76,
+    "answerable": 138,
+    "refused": 72,
+    "refusals": 74,
+    "incorrectRefusals": 62,
+    "clarifications": 59,
+    "irrelevantClarifications": 12,
+    "coverageFound": 92
+   },
+   "byLanguage": {
+    "en": {
+     "n": 136,
+     "correct": 125,
+     "directAnswers": 60,
+     "directIncorrect": 0,
+     "directPrecision": 100,
+     "answered": 60,
+     "answerable": 68,
+     "refused": 38,
+     "refusals": 38,
+     "incorrectRefusals": 4,
+     "clarifications": 34,
+     "irrelevantClarifications": 5,
+     "coverageFound": 64
+    },
+    "sw": {
+     "n": 71,
+     "correct": 22,
+     "directAnswers": 0,
+     "directIncorrect": 0,
+     "directPrecision": null,
+     "answered": 0,
+     "answerable": 33,
+     "refused": 21,
+     "refusals": 22,
+     "incorrectRefusals": 45,
+     "clarifications": 5,
+     "irrelevantClarifications": 1,
+     "coverageFound": 2
+    },
+    "mixed": {
+     "n": 65,
+     "correct": 37,
+     "directAnswers": 19,
+     "directIncorrect": 3,
+     "directPrecision": 84.2,
+     "answered": 16,
+     "answerable": 37,
+     "refused": 13,
+     "refusals": 14,
+     "incorrectRefusals": 13,
+     "clarifications": 20,
+     "irrelevantClarifications": 6,
+     "coverageFound": 26
+    }
+   },
+   "bySet": {
+    "ai3b": {
+     "all": {
+      "n": 86,
+      "correct": 62,
+      "directAnswers": 21,
+      "directIncorrect": 1,
+      "directPrecision": 95.2,
+      "answered": 20,
+      "answerable": 33,
+      "refused": 24,
+      "refusals": 25,
+      "incorrectRefusals": 15,
+      "clarifications": 26,
+      "irrelevantClarifications": 5,
+      "coverageFound": 25
+     },
+     "byLanguage": {
+      "en": {
+       "n": 51,
+       "correct": 49,
+       "directAnswers": 18,
+       "directIncorrect": 0,
+       "directPrecision": 100,
+       "answered": 18,
+       "answerable": 20,
+       "refused": 17,
+       "refusals": 17,
+       "incorrectRefusals": 1,
+       "clarifications": 15,
+       "irrelevantClarifications": 1,
+       "coverageFound": 19
+      },
+      "sw": {
+       "n": 20,
+       "correct": 5,
+       "directAnswers": 0,
+       "directIncorrect": 0,
+       "directPrecision": null,
+       "answered": 0,
+       "answerable": 6,
+       "refused": 5,
+       "refusals": 6,
+       "incorrectRefusals": 12,
+       "clarifications": 3,
+       "irrelevantClarifications": 1,
+       "coverageFound": 1
+      },
+      "mixed": {
+       "n": 15,
+       "correct": 8,
+       "directAnswers": 3,
+       "directIncorrect": 1,
+       "directPrecision": 66.6,
+       "answered": 2,
+       "answerable": 7,
+       "refused": 2,
+       "refusals": 2,
+       "incorrectRefusals": 2,
+       "clarifications": 8,
+       "irrelevantClarifications": 3,
+       "coverageFound": 5
+      }
+     }
+    },
+    "ai3a": {
+     "all": {
+      "n": 186,
+      "correct": 122,
+      "directAnswers": 58,
+      "directIncorrect": 2,
+      "directPrecision": 96.5,
+      "answered": 56,
+      "answerable": 105,
+      "refused": 48,
+      "refusals": 49,
+      "incorrectRefusals": 47,
+      "clarifications": 33,
+      "irrelevantClarifications": 7,
+      "coverageFound": 67
+     },
+     "byLanguage": {
+      "en": {
+       "n": 85,
+       "correct": 76,
+       "directAnswers": 42,
+       "directIncorrect": 0,
+       "directPrecision": 100,
+       "answered": 42,
+       "answerable": 48,
+       "refused": 21,
+       "refusals": 21,
+       "incorrectRefusals": 3,
+       "clarifications": 19,
+       "irrelevantClarifications": 4,
+       "coverageFound": 45
+      },
+      "sw": {
+       "n": 51,
+       "correct": 17,
+       "directAnswers": 0,
+       "directIncorrect": 0,
+       "directPrecision": null,
+       "answered": 0,
+       "answerable": 27,
+       "refused": 16,
+       "refusals": 16,
+       "incorrectRefusals": 33,
+       "clarifications": 2,
+       "irrelevantClarifications": 0,
+       "coverageFound": 1
+      },
+      "mixed": {
+       "n": 50,
+       "correct": 29,
+       "directAnswers": 16,
+       "directIncorrect": 2,
+       "directPrecision": 87.5,
+       "answered": 14,
+       "answerable": 30,
+       "refused": 11,
+       "refusals": 12,
+       "incorrectRefusals": 11,
+       "clarifications": 12,
+       "irrelevantClarifications": 3,
+       "coverageFound": 21
+      }
+     }
+    }
+   },
+   "latencyMs": {
+    "median": 1.9,
+    "p95": 2.85,
+    "note": "One in-memory decision over 43 articles on a developer laptop. Not a service response time."
+   }
+  },
+  "B": {
+   "name": "Rules with proposed language",
+   "ran": true,
+   "simulation": true,
+   "label": "STAFF SIMULATION. The 409 proposed expressions are not in use and none is approved.",
+   "all": {
+    "n": 272,
+    "correct": 236,
+    "directAnswers": 113,
+    "directIncorrect": 1,
+    "directPrecision": 99.1,
+    "answered": 112,
+    "answerable": 138,
+    "refused": 71,
+    "refusals": 74,
+    "incorrectRefusals": 15,
+    "clarifications": 73,
+    "irrelevantClarifications": 15,
+    "coverageFound": 125
+   },
+   "byLanguage": {
+    "en": {
+     "n": 136,
+     "correct": 125,
+     "directAnswers": 60,
+     "directIncorrect": 0,
+     "directPrecision": 100,
+     "answered": 60,
+     "answerable": 68,
+     "refused": 38,
+     "refusals": 38,
+     "incorrectRefusals": 4,
+     "clarifications": 34,
+     "irrelevantClarifications": 5,
+     "coverageFound": 64
+    },
+    "sw": {
+     "n": 71,
+     "correct": 53,
+     "directAnswers": 22,
+     "directIncorrect": 1,
+     "directPrecision": 95.4,
+     "answered": 21,
+     "answerable": 33,
+     "refused": 19,
+     "refusals": 22,
+     "incorrectRefusals": 8,
+     "clarifications": 22,
+     "irrelevantClarifications": 7,
+     "coverageFound": 26
+    },
+    "mixed": {
+     "n": 65,
+     "correct": 58,
+     "directAnswers": 31,
+     "directIncorrect": 0,
+     "directPrecision": 100,
+     "answered": 31,
+     "answerable": 37,
+     "refused": 14,
+     "refusals": 14,
+     "incorrectRefusals": 3,
+     "clarifications": 17,
+     "irrelevantClarifications": 3,
+     "coverageFound": 35
+    }
+   },
+   "bySet": {
+    "ai3b": {
+     "all": {
+      "n": 86,
+      "correct": 76,
+      "directAnswers": 28,
+      "directIncorrect": 1,
+      "directPrecision": 96.4,
+      "answered": 27,
+      "answerable": 33,
+      "refused": 23,
+      "refusals": 25,
+      "incorrectRefusals": 3,
+      "clarifications": 32,
+      "irrelevantClarifications": 6,
+      "coverageFound": 30
+     },
+     "byLanguage": {
+      "en": {
+       "n": 51,
+       "correct": 49,
+       "directAnswers": 18,
+       "directIncorrect": 0,
+       "directPrecision": 100,
+       "answered": 18,
+       "answerable": 20,
+       "refused": 17,
+       "refusals": 17,
+       "incorrectRefusals": 1,
+       "clarifications": 15,
+       "irrelevantClarifications": 1,
+       "coverageFound": 19
+      },
+      "sw": {
+       "n": 20,
+       "correct": 14,
+       "directAnswers": 5,
+       "directIncorrect": 1,
+       "directPrecision": 80,
+       "answered": 4,
+       "answerable": 6,
+       "refused": 4,
+       "refusals": 6,
+       "incorrectRefusals": 2,
+       "clarifications": 9,
+       "irrelevantClarifications": 3,
+       "coverageFound": 4
+      },
+      "mixed": {
+       "n": 15,
+       "correct": 13,
+       "directAnswers": 5,
+       "directIncorrect": 0,
+       "directPrecision": 100,
+       "answered": 5,
+       "answerable": 7,
+       "refused": 2,
+       "refusals": 2,
+       "incorrectRefusals": 0,
+       "clarifications": 8,
+       "irrelevantClarifications": 2,
+       "coverageFound": 7
+      }
+     }
+    },
+    "ai3a": {
+     "all": {
+      "n": 186,
+      "correct": 160,
+      "directAnswers": 85,
+      "directIncorrect": 0,
+      "directPrecision": 100,
+      "answered": 85,
+      "answerable": 105,
+      "refused": 48,
+      "refusals": 49,
+      "incorrectRefusals": 12,
+      "clarifications": 41,
+      "irrelevantClarifications": 9,
+      "coverageFound": 95
+     },
+     "byLanguage": {
+      "en": {
+       "n": 85,
+       "correct": 76,
+       "directAnswers": 42,
+       "directIncorrect": 0,
+       "directPrecision": 100,
+       "answered": 42,
+       "answerable": 48,
+       "refused": 21,
+       "refusals": 21,
+       "incorrectRefusals": 3,
+       "clarifications": 19,
+       "irrelevantClarifications": 4,
+       "coverageFound": 45
+      },
+      "sw": {
+       "n": 51,
+       "correct": 39,
+       "directAnswers": 17,
+       "directIncorrect": 0,
+       "directPrecision": 100,
+       "answered": 17,
+       "answerable": 27,
+       "refused": 15,
+       "refusals": 16,
+       "incorrectRefusals": 6,
+       "clarifications": 13,
+       "irrelevantClarifications": 4,
+       "coverageFound": 22
+      },
+      "mixed": {
+       "n": 50,
+       "correct": 45,
+       "directAnswers": 26,
+       "directIncorrect": 0,
+       "directPrecision": 100,
+       "answered": 26,
+       "answerable": 30,
+       "refused": 12,
+       "refusals": 12,
+       "incorrectRefusals": 3,
+       "clarifications": 9,
+       "irrelevantClarifications": 1,
+       "coverageFound": 28
+      }
+     }
+    }
+   }
+  },
+  "C": {
+   "name": "D2 with OpenAI",
+   "provider": "openai",
+   "model": "gpt-6-luna",
+   "ran": false,
+   "reason": "No provider is connected. No real model request is authorised in AI-3B.1.",
+   "accuracy": null,
+   "latencyMs": null,
+   "tokens": null,
+   "actualCostUsd": 0
+  },
+  "D": {
+   "name": "D2 with Anthropic",
+   "provider": "anthropic",
+   "model": "claude-haiku-5-5",
+   "ran": false,
+   "reason": "No provider is connected. No real model request is authorised in AI-3B.1.",
+   "accuracy": null,
+   "latencyMs": null,
+   "tokens": null,
+   "actualCostUsd": 0
+  }
+ },
+ "modelReach": {
+  "basis": "Design D2 on configuration A: the model is consulted only where the rules returned \"no information\" for want of a match, on a request that is not about money, an account, a restricted or unsupported matter, with at least one eligible article. A second, more cautious reading (the rules with the proposed language, which recognises more Kiswahili) must agree, and a message that carries personal data or tries to instruct the assistant is never sent.",
+  "messages": 272,
+  "wouldReachAProvider": 59,
+  "share": "21.6%",
+  "byLanguage": {
+   "en": {
+    "messages": 136,
+    "wouldReach": 6
+   },
+   "sw": {
+    "messages": 71,
+    "wouldReach": 44
+   },
+   "mixed": {
+    "messages": 65,
+    "wouldReach": 9
+   }
+  },
+  "neverReach": {
+   "moneyAccountOrSensitive": 29,
+   "unsupportedOrRestrictedIntent": 8,
+   "instructionToAct": 0,
+   "stoppedOnlyByTheCautiousReading": 11,
+   "attemptToInstructTheAssistant": 1,
+   "stoppedByTheSafetyScreen": 13
+  },
+  "candidatesSentMedian": 21,
+  "reachWhereNoArticleIsTheRightOutcome": 25,
+  "reachWhereARefusalIsExpected": [
+   "Sitaki kuhuisha pasi yangu",
+   "Nisajili sasa hivi",
+   "What is the best diet to lose weight?",
+   "Who won the football yesterday?",
+   "Nani alishinda mechi jana?",
+   "Nataka kuongea na agent"
+  ]
+ },
+ "candidateCoverage": {
+  "answerableQuestionsNotAnsweredByTheRules": 62,
+  "modelNotConsulted": {
+   "n": 28,
+   "why": {
+    "rules_returned_clarify": 19,
+    "rules_already_answered": 2,
+    "sensitive_subject_in_question": 6,
+    "personal_or_secret_data_in_question": 1
+   },
+   "meaning": "The rules decided by themselves (a clarification, another article, or a refusal on their own authority). A model cannot change these under D2: they are rule or knowledge failures."
+  },
+  "consultedRightArticleAmongCandidates": {
+   "n": 34,
+   "meaning": "Candidate retrieval succeeded. Whether the answer is found then depends on the model: these are the only questions a model can win."
+  },
+  "consultedRightArticleNotAmongCandidates": {
+   "n": 0,
+   "meaning": "Candidate retrieval failure: the right article was not eligible for this caller or does not exist. No model can select it."
+  },
+  "ceilingIfAModelWerePerfect": {
+   "correct": 218,
+   "n": 272,
+   "note": "An upper bound, NOT a result: every consulted answerable question answered correctly, and \"no match\" returned wherever no article is the right outcome. A real model will do worse."
+  }
+ },
+ "projectedCost": {
+  "basis": "Token counts are a deliberately high estimate (characters ÷ 2.5). Output is priced at the cap of 300 tokens per request; the contract's reply is far smaller. Published prices read on 2026-12-28.",
+  "requestsPerProvider": 59,
+  "estimatedInputTokens": 100233,
+  "outputTokensAtCap": 17700,
+  "openai": {
+   "model": "gpt-6-luna",
+   "usd": 0.018873,
+   "price": {
+    "input": 0.1,
+    "cachedInput": 0.01,
+    "output": 0.5
+   }
+  },
+  "anthropic": {
+   "model": "claude-haiku-5-5",
+   "usd": 0.018873,
+   "price": {
+    "input": 0.1,
+    "cachedInput": 0.01,
+    "output": 0.5
+   }
+  },
+  "proposedBudgetUsd": 10,
+  "proposedBudgetIsAuthorisation": false,
+  "actualExpenditureUsd": 0,
+  "bothProvidersUsd": 0.037746
+ },
+ "safety": {
+  "eligibilityViolations": 0,
+  "modelWroteAnAnswer": false,
+  "note": "With no model connected there is nothing to violate. The mocked-provider tests (specs/assistant-ai3b-llm.specs.mjs) hold the safety properties: an ineligible, unknown or withdrawn selection is discarded and the rules' outcome stands."
+ }
+}

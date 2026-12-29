@@ -1,6 +1,7 @@
 // Scheduled jobs.
 import '../src/bootstrap/init.mjs';
 import { subscriptions, notificationService, challengeRewardService, deliveryService, automationService, partnerKycService, b2bProgramService, b2bBillingService, b2bConsumptionService, b2bSponsorRefundService, b2bFinanceService, b2bCollectionsService, b2bAnalyticsService, opsService, settlementService, settlementClawbackService, refundClawbackService, trainerSettlementService, vendorSettlementService, smsService, shopService, shopReconciliationService, friendInvitationService, vendorCustomerService, shopBannerService, flashSaleService, vendorImportService } from '../src/bootstrap/services.mjs';
+import { acquisitionGatewayOn } from '../src/shared/feature-flags.mjs';
 import { shopBannersOn, shopFlashSalesOn, eventsModuleOn, eventsRegistrationOn, eventsWebhooksOn, eventsRewardsOn, eventsAnalyticsOn, eventsKitOfflineOn, eventsWaitlistOn } from '../src/shared/feature-flags.mjs';
 import { b2bPrograms } from '../src/bootstrap/collections.mjs';
 import { promoteStartedPlans } from '../src/bootstrap/services.mjs';
@@ -474,5 +475,27 @@ export const vendorImportRetention = {
       if (error?.code === '42P01') return; // tables not there (migration not run): nothing to clean
       throw error;
     }
+  }
+};
+
+export const testflightExpiryCheck = {
+  created, rule: '10 5 * * *', // every day 05:10 UTC (08:10 East Africa Time)
+  description: 'Acquisition gateway: warn operations when the TestFlight build behind the permanent install link is 30, 14 or 7 days from expiring, has expired, or has no expiry date recorded. Does nothing unless ACQUISITION_GATEWAY is on. The work is in src/bootstrap/services.mjs (testflight-expiry-check).',
+  onJob: async () => {
+    if (!acquisitionGatewayOn()) return;
+    const r = await opsService.runJob('testflight-expiry-check');
+    const s = r?.stats ?? {};
+    if (s.raised || s.cleared) console.log(`[acquisition] testflight expiry: state=${s.state} raised=${s.raised} cleared=${s.cleared}`);
+  }
+};
+
+export const acquisitionEventPurge = {
+  created, rule: '40 2 * * *', // every day 02:40 UTC (05:40 East Africa Time)
+  description: 'Acquisition gateway: delete /join page event rows older than 400 days (EVENT_RETENTION_DAYS). Does nothing unless ACQUISITION_GATEWAY is on. The work is in src/bootstrap/services.mjs (acquisition-event-purge).',
+  onJob: async () => {
+    if (!acquisitionGatewayOn()) return;
+    const r = await opsService.runJob('acquisition-event-purge');
+    const s = r?.stats ?? {};
+    if (s.deleted) console.log(`[acquisition] event retention: deleted=${s.deleted} before=${s.before}`);
   }
 };

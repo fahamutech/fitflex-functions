@@ -1,0 +1,207 @@
+{
+ "note": "Which open business decision holds each blocked planned question. Kept in step with docs/ai/flexi-ai2d2-decision-sheets-2026-12-27.md (a spec checks it). Planning data, not knowledge.",
+ "decisions": [
+  {
+   "id": "KD-01",
+   "wave": 3,
+   "question": "What may Flexi say about privacy: what data FitFlex collects, who it is shared with, what an employer or sponsor sees, a person’s rights, location and activity sharing, and deleting an account?",
+   "questions": [
+    11,
+    76,
+    84,
+    92,
+    96,
+    97,
+    98
+   ]
+  },
+  {
+   "id": "KD-02",
+   "wave": 3,
+   "question": "What may Flexi say about the terms of service: where they are and how changes are announced?",
+   "questions": [
+    99,
+    100
+   ]
+  },
+  {
+   "id": "KD-03",
+   "wave": 1,
+   "question": "What may Flexi tell a gym, trainer or vendor about joining: the steps, the checks (KYC) and the terms?",
+   "questions": [
+    44,
+    45,
+    56,
+    59
+   ]
+  },
+  {
+   "id": "KD-04",
+   "wave": 2,
+   "question": "What is the refund and cancellation policy for passes and payments: who is eligible, how to ask, how long it takes, and what happens when someone is charged twice?",
+   "questions": [
+    19,
+    38,
+    40,
+    41,
+    42
+   ]
+  },
+  {
+   "id": "KD-05",
+   "wave": 3,
+   "question": "What are the rules when a trainer session is cancelled or someone does not show up?",
+   "questions": [
+    54,
+    55
+   ]
+  },
+  {
+   "id": "KD-06",
+   "wave": 3,
+   "question": "Is the marketplace open to customers, and what are its delivery, returns and cancellation policies?",
+   "questions": [
+    64,
+    66,
+    67,
+    68
+   ]
+  },
+  {
+   "id": "KD-07",
+   "wave": 3,
+   "question": "Are events open for public registration, and what is the event refund policy?",
+   "questions": [
+    77,
+    78
+   ]
+  },
+  {
+   "id": "KD-08",
+   "wave": 2,
+   "question": "Are the pass tiers, prices and visit numbers final, and how should the FitFlex pass be described next to a gym’s own pass?",
+   "questions": [
+    14,
+    15,
+    16,
+    21,
+    87
+   ]
+  },
+  {
+   "id": "KD-09",
+   "wave": 2,
+   "question": "Which payment methods are really available to customers, what may Flexi say about payment security, and what document counts as a receipt?",
+   "questions": [
+    35,
+    39,
+    43
+   ]
+  },
+  {
+   "id": "KD-10",
+   "wave": 2,
+   "question": "When and how are gyms, trainers and vendors paid, and how should a statement be read?",
+   "questions": [
+    48,
+    49,
+    57,
+    62,
+    63
+   ]
+  },
+  {
+   "id": "KD-11",
+   "wave": 2,
+   "question": "May Flexi say anything about partner fees and commission, in general or for one partner?",
+   "questions": [
+    88,
+    89
+   ]
+  },
+  {
+   "id": "KD-12",
+   "wave": 3,
+   "question": "When does Rewards launch, and what may Flexi say before then?",
+   "questions": [
+    69,
+    70,
+    71,
+    72
+   ]
+  },
+  {
+   "id": "KD-13",
+   "wave": 3,
+   "question": "Is insurance planned, and may Flexi mention it?",
+   "questions": [
+    85,
+    86
+   ]
+  },
+  {
+   "id": "KD-14",
+   "wave": 1,
+   "question": "What is the approved public description of FitFlex: where it operates, how it differs from a single gym membership, what the company offer is, and where to get the app?",
+   "questions": [
+    2,
+    4,
+    5,
+    81
+   ]
+  },
+  {
+   "id": "KD-15",
+   "wave": 1,
+   "question": "Which sign-in and recovery methods do customers have today, and how do they change a phone number or email?",
+   "questions": [
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "id": "KD-16",
+   "wave": 1,
+   "question": "How should Flexi explain the difference between a partner gym and a listed gym, gym badges, and what to do when a gym is not listed?",
+   "questions": [
+    25,
+    26,
+    27,
+    50
+   ]
+  },
+  {
+   "id": "KD-17",
+   "wave": 1,
+   "question": "What should a member be told when check-in does not work: QR problems, no internet, browser check-in, a refusal, or a visit that was not recorded?",
+   "questions": [
+    30,
+    31,
+    32,
+    33,
+    34
+   ]
+  },
+  {
+   "id": "KD-18",
+   "wave": 1,
+   "question": "How do customers reach support, and when?",
+   "questions": [
+    90,
+    93,
+    94,
+    95
+   ]
+  },
+  {
+   "id": "KD-19",
+   "wave": 3,
+   "question": "What should Flexi say when steps are not counted or notifications do not arrive?",
+   "questions": [
+    74,
+    91
+   ]
+  }
+ ]
+}

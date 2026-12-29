@@ -20,7 +20,7 @@ import { createCheckInService } from '../src/services/check-in-service.mjs';
 import { verifyContacts, purgeIdentity } from './fixtures/verified-contacts.mjs';
 import { validatePlanInput, passExpiry, checkoutHeadcount, maskContact, effectivePurchaseStatus } from '../src/shared/gym-pass-rules.mjs';
 import { productTypeOfPayment, PRODUCT_TYPES } from '../src/shared/payment-product.mjs';
-import { gymPassMessage, gymPassNotice, GYM_PASS_SW_PENDING } from '../src/shared/gym-pass-texts.mjs';
+import { gymPassMessage, gymPassNotice } from '../src/shared/gym-pass-texts.mjs';
 import { CHECKIN_REFUSAL_CODES } from '../src/shared/check-in-rules.mjs';
 import { gymCustomPassesOn } from '../src/shared/feature-flags.mjs';
 import { settingsWithTiers } from './fixtures/tier-settings.mjs';
@@ -193,19 +193,25 @@ test('a pass purchase payment is a GYM_SUBSCRIPTION, never a FitFlex Pass; other
   assert.equal(productTypeOfPayment({ orderId: 'o', passPurchaseId: null }), PRODUCT_TYPES.SHOP_ORDER);
 });
 
-test('texts: English and Swahili exist for every new notice; Swahili is a marked placeholder pending review', () => {
+test('texts: English and Swahili exist for every new notice, each in its own words and with no review marker', () => {
   for (const kind of ['added', 'active']) {
     const params = { buyerName: 'Amina', planName: 'Pass', gymName: 'G', until: '01/02/2027' };
     const en = gymPassNotice(kind, params, 'en');
     const sw = gymPassNotice(kind, params, 'sw');
     assert.ok(en.title && en.body && sw.title && sw.body, kind);
     assert.doesNotMatch(`${en.title} ${en.body} ${sw.title} ${sw.body}`, /undefined|null|NaN|\[object/, kind);
-    assert.ok(sw.title.startsWith('[SW pending review]') && sw.body.startsWith('[SW pending review]'), `${kind}: Swahili must be marked as pending review`);
-    assert.ok(!en.body.includes('[SW'), kind);
+    assert.doesNotMatch(`${en.title} ${en.body} ${sw.title} ${sw.body}`, /\[SW/i, `${kind}: no review marker reaches a person`);
+    assert.ok(sw.title !== en.title && sw.body !== en.body, `${kind}: the Swahili is its own text`);
+    for (const said of ['Pass', 'G', '01/02/2027', ...(kind === 'added' ? ['Amina'] : [])]) assert.ok(sw.body.includes(said), `${kind}: ${said}`);
   }
-  assert.equal(GYM_PASS_SW_PENDING, true);
-  assert.ok(gymPassMessage('invite', { buyerName: 'A', planName: 'P', gymName: 'G', link: 'https://x/#t' }, 'sw').startsWith('[SW pending review]'));
-  assert.ok(!gymPassMessage('invite', { buyerName: 'A', planName: 'P', gymName: 'G', link: 'https://x/#t' }, 'en').includes('[SW'));
+  const invite = { buyerName: 'Amina', planName: 'Pass', gymName: 'G', link: 'https://x/#t' };
+  for (const [kind, p] of [['invite', invite], ['added', { ...invite, until: '01/02/2027' }]]) {
+    const [en, sw] = [gymPassMessage(kind, p, 'en'), gymPassMessage(kind, p, 'sw')];
+    assert.doesNotMatch(`${en} ${sw}`, /\[SW|undefined/i, kind);
+    assert.notEqual(sw, en, kind);
+    for (const said of ['Amina', 'Pass', 'G', kind === 'invite' ? invite.link : '01/02/2027']) assert.ok(sw.includes(said), `${kind}: ${said}`);
+  }
+  assert.ok(gymPassMessage('invite', { ...invite, link: null }, 'sw').endsWith('kuitumia.'), 'no dead link');
 });
 
 test('no new check-in refusal code is needed: suspended and removed people are refused with existing codes', () => {
@@ -742,7 +748,7 @@ test('fan-out: an account gets in-app + SMS (WhatsApp dormant); someone without 
   assert.deepEqual(types, ['buyer:gym_pass_active', 'friend:gym_pass_added']);
   const added = k.sent.notify.find(n => n.userId === friend.id).message;
   assert.ok(added.body.includes('Squad') && added.body.includes('Buyer Bee'));
-  assert.ok(added.data.titleSw.startsWith('[SW pending review]') && added.data.bodyEn === added.body, 'both languages are kept with the notice');
+  assert.ok(added.data.titleSw === 'Umepata pasi ya gym' && added.data.bodyEn === added.body, 'both languages are kept with the notice');
   // WhatsApp was tried first (dormant) and SMS carried it
   assert.equal(k.sent.whatsapp.length, 2, 'WhatsApp is attempted for the account and for the phone invite');
   const smsToFriend = k.sent.sms.find(s => s.phone === friend.phone);
