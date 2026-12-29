@@ -50,8 +50,8 @@ export const GYM_REFUSAL_COPY = Object.freeze({
   },
   unavailable: {
     en: 'This gym is not taking new FitFlex memberships or visits right now.',
-    // [SW-DRAFT pending native review] placeholder: the app already shows its own translation of gym_not_available.
-    sw: '[SW-DRAFT] Gym hii haipokei wanachama wapya au mahudhurio kupitia FitFlex kwa sasa.',
+    // A draft (native review to follow); the app shows its own translation of gym_not_available.
+    sw: 'Gym hii haipokei wanachama wapya wala mahudhurio kupitia FitFlex kwa sasa.',
   },
 });
 /** Which copy a refusal code uses. */
