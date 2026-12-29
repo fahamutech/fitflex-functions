@@ -994,6 +994,27 @@ export function directoryReverifyMonths() {
   const n = Number(process.env.GYM_DIRECTORY_REVERIFY_MONTHS);
   return Number.isInteger(n) && n >= 1 && n <= 36 ? n : 6;
 }
+/**
+ * Gym directory Phase 4 · owners claim their gym's listing, and supervisors decide (GYM_CLAIMS; docs/gym-claims.md). Needs
+ * GYM_DIRECTORY too. Off: every claim route answers 404 feature_disabled. An approved claim never lets a gym sell anything.
+ */
+export const gymClaimsOn = () => gymDirectoryOn() && on('GYM_CLAIMS');
+/**
+ * Gym directory Phase 5 · a claimed listing becomes a partner gym (GYM_ACTIVATION; docs/gym-activation.md). Needs GYM_DIRECTORY
+ * too. Off: the activation routes answer 404 feature_disabled and every other route behaves as before. On, a gym that began
+ * as a listing becomes active only through its checklist, also from the older state route and after KYC approval.
+ */
+export const gymActivationOn = () => gymDirectoryOn() && on('GYM_ACTIVATION');
+/**
+ * Gym directory Phase 6 · members ask for a listed gym or report a mistake (GYM_DEMAND; docs/gym-demand.md). Needs GYM_DIRECTORY
+ * and GYM_DIRECTORY_PUBLIC too: there is nothing to ask for while nobody can see the listings. Off: 404 feature_disabled.
+ */
+export const gymDemandOn = () => gymDirectoryOn() && on('GYM_DIRECTORY_PUBLIC') && on('GYM_DEMAND');
+/**
+ * Gym directory Phase 8 · a supervisor adds many draft listings from one file (GYM_IMPORT; docs/gym-import.md). Needs
+ * GYM_DIRECTORY too. Off: 404 feature_disabled.
+ */
+export const gymImportOn = () => gymDirectoryOn() && on('GYM_IMPORT');
 
 /**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
