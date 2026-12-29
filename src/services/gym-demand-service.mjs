@@ -2,7 +2,7 @@
 //   - "I want this gym on FitFlex": one request per member and gym, changed or taken back at any time. Directory staff see
 //     how many asked, and can open the list of who (owner's decision, 2026-12-29); each look is in the audit log. The gym's
 //     owner sees how many and what they want, never who, and nothing below OWNER_MIN_REQUESTS, where a number could point at
-//     one person. The app tells members this before they ask. "Tell me" brings one message when the gym opens as a partner.
+//     one person. "Tell me" brings one message when the gym opens as a partner.
 //   - "something here is wrong": goes to a staff list. It never changes the listing by itself.
 // Only listings the public can see can be asked for or reported; nothing here says whether a hidden one exists.
 import { randomUUID } from 'node:crypto';
