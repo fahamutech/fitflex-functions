@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
-import { createGymDemandService } from '../src/services/gym-demand-service.mjs';
+import { OWNER_MIN_REQUESTS, createGymDemandService } from '../src/services/gym-demand-service.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
 import * as directory from '../functions/gym-directory.mjs';
 import * as demand from '../functions/gym-demand.mjs';
@@ -59,18 +59,17 @@ async function wanted(id) {
   }
 }
 
-test('GD-01 off until all three switches are on; members their side, directory staff theirs', async () => {
-  const as = await member(); const routes = Object.entries(demand).filter(([, r]) => r?.path);
-  assert.equal(routes.length, 7);
+test('GD-01 off until all three switches are on; members their side, directory staff and gym owners theirs', async () => {
+  const as = await member(); const OWNER = { sub: uid('own'), userType: 'gym_operator' }; const who = name => (name.startsWith('admin') ? REP : name.startsWith('owner') ? OWNER : as); const routes = Object.entries(demand).filter(([, r]) => r?.path);
+  assert.equal(routes.length, 9);
   for (const [name, r] of routes) {
-    const isAdmin = name.startsWith('admin');
     assert.equal((await call(r, null, { id: 'x' })).statusCode, 401, name);
-    for (const no of isAdmin ? [as, OUTSIDER] : [REP, { sub: uid('own'), userType: 'gym_operator' }]) assert.equal((await call(r, no, { id: 'x' })).statusCode, 403, name);
+    for (const no of [REP, OUTSIDER, OWNER, as].filter(x => x !== who(name))) assert.equal((await call(r, no, { id: 'x' })).statusCode, 403, name);
   }
   for (const f of FLAGS) {
     for (const x of FLAGS) process.env[x] = 'true';
     delete process.env[f];
-    for (const [name, r] of routes) refused(await call(r, name.startsWith('admin') ? REP : as, { id: 'x' }), 404, 'feature_disabled');
+    for (const [name, r] of routes) refused(await call(r, who(name), { id: 'x' }), 404, 'feature_disabled');
   }
 });
 
@@ -88,7 +87,7 @@ test('GD-02 one request per member and gym, changed and taken back; hidden gyms 
   assert.deepEqual(must(await call(demand.memberGymRequests, as)).requests, []);
 });
 
-test('GD-03 staff see numbers, never who; a member who leaves takes the request with them', async () => {
+test('GD-03 the list of gyms is numbers without names; a member who leaves takes the request with them', async () => {
   const g = await listing(); const [a, b] = [await member(), await member()];
   must(await ask(a, g.id, { interests: ['classes', 'fitflex_pass'], notify: true })); must(await ask(b, g.id, { interests: ['classes'] }));
   const row = await wanted(g.id);
@@ -107,6 +106,42 @@ test('GD-04 a merged record brings its requests along, and one member counts onc
   assert.deepEqual(must(await call(demand.memberGymRequests, b)).requests.map(r => r.gymId), [kept.id]);
   must(await call(demand.memberGymRequestDelete, a, { id: kept.id }));
   assert.equal((await wanted(kept.id)).requests, 1);
+});
+
+test('GD-07 directory staff open who asked for one gym: names and wishes, no contacts, each member once, and each look recorded', async () => {
+  const [old, g] = [await listing(), await listing()]; const [a, b] = [await member(), await member()];
+  await db('User').where({ id: a.sub }).update({ email: `${a.sub}@example.test` });
+  must(await ask(a, old.id, { interests: ['gym_plans'] })); must(await ask(a, g.id, { interests: ['classes'], notify: true })); must(await ask(b, old.id));
+  must(await call(directory.adminDirectoryMerge, SUPERVISOR, { id: old.id, body: { intoGymId: g.id, reason: 'the same gym' } }));
+  const seen = must(await call(demand.adminGymDemandPeople, REP, { id: g.id }));
+  assert.deepEqual([seen.gym.id, seen.total, seen.people.length], [g.id, 2, 2]);
+  const mine = seen.people.find(p => p.id === a.sub);
+  assert.deepEqual([mine.name, mine.interests, mine.notify], [`Secret ${a.sub}`, ['classes'], true]); // what they said last
+  assert.deepEqual(Object.keys(mine).sort(), ['askedAt', 'id', 'interests', 'name', 'notify']);
+  const looks = await db('AuditLog').where({ target: g.id, action: 'gym_requests_people_viewed' });
+  assert.deepEqual(looks.map(l => l.actor), [REP.sub]);
+  assert.deepEqual(must(await call(demand.adminGymDemandPeople, REP, { id: g.id, query: { page: 2 } })).people, []);
+  refused(await call(demand.adminGymDemandPeople, REP, { id: old.id }), 404, 'gym_not_found'); refused(await call(demand.adminGymDemandPeople, REP, { id: 'gym_nope' }), 404, 'gym_not_found');
+  // Taken back, or the account gone: no longer in the list.
+  must(await call(demand.memberGymRequestDelete, a, { id: g.id })); await db('User').where({ id: b.sub }).del();
+  assert.equal(must(await call(demand.adminGymDemandPeople, REP, { id: g.id })).total, 0);
+});
+
+test('GD-08 the owner sees how many and what for their own gyms, never who, and no figure while few have asked', async () => {
+  const [g, other] = [await listing(), await listing()]; const owner = { sub: uid('own'), userType: 'gym_operator' };
+  await db('User').insert({ id: owner.sub, userType: 'gym_operator', displayName: 'Asha', accountStatus: 'active', gymId: g.id, gymIds: [g.id], updatedAt: new Date() }); made.users.push(owner.sub);
+  const people = []; for (let i = 0; i < OWNER_MIN_REQUESTS; i += 1) people.push(await member());
+  const see = async () => must(await call(demand.ownerGymDemand, owner));
+  assert.deepEqual((await see()).gyms, [{ id: g.id, name: g.name, few: true, requests: null, interests: null }]);
+  for (const p of people.slice(1)) must(await ask(p, g.id, { interests: ['classes'] }));
+  must(await ask(people[0], other.id));
+  assert.deepEqual((await see()).gyms, [{ id: g.id, name: g.name, few: true, requests: null, interests: null }]); // one short
+  must(await ask(people[0], g.id, { interests: ['classes', 'fitflex_pass'], notify: true }));
+  const now = await see();
+  assert.equal(now.minimum, OWNER_MIN_REQUESTS);
+  assert.deepEqual(now.gyms, [{ id: g.id, name: g.name, few: false, requests: 5, interests: { fitflex_pass: 1, gym_plans: 0, classes: 5, personal_training: 0, corporate_wellness: 0 } }]);
+  for (const p of people) assert.equal(JSON.stringify(now).includes(p.sub), false);
+  assert.deepEqual(must(await call(demand.ownerGymDemand, { sub: uid('own'), userType: 'gym_operator' })).gyms, []);
 });
 
 test('GD-05 reports: said once, looked into once, and without who said it', async () => {
