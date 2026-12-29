@@ -12,6 +12,7 @@
 //   node scripts/uat/uat.mjs reset --yes      wipe and rebuild the made-up UAT data (stops the backend first)
 //   node scripts/uat/uat.mjs build-portal     rebuild the UAT portal (only after the portal code changes)
 //   node scripts/uat/uat.mjs ca               show the test certificate's fingerprint and where phones download it
+//   node scripts/uat/uat.mjs flexi --testers=mac,android   Flexi UAT (UAT_FLEXI=true): test accounts and draft articles
 //   node scripts/uat/uat.mjs stop             stop the backend and the gateway
 //   node scripts/uat/uat.mjs teardown --yes   named instance only: stop, drop its database and account, delete its folder
 //
@@ -34,6 +35,7 @@ import {
   API_PLACEHOLDER, PARTNER_COMMERCIAL_UAT_FLAGS, PARTNER_COMMERCIAL_UAT_NEVER, PORTS, UAT_DB, backendEnv, bonjourName, certificateFacts, createCa, defaultDbFor, homePaths, insideRepository,
   instanceConflict, instanceOf, issueServerCert, localAddresses, newUatEnv, otherInstances, portsFor, readEnvFile, roleFor, serverNames, uatHome,
   rewardsPortalEnv, rewardsCampaignsOn, REWARDS_CAMPAIGNS_UAT_FLAGS,
+  AI_PROVIDER_SETTING, flexiOn, flexiPortalEnv,
 } from './uat-lib.mjs';
 
 const FUNCTIONS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -248,6 +250,12 @@ async function health() {
     check('Partner money switches off (provider, attestation, notifications, enforcement, auto-issue)', never.length === 0, never.length ? `found ${never.join(', ')}` : 'none set');
     if (s.UAT_PARTNER_COMMERCIAL === 'true') check('Partner commercial UAT switches on in the backend', PARTNER_COMMERCIAL_UAT_FLAGS.every(f => flags.includes(` ${f}=true`)), 'UAT_PARTNER_COMMERCIAL=true');
   }
+  if (flexiOn(s)) {
+    const text = String(spawnSync('ps', ['eww', '-o', 'command=', '-p', String(st.backend?.pid ?? 0)], { encoding: 'utf8' }).stdout || '');
+    check('Flexi test switch on in the backend', text.includes(' AI_KNOWLEDGE_ADMIN=true'), 'UAT_FLEXI=true');
+    const ai = [...new Set((text.match(/\b[A-Z][A-Z0-9_]+(?==)/g) || []).filter(k => AI_PROVIDER_SETTING.test(k)))];
+    check('No AI provider setting in the backend (nothing can be sent or spent)', alive(st.backend?.pid) && ai.length === 0, ai.length ? `found ${ai.join(', ')}` : 'none set');
+  }
   const page = await localGet(`https://${host}:${PT.portal}/uat-sign-in/`, { ca: caPem });
   check('HTTPS portal sign-in page', page.status === 200, `https://${host}:${PT.portal}/uat-sign-in/`);
   const redeem = await new Promise(resolve => {
@@ -328,6 +336,32 @@ function staff(sub) {
   runAsUat(s, 'scripts/uat-staff.mjs', [sub, `--expect-db=${s.FITFLEX_EXPECTED_DB}`, ...pass]);
 }
 
+/**
+ * Flexi (AI-3B.3): the session lead, the testers and the draft articles, on a running UAT_FLEXI stack.
+ * Drafts go in through the ordinary staff API as drafts; nothing is approved or published. Prints no link.
+ */
+async function flexi() {
+  const s = loadSettings();
+  if (!flexiOn(s)) fail(`Flexi is not on for ${WHO}: add UAT_FLEXI=true to ${P.env}, then build-portal and start.`, 2);
+  if (!alive(readState().backend?.pid)) fail('The backend is not running. Run start first.');
+  const testers = opt('testers');
+  if (!testers) fail('Say who is testing: --testers=mac,android,iphone (made-up tags, never real names).', 2);
+  const db = `--expect-db=${s.FITFLEX_EXPECTED_DB}`;
+  runAsUat(s, 'scripts/uat-staff.mjs', ['accounts', db, '--only=kb_lead']);
+  runAsUat(s, 'scripts/uat-staff.mjs', ['accounts', db, '--only=kb_tester', `--testers=${testers}`, ...(opt('scenarios') ? [`--scenarios=${opt('scenarios')}`] : [])]);
+  // The importer needs the lead's session: a one-time link is made and used here at once, never printed, then ended.
+  const out = spawnSync(process.execPath, ['scripts/uat-staff.mjs', 'links', db, '--only=kb_lead', '--portal=http://127.0.0.1:1'], { cwd: FUNCTIONS, env: backendEnv({ uat: s }), encoding: 'utf8' });
+  const code = /#c=([A-Za-z0-9_-]{43})/.exec(out.stdout || '')?.[1];
+  if (!code) fail('Could not prepare the session lead.');
+  const base = `http://127.0.0.1:${PT.backendInternal}`;
+  const session = await (await fetch(`${base}/auth/uat/redeem`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })).json();
+  if (!session.token) fail(`The backend refused the session lead: ${session.error}`);
+  const r = spawnSync(process.execPath, ['scripts/assistant/import-knowledge-drafts.mjs', '--base', base], { cwd: FUNCTIONS, env: { PATH: process.env.PATH, HOME: process.env.HOME, FLEXI_STAFF_TOKEN: session.token }, stdio: 'inherit' });
+  runAsUat(s, 'scripts/uat-staff.mjs', ['revoke', db, '--only=kb_lead']);
+  if (r.status !== 0) fail('Some draft articles were not loaded.');
+  say('• Flexi is ready. When each person is ready to start: links --session-starting --only=kb_tester --testers=<tag>');
+}
+
 // ── portal ─────────────────────────────────────────────────────────────────────────────────────────────────
 function buildPortal() {
   const s = loadSettings();
@@ -342,6 +376,8 @@ function buildPortal() {
     // D-R122: the campaign screens (M7) only in the optional campaign profile (UAT_REWARDS_CAMPAIGNS=true).
     ...rewardsPortalEnv(s),
     // P7.0 §8: the partner Plans & billing screens only in a partner commercial UAT build.
+    // AI-3B.3: the Flexi staff and tester screens only in a Flexi UAT build.
+    ...flexiPortalEnv(s),
     ...(s.UAT_PARTNER_COMMERCIAL === 'true' ? { NEXT_PUBLIC_PARTNER_COMMERCIAL: 'true', NEXT_PUBLIC_PARTNER_COMMERCIAL_CENTRE: 'true' } : {}),
   };
   say(`• Building the UAT portal in ${repo} (a few minutes)…`);
@@ -432,6 +468,6 @@ async function teardown() {
   } else say(`• ${P.home} kept: it is not the instance's own folder (FITFLEX_UAT_HOME). Delete it by hand if it holds nothing else.`);
 }
 
-const COMMANDS = { setup, start, teardown, health: async () => { process.exitCode = (await health()) ? 0 : 1; }, links: () => staff('links'), revoke: () => staff('revoke'), list: () => staff('list'), reset, 'build-portal': buildPortal, ca: caInfo, stop: () => { stopAll(); say('Stopped.'); } };
+const COMMANDS = { setup, start, teardown, health: async () => { process.exitCode = (await health()) ? 0 : 1; }, flexi, links: () => staff('links'), revoke: () => staff('revoke'), list: () => staff('list'), reset, 'build-portal': buildPortal, ca: caInfo, stop: () => { stopAll(); say('Stopped.'); } };
 if (!COMMANDS[command]) fail(`Say what to do: ${Object.keys(COMMANDS).join(', ')}.`, 2);
 await COMMANDS[command]();

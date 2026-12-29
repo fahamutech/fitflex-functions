@@ -20,6 +20,8 @@
 // A knowledge tester (uat_kb_tester_t1) holds knowledge_test and nothing else. `accounts` also assigns the UAT
 // scenarios to each tester: all 52 chat scenarios, or only those named with --scenarios. Its link opens the tester
 // workspace (/assistant-tester/).
+// Flexi session lead (AI-3B.3): --only=kb_lead makes uat_kb_lead, who sees usage figures and draft articles and may
+// set the emergency stop. It cannot approve, publish or lift the stop.
 //
 // Roles: rep (directory), supervisor (directory_manage), gyms (gyms only). Without --testers, one account per role
 // (uat_gd_rep …); with --testers=t1,t2, one per role and tester (uat_gd_rep_t1 …) so several people can test at once.
@@ -31,12 +33,12 @@
 import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
 import knexFactory from 'knex';
-import { createUatSignInService, ROLE_PERMISSIONS, LINK_MINUTES, SESSION_HOURS, UAT_ACCOUNT, KB_TESTER_ROLE, KB_TESTER_PERMISSIONS } from '../src/services/uat-sign-in-service.mjs';
+import { createUatSignInService, ROLE_PERMISSIONS, LINK_MINUTES, SESSION_HOURS, UAT_ACCOUNT, KB_TESTER_ROLE, KB_TESTER_PERMISSIONS, KB_LEAD_ROLE, KB_LEAD_PERMISSIONS } from '../src/services/uat-sign-in-service.mjs';
 import { assignmentRows, TESTER_SCENARIO_IDS } from '../src/assistant/knowledge/knowledge-tester-service.mjs';
 
 export const COMMANDS = ['accounts', 'links', 'revoke', 'list'];
-const ROLE_NAMES = { rep: 'UAT Field Representative', supervisor: 'UAT Directory Supervisor', gyms: 'UAT Gyms Only', [KB_TESTER_ROLE]: 'UAT Flexi Knowledge Tester' };
-const PERMISSIONS = { ...ROLE_PERMISSIONS, [KB_TESTER_ROLE]: KB_TESTER_PERMISSIONS };
+const ROLE_NAMES = { rep: 'UAT Field Representative', supervisor: 'UAT Directory Supervisor', gyms: 'UAT Gyms Only', [KB_TESTER_ROLE]: 'UAT Flexi Knowledge Tester', [KB_LEAD_ROLE]: 'UAT Flexi Session Lead' };
+const PERMISSIONS = { ...ROLE_PERMISSIONS, [KB_TESTER_ROLE]: KB_TESTER_PERMISSIONS, [KB_LEAD_ROLE]: KB_LEAD_PERMISSIONS };
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** The accounts for these testers and roles (made-up names, reserved .test addresses). */
@@ -44,7 +46,7 @@ export function plannedStaff({ testers = [], roles = Object.keys(ROLE_PERMISSION
   const tags = testers.length ? testers : [null];
   return tags.flatMap(tag => roles.map(role => ({
     role,
-    id: `${role === KB_TESTER_ROLE ? 'uat_kb_tester' : `uat_gd_${role}`}${tag ? `_${tag}` : ''}`,
+    id: `${role === KB_TESTER_ROLE || role === KB_LEAD_ROLE ? `uat_${role}` : `uat_gd_${role}`}${tag ? `_${tag}` : ''}`,
     displayName: `${ROLE_NAMES[role]}${tag ? ` (${tag.toUpperCase()})` : ''}`,
     email: `uat-${role.replace('_', '-')}${tag ? `-${tag}` : ''}@example.test`,
     aclPermissions: [...PERMISSIONS[role]],

@@ -7,7 +7,8 @@
 //   - redeeming it gives an ordinary staff session that lasts at most 8 hours;
 //   - signing out ends every session of that test person on the server (sessionsValidAfter), not only in the browser;
 //   - only accounts named uat_gd_<role>[_<tester>] or uat_kb_tester[_<tester>] (the Flexi knowledge tester, AI-3B.2:
-//     one permission, knowledge_test, and nothing else) can use any of this, and only while the backend runs as UAT
+//     one permission, knowledge_test, and nothing else) or uat_kb_lead (AI-3B.3: the person running a Flexi session;
+//     views and drafts, never reviews, approves, publishes or translates) can use any of this, and only while the backend runs as UAT
 //     (FITFLEX_ENV=uat, never NODE_ENV=production). Elsewhere the routes answer 404.
 // Nothing here logs the code or the session. The code reaches the server in a POST body, never in an address.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -16,11 +17,18 @@ export const UAT_PURPOSE = 'uat_sign_in';
 export const LINK_MINUTES = 15;
 export const SESSION_HOURS = 8;
 /** uat_gd_rep, uat_gd_supervisor, uat_gd_gyms, each optionally with a tester tag: uat_gd_rep_t2. AI-3B.2: uat_kb_tester[_t2]. */
-export const UAT_ACCOUNT = /^uat_(gd_(rep|supervisor|gyms)|kb_tester)(_[a-z0-9]{1,12})?$/;
+export const UAT_ACCOUNT = /^uat_(gd_(rep|supervisor|gyms)|kb_tester|kb_lead)(_[a-z0-9]{1,12})?$/;
 export const ROLE_PERMISSIONS = Object.freeze({ rep: ['directory'], supervisor: ['directory_manage'], gyms: ['gyms'] });
 /** The Flexi knowledge tester (AI-3B.2 §7). Not one of the default roles: it is made only when asked for by name. */
 export const KB_TESTER_ROLE = 'kb_tester';
 export const KB_TESTER_PERMISSIONS = Object.freeze(['knowledge_test']);
+/**
+ * The person running a Flexi test session (AI-3B.3 §7): sees Usage and Cost, tries draft articles in the preview and
+ * may SET the emergency stop (any knowledge permission can). It cannot lift the stop, review, approve or publish.
+ * Made only when asked for by name.
+ */
+export const KB_LEAD_ROLE = 'kb_lead';
+export const KB_LEAD_PERMISSIONS = Object.freeze(['knowledge_view', 'knowledge_author']);
 
 const sha256 = v => createHash('sha256').update(String(v)).digest('hex');
 
