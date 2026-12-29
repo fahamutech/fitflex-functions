@@ -18,8 +18,8 @@ test('switches: none by default, all when asked, and only the relationship area 
   assert.deepEqual([...SWITCHES.map(f => env('true')[f]), env('true').KYC_ENFORCEMENT], ['true', 'true', 'true', 'on']);
   assert.deepEqual([...SWITCHES.map(f => env('off')[f]), env('off').KYC_ENFORCEMENT], [undefined, 'true', 'true', 'on']);
   assert.deepEqual(partnerRelationsPortalEnv({}), {});
-  assert.deepEqual(Object.keys(partnerRelationsPortalEnv({ UAT_PARTNER_RELATIONS: 'true' })), SWITCHES.map(f => `NEXT_PUBLIC_${f}`));
-  assert.deepEqual(Object.keys(partnerRelationsPortalEnv({ UAT_PARTNER_RELATIONS: 'off' })), ['NEXT_PUBLIC_GYM_CLAIMS', 'NEXT_PUBLIC_GYM_ACTIVATION']);
+  assert.deepEqual(Object.keys(partnerRelationsPortalEnv({ UAT_PARTNER_RELATIONS: 'true' })), [...SWITCHES, 'PARTNER_VERIFICATION'].map(f => `NEXT_PUBLIC_${f}`));
+  assert.deepEqual(Object.keys(partnerRelationsPortalEnv({ UAT_PARTNER_RELATIONS: 'off' })), ['NEXT_PUBLIC_GYM_CLAIMS', 'NEXT_PUBLIC_GYM_ACTIVATION', 'NEXT_PUBLIC_PARTNER_VERIFICATION']);
 });
 
 test('accounts: made only by name, one permission each, never two duties in one', () => {

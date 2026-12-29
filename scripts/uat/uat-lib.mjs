@@ -315,7 +315,8 @@ export const partnerRelationsUat = (uat) => ['true', 'off'].includes(uat?.UAT_PA
 const partnerRelationsFlags = (uat, prefix = '') => Object.fromEntries(PARTNER_RELATIONS_UAT_FLAGS
   .filter(f => f !== 'PARTNER_RELATIONSHIPS' || uat.UAT_PARTNER_RELATIONS === 'true').map(f => [`${prefix}${f}`, 'true']));
 export const partnerRelationsEnv = (uat) => (partnerRelationsUat(uat) ? { ...partnerRelationsFlags(uat), KYC_ENFORCEMENT: 'on' } : {});
-export const partnerRelationsPortalEnv = (uat) => (partnerRelationsUat(uat) ? partnerRelationsFlags(uat, 'NEXT_PUBLIC_') : {});
+export const partnerRelationsPortalEnv = (uat) => (partnerRelationsUat(uat)
+  ? { ...partnerRelationsFlags(uat, 'NEXT_PUBLIC_'), NEXT_PUBLIC_PARTNER_VERIFICATION: 'true' } : {}); // the owner sends the papers from the portal
 
 /** Replace the build-time placeholder with the address the phone used (only if that address is one we serve). */
 export function apiOriginFor(hostHeader, names, fallbackIp, apiPort = PORTS.api) {
