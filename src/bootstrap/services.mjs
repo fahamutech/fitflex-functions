@@ -114,7 +114,7 @@ import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-s
 import { createLoyaltyRedemptionCaseService } from '../services/loyalty-redemption-case-service.mjs';
 import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
-import { directoryPublicationBases, directoryReverifyMonths, gymDirectoryOn } from '../shared/feature-flags.mjs';
+import { directoryPublicationBases, directoryReverifyMonths, gymClaimsOn, gymDirectoryOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -277,6 +277,7 @@ import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
 import { createGymCommerceGate } from '../services/gym-commerce-gate.mjs';
 import { createGymStateService } from '../services/gym-state-service.mjs';
 import { createGymDirectoryService } from '../services/gym-directory-service.mjs';
+import { createGymClaimService } from '../services/gym-claim-service.mjs';
 import { createPgTrainerOutcomeStore } from '../infra/trainer-outcome-store-pg.mjs';
 import { createPgTrainerSlotStore } from '../infra/trainer-slot-store-pg.mjs';
 import { createPersonalDetailsService } from '../services/personal-details-service.mjs';
@@ -1556,6 +1557,11 @@ export const partnerKycService = createPartnerKycService({
   // derived from the case (eventsOrganizerService is declared below; only called later).
   eventOrganizerOf: userId => eventCatalogueStore.organizerOfOwner(userId),
   onCaseStatusChanged: (kycCase, change) => eventsOrganizerService.syncOrganizerStatus(kycCase, { reasonNote: change?.reasonNote ?? null }),
+});
+// Gym directory Phase 4: a gym owner claims the listing of their gym (GYM_CLAIMS, off by default). Papers are stored as KYC's are.
+export const gymClaimService = createGymClaimService({
+  db, gyms, enabled: gymClaimsOn, documentStore: createZebraDocumentStore(), verifiedContactsOf: userId => verifiedContacts.contactsFor(userId),
+  notify: (userId, message) => notificationService.notify(userId, message), afterLink: userId => orgMembershipService.syncUser(userId),
 });
 // Phase B · B4a: one partner progress tracker on GET /me/kyc (flag PARTNER_PROGRESS; read-only).
 export const partnerProgressService = createPartnerProgressService({ gyms, trainers, partnerGate, payoutEligibility });
