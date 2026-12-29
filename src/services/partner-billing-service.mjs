@@ -1105,6 +1105,8 @@ export function createPartnerBillingService({
       },
     },
     one_time_charge: {
+      // P7.0 final integration §2: a new charge is a new commitment; full billing authority for a gym owner.
+      commitment: (q, prepared) => accountSubject(q, prepared.billingAccountId),
       async prepare(q, p) {
         const description = str(p.description, 200);
         if (!description) refuse('invalid_field', 400, { field: 'description' });
@@ -1490,6 +1492,8 @@ export function createPartnerBillingService({
       },
     },
     trial_extension: {
+      // P7.0 final integration §2: more complimentary trial time is a new commitment; full billing authority for a gym owner.
+      commitment: (q, prepared) => accountSubject(q, prepared.billingAccountId),
       async prepare(q, p) {
         const sub = await q('PartnerSubscription').where({ id: String(p.subscriptionId || '') }).first();
         if (!sub) refuse('subscription_not_found', 404);
@@ -1565,6 +1569,21 @@ export function createPartnerBillingService({
       .where(b => b.where({ status: 'pending' }).orWhere(c => c.where({ status: 'approved' }).where('decidedAt', '>', new Date(+now() - DUPLICATE_WINDOW_HOURS * 3600_000))))
       .orderBy('requestedAt').limit(10).pluck('id');
   }
+  // P7.0 final integration §2 (owner instruction, 30 Dec 2026): a request kind that creates or increases a partner's
+  // commercial commitment declares `commitment(q, prepared)` → { subjectType, subjectId, usageOnly? } | null. The runner
+  // holds it to the partner's billing authority (plans.commitmentAuthority) when it is asked for and again at approval,
+  // inside the approving transaction under the gym billing-owner locks. Admin permissions are not commercial ownership.
+  async function accountSubject(q, billingAccountId) {
+    const a = billingAccountId ? await q('PartnerBillingAccount').where({ id: billingAccountId }).first('subjectType', 'subjectId') : null;
+    return a ? { subjectType: a.subjectType, subjectId: a.subjectId } : null;
+  }
+  async function commitmentRefusal(trx, handler, prepared) {
+    if (typeof handler?.commitment !== 'function') return null;
+    const c = await handler.commitment(trx, prepared);
+    if (!c) return null;
+    if (typeof plans?.commitmentAuthority !== 'function') return { error: 'billing_authority_unavailable', status: 409 };
+    return plans.commitmentAuthority(c.subjectType, c.subjectId, { usageOnly: c.usageOnly === true, trx });
+  }
   async function createRequest({ kind, payload, reason, documentRef, actor, idempotencyKey = null }) {
     if (!flags.billing()) return off();
     // A kind whose module is switched off (add-ons) has no handler here, and is refused like an unknown one.
@@ -1586,6 +1605,8 @@ export function createPartnerBillingService({
         }
       }
       const prepared = await HANDLERS[kind].prepare(trx, payload);
+      const noAuthority = await commitmentRefusal(trx, HANDLERS[kind], prepared);
+      if (noAuthority) refuse(noAuthority.error, noAuthority.status || 409);
       const bHash = idem && DUPLICATE_WATCH_KINDS.includes(kind) ? businessHash(kind, prepared.billingAccountId, prepared.payload) : null;
       const dups = await duplicatesOf(trx, bHash);
       if (dups.length) prepared.summary = { ...(prepared.summary || {}), warnings: [...(prepared.summary?.warnings || []), { code: 'possible_duplicate', requestIds: dups }] };
@@ -1611,6 +1632,8 @@ export function createPartnerBillingService({
       let result = null; let acknowledged = null;
       if (decision === 'approve') {
         const prepared = await HANDLERS[r.kind].prepare(trx, r.payload); // what was asked must still be possible
+        const noAuthority = await commitmentRefusal(trx, HANDLERS[r.kind], prepared); // and still authorised now
+        if (noAuthority) refuse(noAuthority.error, noAuthority.status || 409);
         // R-14: the same business transaction pending or recently approved under another request needs the approver to say
         // it is meant to happen again. Nothing is refused for good: acknowledged, it proceeds and the audit records it.
         const dups = await duplicatesOf(trx, r.businessHash, r);

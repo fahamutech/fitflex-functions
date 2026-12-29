@@ -41,7 +41,7 @@ const C = '/admin/partner-commercial';
 const B = '/admin/partner-billing';
 const today = () => new Date().toISOString().slice(0, 10);
 
-const made = { users: [], plans: [] };
+const made = { users: [], plans: [], gyms: [] };
 async function user(userType, extra = {}) {
   const id = uid(userType.slice(0, 3));
   await db('User').insert({ id, userType, displayName: `PB ${userType} ${id.slice(-4)}`, accountStatus: 'active', updatedAt: new Date(), ...extra });
@@ -85,8 +85,20 @@ async function pricedPlan(partnerType, rank, prices) {
   for (const [billingPeriod, priceTzs] of Object.entries(prices)) await approved('plan_price_set', { planVersionId: draft.body.version.id, billingPeriod, priceTzs }, { config: true });
   return { planId: created.body.plan.id, versionId: draft.body.version.id };
 }
-const partner = async (userType, jurisdiction = 'TZ-TEST') => {
-  const id = await user(userType, userType === 'vendor' ? { approvalStatus: 'approved' } : {});
+/**
+ * A partner with its own billing account. P7.0 final integration §2 (30 Dec 2026): an admin may only start a plan, charge or
+ * add-on for a gym owner who holds billing authority, so a gym owner here owns one TEST gym and is designated as its billing
+ * owner through the approved two-person request (`designated: false` leaves the owner undesignated).
+ */
+const partner = async (userType, jurisdiction = 'TZ-TEST', { designated = true } = {}) => {
+  let gymId = null;
+  if (userType === 'gym_operator') {
+    gymId = uid('gym');
+    await db('Gym').insert({ id: gymId, name: `PB gym ${gymId.slice(-4)}`, tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+    made.gyms.push(gymId);
+  }
+  const id = await user(userType, userType === 'vendor' ? { approvalStatus: 'approved' } : gymId ? { gymId, gymIds: [gymId] } : {});
+  if (gymId && designated) { await commercial('billing_owner_set', { gymId, ownerUserId: id, commitmentsReviewed: true }); partnerPlanService.invalidate(); }
   const subjectType = { trainer: 'trainer', vendor: 'vendor', gym_operator: 'gym_owner' }[userType];
   if (jurisdiction) ok(await post('/accounts/tax-jurisdiction', { subjectType, subjectId: id, jurisdiction }));
   return { subjectType, subjectId: id, claims: { sub: id, userType } };
@@ -193,6 +205,7 @@ after(async () => {
   await db('PartnerSubscriptionEvent').where(b => b.whereIn('actor', staff).orWhereIn('approver', staff).orWhereIn('requestId', comReq)).del();
   await db('PartnerCommercialArrangement').whereIn('requestedBy', staff).del();
   await db('PartnerSubscription').whereIn('billingAccountId', accounts).del();
+  await db('PartnerGymBillingOwner').whereIn('gymId', made.gyms).del();
   await db('PartnerTaxPolicyVersion').whereIn('requestedBy', staff).del();
   await db('PartnerBillingPolicyVersion').whereIn('requestedBy', staff).del();
   await db('PartnerFinancialRequest').whereIn('id', finReq).del();
@@ -203,6 +216,7 @@ after(async () => {
   await db('PartnerPlan').whereIn('id', made.plans).del();
   await db('AuditLog').whereIn('actor', staff).del();
   await db('User').whereIn('id', made.users).del();
+  await db('Gym').whereIn('id', made.gyms).del();
   await new Promise(resolve => server.close(resolve));
   await db.destroy();
 });

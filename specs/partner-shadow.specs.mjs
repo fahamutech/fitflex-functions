@@ -695,6 +695,7 @@ test('an owner who has left every gym keeps their account and history and is lis
   const g = await gym('PS Leaving Gym');
   const leaver = await user('gym_operator', { gymIds: [g] });
   const plan = await db('PartnerPlanVersion as v').join('PartnerPlan as pl', 'pl.id', 'v.planId').where('pl.partnerType', 'gym').where('pl.isDefault', true).whereNull('v.effectiveTo').first('v.id');
+  await approved('billing_owner_set', { gymId: g, ownerUserId: leaver }, { reason: 'Sole owner' }); // P7.0 §2: a grant needs a designated owner
   const grant = await approved('subscription_grant', { subjectType: 'gym_owner', subjectId: leaver, planVersionId: plan.id, source: 'comp', endsAt: inDays(30) }, { reason: 'Owner agreement' });
   let o = (await get('/overview')).body;
   const check = () => o.beforeEnforcement.find(c => c.check === 'owner_accounts_without_gyms');

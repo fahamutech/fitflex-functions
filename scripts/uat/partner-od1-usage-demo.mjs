@@ -115,7 +115,10 @@ try {
   // 1. Two gyms of one owner: designated at A only; nobody designated at B (the conservative rule).
   const gA = uid('uat_gym'); const gB = uid('uat_gym');
   await db('Gym').insert([[gA, 'A (designated)'], [gB, 'B (not designated)']].map(([id, l]) => ({ id, name: `UAT OD-1 gym ${l} ${run}`, tier: 'standard', location: 'Dar es Salaam (synthetic)', updatedAt: new Date() })));
-  const o = await user('gym_operator', 'owner', { gymId: gA, gymIds: [gA, gB] });
+  // The owner starts with gym A only (designated) and holds a TEST paid plan; they later take on gym B, which nobody is
+  // designated for yet. P7.0 final integration §2: an admin cannot start a plan for an owner with an undecided gym, so the
+  // plan comes first, as it would for an owner who already had one when they acquired a second gym.
+  const o = await user('gym_operator', 'owner', { gymId: gA, gymIds: [gA] });
   const P = { sub: o, userType: 'gym_operator', gymIds: [gA, gB] };
   ok(await api('POST', `${B}/accounts/tax-jurisdiction`, A.billing, { subjectType: 'gym_owner', subjectId: o, jurisdiction: TAX }), 'tax');
   await commercial('billing_owner_set', { gymId: gA, ownerUserId: o, commitmentsReviewed: true });
@@ -129,7 +132,11 @@ try {
   await finance('plan_price_set', { planVersionId: pdraft.version.id, billingPeriod: 'monthly', priceTzs: 20000 });
   const sub = ok(await api('POST', `${B}/subscriptions`, A.billing, { subjectType: 'gym_owner', subjectId: o, planVersionId: pdraft.version.id, billingPeriod: 'monthly' }), 'subscribe');
   await payManually(sub.invoice?.id ?? sub.subscription?.invoiceId);
+  // Gym B joins the owner's account, undesignated. Finance can no longer start an account-wide plan for them (§2).
+  await db('User').where({ id: o }).update({ gymIds: [gA, gB] });
   invalidate();
+  const again = await api('POST', `${B}/subscriptions`, A.billing, { subjectType: 'gym_owner', subjectId: o, planVersionId: pdraft.version.id, billingPeriod: 'monthly' });
+  check('finance cannot start an account-wide plan for a partly designated owner (§2)', again.status === 409 && again.body?.error === 'billing_owner_not_designated', `${again.status} ${again.body?.error}`);
 
   // 2. A TEST gym meter, a TEST overage rate, and a TEST priced usage pack (two-person approvals throughout).
   const key = `uat.od1_${run}`;

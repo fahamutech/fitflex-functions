@@ -190,6 +190,23 @@ export function createPartnerPlanService({
   }
 
   /**
+   * P7.0 final integration §2 (owner instruction, 30 Dec 2026): the same billing-authority rule for an ADMIN action that
+   * creates or increases a partner's commercial commitment (a paid or complimentary plan, a trial, a feature or capacity
+   * grant, an add-on, a one-time charge). Holding the partner_billing or partner_commercial permission is not commercial
+   * ownership: a gym owner must hold the authority the partner would need to do it themselves. Account-wide commitments
+   * need every gym designated to them; usage-only products (`usageOnly`) are enough with the usage-scoped authority (OD-1).
+   * Trainers and vendors are their own account. With `trx`, read under the shared gym billing-owner locks (L-2).
+   * → null (allowed) | { error, status }
+   */
+  async function commitmentAuthority(subjectType, subjectId, { usageOnly = false, trx = null } = {}) {
+    if (!SUBJECT_TYPES.includes(subjectType) || !subjectId) return { error: 'subject_not_found', status: 404 };
+    if (subjectType !== 'gym_owner') return null;
+    const a = await commercialAuthorityOf({ self: true, subjectType, subjectId }, { trx });
+    if (a.authorised || (usageOnly && a.scope?.usageOnly)) return null;
+    return { error: a.reason || 'billing_owner_not_designated', status: 409 };
+  }
+
+  /**
    * Who is billed for the signed-in partner.
    * → { partnerType, subjectType, subjectId, self, gymId? } | { error, status }
    * `gymId` (gym staff only): which of their gyms to answer for; it must be one of theirs.
@@ -488,5 +505,5 @@ export function createPartnerPlanService({
     };
   }
 
-  return { subjectOf, gymIdsOf, commercialAuthorityOf, authorityGuard, lockGymBillingOwner, resolve, resolveCached, invalidate, cacheStats: () => ({ ...cacheStats, size: cache.size, ttlMs: RESOLVE_CACHE_MS }), billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
+  return { subjectOf, gymIdsOf, commercialAuthorityOf, authorityGuard, commitmentAuthority, lockGymBillingOwner, resolve, resolveCached, invalidate, cacheStats: () => ({ ...cacheStats, size: cache.size, ttlMs: RESOLVE_CACHE_MS }), billingOwnerOfGym, ownersOfGym, versionWithPlan, catalogue, myPlan, entitlementsFor, adminPlans, adminSubscriptions, adminResolve };
 }

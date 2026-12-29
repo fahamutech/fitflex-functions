@@ -249,3 +249,24 @@ With `PARTNER_BILLING_STANDARD_AUTO_ISSUE` (off), `issueIfStandard` issues the d
   hours; unset = the standard target; no faster figure is assumed), `PARTNER_SUPPORT_HOLIDAYS` (YYYY-MM-DD list; working
   days are Monday to Friday in Africa/Dar_es_Salaam). Migration `20270516090000-partner-enquiry-priority` (additive).
 - Rule 6: new admin endpoint; no pricing, payout, settlement, check-in or auth change.
+
+### P7.0 final integration §2: admin actions follow the partner's billing authority (30 Dec 2026)
+
+An admin action that creates or increases a partner's commercial commitment is held to the same billing authority the
+partner would need (`plans.commitmentAuthority`), read inside the transaction under the gym billing-owner locks (L-2).
+The partner_billing, partner_commercial and finance permissions are not commercial ownership. No endpoint signature
+changes; a refused action answers `409 billing_owner_not_designated` (or `billed_to_another_owner`).
+
+| Admin action | Rule for a gym owner |
+|---|---|
+| `POST /admin/partner-billing/subscriptions`, `/subscriptions/trial` | full authority (every gym designated, or billed to another owner; none undecided) |
+| `POST /admin/partner-addons/orders`, `/instances/:id/renew` | full authority; a usage-only pack accepts usage-scoped authority (OD-1) |
+| financial requests `one_time_charge`, `trial_extension` | full authority, at filing and again at approval |
+| financial requests `addon_grant`, `addon_extend` | as add-on orders (usage-only packs: usage-scoped authority) |
+| commercial requests `subscription_grant` (comp, promo, grandfathered), `subscription_extend`, `override_grant` (a grant; switching off or 0 is not), `arrangement_create` (plan_grant, grandfather, feature_grant; a cohort grant checks every gym-owner member), `arrangement_amend` (changed terms or a longer period), `cohort_member_add` (a cohort that carries such a grant) | full authority, at filing and again at approval |
+
+Unchanged: existing subscriptions, arrangements, overrides and add-ons; cancelling, ending, shortening and reducing;
+discounts and fee exemptions; invoices, payment notices, verification and approval; credit notes, voids, refunds,
+reversals and reconciliation; debit adjustments and period corrections of existing obligations; usage-overage
+authorisation (already usage-scoped since L-2); billing-owner designation itself; payout ownership. Trainers and vendors
+are their own account and are unaffected.

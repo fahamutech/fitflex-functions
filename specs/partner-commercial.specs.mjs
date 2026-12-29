@@ -822,7 +822,13 @@ test('a gym\'s billing owner is designated separately from its payout owner, wit
   const staff = await user('gym_staff', { gymIds: [shared], aclPermissions: ['checkins'] });
   await db('Gym').where({ id: shared }).update({ payoutOwnerId: older });
   const pro = await publishedPlan('gym', { entitlements: { features: { 'gym.member_management': true }, limits: { 'gym.locations': 3 } } });
+  // A grant `older` has held since before explicit designation existed (P6.1): created here under a temporary designation,
+  // which is then removed so the gym starts with no designation history. P7.0 §2 refuses a NEW grant to an undesignated
+  // owner (tested in "P7.0 final integration §2"); a grant that already exists is kept, which is what this test is about.
+  const legacy = { id: uid('pgbo'), gymId: shared, ownerUserId: older, startsAt: new Date(Date.now() - 60_000), reason: 'Spec: pre-P6.1 grant', requestId: null, requestedBy: A.maker.sub, approvedBy: A.checker.sub };
+  await db('PartnerGymBillingOwner').insert(legacy);
   const olderSub = await approved('subscription_grant', { subjectType: 'gym_owner', subjectId: older, planVersionId: pro.versionId, source: 'comp', endsAt: inDays(100) }, { reason: 'Owner agreement' });
+  await db('PartnerGymBillingOwner').where({ id: legacy.id }).del();
 
   let view = await get(`/gyms/${shared}/billing-owner`);
   assert.deepEqual({ owner: view.body.billingOwnerId, basis: view.body.basis, payout: view.body.payoutOwnerId, owners: view.body.owners.map(o => o.id).sort(), history: view.body.history.length },
@@ -872,6 +878,7 @@ test('gym staff at gyms billed to different owners must name the gym; nothing is
   const o1 = await user('gym_operator', { gymIds: [g1, g3] });
   const o2 = await user('gym_operator', { gymIds: [g2] });
   const pro = await publishedPlan('gym', { entitlements: { features: { 'gym.member_management': true }, limits: { 'gym.locations': 9 } } });
+  await approved('billing_owner_set', { gymId: g2, ownerUserId: o2 }, { reason: 'Sole owner of gym two' }); // P7.0 §2: a grant needs a designated owner
   await approved('subscription_grant', { subjectType: 'gym_owner', subjectId: o2, planVersionId: pro.versionId, source: 'comp', endsAt: inDays(50) }, { reason: 'Owner two' });
   const staffBoth = await user('gym_staff', { gymIds: [g1, g2], aclPermissions: ['checkins'] });
   const staffSame = await user('gym_staff', { gymIds: [g1, g3], aclPermissions: ['checkins'] });

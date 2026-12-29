@@ -37,6 +37,12 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     const denied = typeof authorize === 'function' ? await authorize(trx) : null;
     if (denied) refuse(denied.error, denied.status || 409);
   }
+  // P7.0 final integration §2 (30 Dec 2026): an admin who starts a trial or a paid subscription for a gym owner is held to
+  // the same billing authority (plans.commitmentAuthority, read here under the account lock and the gym billing-owner
+  // locks). The partner_billing permission is not commercial ownership. Without the check available, nothing is created.
+  const commitmentGuard = account => trx => (typeof plans?.commitmentAuthority === 'function'
+    ? plans.commitmentAuthority(account.subjectType, account.subjectId, { trx })
+    : { error: 'billing_authority_unavailable', status: 409 });
   const liveSub = (q, accountId) => q('PartnerSubscription').where({ billingAccountId: accountId }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).forUpdate().first();
   async function move(trx, sub, to, patch, { actor = SYSTEM, kind, data = {} }) {
     if (!canTransition(sub.status, to)) throw new Error(`subscription ${sub.id}: ${sub.status} → ${to} is not a permitted transition`);
@@ -53,7 +59,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     if (!flags.billing()) return off();
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { subjectType, subjectId }, actor);
-      await authorised(trx, authorize);
+      await authorised(trx, authorize ?? commitmentGuard(account));
       const policy = await policyAt(now(), trx);
       if (!policy) refuse('billing_policy_missing', 409);
       if (policy.rules.trialDays < 1) refuse('trials_not_offered', 409);
@@ -85,7 +91,7 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     if (!flags.billing()) return off();
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { subjectType, subjectId }, actor);
-      await authorised(trx, authorize);
+      await authorised(trx, authorize ?? commitmentGuard(account));
       const policy = await policyAt(now(), trx);
       if (!policy) refuse('billing_policy_missing', 409);
       const target = await sellable(planVersionId, billingPeriod, trx);

@@ -363,6 +363,8 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     },
     // A complimentary or promotional add-on: given, not sold. No charge and no invoice; a supporting reference is kept.
     addon_grant: {
+      // P7.0 final integration §2: a complimentary or promotional add-on is a new commitment to the account.
+      commitment: (q, prepared) => commitmentOf(q, prepared.payload),
       async prepare(q, p) {
         const full = await versionFull(p.addOnVersionId, q);
         if (!full) refuse('addon_version_not_found', 404);
@@ -400,6 +402,10 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     },
     // More time on an add-on that has an end date, by approval (a promotion extended, a pack kept longer).
     addon_extend: {
+      commitment: async (q, prepared) => {
+        const inst = await q('PartnerAddOnInstance').where({ id: prepared.payload.instanceId }).first('billingAccountId', 'addOnVersionId');
+        return inst ? commitmentOf(q, inst) : null;
+      },
       async prepare(q, p) {
         const i = await q('PartnerAddOnInstance').where({ id: String(p.instanceId || '') }).first();
         if (!i) refuse('addon_instance_not_found', 404);
@@ -470,12 +476,24 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     const denied = typeof authorize === 'function' ? await authorize(trx) : null;
     if (denied) refuse(denied.error, denied.status || 409);
   }
+  // P7.0 final integration §2 (30 Dec 2026): an admin who orders or early-renews an add-on for a gym owner is held to the
+  // owner's billing authority (plans.commitmentAuthority, under the account lock and the gym billing-owner locks). A
+  // usage-only pack accepts usage-scoped authority (OD-1); anything that grants an entitlement needs full authority.
+  const commitmentGuard = (account, versionRow) => trx => (typeof plans?.commitmentAuthority === 'function'
+    ? plans.commitmentAuthority(account.subjectType, account.subjectId, { usageOnly: usageOnlyVersionRow(versionRow), trx })
+    : { error: 'billing_authority_unavailable', status: 409 });
+  async function commitmentOf(q, { billingAccountId, addOnVersionId }) {
+    const account = await q('PartnerBillingAccount').where({ id: billingAccountId }).first('subjectType', 'subjectId');
+    const version = await q('PartnerAddOnVersion').where({ id: addOnVersionId }).first('kind', 'grants');
+    if (!account || !version) return null;
+    return { subjectType: account.subjectType, subjectId: account.subjectId, usageOnly: usageOnlyVersionRow(version) };
+  }
   async function order({ subjectType, subjectId, billingAccountId = null, addOnVersionId, quantity = 1, billingPeriod = null, startsAt = null, actor, role, authorize = null }) {
     if (!addOnsOn()) return off();
     if (role !== 'admin' && !selfServiceOn()) return fail('self_service_disabled', 409);
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { billingAccountId, subjectType, subjectId }, actor);
-      await authorisedIn(trx, authorize);
+      await authorisedIn(trx, authorize ?? commitmentGuard(account, await trx('PartnerAddOnVersion').where({ id: addOnVersionId }).first('kind', 'grants')));
       const policy = await policyAt(now(), trx);
       if (!policy) refuse('billing_policy_missing', 409);
       const full = await versionFull(addOnVersionId, trx);
@@ -742,7 +760,7 @@ export function createPartnerAddOnService({ db, plans, billing, addOnsOn = partn
     const out = await run(async (trx) => {
       const i = await trx('PartnerAddOnInstance').where({ id }).forUpdate().first();
       if (!i || (billingAccountId && i.billingAccountId !== billingAccountId)) refuse('not_found', 404);
-      await authorisedIn(trx, authorize);
+      await authorisedIn(trx, authorize ?? commitmentGuard(await trx('PartnerBillingAccount').where({ id: i.billingAccountId }).first('subjectType', 'subjectId'), await trx('PartnerAddOnVersion').where({ id: i.addOnVersionId }).first('kind', 'grants')));
       const v = await trx('PartnerAddOnVersion').where({ id: i.addOnVersionId }).first();
       if (i.status !== 'active' || i.source !== 'purchase' || v.billingModel !== 'recurring' || i.cancelAtPeriodEnd || i.renewalStopped) refuse('not_renewable', 409, { instanceStatus: i.status });
       if (i.alignedSubscriptionId) refuse('renews_with_subscription', 409);
