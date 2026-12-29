@@ -1,8 +1,8 @@
-// Partner KYC documents: file checks, private storage and access.
+// Partner KYC documents: file checks, private files in the database, and access.
 // - File type comes from the bytes; photos lose their metadata; bad PDFs are refused.
 // - Storage keys never appear in responses; files are read back only by their
 //   partner or a reviewer, checked against their hash, and every view is audited.
-// - The routes run against a local stand-in for Zebra, through the real client.
+// - Nothing is sent to Zebra; a document sent there earlier is still read, through the real client and a local stand-in.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -13,7 +13,8 @@ import sharp from 'sharp';
 import { db } from '../src/infra/knex-store.mjs';
 import * as collections from '../src/bootstrap/collections.mjs';
 import { createPartnerKycService } from '../src/services/partner-kyc-service.mjs';
-import { parseMultipartRequest } from '../src/infra/storage-client.mjs';
+import { createPgPartnerDocumentFiles } from '../src/infra/partner-document-files-pg.mjs';
+import { createZebraDocumentStore } from '../src/infra/storage-client.mjs';
 import { sniffDocumentType, pdfProblem, displayFileName, prepareDocumentFile, sha256 } from '../src/infra/document-file.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { myKycDocumentFile, myKycReadDocumentFile, adminKycReadDocumentFile } from '../functions/partner-kyc.mjs';
@@ -30,25 +31,17 @@ async function makeUser(userType) {
   return id;
 }
 
-/** An in-memory stand-in for Zebra: put/get by key. */
-function memoryStore() {
-  const files = new Map();
-  let n = 0;
-  return {
-    files, provider: 'zebra',
-    async put(buffer, name) { const key = `bafymem${++n}/${name}`; files.set(key, Buffer.from(buffer)); return { provider: 'zebra', key }; },
-    async get(key) { if (!files.has(key)) throw new Error('missing'); return Buffer.from(files.get(key)); },
-  };
-}
+const documentFiles = createPgPartnerDocumentFiles({ db });
+const fileOf = async id => (await db('PartnerDocumentFile').where({ documentId: id }).first('data'))?.data;
 
-function kycService(documentStore) {
+function kycService(files = { documentFiles }) {
   const c = collections;
   return createPartnerKycService({
     users: c.users, gyms: c.gyms, trainers: c.trainers, corporateAccounts: c.corporateAccounts,
     partnerKycCases: c.partnerKycCases, partnerPeople: c.partnerPeople, partnerDocuments: c.partnerDocuments,
     partnerChecks: c.partnerChecks, partnerSettlementAccounts: c.partnerSettlementAccounts,
     partnerAgreements: c.partnerAgreements, partnerKycEvents: c.partnerKycEvents, auditLog: c.auditLog,
-    documentStore,
+    ...files,
   });
 }
 
@@ -60,19 +53,14 @@ async function trainer(svc) {
 // ── A local Zebra for the route tests ────────────────────────────────────────
 
 const zebraFiles = new Map();
+const zebraRequests = [];
 let zebra;
 before(async () => {
-  zebra = http.createServer(async (req, res) => {
-    if (req.method === 'POST' && req.url === '/storage') {
-      const { files } = await parseMultipartRequest(req);
-      const cid = `bafyzebra${zebraFiles.size + 1}`;
-      zebraFiles.set(`${cid}/${files[0].filename}`, files[0].buffer);
-      res.setHeader('Content-Type', 'application/json');
-      return res.end(JSON.stringify({ urls: [`/storage/${cid}/${files[0].filename}`] }));
-    }
+  zebra = http.createServer((req, res) => {
+    zebraRequests.push(req.method);
     const key = decodeURIComponent(req.url.replace(/^\/storage\//, ''));
     if (req.method === 'GET' && zebraFiles.has(key)) return res.end(zebraFiles.get(key));
-    res.statusCode = 404;
+    res.statusCode = 401; // as the live storage answers an upload with no key
     res.end();
   });
   await new Promise(resolve => zebra.listen(0, '127.0.0.1', resolve));
@@ -135,8 +123,7 @@ test('display names keep the original name, safely', () => {
 // ── Service ─────────────────────────────────────────────────────────────────
 
 test('an upload attaches the file privately and moves the checklist on', async () => {
-  const store = memoryStore();
-  const svc = kycService(store);
+  const svc = kycService();
   const t = await trainer(svc);
   await svc.upsertDocumentDetails(t.partner, 'certification', { issuer: 'ACE', documentNumber: 'A1', issuedOn: '2024-01-01', expiresOn: '2027-01-01' }, t.actor);
   const view = await svc.attachDocumentFile(t.partner, 'certification', { buffer: PDF, filename: 'my cert.pdf' }, t.actor);
@@ -147,16 +134,15 @@ test('an upload attaches the file privately and moves the checklist on', async (
   assert.deepEqual(['storageKey', 'storageProvider', 'sha256'].filter(k => k in doc), []);
   assert.equal(view.checklist.sections.flatMap(s => s.items).find(i => i.key === 'professional.certification').status, 'submitted');
 
-  // Stored under a random name, not the partner's file name.
-  const [storedKey] = [...store.files.keys()];
-  assert.match(storedKey, /^bafymem1\/pdoc_[0-9a-f-]+\.pdf$/);
   const row = await db('PartnerDocument').where('id', doc.id).first();
+  assert.deepEqual([row.storageProvider, row.storageKey], ['database', doc.id]);
+  assert.ok((await fileOf(doc.id)).equals(PDF));
   assert.equal(row.sha256, sha256(PDF));
   assert.equal(row.mimeType, 'application/pdf');
 });
 
 test('a file can come before its details, and replacing it keeps the same pending document', async () => {
-  const svc = kycService(memoryStore());
+  const svc = kycService();
   const t = await trainer(svc);
   let view = await svc.attachDocumentFile(t.partner, 'certification', { buffer: PDF, filename: 'policy.pdf' }, t.actor);
   const first = view.documents[0];
@@ -166,10 +152,13 @@ test('a file can come before its details, and replacing it keeps the same pendin
   assert.equal(view.documents.length, 1);
   assert.equal(view.documents[0].id, first.id);
   assert.equal(view.documents[0].mimeType, 'image/png');
+  // One file per document: the replaced one is gone.
+  const row = await db('PartnerDocument').where('id', first.id).first();
+  assert.equal(sha256(await fileOf(first.id)), row.sha256);
 });
 
 test('after a rejection, a new upload starts a new document', async () => {
-  const svc = kycService(memoryStore());
+  const svc = kycService();
   const t = await trainer(svc);
   const first = (await svc.attachDocumentFile(t.partner, 'trainer_id', { buffer: PDF, filename: 'id.pdf' }, t.actor)).documents[0];
   await db('PartnerDocument').where('id', first.id).update({ status: 'rejected', reviewNote: 'Blurred' });
@@ -177,10 +166,11 @@ test('after a rejection, a new upload starts a new document', async () => {
   const replacement = view.documents.find(d => d.id !== first.id);
   assert.equal(replacement.supersedesId, first.id);
   assert.equal(replacement.status, 'pending');
+  assert.ok(await fileOf(first.id), 'the refused document keeps its file for the record');
 });
 
 test('the same file on two partners\' cases is flagged for reviewers', async () => {
-  const svc = kycService(memoryStore());
+  const svc = kycService();
   const a = await trainer(svc);
   const b = await trainer(svc);
   const unique = Buffer.concat([PDF, Buffer.from(`% ${randomUUID()}\n`)]);
@@ -191,7 +181,7 @@ test('the same file on two partners\' cases is flagged for reviewers', async () 
 });
 
 test('uploads are refused for the wrong requirement, a locked case, bad files, or no storage', async () => {
-  const svc = kycService(memoryStore());
+  const svc = kycService();
   const t = await trainer(svc);
   assert.equal((await svc.attachDocumentFile(t.partner, 'business_licence', { buffer: PDF }, t.actor)).error, 'invalid_requirement');
   assert.equal((await svc.attachDocumentFile(t.partner, 'trainer_id', { buffer: PDF, docType: 'selfie' }, t.actor)).error, 'invalid_docType');
@@ -204,17 +194,42 @@ test('uploads are refused for the wrong requirement, a locked case, bad files, o
   await db('PartnerKycCase').where('id', view.case.id).update({ status: 'submitted' });
   assert.equal((await svc.attachDocumentFile(t.partner, 'trainer_id', { buffer: PDF }, t.actor)).error, 'case_locked');
 
-  const noStore = kycService(null);
+  const noStore = kycService({});
   const u = await trainer(noStore);
   assert.deepEqual(await noStore.attachDocumentFile(u.partner, 'trainer_id', { buffer: PDF }, u.actor), { error: 'storage_service_unavailable', status: 503 });
-  const failing = kycService({ provider: 'zebra', put: async () => { throw Object.assign(new Error('storage_upload_failed'), { code: 'storage_service_unavailable' }); } });
-  const w = await trainer(failing);
-  assert.equal((await failing.attachDocumentFile(w.partner, 'trainer_id', { buffer: PDF }, w.actor)).status, 503);
+});
+
+test('a document and its file are saved together or not at all', async () => {
+  const failing = kycService({ documentFiles: { ...documentFiles, save: async () => { throw new Error('disk full'); } } });
+  const t = await trainer(failing);
+  await assert.rejects(failing.attachDocumentFile(t.partner, 'trainer_id', { buffer: PDF }, t.actor), /disk full/);
+  const kycCase = await db('PartnerKycCase').where({ userId: t.id }).first();
+  assert.equal((await db('PartnerDocument').where({ caseId: kycCase.id })).length, 0);
+
+  // With the record gone, its file goes too.
+  const svc = kycService();
+  const doc = (await svc.attachDocumentFile(t.partner, 'trainer_id', { buffer: PDF }, t.actor)).documents[0];
+  assert.ok(await fileOf(doc.id));
+  await db('PartnerDocument').where('id', doc.id).del();
+  assert.equal(await fileOf(doc.id), undefined);
+});
+
+test('a document sent to Zebra earlier can still be read, and its replacement goes to the database', async () => {
+  const svc = kycService({ documentFiles, olderDocumentStore: createZebraDocumentStore() });
+  const t = await trainer(svc);
+  const doc = (await svc.attachDocumentFile(t.partner, 'certification', { buffer: PDF, filename: 'old.pdf' }, t.actor)).documents[0];
+  await db('PartnerDocumentFile').where({ documentId: doc.id }).del();
+  await db('PartnerDocument').where('id', doc.id).update({ storageProvider: 'zebra', storageKey: 'bafyold/old.pdf' });
+  zebraFiles.set('bafyold/old.pdf', PDF);
+  assert.ok((await svc.readOwnDocumentFile(t.partner, doc.id, t.actor)).file.buffer.equals(PDF));
+  zebraFiles.delete('bafyold/old.pdf');
+  assert.deepEqual(await svc.readOwnDocumentFile(t.partner, doc.id, t.actor), { error: 'storage_download_failed', status: 502 });
+  await svc.attachDocumentFile(t.partner, 'certification', { buffer: PDF, filename: 'new.pdf' }, t.actor);
+  assert.equal((await svc.readOwnDocumentFile(t.partner, doc.id, t.actor)).file.fileName, 'new.pdf');
 });
 
 test('files are read back only by their partner or a reviewer, intact, and every view is audited', async () => {
-  const store = memoryStore();
-  const svc = kycService(store);
+  const svc = kycService();
   const t = await trainer(svc);
   const view = await svc.attachDocumentFile(t.partner, 'certification', { buffer: PDF, filename: 'cert.pdf' }, t.actor);
   const docId = view.documents[0].id;
@@ -232,13 +247,12 @@ test('files are read back only by their partner or a reviewer, intact, and every
   assert.deepEqual(audits.map(a => a.actor).sort(), [t.id, reviewer.id].sort());
 
   // A file changed in storage is refused rather than served.
-  const [key] = [...store.files.keys()].filter(k => k.endsWith('.pdf')).slice(-1);
-  store.files.set(key, Buffer.from('%PDF-1.7 tampered'));
+  await db('PartnerDocumentFile').where({ documentId: docId }).update({ data: Buffer.from('%PDF-1.7 tampered') });
   assert.deepEqual(await svc.readDocumentFile(view.case.id, docId, reviewer), { error: 'file_integrity_failed', status: 502 });
   assert.equal((await svc.readDocumentFile('kyc_nope', docId, reviewer)).error, 'case_not_found');
 });
 
-// ── Routes, through the real Zebra client ───────────────────────────────────
+// ── Routes ───────────────────────────────────
 
 function multipart(fields, fileBuffer, filename) {
   const form = new FormData();
@@ -266,7 +280,7 @@ async function call(route, claims, { params = {}, req: base } = {}) {
   return out;
 }
 
-test('routes: a partner uploads through the API and views it back; a reviewer views it; Zebra addresses never leak', async () => {
+test('routes: a partner uploads through the API and views it back; a reviewer views it; nothing goes to Zebra', async () => {
   const id = await makeUser('trainer');
   const claims = { sub: id, userType: 'trainer' };
   const up = await call(myKycDocumentFile, claims, {
@@ -275,8 +289,8 @@ test('routes: a partner uploads through the API and views it back; a reviewer vi
   assert.equal(up.statusCode, 200, JSON.stringify(up.body));
   const doc = up.body.documents[0];
   assert.equal(doc.hasFile, true);
-  assert.ok(!JSON.stringify(up.body).includes('bafyzebra'));
-  assert.equal(zebraFiles.size, 1);
+  assert.ok(await fileOf(doc.id));
+  assert.equal(zebraRequests.includes('POST'), false);
 
   const own = await call(myKycReadDocumentFile, claims, { params: { documentId: doc.id } });
   assert.equal(own.statusCode, 200);

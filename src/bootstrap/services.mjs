@@ -219,6 +219,7 @@ import { createAcquisitionService } from '../services/acquisition-service.mjs';
 import { acquisitionGatewayOn } from '../shared/feature-flags.mjs';
 import { createPromotionAnalyticsService } from '../services/promotion-analytics-service.mjs';
 import { createZebraDocumentStore, createZebraPublicStore } from '../infra/storage-client.mjs';
+import { createPgPartnerDocumentFiles } from '../infra/partner-document-files-pg.mjs';
 import { createPgEventCatalogueStore } from '../infra/event-catalogue-store-pg.mjs';
 import { createEventsOrganizerService } from '../services/events-organizer-service.mjs';
 import { createEventsAdminService } from '../services/events-admin-service.mjs';
@@ -1573,17 +1574,19 @@ export const partnerKycService = createPartnerKycService({
   partnerSettlementAccounts, partnerAgreements, partnerKycEvents, auditLog,
   // notificationService is defined earlier in this file; it's only called later.
   notify: (userId, message) => notificationService.notify(userId, message),
-  // KYC documents stay private on Zebra; the API streams them after its own checks.
-  documentStore: createZebraDocumentStore(),
+  // KYC documents stay private in the database; the API streams them after its own checks. Ones sent before that are on Zebra.
+  documentFiles: createPgPartnerDocumentFiles({ db }),
+  olderDocumentStore: createZebraDocumentStore(),
   // Events · S2: the organizer record its checklist reads, and the hook that keeps EventOrganizer.status
   // derived from the case (eventsOrganizerService is declared below; only called later).
   eventOrganizerOf: userId => eventCatalogueStore.organizerOfOwner(userId),
   onCaseStatusChanged: (kycCase, change) => eventsOrganizerService.syncOrganizerStatus(kycCase, { reasonNote: change?.reasonNote ?? null }),
   opensOnApproval: gym => !(gymActivationOn() && activatesHere(gym)),
 });
-// Gym directory Phase 4: a gym owner claims the listing of their gym (GYM_CLAIMS, off by default). Papers are stored as KYC's are.
+// Gym directory Phase 4: a gym owner claims the listing of their gym (GYM_CLAIMS, off by default). Papers are kept in the database.
 export const gymClaimService = createGymClaimService({
-  db, gyms, enabled: gymClaimsOn, documentStore: createZebraDocumentStore(), verifiedContactsOf: userId => verifiedContacts.contactsFor(userId),
+  db, gyms, enabled: gymClaimsOn, verifiedContactsOf: userId => verifiedContacts.contactsFor(userId),
+  users, identityLink: identityLinkService, assertPartnerAge: ({ user }) => personalDetailsService.assertPartnerAge({ user }),
   notify: (userId, message) => notificationService.notify(userId, message), afterLink: userId => orgMembershipService.syncUser(userId),
 });
 // Gym directory Phase 6: members ask for a listed gym or report a mistake (GYM_DEMAND, off by default).

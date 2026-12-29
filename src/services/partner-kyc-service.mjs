@@ -122,7 +122,8 @@ export function createPartnerKycService({
   partnerKycCases, partnerPeople, partnerDocuments, partnerChecks,
   partnerSettlementAccounts, partnerAgreements, partnerKycEvents, auditLog,
   notify = async () => {},
-  documentStore = null,     // { provider, put(buffer, name, mimeType) → { provider, key }, get(key) → Buffer }
+  documentFiles = null,     // where files are kept now: { provider, transaction(work), save(trx, documentId, buffer), read(documentId) }
+  olderDocumentStore = null, // where files sent earlier are: { provider, get(key) → Buffer }; read only
   // Events · S2: the organizer record the requirements read, and the hook that keeps
   // EventOrganizer.status derived from the case (called after every status change of any case).
   eventOrganizerOf = async () => null,
@@ -399,20 +400,23 @@ export function createPartnerKycService({
    * Write to the document standing for a requirement. While it is still
    * pending it is corrected in place; once reviewed or expired (or if there
    * is none) a new one starts, pointing back at the one it replaces.
+   * `current` is that document; with `trx`, the write joins the caller's transaction.
    */
-  async function writeDocument(kycCase, requirementKey, patch, actor, id = null) {
-    const current = currentDocument(await partnerDocuments.filterByColumnAsync('caseId', kycCase.id), requirementKey);
+  async function writeDocument(kycCase, requirementKey, patch, actor, { current, trx = null }) {
+    const patchFor = id => (typeof patch === 'function' ? patch(id) : patch);
     if (current && current.status === 'pending') {
-      await partnerDocuments.updateByIdAsync(current.id, { ...patch, updatedAt: nowIso() });
+      const changed = { ...patchFor(current.id), updatedAt: nowIso() };
+      await (trx ? partnerDocuments.updateByIdTrxAsync(trx, current.id, changed) : partnerDocuments.updateByIdAsync(current.id, changed));
       return current.id;
     }
-    const docId = id || `pdoc_${randomUUID().slice(0, 12)}`;
-    await partnerDocuments.insertAsync({
+    const docId = `pdoc_${randomUUID().slice(0, 12)}`;
+    const row = {
       id: docId, caseId: kycCase.id, round: kycCase.round || 1, requirementKey,
       docType: DOCUMENT_REQUIREMENTS[requirementKey].types[0], details: {},
-      ...patch, status: 'pending', supersedesId: current?.id || null,
+      ...patchFor(docId), status: 'pending', supersedesId: current?.id || null,
       uploadedBy: actor.id || null, createdAt: nowIso(), updatedAt: nowIso(),
-    });
+    };
+    await (trx ? partnerDocuments.insertTrxAsync(trx, row) : partnerDocuments.insertAsync(row));
     return docId;
   }
 
@@ -427,7 +431,7 @@ export function createPartnerKycService({
     }
     const spec = DOCUMENT_REQUIREMENTS[requirementKey];
     if (upload.docType !== undefined && !spec.types.includes(upload.docType)) return fail('invalid_docType', 400, { allowed: spec.types });
-    if (!documentStore) return fail('storage_service_unavailable', 503);
+    if (!documentFiles) return fail('storage_service_unavailable', 503);
     if (!Buffer.isBuffer(upload.buffer)) return fail('no_file_provided');
     const existingCase = await findCase(partner);
     if (!documentEditable(existingCase, actor)) return fail('case_locked', 409, { caseStatus: existingCase.status });
@@ -436,20 +440,18 @@ export function createPartnerKycService({
     if (file.error) return fail(file.error, file.error === 'file_too_large' ? 413 : 400);
 
     const kycCase = await ensureCase(partner, actor);
-    const newId = `pdoc_${randomUUID().slice(0, 12)}`;
-    let stored;
-    try {
-      // Stored under a random name; the original name is kept only for display.
-      stored = await documentStore.put(file.buffer, `${newId}.${file.ext}`, file.mimeType);
-    } catch (err) {
-      return fail(err.code === 'storage_service_unavailable' ? err.message : 'storage_upload_failed', 503);
-    }
-    const docId = await writeDocument(kycCase, requirementKey, {
-      ...(upload.docType ? { docType: upload.docType } : {}),
-      storageProvider: stored.provider, storageKey: stored.key, mimeType: file.mimeType,
-      sizeBytes: file.sizeBytes, sha256: file.sha256, fileName: displayFileName(upload.filename, file.ext),
-      uploadedBy: actor.id || null,
-    }, actor, newId);
+    // The record and its file are saved together or not at all. The storage key never leaves the server.
+    const current = currentDocument(await partnerDocuments.filterByColumnAsync('caseId', kycCase.id), requirementKey);
+    const docId = await documentFiles.transaction(async (trx) => {
+      const id = await writeDocument(kycCase, requirementKey, documentId => ({
+        ...(upload.docType ? { docType: upload.docType } : {}),
+        storageProvider: documentFiles.provider, storageKey: documentId, mimeType: file.mimeType,
+        sizeBytes: file.sizeBytes, sha256: file.sha256, fileName: displayFileName(upload.filename, file.ext),
+        uploadedBy: actor.id || null,
+      }), actor, { current, trx });
+      await documentFiles.save(trx, id, file.buffer);
+      return id;
+    });
 
     // The same file on another partner's case is worth a reviewer's attention.
     const elsewhere = (await partnerDocuments.filterByColumnAsync('sha256', file.sha256)).some(d => d.caseId !== kycCase.id);
@@ -464,12 +466,18 @@ export function createPartnerKycService({
     const doc = await partnerDocuments.findByIdAsync(documentId);
     if (!doc || doc.caseId !== kycCase.id) return fail('document_not_found', 404);
     if (!doc.storageKey) return fail('document_has_no_file', 404);
-    if (!documentStore || documentStore.provider !== doc.storageProvider) return fail('storage_service_unavailable', 503);
     let buffer;
-    try {
-      buffer = await documentStore.get(doc.storageKey);
-    } catch {
-      return fail('storage_download_failed', 502);
+    if (documentFiles && documentFiles.provider === doc.storageProvider) {
+      buffer = await documentFiles.read(doc.id);
+      if (!buffer) return fail('storage_download_failed', 502);
+    } else if (olderDocumentStore && olderDocumentStore.provider === doc.storageProvider) {
+      try {
+        buffer = await olderDocumentStore.get(doc.storageKey);
+      } catch {
+        return fail('storage_download_failed', 502);
+      }
+    } else {
+      return fail('storage_service_unavailable', 503);
     }
     if (sha256(buffer) !== doc.sha256) return fail('file_integrity_failed', 502);
     await auditLog.insertAsync({
@@ -524,7 +532,7 @@ export function createPartnerKycService({
       const shared = await sharedNumberFor(partner.partnerType, kycCase, requirementKey);
       if (shared) patch.documentNumber = shared;
     }
-    const docId = await writeDocument(kycCase, requirementKey, { docType, ...patch, ...(details ? { details } : {}) }, actor);
+    const docId = await writeDocument(kycCase, requirementKey, { docType, ...patch, ...(details ? { details } : {}) }, actor, { current: standing });
     if (patch.documentNumber) {
       await followFromDocument(partner.partnerType, kycCase, requirementKey, heldByDocument, patch.documentNumber);
     }

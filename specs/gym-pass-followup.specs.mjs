@@ -201,10 +201,10 @@ test('no host configured: invitation still created, person still attached by ver
   assert.equal(/https?:/.test(again.share.text), false);
 });
 
-test('the Swahili invite text without a link is still the pending-review placeholder', async () => {
+test('the Swahili invite text without a link is real Swahili, with no marker and no dead link', async () => {
   const { gymPassMessage } = await import('../src/shared/gym-pass-texts.mjs');
   const sw = gymPassMessage('invite', { buyerName: 'Asha', planName: 'P', gymName: 'G', link: null }, 'sw');
-  assert.ok(sw.startsWith('[SW pending review]') && !/https?:|null|undefined/.test(sw), sw);
+  assert.ok(sw.endsWith('uanze kuitumia.') && !/\[SW|https?:|null|undefined/i.test(sw), sw);
 });
 
 // ── 2. buyer-name fallback per locale ─────────────────────────────────────────────────────────────────────────
@@ -216,7 +216,7 @@ test('a buyer with no usable name reads "A member" in English and the existing S
   const params = { buyerName: null, planName: 'P', gymName: 'G', until: '2026-12-01', link: 'https://x/#t' };
   assert.ok(gymPassMessage('added', params, 'en').includes('A member added you'));
   assert.ok(gymPassMessage('added', params, 'sw').includes('Mwanachama'));
-  assert.equal(/A member|A FitFlex member/.test(gymPassMessage('added', params, 'sw').replace('[SW pending review]', '')) , false, 'no English fallback name in Swahili');
+  assert.equal(/A member|A FitFlex member/.test(gymPassMessage('added', params, 'sw')), false, 'no English fallback name in Swahili');
   assert.ok(gymPassMessage('invite', params, 'sw').includes('Mwanachama'));
   assert.ok(gymPassNotice('added', params, 'sw').body.includes('Mwanachama'));
   assert.ok(gymPassNotice('added', params, 'en').body.startsWith('A member added you'));
