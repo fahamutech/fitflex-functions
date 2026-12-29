@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { LISTING, OPERATING, ORIGIN } from '../shared/gym-state.mjs';
 import {
   ACTIVITY_KINDS, DECLINE_REASONS, DISPOSITIONS, PARTNER_TYPES, PRIORITIES, RELATIONS, RELATIONS_MANAGE, RESPONSES, SOURCES, STAGES, TASK_KINDS,
-  bad, conversionOf, fail, mayManageRelations, maySee, mayUseRelations, mayWorkOn, nameKeyOf, readActivity, readAll, readChoice, readContact, readDay, readRequestId, readText, readVersion, stageMove, todayEat,
+  bad, conversionOf, fail, mayManageRelations, maySee, mayUseRelations, mayWorkOn, nameKeyOf, readActivity, readAll, readChoice, readContact, REACHES_OUT, readDay, readRequestId, readText, readVersion, stageMove, todayEat,
 } from '../shared/partner-relationship-rules.mjs';
 import { ACTIVATED_SQL, COUNTS_SQL } from './partner-lifecycle-service.mjs';
 
@@ -128,7 +128,7 @@ export function createPartnerRelationshipService({ db, lifecycle, enabled = () =
       can: { work: open, manage: mayManageRelations(actor), take: !r.officerId && mayUseRelations(actor) && !CLOSED.includes(r.disposition), convert: open && r.disposition === 'open' && r.stage !== 'converted' && card.conversion.state === 'full' },
     } };
   }
-  const contactView = c => ({ id: c.id, role: c.role, name: c.name ?? null, phone: c.phone ?? null, email: c.email ?? null, preferredLanguage: c.preferredLanguage ?? null, mayContact: c.mayContact, mayContactBasis: c.mayContactBasis ?? null, erased: Boolean(c.erasedAt), version: c.version });
+  const contactView = c => ({ id: c.id, role: c.role, name: c.name ?? null, phone: c.phone ?? null, email: c.email ?? null, preferredLanguage: c.preferredLanguage ?? null, mayContact: c.mayContact, mayContactBasis: c.mayContactBasis ?? null, source: c.source, erased: Boolean(c.erasedAt), version: c.version });
   const taskView = (t, person, open) => ({ id: t.id, dueOn: t.dueOn, kind: t.kind, note: open ? t.note ?? null : null, status: t.status, overdue: t.status === 'open' && t.dueOn < todayEat(now()), assignedTo: person(t.assignedTo), closedAt: iso(t.closedAt), closedBy: person(t.closedBy) });
 
   async function get({ id, query = {}, actor }) {
@@ -321,11 +321,19 @@ export function createPartnerRelationshipService({ db, lifecycle, enabled = () =
   });
 
   // ── Contacts ──────────────────────────────────────────────────────────────
+  /** Someone who asked FitFlex to stop is not added again, here or elsewhere, as if they had not: keep the "no", or say where they changed their mind. */
+  async function askedToStop(q, { phone, email, mayContact }, exceptId = null) {
+    if (mayContact !== 'unknown' || (!phone && !email)) return null;
+    const found = await q('PartnerContact').where({ mayContact: 'no' }).whereNull('erasedAt').modify(b => { if (exceptId) b.whereNot({ id: exceptId }); })
+      .where((b) => { if (phone) b.orWhere({ phone }); if (email) b.orWhere({ email }); }).first('id');
+    return found ? bad('mayContact', 'asked_to_stop') : null;
+  }
   const addContact = ({ id, body = {}, actor }) => change({ id, actor }, async (q, r) => {
     const req = readRequestId(body); if (req.error) return req;
     const contactId = idFor('prc', actor, `${r.id}|${req.value}`);
     if (await q('PartnerContact').where({ id: contactId }).first('id')) return { repeated: true };
     const read = readContact(body); if (read.error) return read;
+    const stop = await askedToStop(q, read.fields); if (stop) return stop;
     await q('PartnerContact').insert({ id: contactId, relationshipId: r.id, ...read.fields, createdAt: now(), createdBy: actor.sub, updatedAt: now() });
     await log(q, actor, r, 'contact_change', { data: { contactId, change: 'added' } });
     await audit(q, actor, 'contact_added', r.id, null, { contactId, role: read.fields.role });
@@ -342,7 +350,11 @@ export function createPartnerRelationshipService({ db, lifecycle, enabled = () =
     const v = readVersion(body); if (v.error) return v;
     if (c.erasedAt) return fail('contact_erased', 409);
     if (c.version !== v.value) return fail('version_conflict', 409, { version: c.version });
+    if (body.source !== undefined && body.source !== c.source) return bad('source', 'cannot_change');
     const read = readContact({ ...contactView(c), ...body }); if (read.error) return read;
+    // A "no" is lifted only by a "yes" with its basis, never by "not known".
+    if (c.mayContact === 'no' && read.fields.mayContact === 'unknown') return bad('mayContact', 'asked_to_stop');
+    const stop = await askedToStop(q, read.fields, c.id); if (stop) return stop;
     const changed = Object.keys(read.fields).filter(k => (read.fields[k] ?? null) !== (c[k] ?? null));
     if (!changed.length) return fail('nothing_to_change', 400);
     await q('PartnerContact').where({ id: c.id }).update({ ...read.fields, updatedAt: now(), version: c.version + 1 });
@@ -425,6 +437,11 @@ export function createPartnerRelationshipService({ db, lifecycle, enabled = () =
     if (await q('PartnerFollowUp').where({ id: taskId }).first('id')) return { repeated: true };
     const closed = working(r); if (closed) return closed;
     const read = readAll({ kind: readChoice(body, 'kind', TASK_KINDS, { required: true }), dueOn: readDay(body, 'dueOn', { from: todayEat(now()) }), note: readText(body, 'note') }); if (read.error) return read;
+    // Nobody left who may be contacted: planning to contact them would break the promise.
+    if (REACHES_OUT.includes(read.fields.kind)) {
+      const people = await q('PartnerContact').where({ relationshipId: r.id }).whereNull('erasedAt').select('mayContact');
+      if (people.length && people.every(c => c.mayContact === 'no')) return fail('do_not_contact', 409);
+    }
     await q('PartnerFollowUp').insert({ id: taskId, relationshipId: r.id, ...read.fields, assignedTo: r.officerId ?? null, createdAt: now(), createdBy: actor.sub });
     await log(q, actor, r, 'follow_up', { data: { followUpId: taskId, change: 'planned', dueOn: read.fields.dueOn, task: read.fields.kind } });
     await audit(q, actor, 'follow_up_added', r.id, null, { followUpId: taskId, dueOn: read.fields.dueOn });

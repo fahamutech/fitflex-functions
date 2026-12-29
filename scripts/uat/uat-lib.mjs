@@ -242,6 +242,7 @@ export function backendEnv({ uat, baseEnv = process.env, extra = {} }) {
     ...rewardsEnv(uat),
     ...partnerCommercialEnv(uat),
     ...flexiEnv(uat),
+    ...partnerRelationsEnv(uat),
     ...extra,
   };
 }
@@ -304,6 +305,17 @@ export const flexiEnv = (uat) => (flexiOn(uat) ? { AI_KNOWLEDGE_ADMIN: 'true' } 
 export const flexiPortalEnv = (uat) => (flexiOn(uat) ? { NEXT_PUBLIC_AI_KNOWLEDGE_ADMIN: 'true' } : {});
 /** Names that would mean an AI provider, or any other assistant switch, is set up. Health fails if the backend has any of them. */
 export const AI_PROVIDER_SETTING = /^(OPENAI|ANTHROPIC|FLEXI_|LLM_|AI_(?!KNOWLEDGE_ADMIN$))/;
+
+/**
+ * Partner relationships P1, only when UAT_PARTNER_RELATIONS is set in uat.env: `true`, or `off` for the switch-off check
+ * (journey 12: the gym journey still works, the relationship area is gone). Verification rules are ON, as they are for real partners.
+ */
+export const PARTNER_RELATIONS_UAT_FLAGS = Object.freeze(['PARTNER_RELATIONSHIPS', 'GYM_CLAIMS', 'GYM_ACTIVATION']);
+export const partnerRelationsUat = (uat) => ['true', 'off'].includes(uat?.UAT_PARTNER_RELATIONS);
+const partnerRelationsFlags = (uat, prefix = '') => Object.fromEntries(PARTNER_RELATIONS_UAT_FLAGS
+  .filter(f => f !== 'PARTNER_RELATIONSHIPS' || uat.UAT_PARTNER_RELATIONS === 'true').map(f => [`${prefix}${f}`, 'true']));
+export const partnerRelationsEnv = (uat) => (partnerRelationsUat(uat) ? { ...partnerRelationsFlags(uat), KYC_ENFORCEMENT: 'on' } : {});
+export const partnerRelationsPortalEnv = (uat) => (partnerRelationsUat(uat) ? partnerRelationsFlags(uat, 'NEXT_PUBLIC_') : {});
 
 /** Replace the build-time placeholder with the address the phone used (only if that address is one we serve). */
 export function apiOriginFor(hostHeader, names, fallbackIp, apiPort = PORTS.api) {

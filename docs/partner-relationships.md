@@ -47,13 +47,24 @@ Base `/admin/partner-relationships`. Writes answer `{ relationship }`, the fresh
 
 Each gym in `relationship.gyms` has `milestones`: `{ key, applies, now, reached, reachedAt, note, basis }`. `now` and `reached` are separate on purpose: a suspended gym is not activated now, and was. `reachedAt: null` with `reached: true` means the date was never recorded. Rules: `src/services/partner-lifecycle-service.mjs`.
 
-**First revenue** is a working definition: a confirmed payment by a member for the gym's own plan or pass, or an approved live settlement of pass visits. FitFlex has no accounting definition yet.
+**First qualifying commercial transaction** (`first_transaction`; founder, 30 December 2026). The first confirmed payment by a member for the gym's own plan or pass, or the first live settlement FitFlex approved for the gym. **Neither is FitFlex revenue:** one is what a member paid for the gym, the other is what FitFlex owes the gym. The milestone gives `basis` (`member_payment`, `partner_settlement`), `transactionType` (`gym_plan`, `gym_pass`, `pass_visits`), the date, and `evidence` with four facts kept apart:
+
+| `kind` | Read from | Can say |
+|---|---|---|
+| `successful_payment` | `PaymentRequest` | `recorded` (with `at`, `type`, `refunded`) or `none` |
+| `monetized_transaction` | Nothing yet: no gym payment records what FitFlex earned on it | Always `not_recorded` |
+| `approved_settlement` | `GymSettlement`, live only | `recorded` or `none` |
+| `recognized_revenue` | Nothing: FitFlex keeps no revenue recognition record | Always `not_recorded` |
+
+No amount is returned and nothing is calculated.
 
 ## Data protection
 
 - `AuditLog`, error answers and server logs carry ids, codes and field names only.
 - There is no export.
 - Contacts and note texts can be erased for good by a manager. The fact that something happened stays.
+- A contact needs a `source` (`the_person`, `colleague`, `public_information`, `referral`, `fitflex_account`, `other`). It cannot be changed, and stays when the details are corrected or erased.
+- **Do not contact.** "Asked us to stop" sets `mayContact: no`. Only a `yes` with its basis lifts it (`invalid_field`, `mayContact`, `asked_to_stop`). The same phone or email cannot be added elsewhere as "not known". When nobody on a relationship may be contacted, a follow-up that reaches out answers `409 do_not_contact`. Erased details can no longer be matched.
 - **Before real contacts are entered:** the retention period and privacy wording must be settled.
 
 ## Turning it on

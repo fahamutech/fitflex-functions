@@ -16,6 +16,7 @@ const DECLINES = ['price_or_commission', 'does_not_want_app', 'with_competitor',
 const SOURCES = ['field_visit', 'referral', 'social_media', 'whatsapp', 'website_enquiry', 'directory_listing', 'member_request', 'import', 'self_registration', 'claim', 'existing_partner', 'other'];
 const KINDS = ['call', 'visit', 'message', 'email', 'meeting', 'demo', 'note', 'correction', 'created', 'edited', 'stage_change', 'disposition_change', 'assignment', 'link', 'unlink', 'contact_change', 'follow_up'];
 const CHANNELS = ['phone', 'whatsapp', 'sms', 'email', 'in_person', 'social_media', 'video', 'other'];
+const CONTACT_SOURCES = ['the_person', 'colleague', 'public_information', 'referral', 'fitflex_account', 'other'];
 const TASKS = ['call', 'visit', 'message', 'email', 'meeting', 'send_information', 'other'];
 
 // The original source is a fact about how FitFlex first heard of the business: later channels are on the activities.
@@ -118,6 +119,7 @@ exports.up = async function up(knex) {
     t.text('preferredLanguage');
     t.text('mayContact').notNullable().defaultTo('unknown');
     t.text('mayContactBasis');
+    t.text('source').notNullable(); // where FitFlex got these details; kept when they are corrected or erased
     ts(t, 'createdAt').notNullable().defaultTo(knex.fn.now());
     t.text('createdBy').notNullable();
     ts(t, 'updatedAt').notNullable().defaultTo(knex.fn.now());
@@ -128,6 +130,7 @@ exports.up = async function up(knex) {
   });
   await knex.raw(`ALTER TABLE "PartnerContact" ADD CONSTRAINT partner_contact_values_ck CHECK (
     role IN ('owner', 'manager', 'reception', 'finance', 'other') AND "mayContact" IN ('yes', 'no', 'unknown') AND ("preferredLanguage" IS NULL OR "preferredLanguage" IN ('en', 'sw'))
+    AND source IN (${list(CONTACT_SOURCES)})
     AND CASE WHEN "erasedAt" IS NULL THEN name IS NOT NULL ELSE num_nonnulls(name, phone, email, "mayContactBasis") = 0 AND "erasedBy" IS NOT NULL END)`);
 
   await knex.schema.createTable('PartnerActivity', (t) => {

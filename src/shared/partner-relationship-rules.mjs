@@ -13,6 +13,8 @@ export const ACTIVITY_KINDS = Object.freeze(['call', 'visit', 'message', 'email'
 export const CHANNELS = Object.freeze(['phone', 'whatsapp', 'sms', 'email', 'in_person', 'social_media', 'video', 'other']);
 export const TASK_KINDS = Object.freeze(['call', 'visit', 'message', 'email', 'meeting', 'send_information', 'other']);
 export const CONTACT_ROLES = Object.freeze(['owner', 'manager', 'reception', 'finance', 'other']);
+/** Where FitFlex got a person's details. */
+export const CONTACT_SOURCES = Object.freeze(['the_person', 'colleague', 'public_information', 'referral', 'fitflex_account', 'other']);
 /** They answered, and it was not a refusal. */
 export const ENGAGED_RESPONSES = Object.freeze(['replied', 'call_back', 'interested', 'not_now']);
 const CHANNEL_OF = { call: 'phone', visit: 'in_person', email: 'email' };
@@ -70,6 +72,9 @@ export function readAll(readers) {
 }
 export const nameKeyOf = name => (name ? textKey(name) || null : null);
 
+/** Follow-ups that mean reaching out to someone. */
+export const REACHES_OUT = Object.freeze(TASK_KINDS.filter(k => k !== 'other'));
+
 /** A Tanzanian or international number in +255… form. */
 export function readPhone(body) {
   const v = body?.phone;
@@ -88,6 +93,7 @@ export function readContact(body) {
   const read = readAll({
     role: readChoice(body, 'role', CONTACT_ROLES, { required: true }), name: readText(body, 'name', { required: true }), phone: readPhone(body), email: readEmail(body),
     preferredLanguage: readChoice(body, 'preferredLanguage', ['en', 'sw']), mayContact: readChoice(body, 'mayContact', ['yes', 'no', 'unknown'], { fallback: 'unknown' }), mayContactBasis: readText(body, 'mayContactBasis'),
+    source: readChoice(body, 'source', CONTACT_SOURCES, { required: true }),
   });
   if (read.error) return read;
   // "Yes, you may contact me" is something somebody said somewhere: write down where.

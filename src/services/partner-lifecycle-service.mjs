@@ -13,7 +13,7 @@ import { ENGAGED_RESPONSES } from '../shared/partner-relationship-rules.mjs';
 import { activationChecks } from './gym-activation-service.mjs';
 
 export const MILESTONES = Object.freeze(['directory_draft', 'permission_to_publish', 'listing_published', 'owner_engaged', 'claim_submitted', 'ownership_verified',
-  'onboarding_completed', 'commercial_approval', 'partner_activated', 'bookable', 'first_visit', 'first_revenue']);
+  'onboarding_completed', 'commercial_approval', 'partner_activated', 'bookable', 'first_visit', 'first_transaction']);
 /** Outside the directory's own checklist, what onboarding means today: who owns it, what members see, what it costs, who they are. */
 const ONBOARDING_KEYS = ['owner', 'profile', 'prices', 'kyc'];
 const COLUMNS = ['id', 'name', 'location', 'listingOrigin', 'commercialStatus', 'ownershipStatus', 'listingVisibility', 'operatingStatus', 'ownerReviewRequired', 'mergedIntoGymId', 'archivedAt', 'createdAt', 'status',
@@ -46,7 +46,7 @@ export function createPartnerLifecycleService({ db, gymGate, partnerGate, kycOf 
       // A member's confirmed payment for the gym itself: its own plan or pass. Not shop orders collected there, trainers' sessions, events or partner bills.
       whereMemberPayment(db('PaymentRequest as p')).leftJoin('GymPassPurchase as x', 'x.id', 'p.passPurchaseId').where('p.status', 'approved').where('p.amountTzs', '>', 0)
         .whereNull('p.orderId').whereNull('p.bookingGroupId').whereNull('p.eventOrderId').whereRaw('COALESCE(p."gymId", x."gymId") = ANY(?)', [ids])
-        .select(db.raw('COALESCE(p."gymId", x."gymId") as "gymId"'), db.raw('COALESCE(p."verifiedAt", p."decidedAt") as at'),
+        .select('p.passPurchaseId', db.raw('COALESCE(p."gymId", x."gymId") as "gymId"'), db.raw('COALESCE(p."verifiedAt", p."decidedAt") as at'),
           db.raw(`p."amountTzs" > COALESCE((SELECT sum(r."amountTzs") FROM "Refund" r WHERE r."paymentRequestId" = p.id AND r.status = 'paid'), 0) as kept`)),
       db('GymSettlement').whereIn('gymId', ids).where('mode', 'live').whereIn('status', ['approved', 'payable', 'paid']).where('preliminaryTzs', '>', 0).groupBy('gymId').select('gymId').min({ at: 'approvedAt' }),
     ]);
@@ -119,10 +119,19 @@ export function createPartnerLifecycleService({ db, gymGate, partnerGate, kycOf 
     m.bookable.ownPlans = plans.allowed; m.bookable.passVisits = passes.allowed && owned;
     put('first_visit', true, visit, visit, visit, null, 'checkin');
 
-    const paid = d.payments.get(gym.id) ?? []; const settled = d.settled.get(gym.id) ?? null;
-    const revenueAt = earliest(...paid.map(p => p.at), settled);
-    put('first_revenue', true, paid.some(p => p.kept) || settled, paid.length, revenueAt, paid.length && !paid.some(p => p.kept) && !settled ? 'refunded' : null,
-      !revenueAt && !paid.length ? null : settled && iso(settled) === revenueAt ? 'pass_settlement' : 'member_payment');
+    // The first qualifying commercial transaction. Neither kind is FitFlex revenue: one is what a member paid for the gym, the other
+    // what FitFlex owes the gym. `evidence` says separately what the records do and do not show; nothing is calculated.
+    const paid = (d.payments.get(gym.id) ?? []).filter(p => p.at).sort((a, b) => new Date(a.at) - new Date(b.at)); const kept = paid.filter(p => p.kept); const settled = d.settled.get(gym.id) ?? null;
+    const firstPaid = paid[0] ?? null; const firstAt = earliest(firstPaid?.at, settled); const bySettlement = settled && iso(settled) === firstAt && firstAt !== iso(firstPaid?.at);
+    const typeOf = p => (p.passPurchaseId ? 'gym_pass' : 'gym_plan');
+    put('first_transaction', true, kept.length || settled, firstPaid, firstAt, firstPaid && !kept.length && !settled ? 'refunded' : null, !firstAt ? null : bySettlement ? 'partner_settlement' : 'member_payment');
+    m.first_transaction.transactionType = !firstAt ? null : bySettlement ? 'pass_visits' : typeOf(firstPaid);
+    m.first_transaction.evidence = [
+      { kind: 'successful_payment', state: firstPaid ? 'recorded' : 'none', type: firstPaid ? typeOf(firstPaid) : null, source: 'PaymentRequest', at: iso(firstPaid?.at), refunded: Boolean(firstPaid) && !firstPaid.kept },
+      { kind: 'monetized_transaction', state: 'not_recorded', type: null, source: null, at: null }, // no gym payment records what FitFlex earned on it
+      { kind: 'approved_settlement', state: settled ? 'recorded' : 'none', type: settled ? 'pass_visits' : null, source: 'GymSettlement', at: iso(settled) },
+      { kind: 'recognized_revenue', state: 'not_recorded', type: null, source: null, at: null }, // FitFlex keeps no revenue recognition record
+    ];
     return MILESTONES.map(k => m[k]);
   }
 

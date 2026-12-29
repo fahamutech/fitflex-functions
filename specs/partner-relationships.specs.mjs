@@ -136,7 +136,7 @@ test('PR-09a only the two partner scopes open it; manager routes need the manage
   assert.equal((await call(directory.adminDirectoryList, BOSS)).statusCode, 403); assert.equal((await call(claims.adminGymClaims, BOSS)).statusCode, 403);
 });
 test('PR-09b a colleague’s relationship cannot be read, listed or changed by any route', async () => {
-  const r = await prospect(ASHA); const c = must(await call(pr.partnerRelationshipContactAdd, ASHA, { id: r.id, body: { requestId: rid(), role: 'owner', ...PRIVATE } })).relationship.contacts[0];
+  const r = await prospect(ASHA); const c = must(await call(pr.partnerRelationshipContactAdd, ASHA, { id: r.id, body: { requestId: rid(), role: 'owner', source: 'the_person', ...PRIVATE } })).relationship.contacts[0];
   const a = must(await act(ASHA, r.id, { kind: 'note', note: SECRET })).relationship.activities.find(x => x.kind === 'note');
   for (const [name, route] of ROUTES.filter(([, x]) => x.path.includes('/records/:id'))) {
     if (route.onGuard && ['partnerRelationshipEraseNote', 'partnerRelationshipContactErase'].includes(name)) continue;
@@ -151,7 +151,7 @@ test('PR-09b a colleague’s relationship cannot be read, listed or changed by a
   assert.equal((await read(r.id, BOSS)).contacts.length, 1); assert.equal((await read(r.id, ROOT)).contacts.length, 1);
 });
 test('PR-09c an unassigned one is seen without its contacts or notes, taken once, then worked on', async () => {
-  const r = await prospect(BOSS, { sourceRef: 'Introduced by a friend' }); must(await call(pr.partnerRelationshipContactAdd, BOSS, { id: r.id, body: { requestId: rid(), role: 'owner', ...PRIVATE } }));
+  const r = await prospect(BOSS, { sourceRef: 'Introduced by a friend' }); must(await call(pr.partnerRelationshipContactAdd, BOSS, { id: r.id, body: { requestId: rid(), role: 'owner', source: 'the_person', ...PRIVATE } }));
   must(await act(BOSS, r.id, { kind: 'note', note: SECRET })); const v = (await read(r.id)).version;
   must(await call(pr.partnerRelationshipAssign, BOSS, { id: r.id, body: { version: v, officerId: null } }));
   const seen = await read(r.id, ASHA); const text = JSON.stringify(seen);
@@ -291,17 +291,58 @@ test('PR-05 branches are counted one by one; converted only when all are activat
   // A visit at one branch is that branch's alone; a voided one is nobody's.
   await visit(b.id); await visit(a.id, 'voided'); now = await read(r.id); assert.deepEqual(now.gyms.map(g => step(g, 'first_visit').now), [false, true, false]);
 });
-test('PR-V1 first revenue: a confirmed payment to the gym; not pending, not a shop order collected there; a refund is history', async () => {
+test('PR-V1 first qualifying transaction: a confirmed payment to the gym; not pending, not a shop order collected there; a refund is history', async () => {
   const own = await selfRegistered(await owner()); const r = await prospect(ASHA, { gymId: own.id, source: 'existing_partner' }); const { memberId } = await visit(own.id);
   const pay = (extra) => { const id = uid('pay'); return db('PaymentRequest').insert({ id, memberId, gymId: own.id, amountTzs: 1000, status: 'approved', provider: 'manual', requestedAt: new Date(), decidedAt: new Date(), ...extra }).then(() => id); };
-  const revenue = async () => step((await read(r.id)).gyms[0], 'first_revenue');
+  const revenue = async () => step((await read(r.id)).gyms[0], 'first_transaction'); const shows = m => Object.fromEntries(m.evidence.map(e => [e.kind, e.state]));
   await pay({ status: 'pending', decidedAt: null }); await pay({ orderId: uid('ord') }); await pay({ bookingGroupId: uid('bk') }); await pay({ partnerNoticeId: uid('ppn') }); assert.equal((await revenue()).reached, false);
-  const id = await pay(); let m = await revenue(); assert.deepEqual([m.now, m.reached, m.basis], [true, true, 'member_payment']); assert.ok(m.reachedAt);
+  const none = await revenue(); assert.deepEqual([none.transactionType, shows(none)], [null, { successful_payment: 'none', monetized_transaction: 'not_recorded', approved_settlement: 'none', recognized_revenue: 'not_recorded' }]);
+  const id = await pay(); let m = await revenue(); assert.deepEqual([m.now, m.reached, m.basis, m.transactionType], [true, true, 'member_payment', 'gym_plan']); assert.ok(m.reachedAt);
+  // A member's payment to a gym is a payment. It is never shown as money FitFlex earned, and no amount is given.
+  assert.deepEqual(shows(m), { successful_payment: 'recorded', monetized_transaction: 'not_recorded', approved_settlement: 'none', recognized_revenue: 'not_recorded' });
+  assert.deepEqual([m.evidence[0].source, m.evidence[0].at, m.evidence[0].refunded], ['PaymentRequest', m.reachedAt, false]); assert.doesNotMatch(JSON.stringify(m), /1000|tzs|amount/i);
   const refund = uid('ref'); await db('Refund').insert({ id: refund, memberId, kind: 'subscription', paymentRequestId: id, amountTzs: 1000, currency: 'TZS', reasonCode: 'other', status: 'paid', paidAt: new Date(), paymentReference: 'x', createdAt: new Date(), updatedAt: new Date() });
-  m = await revenue(); assert.deepEqual([m.now, m.reached, m.note], [false, true, 'refunded']); await db('Refund').where({ id: refund }).del();
+  m = await revenue(); assert.deepEqual([m.now, m.reached, m.note, m.evidence[0].refunded], [false, true, 'refunded', true]); await db('Refund').where({ id: refund }).del();
+});
+
+test('PR-V2 a settlement approved for the gym qualifies too, and is named as what FitFlex owes the gym; shadow and unapproved ones do not', async () => {
+  const own = await selfRegistered(await owner()); const r = await prospect(ASHA, { gymId: own.id, source: 'existing_partner' }); const runs = [];
+  const settle = async (extra) => {
+    const runId = uid('run'); const month = String(runs.push(runId)).padStart(2, '0');
+    await db('SettlementRun').insert({ id: runId, mode: extra.mode ?? 'live', periodStartDate: `2026-${month}-01`, periodEndDate: `2026-${month}-28`, engineVersion: 'test' });
+    const id = uid('set'); const { mode = 'live', ...moves } = { status: 'approved', approvedAt: new Date('2026-12-02T09:00:00Z'), ...extra };
+    await db('GymSettlement').insert({ id, runId, mode, gymId: own.id, periodStartDate: `2026-${month}-01`, periodEndDate: `2026-${month}-28`, preliminaryTzs: 9000, finalNetTzs: 9000 });
+    if (mode === 'live') for (const status of ['submitted', 'approved'].slice(0, moves.status === 'submitted' ? 1 : 2)) await db('GymSettlement').where({ id }).update(status === moves.status ? moves : { status });
+  };
+  const now = async () => step((await read(r.id)).gyms[0], 'first_transaction');
+  try {
+    await settle({ mode: 'shadow' }); await settle({ status: 'submitted', approvedAt: null }); assert.equal((await now()).reached, false);
+    await settle({}); const m = await now();
+    assert.deepEqual([m.now, m.basis, m.transactionType, m.reachedAt], [true, 'partner_settlement', 'pass_visits', '2026-12-02T09:00:00.000Z']);
+    assert.deepEqual(m.evidence.map(e => e.state), ['none', 'not_recorded', 'recorded', 'not_recorded']);
+  } finally { await db.transaction(async (q) => { for (const t of ['GymSettlement', 'SettlementRun']) await q.raw(`ALTER TABLE "${t}" DISABLE TRIGGER USER`); await q('GymSettlement').where({ gymId: own.id }).del(); await q('SettlementRun').whereIn('id', runs).del(); for (const t of ['GymSettlement', 'SettlementRun']) await q.raw(`ALTER TABLE "${t}" ENABLE TRIGGER USER`); }); }
 });
 
 // ── Work ────────────────────────────────────────────────────────────────────
+test('PR-C2 contacts: where the details came from is kept; a "no" holds everywhere until the person says yes', async () => {
+  const r = await prospect(ASHA); const other = await prospect(BEN); const phone = `+25571${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`;
+  const person = (as, id, body = {}) => call(pr.partnerRelationshipContactAdd, as, { id, body: { requestId: rid(), role: 'owner', name: 'Test Person', source: 'referral', ...body } });
+  assert.equal(refused(await person(ASHA, r.id, { source: undefined }), 400, 'invalid_field').field, 'source');
+  let c = must(await person(ASHA, r.id, { phone })).relationship.contacts[0]; assert.equal(c.source, 'referral');
+  const edit = async (body) => call(pr.partnerRelationshipContactEdit, ASHA, { id: r.id, childId: c.id, body: { version: (await read(r.id)).contacts[0].version, ...body } });
+  assert.deepEqual([refused(await edit({ source: 'other' }), 400, 'invalid_field').field], ['source']);
+  const plan = kind => call(pr.partnerRelationshipFollowUp, ASHA, { id: r.id, body: { requestId: rid(), kind, dueOn: '2099-01-01' } });
+  must(await plan('call')); must(await edit({ mayContact: 'no' }));
+  for (const kind of ['call', 'visit', 'message', 'send_information']) refused(await plan(kind), 409, 'do_not_contact');
+  must(await plan('other'));
+  assert.deepEqual([refused(await edit({ mayContact: 'unknown' }), 400, 'invalid_field').reason], ['asked_to_stop']);
+  // The same number, given again on another business by another officer.
+  const again = refused(await person(BEN, other.id, { phone }), 400, 'invalid_field'); assert.deepEqual([again.field, again.reason], ['mayContact', 'asked_to_stop']); assert.doesNotMatch(JSON.stringify(again), new RegExp(phone.slice(4)));
+  must(await person(BEN, other.id, { phone, mayContact: 'no' }));
+  must(await edit({ mayContact: 'yes', mayContactBasis: 'Called us back' })); must(await plan('call'));
+  must(await call(pr.partnerRelationshipContactErase, BOSS, { id: r.id, childId: c.id })); c = (await read(r.id)).contacts[0];
+  assert.deepEqual([c.erased, c.name, c.phone, c.source], [true, null, null, 'referral']);
+});
 test('PR-08a activities, answers and corrections; history cannot be rewritten', async () => {
   const r = await prospect(ASHA); const requestId = rid();
   for (let i = 0; i < 2; i += 1) must(await call(pr.partnerRelationshipActivity, ASHA, { id: r.id, body: { requestId, kind: 'call', responseStatus: 'interested', note: 'Asked about passes' } }));
@@ -316,13 +357,13 @@ test('PR-08a activities, answers and corrections; history cannot be rewritten', 
   assert.ok(!ACTIVITY_KINDS.includes('stage_change')); refused(await act(ASHA, r.id, { kind: 'stage_change' }), 400, 'invalid_field');
 });
 test('PR-08b "refused" names the person and stops contact with them; a yes needs its basis', async () => {
-  const r = await prospect(ASHA); const person = (body = {}) => call(pr.partnerRelationshipContactAdd, ASHA, { id: r.id, body: { requestId: rid(), role: 'owner', name: 'Test Person', ...body } });
+  const r = await prospect(ASHA); const person = (body = {}) => call(pr.partnerRelationshipContactAdd, ASHA, { id: r.id, body: { requestId: rid(), role: 'owner', source: 'the_person', name: 'Test Person', ...body } });
   assert.equal(refused(await person({ mayContact: 'yes' }), 400, 'invalid_field').field, 'mayContactBasis');
-  const c = must(await person({ mayContact: 'yes', mayContactBasis: 'Said so on a visit', phone: '0713 555 111' })).relationship.contacts[0];
+  const c = must(await person({ mayContact: 'yes', mayContactBasis: 'Said so on a visit', phone: '0713 555 999' })).relationship.contacts[0];
   assert.equal(refused(await act(ASHA, r.id, { kind: 'call', responseStatus: 'refused' }), 400, 'invalid_field').field, 'contactId');
   const now = must(await act(ASHA, r.id, { kind: 'call', responseStatus: 'refused', contactId: c.id })).relationship; assert.deepEqual([now.contacts[0].mayContact, now.responseStatus], ['no', 'refused']);
   refused(await call(pr.partnerRelationshipContactEdit, ASHA, { id: r.id, childId: c.id, body: { version: c.version, name: 'Old copy' } }), 409, 'version_conflict');
-  assert.equal(must(await call(pr.partnerRelationshipContactEdit, ASHA, { id: r.id, childId: c.id, body: { version: now.contacts[0].version, name: 'New Name' } })).relationship.contacts[0].phone, '+255713555111');
+  assert.equal(must(await call(pr.partnerRelationshipContactEdit, ASHA, { id: r.id, childId: c.id, body: { version: now.contacts[0].version, name: 'New Name' } })).relationship.contacts[0].phone, '+255713555999');
 });
 test('PR-08c follow-ups: planned, overdue, finished with an activity, moved with the relationship', async () => {
   const r = await prospect(ASHA); const plan = body => call(pr.partnerRelationshipFollowUp, ASHA, { id: r.id, body: { requestId: rid(), kind: 'call', ...body } }); const day = n => new Date(Date.now() + 3 * 36e5 + n * 864e5).toISOString().slice(0, 10);
@@ -364,9 +405,9 @@ test('PR-F1 filters: region of the business or of a linked gym, stage, priority,
 // ── Privacy ─────────────────────────────────────────────────────────────────
 test('PR-10 no contact detail or note in audit rows, the audit screen, errors or server logs', async (t) => {
   const lines = []; t.mock.method(console, 'error', (...a) => lines.push(a.join(' '))); const r = await prospect(ASHA, { name: `${PRIVATE.name} Gym ${uid('n')}`, sourceRef: SECRET, priorityReason: SECRET });
-  const c = must(await call(pr.partnerRelationshipContactAdd, ASHA, { id: r.id, body: { requestId: rid(), role: 'owner', ...PRIVATE } })).relationship.contacts[0];
+  const c = must(await call(pr.partnerRelationshipContactAdd, ASHA, { id: r.id, body: { requestId: rid(), role: 'owner', source: 'the_person', ...PRIVATE } })).relationship.contacts[0];
   must(await call(pr.partnerRelationshipContactEdit, ASHA, { id: r.id, childId: c.id, body: { version: c.version, name: `${PRIVATE.name} II` } })); const a = must(await act(ASHA, r.id, { kind: 'call', note: SECRET, contactId: c.id })).relationship.activities[0]; must(await stage(ASHA, r.id, 'meeting', SECRET)); must(await dispose(ASHA, r.id, { disposition: 'disqualified', closeNote: SECRET }));
-  const outs = [await call(pr.partnerRelationshipContactAdd, ASHA, { id: r.id, body: { requestId: rid(), role: 'owner', name: PRIVATE.name, phone: `${PRIVATE.phone}x`, email: PRIVATE.email } }), await add(BEN, { name: r.name }), await act(ASHA, r.id, { kind: 'x', note: SECRET })];
+  const outs = [await call(pr.partnerRelationshipContactAdd, ASHA, { id: r.id, body: { requestId: rid(), role: 'owner', source: 'the_person', name: PRIVATE.name, phone: `${PRIVATE.phone}x`, email: PRIVATE.email } }), await add(BEN, { name: r.name }), await act(ASHA, r.id, { kind: 'x', note: SECRET })];
   // A database failure in the middle: the caller and the log get a code, not what was typed.
   const broken = await call({ ...pr.partnerRelationshipContactAdd }, ASHA, { id: { toString() { throw Object.assign(new Error(PRIVATE.phone), { code: '22P02' }); } }, body: { ...PRIVATE } }); refused(broken, 500, 'partner_relationships_failed'); assert.deepEqual(lines.length, 1);
   must(await call(pr.partnerRelationshipEraseNote, BOSS, { id: r.id, childId: a.id })); const gone = must(await call(pr.partnerRelationshipContactErase, BOSS, { id: r.id, childId: c.id })).relationship; assert.deepEqual([gone.contacts[0].name, gone.contacts[0].phone, gone.contacts[0].email, gone.contacts[0].erased], [null, null, null, true]);
