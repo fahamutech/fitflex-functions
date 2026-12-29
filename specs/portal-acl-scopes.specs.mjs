@@ -5,6 +5,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PORTAL_ACL_SCOPES, createPortalUserService } from '../src/services/portal-user-service.mjs';
 
+// Guarded scopes that must NOT be grantable to portal staff. Each needs a reason, and the last test proves the refusal.
+const NOT_GRANTABLE = {
+  knowledge_test: 'UAT only (AI-3B.2 §7): held by made-up tester accounts that scripts/uat-staff.mjs makes on a fitflex_uat_* database',
+};
+
 const FUNCTIONS_DIR = new URL('../functions/', import.meta.url).pathname;
 
 function requireAclScopes() {
@@ -23,8 +28,10 @@ function requireAclScopes() {
 test('every requireAcl scope in functions/ is in PORTAL_ACL_SCOPES', () => {
   const scopes = requireAclScopes();
   assert.ok(scopes.size > 0, 'expected to find requireAcl usages');
-  const missing = [...scopes].filter(([s]) => !PORTAL_ACL_SCOPES.includes(s)).map(([s, f]) => `${s} (${f})`);
+  const missing = [...scopes].filter(([s]) => !PORTAL_ACL_SCOPES.includes(s) && !(s in NOT_GRANTABLE)).map(([s, f]) => `${s} (${f})`);
   assert.deepEqual(missing, [], `scopes guarded but not grantable: ${missing.join(', ')}`);
+  const stale = Object.keys(NOT_GRANTABLE).filter(s => !scopes.has(s) || PORTAL_ACL_SCOPES.includes(s));
+  assert.deepEqual(stale, [], `exceptions no longer true: ${stale.join(', ')}`);
 });
 
 test('create() accepts every guarded scope and still rejects unknown ones', async () => {
@@ -34,11 +41,13 @@ test('create() accepts every guarded scope and still rejects unknown ones', asyn
   });
   const base = { email: 'a@b.co', password: 'x', actor: { id: 'usr_super', portalUser: false } };
   // Passing validation reaches the duplicate-email check.
-  const ok = await svc.create({ ...base, aclPermissions: [...requireAclScopes().keys()] });
+  const ok = await svc.create({ ...base, aclPermissions: [...requireAclScopes().keys()].filter(s => !(s in NOT_GRANTABLE)) });
   assert.equal(ok.error, 'email_already_exists');
   const bad = await svc.create({ ...base, aclPermissions: ['gyms', 'nope'] });
   assert.equal(bad.error, 'invalid_acl_scopes');
   assert.deepEqual(bad.invalid, ['nope']);
+  const uatOnly = await svc.create({ ...base, aclPermissions: Object.keys(NOT_GRANTABLE) });
+  assert.deepEqual([uatOnly.error, uatOnly.invalid], ['invalid_acl_scopes', Object.keys(NOT_GRANTABLE)]);
 });
 
 // Guards that admit admins without a requireAcl, keyed `file:export`. Each needs a reason:

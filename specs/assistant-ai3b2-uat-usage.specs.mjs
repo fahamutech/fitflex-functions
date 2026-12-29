@@ -132,7 +132,7 @@ test('what a tester may not do is refused by the server: every staff service ans
   const staffRoutes = fs.readFileSync(path.join(root, 'functions/assistant-knowledge-admin.mjs'), 'utf8');
   const testerRoutes = fs.readFileSync(path.join(root, 'functions/assistant-knowledge-tester.mjs'), 'utf8');
   assert.ok(!staffRoutes.includes('knowledge_test\''), 'no staff route lets a tester in');
-  assert.match(testerRoutes, /chain\(requireAiKnowledgeAdmin, requireUatBackend, requireAuth\('admin'\), requireAcl\('knowledge_test'\)\)/);
+  assert.match(testerRoutes, /chain\(requireAiKnowledgeAdmin, requireAuth\('admin'\), requireAcl\('knowledge_test'\), requireUatBackend\)/);
   assert.equal((testerRoutes.match(/= route\(/g) ?? []).length, 9);
   for (const forbidden of ['publish', 'approve', '/model', '/usage', 'translations', '/versions', 'emergency']) assert.ok(!new RegExp(`route\\('(get|post|put)', '[^']*${forbidden}`).test(testerRoutes), `no tester route for ${forbidden}`);
 

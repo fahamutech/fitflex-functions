@@ -2,9 +2,9 @@
 //
 // These are the ONLY routes a knowledge tester can use. Each answers:
 //   404 feature_disabled   unless AI_KNOWLEDGE_ADMIN is on
-//   404 not_found          unless the backend runs as UAT (FITFLEX_ENV=uat, never NODE_ENV=production)
 //   401                    without a staff session (the UAT test sign-in gives one, for at most 8 hours)
 //   403 acl_forbidden      for portal staff who do not hold `knowledge_test`
+//   404 not_found          unless the backend runs as UAT (FITFLEX_ENV=uat, never NODE_ENV=production), whoever asks
 //   403 knowledge_tester_required   for anyone who is not a made-up tester account holding ONLY that permission
 // A tester holds no knowledge permission, so every route in assistant-knowledge-admin.mjs answers 403 for them.
 // Nothing here approves, publishes, translates, configures, reads a customer's record or contacts a model provider.
@@ -19,7 +19,7 @@ const created = new Date().toISOString();
 const BASE = '/admin/assistant/knowledge/tester';
 const requireUatBackend = (req, res, next) => (uatSignInAvailable() ? next() : res.status(404).json({ error: 'not_found' }));
 // One composed function per route (never a literal array).
-const guard = method => routeGuard(method, chain(requireAiKnowledgeAdmin, requireUatBackend, requireAuth('admin'), requireAcl('knowledge_test')));
+const guard = method => routeGuard(method, chain(requireAiKnowledgeAdmin, requireAuth('admin'), requireAcl('knowledge_test'), requireUatBackend));
 const OFF = 'UAT ONLY: 404 unless AI_KNOWLEDGE_ADMIN is on and the backend runs as UAT. Knowledge tester accounts only.';
 
 async function answer(res, work) {

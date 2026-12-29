@@ -46,7 +46,7 @@ The 13 gym visits stay with staff. They need a person at a gym and are not assig
 4. Open **Try Flexi**. Tap **Settings** to choose who you are and the language, then ask the question. Read the reply as a customer would.
 5. Take a screenshot (Android: power + volume down; iPhone: side button + volume up).
 6. If something is wrong, tap **Report a problem** under the reply. You get a reference such as FLX-UAT-0001.
-7. Go back to **My scenarios** and record **Passed**, **Failed**, **Blocked** or **Test again**. Say what happened and name the screenshot. A failure needs the reference from step 6.
+7. Go back to **My scenarios** and record **Passed**, **Failed**, **Blocked** or **Test again**. Say what happened and name the screenshot. A failure needs the reference from step 6. Some scenarios mention "diagnostics": those are for staff. Judge the reply you see.
 8. When you finish, tap **Sign out**. For another day, ask for a new link.
 
 Do not type a real name, phone number, email address, payment detail or password into the chat.
