@@ -3201,28 +3201,28 @@
    "language": "sw",
    "kind": "phrase",
    "text": "kama mwanachama",
-   "means": "signup",
+   "means": "as a member",
    "register": "formal",
    "status": "synthetic_proposed",
    "origin": "ai_generated",
    "phase": "AI-3A",
    "suppliedBy": null,
    "reviewedBy": null,
-   "version": 1
+   "version": 2
   },
   {
    "id": "sw-a-113",
    "language": "sw",
    "kind": "phrase",
    "text": "mwanachama mpya",
-   "means": "signup",
+   "means": "new member",
    "register": "formal",
    "status": "synthetic_proposed",
    "origin": "ai_generated",
    "phase": "AI-3A",
    "suppliedBy": null,
    "reviewedBy": null,
-   "version": 1
+   "version": 2
   },
   {
    "id": "sw-a-114",

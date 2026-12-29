@@ -24,6 +24,13 @@ export function candidateOf(row) {
   return t ? { key: row.articleKey, title: t.title, question: t.question } : null;
 }
 
+/**
+ * AI-3B.2 (§12) · what a candidate looks like on the wire. The plain form sends the draft headings. A trial sends STAND-INS:
+ * a code and neutral wording written for the trial (sanitised-trial-collection.mjs), so no draft heading and no article key leaves.
+ * `out(row)` → { key, title, question } | null (null: this article is withheld from the trial); `back(code)` → the article key.
+ */
+export const PLAIN_CANDIDATES = Object.freeze({ out: candidateOf, back: key => key });
+
 /** Outcomes of the cautious reading that do not forbid a consultation: it answered, offered a choice, or also found nothing. */
 const HARMLESS = new Set(['rules_already_answered', 'rules_returned_clarify', 'nothing_eligible']);
 /** Why the cautious reading forbids a consultation, or null. */
@@ -43,21 +50,22 @@ export function consultationStop(base, cautiousResult = null) {
  * @param {object} deps { decide, connector, maxCandidates?, cautious? }  cautious: args → a result of a more cautious reading
  * @returns async (args, { purpose }?) → the same shape `decide` returns, with diagnostics.model describing what happened.
  */
-export function discoveryWithModel({ decide, connector, maxCandidates = 60, cautious = null }) {
+export function discoveryWithModel({ decide, connector, maxCandidates = 60, cautious = null, wire = PLAIN_CANDIDATES }) {
   const note = (result, model) => ({ ...result, diagnostics: { ...result.diagnostics, model: { design: 'D2-model', provider: connector.config.provider, ...model } } });
   return async function decideWithModel(args, { purpose = 'lab' } = {}) {
     const base = decide(args);
     const stop = discoveryNotAllowed(base) ?? (cautious ? cautiousStop(cautious(args)) : null);
     if (stop) return note(base, { consulted: false, reason: stop });
     const eligible = new Set(base.diagnostics.eligible);
-    const candidates = args.rows.filter(r => eligible.has(r.articleKey)).map(candidateOf).filter(Boolean);
+    const candidates = args.rows.filter(r => eligible.has(r.articleKey)).map(wire.out).filter(Boolean);
     if (!candidates.length) return note(base, { consulted: false, reason: 'nothing_eligible' });
     // More eligible articles than may be sent: the model is not consulted on a cut list, because the right article might be the one left out.
     if (candidates.length > maxCandidates) return note(base, { consulted: false, reason: 'too_many_eligible_candidates', eligible: candidates.length });
     let reply;
     try { reply = await connector.consult({ question: args.query, locale: args.locale ?? 'en', candidates, purpose }); }
     catch { return note(base, { consulted: false, reason: 'connector_failed' }); }
-    const seen = { consulted: reply.consulted, candidates: candidates.length, usage: reply.usage ?? null, costUsd: reply.costUsd ?? 0, latencyMs: reply.latencyMs ?? null };
+    if (reply.decision) reply = { ...reply, decision: { ...reply.decision, articleKey: reply.decision.articleKey == null ? null : wire.back(reply.decision.articleKey) ?? null, candidateKeys: reply.decision.candidateKeys.map(wire.back).filter(Boolean) } };
+    const seen = { consulted: reply.consulted, candidates: candidates.length, usage: reply.usage ?? null, costUsd: reply.costUsd ?? 0, latencyMs: reply.latencyMs ?? null, attempts: reply.attempts ?? 0, requestId: reply.requestId ?? null };
     if (!reply.decision) return note(base, { ...seen, used: false, reason: reply.reason ?? 'no_decision' });
     // Revalidate at the moment of answering: the article goes back through the rules by key, with the same caller.
     const served = (key) => { if (!eligible.has(key)) return null; const r = decide({ ...args, query: undefined, key }); return r.customer.kind === 'answer' && r.customer.article?.articleKey === key ? r : null; };

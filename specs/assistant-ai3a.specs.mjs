@@ -425,7 +425,7 @@ test('Customer Preview: modes are labelled staff-only, drafts and proposals stay
   const draft = ok(await lab.converse(author, { query: 'What is a synthetic pass?', mode: 'draft', as: 'member' }));
   assert.deepEqual([draft.preview.kind, draft.preview.text, draft.customerCouldReceiveThis, draft.label], ['answer', 'Synthetic answer about a pass.', false, MODE_LABELS.draft]);
   // The preview holds nothing an engineer would read: no keys, scores or statuses outside `diagnostics`.
-  assert.deepEqual(Object.keys(draft.preview).sort(), ['about', 'followUps', 'journeys', 'kind', 'locale', 'notice', 'options', 'quickActions', 'text', 'title', 'wordingIsProposed']);   // AI-3B adds the journey choices
+  assert.deepEqual(Object.keys(draft.preview).sort(), ['about', 'followUps', 'journeys', 'kind', 'language', 'locale', 'notice', 'options', 'quickActions', 'text', 'title', 'wordingIsProposed']);   // AI-3B adds the journey choices, AI-3B.2 the language the reply is really in
   assert.ok(draft.diagnostics.matchedArticle.articleKey.endsWith('preview-pass'));
   // The customer retrieval path still finds nothing: the draft never entered it.
   const customer = await retrieval.retrieve({ query: 'What is a synthetic pass?', locale: 'en', session: { sub: 'synthetic', userType: 'member' } });

@@ -58,7 +58,7 @@ async function published(over = {}) {
 test('the routes: all under /admin/assistant/knowledge, off by default, behind the admin sign-in when on, and separate from the customer assistant', async () => {
   const saved = { ...process.env };
   const routes = Object.entries(await import('../functions/assistant-knowledge-admin.mjs'));
-  assert.equal(routes.length, 58);   // 23 from AI-2B + overview, readiness, me, activity (AI-2C) + draft preview (AI-2D1) + 11 review-workspace routes (AI-2E) + 13 (AI-3A) + 6 (AI-3B.1)
+  assert.equal(routes.length, 64);   // 23 from AI-2B + overview, readiness, me, activity (AI-2C) + draft preview (AI-2D1) + 11 review-workspace routes (AI-2E) + 13 (AI-3A) + 6 (AI-3B.1) + 6 (AI-3B.2)
   const runGuards = async (ep) => {
     const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
     const req = { method: String(ep.method).toUpperCase(), headers: {}, params: {}, query: {}, body: {} };
@@ -113,6 +113,8 @@ test('the routes: all under /admin/assistant/knowledge, off by default, behind t
     'GET /preview/options', 'POST /preview/messages', 'POST /preview/compare', 'GET /review/translations', 'GET /review/translations/:key/history', 'PUT /review/translations/:key',
     'POST /review/translations/:key/submit', 'POST /review/translations/:key/review', 'GET /review/queue', 'POST /review/items/:itemId/assignment', 'POST /review/items/:itemId/comments',
     'GET /review/items/:itemId/notes', 'GET /review/uat-summary',
+    // AI-3B.2: usage and cost, UAT defects, the emergency stop. Staff-only, same switch and guard.
+    'POST /usage/events', 'GET /usage/report', 'GET /usage/rates', 'POST /usage/rates', 'GET /review/uat-defects', 'POST /model/emergency-stop',
   ].sort());
 });
 

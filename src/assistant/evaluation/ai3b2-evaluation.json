@@ -27,8 +27,8 @@
  },
  "configuration": {
   "file": "src/assistant/evaluation/ai3b2-evaluated-config.json",
-  "frozen": false,
-  "matches": false
+  "frozen": true,
+  "matches": true
  },
  "calculationSource": "src/assistant/evaluation/evaluation-metrics.mjs",
  "singleTurn": {

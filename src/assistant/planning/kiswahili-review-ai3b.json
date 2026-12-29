@@ -591,8 +591,9 @@
    "why": "Recorded as meaning \"sign up\". With it, \"Nitajisajili vipi kama mwanachama mpya?\" reads as a request with no account type and is asked which journey is meant, though the person said \"as a new member\".",
    "text": "kama mwanachama",
    "recordedMeaning": "signup",
+   "currentMeaning": "as a member",
    "status": "synthetic_proposed",
-   "changed": false
+   "changed": true
   },
   {
    "id": "sw-a-113",
@@ -600,8 +601,9 @@
    "why": "Same as sw-a-112.",
    "text": "mwanachama mpya",
    "recordedMeaning": "signup",
+   "currentMeaning": "new member",
    "status": "synthetic_proposed",
-   "changed": false
+   "changed": true
   }
  ],
  "languageExpressions": {

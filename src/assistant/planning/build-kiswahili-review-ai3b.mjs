@@ -78,7 +78,8 @@ const expression = id => RESOURCE.entries.find(e => e.id === id);
 const EXPRESSION_REVISIONS = [
   { id: 'sw-a-112', proposedMeaning: 'as a member (says who the person is; it is not itself a request to sign up)', why: 'Recorded as meaning "sign up". With it, "Nitajisajili vipi kama mwanachama mpya?" reads as a request with no account type and is asked which journey is meant, though the person said "as a new member".' },
   { id: 'sw-a-113', proposedMeaning: 'new member (says who the person is)', why: 'Same as sw-a-112.' },
-].map(r => ({ ...r, text: expression(r.id)?.text ?? null, recordedMeaning: expression(r.id)?.means ?? null, status: expression(r.id)?.status ?? 'not_found', changed: false }));
+].map(r => ({ ...r, text: expression(r.id)?.text ?? null, recordedMeaning: 'signup', currentMeaning: expression(r.id)?.means ?? null, status: expression(r.id)?.status ?? 'not_found',
+  changed: expression(r.id)?.means !== 'signup' })); // this review changed nothing itself; AI-3B.2 applied both suggestions to the (still unapproved) proposals
 
 const byCheck = Object.fromEntries(['placeholders', 'length', 'ruled_out_term', 'glossary', 'english_screen_label'].map(c => [c, findings.filter(f => f.checks.some(x => x.check === c)).length]));
 const out = {

@@ -266,11 +266,13 @@ import { createKnowledgeRetrieval } from '../assistant/knowledge/knowledge-retri
 import { createKnowledgeAdminService } from '../assistant/knowledge/knowledge-admin-service.mjs';
 import { createReviewWorkspace } from '../assistant/knowledge/review-workspace-service.mjs';
 import { createReviewWorkspaceAi3a } from '../assistant/knowledge/review-workspace-ai3a.mjs';
-import { createReviewWorkspaceAi3b } from '../assistant/knowledge/review-workspace-ai3b.mjs';
+import { createReviewWorkspaceAi3b, connectorBudget } from '../assistant/knowledge/review-workspace-ai3b.mjs';
 import { ai3bWordingEntries } from '../assistant/planning/ai3b-customer-wording.mjs';
 import { ai3b2WordingEntries } from '../assistant/planning/ai3b2-customer-wording.mjs';
 import { PRODUCT_REGISTER } from '../assistant/product-availability.mjs';
-import { RUNTIME_CONTROL_NAMES, wireRuntimeProbes } from '../assistant/runtime-controls.mjs';
+import { RUNTIME_CONTROL_NAMES, wireRuntimeProbes, resolveEnvironment } from '../assistant/runtime-controls.mjs';
+import { createUsageAnalytics } from '../assistant/analytics/usage-analytics.mjs';
+import { createKnowledgeTesterService, delegatedReader, TESTER_DELEGATION } from '../assistant/knowledge/knowledge-tester-service.mjs';
 import knexFactory from 'knex';
 import { createGymReferences } from '../infra/gym-references-pg.mjs';
 import { createGymVisibility } from '../services/gym-visibility.mjs';
@@ -2149,3 +2151,17 @@ export const assistantReviewWorkspaceAi3a = createReviewWorkspaceAi3a({
 export const assistantReviewWorkspaceAi3b = createReviewWorkspaceAi3b({
   db, admin: assistantKnowledgeAdminService, lab: assistantReviewWorkspaceAi3a, readPermissions: async id => (await users.findByIdAsync(id))?.aclPermissions ?? [],
 });
+// AI-3B.2 · usage and cost analytics (codes only; no question, reply or account is stored) and the restricted UAT
+// knowledge tester. The tester's own routes exist only on a UAT backend. The three "tester-scoped" services below are
+// the same workspace built a second time with a permission reader that answers ONLY for a verified made-up tester
+// account; nothing but assistantKnowledgeTester holds them.
+export const assistantUsageAnalytics = createUsageAnalytics({
+  db, environment: () => resolveEnvironment(process.env).environment ?? 'unknown',
+  budget: () => connectorBudget(process.env),
+});
+const readAccount = id => users.findByIdAsync(id);
+const testerAdmin = createKnowledgeAdminService({ store: assistantKnowledgeStore, retrieval: createKnowledgeRetrieval({ db }), db, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.preview) });
+const testerWork = createReviewWorkspace({ db, admin: testerAdmin, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.results) });
+const testerLab = createReviewWorkspaceAi3a({ db, admin: testerAdmin, base: testerWork, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.preview), extraEntries: () => [...ai3bWordingEntries(), ...ai3b2WordingEntries()] });
+const testerAi3b = createReviewWorkspaceAi3b({ db, admin: testerAdmin, lab: testerLab, readPermissions: delegatedReader(readAccount, TESTER_DELEGATION.preview) });
+export const assistantKnowledgeTester = createKnowledgeTesterService({ db, readAccount, work: testerWork, lab: testerLab, ai3b: testerAi3b, usage: assistantUsageAnalytics });

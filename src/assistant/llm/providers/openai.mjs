@@ -11,9 +11,13 @@
 //   incomplete          status "incomplete" with incomplete_details.reason
 //   usage               usage.input_tokens, usage.input_tokens_details.cached_tokens, usage.output_tokens, usage.total_tokens
 //   price               USD 0.10 per million input tokens, USD 0.01 cached input, USD 0.50 output (prompts up to 272K tokens)
-// NOT confirmed from the documentation pages that could be read (they were cut short), and so written defensively and
-// to be checked on the first approved trial request: the error body shape ({ error: { type, code } }), the request-id
-// and retry-after header names, and `store: false` / `max_output_tokens` as request fields.
+// Re-read on 2026-12-29 (error codes, API overview, reasoning and your-data pages), which settles what AI-3B.1 left open:
+//   request id          x-request-id response header
+//   retry               Retry-After-Ms, then Retry-After; `x-should-retry: false` means do not retry; billing, spend and quota 429s are not retried
+//   reasoning tokens    billed as output and counted in max_output_tokens. With effort "none" there are none; the default ("medium") would
+//                       spend the 300-token cap on reasoning, so the setting must stay.
+//   store: false        no application state is kept. Abuse-monitoring logs are kept up to 30 days all the same.
+// Still to confirm on the first approved request: the exact error body ({ error: { type, code } }), read defensively here.
 export const OPENAI = Object.freeze({
   name: 'openai', defaultModel: 'gpt-6-luna', endpoint: 'https://api.openai.com/v1/responses',
   credentialEnv: 'OPENAI_API_KEY', pricePerMTokUsd: Object.freeze({ input: 0.10, cachedInput: 0.01, output: 0.50 }), priceReadOn: '2026-12-28',
@@ -44,10 +48,11 @@ export function readResponse({ status, json, headers = {} }) {
   const usage = { inputTokens: Math.max(num(u.input_tokens) - cached, 0), cachedInputTokens: cached, outputTokens: num(u.output_tokens) };
   if (status !== 200) {
     const type = typeof json?.error?.type === 'string' ? json.error.type : typeof json?.error?.code === 'string' ? json.error.code : 'unknown_error';
-    const quota = json?.error?.code === 'insufficient_quota' || type === 'insufficient_quota';
-    const retryAfter = Number(headers['retry-after']);
-    const retryable = !quota && (status === 429 || status === 500 || status === 502 || status === 503 || status === 504);
-    return { ok: false, reason: quota ? 'provider_spend_cap' : `http_${status}_${type}`.slice(0, 60), retryable, retryAfterMs: Number.isFinite(retryAfter) ? Math.min(retryAfter * 1000, 10000) : null, usage, requestId };
+    const quota = [json?.error?.code, json?.error?.type].some(c => typeof c === 'string' && /insufficient_quota|credit_balance|usage_limit|spend|billing/.test(c));
+    const retryAfterMs = Number(headers['retry-after-ms'] ?? Number(headers['retry-after']) * 1000);
+    const told = String(headers['x-should-retry'] ?? '').toLowerCase();
+    const retryable = !quota && told !== 'false' && (status === 429 || status === 500 || status === 502 || status === 503 || status === 504);
+    return { ok: false, reason: quota ? 'provider_spend_cap' : `http_${status}_${type}`.slice(0, 60), retryable, retryAfterMs: Number.isFinite(retryAfterMs) ? Math.min(retryAfterMs, 10000) : null, usage, requestId };
   }
   if (json?.status !== 'completed') return { ok: false, reason: `status_${String(json?.status ?? 'unknown').slice(0, 30)}_${String(json?.incomplete_details?.reason ?? '').slice(0, 30)}`, retryable: false, retryAfterMs: null, usage, requestId };
   const parts = (Array.isArray(json.output) ? json.output : []).filter(o => o?.type === 'message').flatMap(o => (Array.isArray(o.content) ? o.content : []));

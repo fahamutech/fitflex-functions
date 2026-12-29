@@ -16,23 +16,32 @@ const SAFE = /^[a-z0-9_]{1,80}$/;
  */
 export function createDbLedger(knex) {
   const sum = async (q) => {
-    const [row] = await q('AssistantModelUsage').select(knex.raw('count(*)::int AS requests'),
+    // AI-3B.2 (§12): a request is one ATTEMPT sent to a provider. A retry is a further request. Before a consultation is
+    // settled, every attempt it may make is counted; afterwards, the attempts it really made.
+    const [row] = await q('AssistantModelUsage').select(knex.raw('count(*)::int AS consultations'), knex.raw('coalesce(sum(coalesce(attempts, "reservedAttempts")), 0)::int AS requests'),
+      knex.raw('coalesce(sum(coalesce(attempts, "reservedAttempts")) FILTER (WHERE at > now() - interval \'60 seconds\'), 0)::int AS "lastMinute"'),
       knex.raw('coalesce(sum(CASE WHEN state = \'settled\' THEN "actualUsd" ELSE 0 END), 0)::float8 AS spent'),
       knex.raw('coalesce(sum(CASE WHEN state = \'reserved\' THEN "reservedUsd" ELSE 0 END), 0)::float8 AS reserved'));
-    return { requests: Number(row.requests), spentUsd: round6(row.spent), reservedUsd: round6(row.reserved) };
+    return { consultations: Number(row.consultations), requests: Number(row.requests), requestsLastMinute: Number(row.lastMinute), spentUsd: round6(row.spent), reservedUsd: round6(row.reserved) };
   };
   return {
-    async reserve({ maxRequests, capUsd, worstCaseUsd, record = {} }) {
+    async reserve({ maxRequests, capUsd, worstCaseUsd, attempts = 1, ratePerMinute = Infinity, record = {} }) {
+      const mayMake = Math.min(Math.max(Math.trunc(attempts) || 1, 1), 3);
       return knex.transaction(async (trx) => {
         await trx.raw(`SELECT pg_advisory_xact_lock(${LOCK})`);
+        // The emergency stop is read under the same lock as the budget: once it is set, nothing new starts.
+        if ((await trx('AssistantModelControl').where({ id: 'connector' }).first('stopped'))?.stopped !== false) return { ok: false, reason: 'emergency_stop' };
         const now = await sum(trx);
-        if (now.requests >= maxRequests) return { ok: false, reason: 'trial_request_limit_reached' };
+        // What may still be sent. With room for one request only, the consultation is allowed ONE attempt and no retry.
+        if (maxRequests - now.requests < 1) return { ok: false, reason: 'trial_request_limit_reached' };
+        if (ratePerMinute - now.requestsLastMinute < 1) return { ok: false, reason: 'rate_limited' };
+        const granted = Math.min(mayMake, maxRequests - now.requests, ratePerMinute - now.requestsLastMinute);
         if (now.spentUsd + now.reservedUsd + worstCaseUsd > capUsd + 1e-9) return { ok: false, reason: 'spending_cap_reached' };
         const id = `amu_${randomUUID()}`;
         await trx('AssistantModelUsage').insert({ id, state: 'reserved', purpose: SAFE.test(record.purpose ?? '') ? record.purpose : 'lab', environment: record.environment, provider: record.provider, model: record.model,
           contract: record.contract, questionSha256: record.questionSha256, questionChars: record.questionChars, locale: record.locale === 'sw' ? 'sw' : 'en',
-          candidateCount: (record.candidateKeys ?? []).length, reservedUsd: round6(worstCaseUsd) });
-        return { ok: true, id };
+          candidateCount: (record.candidateKeys ?? []).length, reservedUsd: round6(worstCaseUsd), reservedAttempts: granted });
+        return { ok: true, id, attempts: granted };
       });
     },
     // A reservation that is never settled (a crash between sending and settling) stays counted, in full, against the cap.
@@ -44,11 +53,19 @@ export function createDbLedger(knex) {
         offeredKeys: record.offeredKeys?.length ? JSON.stringify(record.offeredKeys) : null, requestId: typeof record.requestId === 'string' ? record.requestId.slice(0, 80) : null });
     },
     totals: () => sum(knex),
+    /** Is the emergency stop set? Read before every attempt, so a retry is not sent after it. Unreadable counts as set. */
+    async stopped() { try { return (await knex('AssistantModelControl').where({ id: 'connector' }).first('stopped'))?.stopped !== false; } catch { return true; } },
+    /** Set or lift the emergency stop. Takes effect at once in every process, and stays set across a restart. */
+    async setStopped(stopped, { by = null, reason = null } = {}) {
+      await knex('AssistantModelControl').where({ id: 'connector' }).update({ stopped: stopped === true, changedBy: by, reason: typeof reason === 'string' ? reason.slice(0, 200) : null, at: knex.fn.now() });
+      return this.control();
+    },
+    async control() { const r = await knex('AssistantModelControl').where({ id: 'connector' }).first(); return { stopped: r?.stopped !== false, reason: r?.reason ?? null, changedBy: r?.changedBy ?? null, at: r?.at ?? null }; },
     /** For the staff status view: totals and the last few records. Codes and numbers only. */
     async describe(limit = 20) {
       const rows = await knex('AssistantModelUsage').orderBy('seq', 'desc').limit(Math.min(Math.max(limit, 1), 100))
         .select('at', 'state', 'purpose', 'provider', 'model', 'outcome', 'articleKey', 'inputTokens', 'outputTokens', 'actualUsd', 'reservedUsd', 'latencyMs', 'attempts');
-      return { ...(await sum(knex)), recent: rows.map(r => ({ ...r, actualUsd: r.actualUsd == null ? null : Number(r.actualUsd), reservedUsd: Number(r.reservedUsd) })) };
+      return { ...(await sum(knex)), control: await this.control(), recent: rows.map(r => ({ ...r, actualUsd: r.actualUsd == null ? null : Number(r.actualUsd), reservedUsd: Number(r.reservedUsd) })) };
     },
   };
 }

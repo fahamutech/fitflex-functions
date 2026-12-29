@@ -753,7 +753,9 @@ test('AC-25: nothing existing uses the assistant, and it adds no route', () => {
   // adds one more, also for STAFF: a local tool that calls the staff knowledge API over HTTP as a signed-in author.
   // It imports no assistant module (checked below), refuses any address but this machine, and is held to the same
   // rule as the other two: it must not reach the customer assistant.
-  assert.deepEqual(users.sort(), ['functions/assistant-knowledge-admin.mjs', 'scripts/assistant/import-knowledge-drafts.mjs', 'src/bootstrap/services.mjs'], 'only the staff knowledge API, and the local staff tool that calls it, use the assistant');
+  // AI-3B.2 (brief §7) adds the restricted UAT tester's routes. The operator script
+  // makes the tester accounts and assigns their scenarios (rows built by the tester service); it calls no route.
+  assert.deepEqual(users.sort(), ['functions/assistant-knowledge-admin.mjs', 'functions/assistant-knowledge-tester.mjs', 'scripts/assistant/import-knowledge-drafts.mjs', 'scripts/uat-staff.mjs', 'src/bootstrap/services.mjs'], 'only the staff knowledge API, and the local staff tool that calls it, use the assistant');
   const importer = readFileSync(join(root, 'scripts', 'assistant', 'import-knowledge-drafts.mjs'), 'utf8');
   assert.deepEqual(importsOf(importer).filter(i => !i.startsWith('node:')), [], 'the import tool imports nothing but Node built-ins: no assistant module, no database');
   assert.match(importer, /const LOCAL = \/\^http:\\\/\\\/\(localhost\|127\\\.0\\\.0\\\.1\|\\\[::1\\\]\)/, 'local addresses only');
@@ -761,7 +763,10 @@ test('AC-25: nothing existing uses the assistant, and it adds no route', () => {
   for (const file of users) assert.doesNotMatch(readFileSync(join(root, file), 'utf8'), /aiAssistantFlag|AI_ASSISTANT|assistant-service|createAssistantService|assistant\/mock-|assistant\/provider/, `${file} must not reach the customer assistant`);
   // bfast mounts exported objects that have a path and a handler. The assistant exports none.
   for (const file of assistantFiles()) assert.doesNotMatch(source(file), /\bonRequest\b|\bonGuard\b|method:\s*'(get|post|put|delete)'/, file);
-  assert.deepEqual(readdirSync(join(root, 'functions')).filter(f => /assistant|flexi|\bai\b/i.test(f)), ['assistant-knowledge-admin.mjs']);
+  assert.deepEqual(readdirSync(join(root, 'functions')).filter(f => /assistant|flexi|\bai\b/i.test(f)), ['assistant-knowledge-admin.mjs', 'assistant-knowledge-tester.mjs']);
+  const testerRoutes = readFileSync(join(root, 'functions', 'assistant-knowledge-tester.mjs'), 'utf8');
+  assert.match(testerRoutes, /chain\(requireAiKnowledgeAdmin, requireUatBackend, requireAuth\('admin'\), requireAcl\('knowledge_test'\)\)/);
+  assert.equal([...testerRoutes.matchAll(/onGuard:/g)].length, 1, 'one guard, shared by every tester route');
   // Every route in that file is an /admin route behind the default-off switch, the admin sign-in and the ACL.
   const routes = readFileSync(join(root, 'functions', 'assistant-knowledge-admin.mjs'), 'utf8');
   assert.match(routes, /const BASE = '\/admin\/assistant\/knowledge';/);
@@ -769,5 +774,5 @@ test('AC-25: nothing existing uses the assistant, and it adds no route', () => {
   assert.equal([...routes.matchAll(/onGuard:/g)].length, 1, 'one guard, shared by every route');
   assert.doesNotMatch(routes, /method:\s*'(get|post|put|delete)'/, 'no route is declared outside route()');
   // AI-1 added no migration. AI-2A adds exactly one: the dormant knowledge tables (specs/assistant-ai2a-knowledge-db.specs.mjs).
-  assert.deepEqual(readdirSync(join(root, 'db', 'migrations')).filter(f => /assistant|flexi/i.test(f)), ['20270503100000-assistant-knowledge.cjs', '20270504100000-assistant-review-workspace.cjs', '20270505100000-assistant-ai3a-workspace.cjs', '20270506100000-assistant-ai3b-model-usage.cjs']);   // the third: AI-3A Kiswahili draft states and review notes (three staff-only tables);   // the second: AI-2E staff review workspace (three staff-only tables)
+  assert.deepEqual(readdirSync(join(root, 'db', 'migrations')).filter(f => /assistant|flexi/i.test(f)), ['20270503100000-assistant-knowledge.cjs', '20270504100000-assistant-review-workspace.cjs', '20270505100000-assistant-ai3a-workspace.cjs', '20270506100000-assistant-ai3b-model-usage.cjs', '20270507100000-assistant-ai3b2-usage-uat.cjs']);   // the third: AI-3A Kiswahili draft states and review notes (three staff-only tables);   // the second: AI-2E staff review workspace (three staff-only tables)
 });

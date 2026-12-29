@@ -10,7 +10,7 @@
 // Design: docs/ai/flexi-ai2b-retrieval-and-admin-api.md.
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
-import { assistantKnowledgeAdminService as svc, assistantReviewWorkspace as work, assistantReviewWorkspaceAi3a as lab, assistantReviewWorkspaceAi3b as ai3b } from '../src/bootstrap/services.mjs';
+import { assistantKnowledgeAdminService as svc, assistantReviewWorkspace as work, assistantReviewWorkspaceAi3a as lab, assistantReviewWorkspaceAi3b as ai3b, assistantUsageAnalytics as usage, assistantKnowledgeTester as tester } from '../src/bootstrap/services.mjs';
 import { requireAiKnowledgeAdmin } from '../src/shared/feature-flags.mjs';
 import { chain, routeGuard } from '../src/shared/route-guard.mjs';
 
@@ -141,7 +141,12 @@ export const adminKnowledgePlayground = route('post', '/playground',
   req => work.playground(req.user, req.body || {}), { query: 'How do I upgrade my pass?', as: 'member', mode: 'approved' });
 export const adminKnowledgePlaygroundFeedback = route('post', '/playground/feedback',
   'Staff (any knowledge permission): record what a tester judged a reply to be. Body: { classification, mode, locale, as, query, replyKind, matchedArticleKey?, expectedArticleKey?, diagnostics?, note?, scenarioId?, keepQuestion? }. The question is stored as a hash; its text only when keepQuestion is true, cut to 200 characters. Internal test storage.',
-  req => work.feedback(req.user, req.body || {}), { classification: 'correct', mode: 'approved', locale: 'en', as: 'member', query: 'Synthetic', replyKind: 'no_answer' });
+  async (req) => {
+    const out = await work.feedback(req.user, req.body || {});
+    // AI-3B.2: when the turn was counted (body.usage = { session, turn }), the judgement is counted with it. Codes only.
+    if (!out?.error) await usage.feedbackFor({ trafficClass: 'staff_simulation', body: req.body || {} });
+    return out;
+  }, { classification: 'correct', mode: 'approved', locale: 'en', as: 'member', query: 'Synthetic', replyKind: 'no_answer' });
 export const adminKnowledgePlaygroundFeedbackSummary = route('get', '/playground/feedback',
   'Staff (any knowledge permission): internal tester feedback, counted by classification, with the most recent 200.',
   req => work.feedbackSummary(req.user));
@@ -154,7 +159,9 @@ export const adminKnowledgePreviewOptions = route('get', '/preview/options',
   req => lab.previewOptions(req.user));
 export const adminKnowledgePreviewMessage = route('post', '/preview/messages',
   'Staff: one message of a Customer Preview conversation. Body: { query?, select?, journey? (AI-3B: one of the registration journeys the previous reply offered), context?, reset?, locale?, as?, mode?: approved | draft | proposed_language }. `context` is what the previous reply returned; the server stores no conversation and decides every message again in full. mode approved: any knowledge permission. draft and proposed_language (`knowledge_author`, `knowledge_review` or `knowledge_publish`): staff-only simulations that no customer route can reach.',
-  req => lab.converse(req.user, req.body || {}), { query: 'How do I upgrade my pass?', as: 'member', mode: 'draft' });
+  // AI-3B.2: with body.usage = { session, turn } the turn is counted in the class "staff_simulation" (codes only, never
+  // the question or the reply). Without it nothing is counted. Counting can never change or fail the reply.
+  req => usage.tracked({ trafficClass: 'staff_simulation', userId: req.user?.sub ?? null, body: req.body || {} }, () => lab.converse(req.user, req.body || {})), { query: 'How do I upgrade my pass?', as: 'member', mode: 'draft' });
 export const adminKnowledgePreviewCompare = route('post', '/preview/compare',
   'Staff (`knowledge_author`, `knowledge_review` or `knowledge_publish`): the same question through each retrieval design on draft knowledge: deterministic rules, the local offline component alone, hybrid tie-breaking, hybrid eligible discovery. The LLM design is listed as not run: no model is connected. Body: { query, locale?, as?, proposedLanguage?, expectedArticleKey? }.',
   req => lab.compare(req.user, req.body || {}), { query: 'How do I upgrade my pass?', as: 'member' });
@@ -212,3 +219,23 @@ export const adminKnowledgeModelCompare = route('post', '/model/compare',
   'Staff (`knowledge_author`, `knowledge_review` or `knowledge_publish`): one frozen engineering question through the four configurations: A deterministic rules, B rules with proposed language (simulation), C design D2 with OpenAI, D design D2 with Anthropic. Body: { questionId }. A typed question is refused: only the synthetic collection can be sent. C and D do not run while the connector is shut and say why.',
   req => ai3b.modelCompare(req.user, req.body || {}), { questionId: 'ai3b.en.registration.01' });
 
+
+// ── AI-3B.2 · usage and cost, UAT defects, the emergency stop ────────────────────────────────────────────────────
+export const adminKnowledgeUsageEvent = route('post', '/usage/events',
+  'Staff (any knowledge permission): what the Customer Preview reports on its own, counted in the class "staff_simulation". Body: { type: session_opened | reset | escalation_requested, session, turn? (escalation_requested), resetNo? (reset), locale?, as? }. `session` is a random reference made by the screen (8 to 80 letters, digits, - or _). Stores codes only: no question, no reply, no account.',
+  req => ai3b.permit(req.user, 'any', actor => usage.clientEvent({ trafficClass: 'staff_simulation', userId: actor.id, body: req.body || {} })), { type: 'session_opened', session: 'a1b2c3d4e5f6' });
+export const adminKnowledgeUsageReport = route('get', '/usage/report',
+  'Staff (any knowledge permission): the Usage and Cost report. Query: period = day | week | month | custom (custom needs from and to, YYYY-MM-DD, a year at most), trafficClass = customer | staff_simulation | uat_tester | automated_test | independent_evaluation | synthetic_fixture (default customer; one class at a time, never added together). Days are East Africa Time. Returns adoption, intelligence, financial (measured provider usage from the ledger only; USD, and TZS when a dated rate has been set) and commercial signals, with the definitions used. No conversion figure: none is measured.',
+  req => ai3b.permit(req.user, 'any', () => usage.report(req.query || {})));
+export const adminKnowledgeUsageRates = route('get', '/usage/rates',
+  'Staff (any knowledge permission): the USD to TZS rates that have been set, newest first. None is supplied by the system.',
+  req => ai3b.permit(req.user, 'any', () => usage.rates()));
+export const adminKnowledgeUsageRateSet = route('post', '/usage/rates',
+  'Staff (`knowledge_publish`): set the USD to TZS rate used to show cost in shillings. Body: { effectiveFrom: YYYY-MM-DD (not in the future), tzsPerUsd, source }. A rate is never edited: a correction is a new entry. Changes no cost in dollars.',
+  req => ai3b.permit(req.user, ['knowledge_publish'], actor => usage.setRate(actor.id, req.body || {})), { effectiveFrom: '2026-12-01', tzsPerUsd: 2500, source: 'Synthetic example' });
+export const adminKnowledgeUatDefects = route('get', '/review/uat-defects',
+  'Staff (any knowledge permission): the defects reported while running UAT scenarios, by testers and staff, newest first.',
+  req => ai3b.permit(req.user, 'any', () => tester.allDefects()));
+export const adminKnowledgeModelEmergencyStop = route('post', '/model/emergency-stop',
+  'Staff: set or lift the emergency stop of the model connector. Body: { stopped: boolean, reason }. Setting it: any knowledge permission. Lifting it: `knowledge_publish` only. Held in the database: effective at once in every process, checked before every attempt (a retry is not sent after it), and still set after a restart. Sends nothing to any provider.',
+  req => ai3b.modelStop(req.user, req.body || {}), { stopped: true, reason: 'Stopping the trial' });
