@@ -35,6 +35,8 @@ const SAMPLES = {
   gym_claim_approved: [{ gym: 'Mfano Gym', note: null }, { gym: null, note: null }],
   gym_claim_rejected: [{ gym: 'Mfano Gym', note: null }, { gym: null, note: 'The licence is for another place.' }, { gym: null, note: null }],
   gym_claim_info_requested: [{ gym: 'Mfano Gym', note: null }, { gym: null, note: 'Send a clearer photo.' }, { gym: null, note: null }],
+  gym_setup_started: [{ gym: 'Mfano Gym' }, { gym: null }],
+  gym_now_partner: [{ gym: 'Mfano Gym' }, { gym: null }],
   social_friends: [{ name: 'Juma' }, { name: null }],
   social_follow: [{ name: 'Juma' }, { name: null }],
   social_kudos: [{ name: 'Juma' }, { name: null }],

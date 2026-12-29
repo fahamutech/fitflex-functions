@@ -27,7 +27,7 @@ const TEXT_FIELDS = { name: 160, location: 240, publicPhone: 40, publicEmail: 16
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const STATE_KEYS = ['ownershipStatus', 'commercialStatus', 'listingVisibility', 'operatingStatus'];
 
-export function createGymStateService({ gyms, auditLog, gymService, ownerKycApproved = async () => false, enabled = () => false,
+export function createGymStateService({ gyms, auditLog, gymService, ownerKycApproved = async () => false, enabled = () => false, activationProblemsOf = async () => null,
   publicationCheckOf = async () => ({ eligible: false, basis: null, problems: ['owner_permission_missing'] }) }) {
   const audit = (actorId, action, target, before, after) => auditLog.insertAsync({
     id: randomUUID(), at: new Date().toISOString(), actor: actorId ?? 'system', action, target, before, after,
@@ -121,6 +121,11 @@ export function createGymStateService({ gyms, auditLog, gymService, ownerKycAppr
     // A claim never grants eligibility: a gym that began as a listing becomes active only with an approved owner.
     if (patch.commercialStatus === COMMERCIAL.ACTIVE && prior.listingOrigin === ORIGIN.DIRECTORY && !(await ownerKycApproved(prior))) {
       return { error: 'activation_needs_approved_owner', status: 409 };
+    }
+    // Phase 5 (GYM_ACTIVATION): the whole checklist, not only KYC. null: this gym is not one of those, or the switch is off.
+    if (patch.commercialStatus === COMMERCIAL.ACTIVE) {
+      const missing = await activationProblemsOf(prior);
+      if (missing?.length) return { error: 'not_ready', status: 409, missing };
     }
     if (patch.commercialStatus === COMMERCIAL.NONE && prior.commercialStatus !== COMMERCIAL.NONE) {
       return { error: 'partner_cannot_become_listing', status: 409 };

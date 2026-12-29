@@ -127,6 +127,8 @@ export function createPartnerKycService({
   // EventOrganizer.status derived from the case (called after every status change of any case).
   eventOrganizerOf = async () => null,
   onCaseStatusChanged = async () => {},
+  // (gym) → may KYC approval by itself open this waiting gym? (gym directory Phase 5)
+  opensOnApproval = () => true,
 }) {
   // ── Partners and cases ────────────────────────────────────────────────────
 
@@ -741,7 +743,8 @@ export function createPartnerKycService({
     for (const id of ids) {
       const gym = await gyms.findByIdAsync(id);
       // KYC approved: an onboarding gym becomes an active partner, its state spelled out (gym directory Phase 1B).
-      if (gym?.status === 'pending_verification') {
+      // A gym that began as a directory listing waits for its own checklist (GYM_ACTIVATION, Phase 5).
+      if (gym?.status === 'pending_verification' && opensOnApproval(gym)) {
         await gyms.updateAsync(g => g.id === id, { commercialStatus: 'active', listingVisibility: 'published', status: 'active', commercialStatusReason: 'kyc_approved' });
       }
     }

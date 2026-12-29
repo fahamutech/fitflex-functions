@@ -999,6 +999,12 @@ export function directoryReverifyMonths() {
  * GYM_DIRECTORY too. Off: every claim route answers 404 feature_disabled. An approved claim never lets a gym sell anything.
  */
 export const gymClaimsOn = () => gymDirectoryOn() && on('GYM_CLAIMS');
+/**
+ * Gym directory Phase 5 · a claimed listing becomes a partner gym (GYM_ACTIVATION; docs/gym-activation.md). Needs GYM_DIRECTORY
+ * too. Off: the activation routes answer 404 feature_disabled and every other route behaves as before. On, a gym that began
+ * as a listing becomes active only through its checklist, also from the older state route and after KYC approval.
+ */
+export const gymActivationOn = () => gymDirectoryOn() && on('GYM_ACTIVATION');
 
 /**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
