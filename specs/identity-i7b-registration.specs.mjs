@@ -173,7 +173,7 @@ test('an email that already has an account gets the same answer as a new one; it
     assert.equal((await post(registerStart, { email: freshEmail })).body.error, 'code_resend_too_soon');
 
     assert.equal((await post(registerStart, {})).body.error, 'one_phone_or_email_required');
-    assert.equal((await post(registerStart, { email, phone: '0712345678' })).body.error, 'one_phone_or_email_required');
+    assert.equal((await post(registerStart, { email: freshEmail, phone: '0712345678' })).body.error, 'one_phone_or_email_required');
     assert.equal((await post(registerConfirm, { email: `${uniq('none')}@example.com`, code: '123456' })).body.error, 'code_not_found_or_expired');
   });
 });
