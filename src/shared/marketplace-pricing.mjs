@@ -1,12 +1,12 @@
 // Marketplace commission. Pure logic — no I/O.
 //
 // FitFlex takes a commission on each marketplace sale. The rate is set per
-// vendor by FitFlex staff (10% unless changed) and is fixed on every order
+// vendor by FitFlex staff (17% unless changed) and is fixed on every order
 // line when the order is placed, so a later change never alters an order
 // already made. A product's sale price is the vendor's own; a vendor who
 // discounts a product funds that discount.
 
-export const VENDOR_COMMISSION_PCT = { default: 10, min: 0, max: 30 };
+export const VENDOR_COMMISSION_PCT = { default: 17, min: 0, max: 30 };
 
 /** A vendor's commission rate: the one staff set, kept inside the allowed range. */
 export function vendorCommissionPct(vendor) {

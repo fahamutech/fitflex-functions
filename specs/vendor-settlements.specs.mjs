@@ -80,9 +80,9 @@ after(async () => {
 
 // ── Commission ──────────────────────────────────────────────────────────────
 
-test('commission is 10% unless staff set a vendor\'s rate, and is kept within 0–30%', () => {
-  assert.deepEqual(VENDOR_COMMISSION_PCT, { default: 10, min: 0, max: 30 });
-  assert.equal(vendorCommissionPct({}), 10);
+test('commission is 17% unless staff set a vendor\'s rate, and is kept within 0–30%', () => {
+  assert.deepEqual(VENDOR_COMMISSION_PCT, { default: 17, min: 0, max: 30 });
+  assert.equal(vendorCommissionPct({}), 17);
   assert.equal(vendorCommissionPct({ vendorProfile: { commissionPct: 12.5 } }), 12.5);
   assert.equal(vendorCommissionPct({ vendorProfile: { commissionPct: 0 } }), 0, 'a zero rate is a real rate');
   assert.equal(vendorCommissionPct({ vendorProfile: { commissionPct: 80 } }), 30);
@@ -112,7 +112,7 @@ test('an order fixes each line\'s commission at its vendor\'s rate; staff change
   const [belt, whey] = first.items;
   assert.deepEqual([belt.commissionPct, belt.commissionTzs, belt.vendorPayoutTzs], [15, 3000, 17000]);
   // The vendor's own discount is theirs: commission is on the 40,000 sale price.
-  assert.deepEqual([whey.priceTzs, whey.commissionPct, whey.commissionTzs, whey.vendorPayoutTzs], [40000, 10, 8000, 72000]);
+  assert.deepEqual([whey.priceTzs, whey.commissionPct, whey.commissionTzs, whey.vendorPayoutTzs], [40000, 17, 13600, 66400]);
 
   assert.deepEqual(await shop.adminUpdateVendor({ vendorId: 'ven_b', body: { commissionPct: 45 }, actorId: 'adm' }), { error: 'invalid_commission', status: 400, min: 0, max: 30 });
   const updated = await shop.adminUpdateVendor({ vendorId: 'ven_b', body: { commissionPct: 12 }, actorId: 'adm' });
@@ -123,7 +123,7 @@ test('an order fixes each line\'s commission at its vendor\'s rate; staff change
 
   const second = (await shop.createOrder({ buyerId: 'm1', body })).order;
   assert.equal(second.items[1].commissionPct, 12);
-  assert.equal(first.items[1].commissionPct, 10, 'the earlier order keeps its rate');
+  assert.equal(first.items[1].commissionPct, 17, 'the earlier order keeps its rate');
 });
 
 // ── The whole path ──────────────────────────────────────────────────────────
