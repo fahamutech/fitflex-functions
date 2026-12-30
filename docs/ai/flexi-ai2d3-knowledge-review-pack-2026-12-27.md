@@ -1,6 +1,6 @@
 # Flexi · knowledge review pack for business review (AI-2D3)
 
-Prepared 2026-12-27. 43 English drafts: 31 from batch 1 (revision 1) and 12 from Wave 1. **None is approved or published, and none can reach a customer.** No Kiswahili has been written.
+Prepared 2026-12-27. 43 English drafts: 31 from batch 1 (revision 1, two answers in revision 3) and 12 from Wave 1. **None is approved or published, and none can reach a customer.** No Kiswahili has been written.
 
 How to use it: read the question and the proposed answer; where "Your input" is shown, that is the only thing we need from you for that article. A spreadsheet version with the same columns is beside this file.
 
@@ -29,7 +29,7 @@ How to use it: read the question and the proposed answer; where "Your input" is 
 | 37 | My payment says pending. What does that mean? | No waiting time is stated. Finance to confirm the review step and timing before any time is promised.; Payments are not confirmed as a live commercial service; this answer must not be served until they are. |
 | 44 | How does my gym join FitFlex? | No fee, commission, timescale or commercial term is stated, and no number of customers is promised.; Registration is described in the mobile app, where it was verified. Whether a gym owner can also register on the web was not established. |
 | 45 | What documents does my gym need to provide? | The documents are not listed by name: Partnerships and counsel to decide whether Flexi may name them and say why each is needed. |
-| 46 | How do I add staff to my gym? | Product to confirm how a new staff member signs in today (an invitation they accept, or a starting PIN given by the owner): the app contains both. |
+| 46 | How do I add staff to my gym? | The invitation is sent only while organisation invitations are switched on for the app; Product to confirm before this answer is published. |
 | 47 | How do I see who checked in? | Whether each check-in shows the member's name depends on a setting that was not verified; the draft does not promise names. |
 | 51 | How do I change my gym's photos? | Partnerships to confirm where members see the photo, and whether this is available to every gym. |
 | 53 | How do I book a session with a trainer? | Cancelling and refunds are left out on purpose: refund terms are a separate, blocked question. |
@@ -167,23 +167,23 @@ The other 7 need only a reviewer's approval of the wording.
 > 1. Choose your language.
 > 2. Tell us who you are: gym member, gym owner, personal trainer or fitness vendor.
 > 3. Tap Sign up, then enter your email address or tap Continue with Google.
-> 4. If you signed up with email, open the verification link we send you, then come back to the app and continue.
+> 4. If you signed up with email, we email you a 6-digit code. Go back to FitFlex where you started signing up, enter the code there, then choose your PIN.
 > 5. Complete your profile.
 > Signing up with only a mobile number is not available yet.
 
 | | |
 |---|---|
 | Article key | `create-account` |
-| Batch | Batch 1 (revision 1) |
+| Batch | Batch 1 (revision 3) |
 | Product | Registration and accounts |
 | Audience | public |
-| Alternative questions | How do I sign up? · How do I register? · How do I join FitFlex? · Can I sign up with my phone number? |
-| Evidence source | Proposed draft AI-2D1 · app wording: lang.title, role.welcomeSubtitle, auth.signUp, auth.continueWithGoogle, auth.verifyEmailBody, auth.phoneSignUpUnavailable, onboarding.title |
-| Evidence verification date | 2026-12-27 (re-checked: every cited app string is still present; the wording file is unchanged since fitflexmobile main 5e3dda5) |
+| Alternative questions | How do I sign up as a gym member? · How do I register a personal FitFlex account as a member? · How do I join FitFlex to access gyms? · Can I sign up with my phone number? |
+| Evidence source | Proposed draft AI-2D1, revised · app wording: lang.title, role.welcomeSubtitle, auth.signUp, auth.continueWithGoogle, auth.phoneSignUpUnavailable, onboarding.title, pin.codeSentTo, pin.chooseTitle |
+| Evidence verification date | 2026-12-30 |
 | Commercial sensitivity | public |
 | Existing restriction | None from the product register: a general explanation of a live product does not need the product confirmed. Like every article: not servable until approved and published, and there is no customer channel. |
 | **Your input** | Product to confirm the sign-up methods offered to customers today: the app also contains a PIN and SMS-code sign-up that may not be switched on.; Gym owners, trainers and vendors may need approval before they can use their account; not covered here. |
-| Before approval | Business owner approval by a second person; Kiswahili from a native speaker. |
+| Before approval | Business owner approval by a second person; Kiswahili from a native speaker. This revision approves nothing. |
 | Proposed reviewer | Product |
 | Translation readiness | English draft. Kiswahili not supplied: needs a human translation and native review. |
 | Approval status | Draft. Not approved. Not published. |
@@ -579,22 +579,22 @@ The other 7 need only a reviewer's approval of the wording.
 
 ### 46 · How do I add staff to my gym?
 
-> Open Manage staff and tap Add staff. Enter the person's details, create a 4-digit login PIN for them, and choose which owner features they can access.
-> A staff member can use only the features you choose. You can change what they can access, or remove them, at any time from the same screen.
+> Open Manage staff and tap Add staff. Enter the person's phone number or email, choose which owner features they can access, then tap Send invitation.
+> They open FitFlex from the invitation link and join with their own account; you never set a PIN for them. A staff member can use only the features you choose. You can change what they can access, or remove them, at any time from the same screen.
 
 | | |
 |---|---|
 | Article key | `owner-add-staff` |
-| Batch | Batch 1 (revision 1) |
+| Batch | Batch 1 (revision 3) |
 | Product | Gym owner tools |
 | Audience | roles: gym_operator |
 | Alternative questions | How do I add a receptionist? · Give my staff access · Manage staff |
-| Evidence source | Proposed draft AI-2D1 · app wording: staff.title, staff.addStaff, staff.noStaffBody, staff.editStaff, staff.removeStaff |
-| Evidence verification date | 2026-12-27 (re-checked: every cited app string is still present; the wording file is unchanged since fitflexmobile main 5e3dda5) |
+| Evidence source | Proposed draft AI-2D1, revised · app wording: staff.title, staff.addStaff, staff.noStaffBody, staff.editStaff, staff.removeStaff, invite.send, invite.copyLink, invite.sheetBody |
+| Evidence verification date | 2026-12-30 |
 | Commercial sensitivity | public |
 | Existing restriction | None from the product register: a general explanation of a live product does not need the product confirmed. Shown only to: gym_operator. Like every article: not servable until approved and published, and there is no customer channel. |
-| **Your input** | Product to confirm how a new staff member signs in today (an invitation they accept, or a starting PIN given by the owner): the app contains both. |
-| Before approval | Business owner approval by a second person; Kiswahili from a native speaker. |
+| **Your input** | The invitation is sent only while organisation invitations are switched on for the app; Product to confirm before this answer is published. |
+| Before approval | Business owner approval by a second person; Kiswahili from a native speaker. This revision approves nothing. |
 | Proposed reviewer | Partnerships |
 | Translation readiness | English draft. Kiswahili not supplied: needs a human translation and native review. |
 | Approval status | Draft. Not approved. Not published. |

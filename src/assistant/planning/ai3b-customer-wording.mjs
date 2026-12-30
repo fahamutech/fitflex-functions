@@ -50,9 +50,9 @@ export const ORGANISATION_STARTERS = Object.freeze({
 });
 
 // AI-generated Kiswahili drafts. Unreviewed. Terms follow the decided glossary: "gym" stays "gym", a personal trainer
-// is "Trainer Binafsi", customer support is "huduma kwa wateja", the support page is "ukurasa wa msaada".
+// is "trainer" (owner decision, 30 December 2026; the account type keeps its app name, "Trainer Binafsi"), customer support is "huduma kwa wateja", the support page is "ukurasa wa msaada".
 const SW = Object.freeze({
-  'knowledge.reply.ai3b.clarifyJoining': 'Nitafurahi kukusaidia kuanza. Ni ipi kati ya hizi inakuelezea?',
+  'knowledge.reply.ai3b.clarifyJoining': 'Nitafurahi kukusaidia kuanza. Ni ipi inakuhusu kati ya hizi?',
   'knowledge.reply.ai3b.clarifyBusiness': 'Ni ipi kati ya hizi inaelezea vizuri biashara yako?',
   'knowledge.reply.ai3b.journey_joining_member': 'Mwanachama wa gym',
   'knowledge.reply.ai3b.journey_joining_gym_owner': 'Mmiliki wa gym',
@@ -61,9 +61,9 @@ const SW = Object.freeze({
   'knowledge.reply.ai3b.journey_joining_organisation': 'Maulizo ya shirika au biashara',
   'knowledge.reply.ai3b.journey_business_gym': 'Gym au kituo cha mazoezi',
   'knowledge.reply.ai3b.journey_business_vendor': 'Muuzaji wa bidhaa au vifaa vya mazoezi',
-  'knowledge.reply.ai3b.journey_business_trainer_business': 'Biashara ya Trainer Binafsi',
+  'knowledge.reply.ai3b.journey_business_trainer_business': 'Biashara ya trainer',
   'knowledge.reply.ai3b.journey_business_corporate': 'Kampuni au shirika',
-  'knowledge.reply.ai3b.journey_business_hospitality': 'Ushirikiano wa hoteli au huduma za ukarimu',
+  'knowledge.reply.ai3b.journey_business_hospitality': 'Ushirikiano na hoteli au hospitality',
   'knowledge.reply.ai3b.journey_business_other_partnership': 'Maulizo mengine ya ushirikiano',
   'knowledge.reply.ai3b.partnershipNoInfo': 'Bado sina taarifa zilizoidhinishwa kuhusu aina hii ya ushirikiano. Tafadhali wasiliana na FitFlex kupitia ukurasa wa msaada na utueleze unachofikiria.',
   'knowledge.reply.ai3b.partnershipTerms': 'Siwezi kutoa bei, ada au masharti hapa, wala kusema kama ombi litakubaliwa. Tafadhali wasiliana na FitFlex kupitia ukurasa wa msaada.',
@@ -78,12 +78,12 @@ const SW = Object.freeze({
   'preview.ui.youCouldAlsoAsk': 'Unaweza pia kuuliza',
   'preview.ui.chooseOne': 'Chagua mojawapo',
   'preview.ui.readMore': 'Soma zaidi',
-  'preview.ui.showLess': 'Onyesha kidogo',
+  'preview.ui.showLess': 'Ficha maelezo',
   'preview.ui.wasThisHelpful': 'Je, jibu hili limekusaidia?',
   'preview.ui.helpful': 'Limenisaidia',
   'preview.ui.notHelpful': 'Halijanisaidia',
   'preview.ui.thanksForFeedback': 'Asante kwa maoni yako.',
-  'preview.ui.contactSupport': 'Wasiliana na huduma kwa wateja',
+  'preview.ui.contactSupport': 'Wasiliana na msaada',
   'preview.ui.contactSupportHint': 'Inafungua ukurasa wa msaada wa FitFlex.',
   'preview.ui.loading': 'Flexi anatafuta jibu…',
   'preview.ui.errorState': 'Hitilafu imetokea. Tafadhali jaribu tena.',
@@ -91,7 +91,7 @@ const SW = Object.freeze({
   'preview.ui.you': 'Wewe',
   'preview.ui.language': 'Lugha',
   'preview.starter.registerBusiness': 'Nataka kusajili biashara yangu',
-  'preview.starter.staffGymAccess': 'Kampuni yetu inataka wafanyakazi wetu wapate huduma za gym',
+  'preview.starter.staffGymAccess': 'Kampuni yetu inataka wafanyakazi wetu waweze kwenda gym',
   'preview.starter.partner': 'Tunawezaje kushirikiana na FitFlex?',
 });
 

@@ -75,7 +75,7 @@ The knowledge base applies the same rule to stored translations: each one keeps 
 
 ## English that changed since the first inventory
 
-14 article answers are shown in their revision 1 wording: `what-is-fitflex`, `who-fitflex-is-for`, `what-is-a-pass`, `upgrade-pass`, `pass-expiry`, `find-gym`, `gyms-for-my-tier`, `checkin-how`, `payment-failed`, `payment-pending`, `owner-add-staff`, `book-trainer`, `record-activity`, `corporate-benefit-use`. No Kiswahili existed for them, so no translation was lost; the AI-2D3 workbook would have had a translator work from superseded English.
+15 article answers are shown in their revised wording (revision 1, or revision 3 where a later one exists): `what-is-fitflex`, `who-fitflex-is-for`, `create-account`, `what-is-a-pass`, `upgrade-pass`, `pass-expiry`, `find-gym`, `gyms-for-my-tier`, `checkin-how`, `payment-failed`, `payment-pending`, `owner-add-staff`, `book-trainer`, `record-activity`, `corporate-benefit-use`. No Kiswahili existed for them, so no translation was lost; the AI-2D3 workbook would have had a translator work from superseded English.
 
 ## Terminology direction (owner, AI-2D4 brief)
 

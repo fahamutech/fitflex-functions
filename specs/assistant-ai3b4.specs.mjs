@@ -20,7 +20,7 @@ test('§2: no payment reply says whether a request exists or a payment was rever
   assert.match('na hakuna ombi lililotumwa', claims); assert.match('and none has been requested', claims);
   for (const e of ai3b3WordingEntries().filter(x => x.key.startsWith('knowledge.reply.'))) { for (const t of [e.english, e.ai.text]) assert.doesNotMatch(t, claims, e.key); assert.equal(e.existing, null); }
   const sw = k => ai3b3WordingEntries().find(e => e.key.endsWith(`.${k}`)).ai.text;
-  for (const k of ['payRefundRequest', 'payReversal']) { assert.match(KNOWLEDGE_COPY_AI3B3[k].en, /can't start or approve .*through this chat/); assert.match(KNOWLEDGE_COPY_AI3B3[k].en, /follow up on an existing request/); assert.match(sw(k), /Siwezi kuanzisha au kuidhinisha ombi/); assert.match(sw(k), /kufuatilia ombi lako la awali/); assert.match(KNOWLEDGE_COPY_AI3B3[k].sw, /^\[SW PENDING NATIVE REVIEW\] /); }
+  for (const k of ['payRefundRequest', 'payReversal']) { assert.match(KNOWLEDGE_COPY_AI3B3[k].en, /can't start or approve .*through this chat/); assert.match(KNOWLEDGE_COPY_AI3B3[k].en, /follow up on an existing request/); assert.match(sw(k), /siwezi kuanzisha wala kuidhinisha ombi/); assert.match(sw(k), /kufuatilia ombi ulilokwisha kutuma/); assert.match(KNOWLEDGE_COPY_AI3B3[k].sw, /^\[SW PENDING NATIVE REVIEW\] /); }
 });
 
 test('§3: a settled cost keeps apart what the provider reported and what it did not', async () => {
