@@ -100,17 +100,20 @@ const byGymId = (a, b) => (a.gymId < b.gymId ? -1 : a.gymId > b.gymId ? 1 : 0);
 // ── rates and brackets ───────────────────────────────────────────────────────
 
 /**
- * Wholesale rate = MIN(floor(retail × (1 − discount)), ceiling)  (DR-17 floor).
+ * Wholesale rate = floor(retail × (1 − discount))  (DR-17 floor), and no more than
+ * the ceiling where there is one. Gym tiers have had no ceiling since the owner's
+ * decision of 30 Dec 2026 (it replaces DR-06); one agreed for a single gym, or
+ * copied onto an earlier rate card, still counts.
  * @param {number} retailTzs     gym's retail rate
  * @param {number} discountBps   e.g. 2500 = 25%
- * @param {number} ceilingTzs    absolute ceiling for the gym's tier (DR-06)
+ * @param {number|null} ceilingTzs  absolute ceiling, or null for none
  */
 export function calculateWholesaleRate(retailTzs, discountBps, ceilingTzs) {
   assertTzs(retailTzs, 'retailTzs');
   assertBps(discountBps, 'discountBps');
-  assertTzs(ceilingTzs, 'ceilingTzs');
+  if (ceilingTzs != null) assertTzs(ceilingTzs, 'ceilingTzs');
   const discounted = Number(BigInt(retailTzs) * BigInt(BPS - discountBps) / BigInt(BPS));
-  return Math.min(discounted, ceilingTzs);
+  return ceilingTzs == null ? discounted : Math.min(discounted, ceilingTzs);
 }
 
 /** The three wholesale rates of a gym rate snapshot. */
@@ -318,7 +321,7 @@ function snapshotOf(s, rates) {
     rateCardId: s.rateCardId ?? null, rateCardVersion: s.rateCardVersion ?? null,
     retailDailyTzs: s.retailDailyTzs, retailWeeklyTzs: s.retailWeeklyTzs, retailMonthlyTzs: s.retailMonthlyTzs,
     dailyDiscountBps: s.dailyDiscountBps, weeklyDiscountBps: s.weeklyDiscountBps, monthlyDiscountBps: s.monthlyDiscountBps,
-    dailyCeilingTzs: s.dailyCeilingTzs, weeklyCeilingTzs: s.weeklyCeilingTzs, monthlyCeilingTzs: s.monthlyCeilingTzs,
+    dailyCeilingTzs: s.dailyCeilingTzs ?? null, weeklyCeilingTzs: s.weeklyCeilingTzs ?? null, monthlyCeilingTzs: s.monthlyCeilingTzs ?? null,
     wholesaleDailyTzs: rates.dailyTzs, wholesaleWeeklyTzs: rates.weeklyTzs, wholesaleMonthlyTzs: rates.monthlyTzs,
     ruleSources: s.ruleSources ?? null
   };

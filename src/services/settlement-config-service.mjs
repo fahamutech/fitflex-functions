@@ -126,6 +126,8 @@ export function createSettlementConfigService({ db = defaultDb, now = () => new 
 
       const patch = { status: 'active', effectiveFrom, approvedBy: actorId, approvedAt: now(), updatedAt: now() };
       if (kind === 'rate_card') {
+        // An online gym has no visits to pay for, so it never gets a card in force.
+        if (row.gymTier === 'online') return fail('online_gym_not_settled', 409);
         const rules = await q('SettlementRule').where({ status: 'active' });
         const { values, sources, missing } = deriveRateCardRuleValues({ rules, effectiveFrom, gymTier: row.gymTier, gymId: row.gymId });
         if (missing.length) return fail('rule_missing', 409, { missing });
@@ -140,7 +142,7 @@ export function createSettlementConfigService({ db = defaultDb, now = () => new 
       await audit(q, {
         actorId, action: 'settlement_config_activated', target: id,
         before: { table: meta.table, status: 'draft', replaces: open?.id ?? null },
-        after: { table: meta.table, status: 'active', effectiveFrom, ...(kind === 'rate_card' ? Object.fromEntries(REIMBURSEMENT_FIELDS.map((f) => [f, patch[f]])) : {}) },
+        after: { table: meta.table, status: 'active', effectiveFrom, ...(kind === 'rate_card' ? Object.fromEntries(REIMBURSEMENT_FIELDS.map((f) => [f, patch[f] ?? null])) : {}) },
       });
       return { [kind === 'pass_tier' ? 'passTierVersion' : kind === 'rule' ? 'rule' : 'rateCard']: activated, closed: open?.id ?? null };
     });
