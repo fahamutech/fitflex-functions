@@ -22,23 +22,28 @@
 // workspace (/assistant-tester/).
 // Flexi session lead (AI-3B.3): --only=kb_lead makes uat_kb_lead, who sees usage figures and draft articles and may
 // set the emergency stop. It cannot approve, publish or lift the stop.
+// Partner relationships (P1): --only=pr_officer_a,pr_officer_b,pr_manager,pr_kyc makes uat_pr_officer_a (partner_relations) and
+// the others. The gym directory and gyms accounts above do the rest of that journey.
 //
 // Roles: rep (directory), supervisor (directory_manage), gyms (gyms only). Without --testers, one account per role
 // (uat_gd_rep …); with --testers=t1,t2, one per role and tester (uat_gd_rep_t1 …) so several people can test at once.
 //
 // Safety: needs FITFLEX_ENV=uat; refuses NODE_ENV=production, FITFLEX_USE_CI_DB=1, any database not named
-// fitflex_uat_*, a wrong --expect-db and a Firebase Hosting portal address. Touches only uat_gd_* accounts; one of
+// fitflex_uat_*, a wrong --expect-db and a Firebase Hosting portal address. Touches only uat_gd_*, uat_kb_* and uat_pr_* accounts; one of
 // those ids holding an account that is not @example.test stops it before anything is written. Prints the links and
 // writes no file: treat a link like a password until it is used or expires.
 import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
 import knexFactory from 'knex';
-import { createUatSignInService, ROLE_PERMISSIONS, LINK_MINUTES, SESSION_HOURS, UAT_ACCOUNT, KB_TESTER_ROLE, KB_TESTER_PERMISSIONS, KB_LEAD_ROLE, KB_LEAD_PERMISSIONS } from '../src/services/uat-sign-in-service.mjs';
+import { createUatSignInService, ROLE_PERMISSIONS, LINK_MINUTES, SESSION_HOURS, UAT_ACCOUNT, KB_TESTER_ROLE, KB_TESTER_PERMISSIONS, KB_LEAD_ROLE, KB_LEAD_PERMISSIONS, PR_PERMISSIONS } from '../src/services/uat-sign-in-service.mjs';
 import { assignmentRows, TESTER_SCENARIO_IDS } from '../src/assistant/knowledge/knowledge-tester-service.mjs';
 
 export const COMMANDS = ['accounts', 'links', 'revoke', 'list'];
-const ROLE_NAMES = { rep: 'UAT Field Representative', supervisor: 'UAT Directory Supervisor', gyms: 'UAT Gyms Only', [KB_TESTER_ROLE]: 'UAT Flexi Knowledge Tester', [KB_LEAD_ROLE]: 'UAT Flexi Session Lead' };
-const PERMISSIONS = { ...ROLE_PERMISSIONS, [KB_TESTER_ROLE]: KB_TESTER_PERMISSIONS, [KB_LEAD_ROLE]: KB_LEAD_PERMISSIONS };
+const ROLE_NAMES = { rep: 'UAT Field Representative', supervisor: 'UAT Directory Supervisor', gyms: 'UAT Gyms Only', [KB_TESTER_ROLE]: 'UAT Flexi Knowledge Tester', [KB_LEAD_ROLE]: 'UAT Flexi Session Lead',
+  pr_officer_a: 'UAT Officer A', pr_officer_b: 'UAT Officer B', pr_manager: 'UAT Relationship Manager', pr_kyc: 'UAT Verification Reviewer' };
+const PERMISSIONS = { ...ROLE_PERMISSIONS, [KB_TESTER_ROLE]: KB_TESTER_PERMISSIONS, [KB_LEAD_ROLE]: KB_LEAD_PERMISSIONS, ...PR_PERMISSIONS };
+const PREFIXES = ['uat\\_gd\\_%', 'uat\\_kb\\_%', 'uat\\_pr\\_%'];
+const ownPrefix = role => role.startsWith('kb_') || role.startsWith('pr_');
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** The accounts for these testers and roles (made-up names, reserved .test addresses). */
@@ -46,9 +51,9 @@ export function plannedStaff({ testers = [], roles = Object.keys(ROLE_PERMISSION
   const tags = testers.length ? testers : [null];
   return tags.flatMap(tag => roles.map(role => ({
     role,
-    id: `${role === KB_TESTER_ROLE || role === KB_LEAD_ROLE ? `uat_${role}` : `uat_gd_${role}`}${tag ? `_${tag}` : ''}`,
+    id: `${ownPrefix(role) ? `uat_${role}` : `uat_gd_${role}`}${tag ? `_${tag}` : ''}`,
     displayName: `${ROLE_NAMES[role]}${tag ? ` (${tag.toUpperCase()})` : ''}`,
-    email: `uat-${role.replace('_', '-')}${tag ? `-${tag}` : ''}@example.test`,
+    email: `uat-${role.replaceAll('_', '-')}${tag ? `-${tag}` : ''}@example.test`,
     aclPermissions: [...PERMISSIONS[role]],
   })));
 }
@@ -111,7 +116,7 @@ async function main() {
     if (foreign.length) throw new Error(`${foreign.map(r => r.id).join(', ')} exists and is not a UAT account: nothing written.`);
 
     if (s.command === 'list') {
-      const rows = await db('User').where('id', 'like', 'uat\\_gd\\_%').orWhere('id', 'like', 'uat\\_kb\\_%').orderBy('id').select('id', 'displayName', 'aclPermissions', 'accountStatus', 'sessionsValidAfter');
+      const rows = await db('User').whereRaw('id LIKE ANY(?)', [PREFIXES]).orderBy('id').select('id', 'displayName', 'aclPermissions', 'accountStatus', 'sessionsValidAfter');
       const open = await db('VerificationCode').where({ purpose: 'uat_sign_in', outcome: 'sent' }).whereNull('consumedAt').where('expiresAt', '>', new Date())
         .groupBy('requestedBy').select('requestedBy').count({ n: '*' });
       for (const r of rows.filter(r => UAT_ACCOUNT.test(r.id))) {
@@ -141,9 +146,9 @@ async function main() {
       }
       return;
     }
-    // revoke (--all: every uat_gd_* account in the database)
+    // revoke (--all: every UAT staff account in the database)
     const targets = s.all
-      ? (await db('User').where('id', 'like', 'uat\\_gd\\_%').orWhere('id', 'like', 'uat\\_kb\\_%').select('id')).map(r => ({ id: r.id })).filter(p => UAT_ACCOUNT.test(p.id))
+      ? (await db('User').whereRaw('id LIKE ANY(?)', [PREFIXES]).select('id')).map(r => ({ id: r.id })).filter(p => UAT_ACCOUNT.test(p.id))
       : s.staff.filter(p => existing.some(r => r.id === p.id));
     if (!targets.length) console.log('No UAT staff accounts to revoke.');
     for (const p of targets) {

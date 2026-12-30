@@ -13,6 +13,9 @@
 //   node scripts/uat/uat.mjs build-portal     rebuild the UAT portal (only after the portal code changes)
 //   node scripts/uat/uat.mjs ca               show the test certificate's fingerprint and where phones download it
 //   node scripts/uat/uat.mjs flexi --testers=mac,android   Flexi UAT (UAT_FLEXI=true): test accounts and draft articles
+//   node scripts/uat/uat.mjs relations            Partner relationships UAT (UAT_PARTNER_RELATIONS=true): test accounts and made-up gyms
+//   node scripts/uat/uat.mjs relations --suspend="UAT Mwamba Gym"   pause one of them, as gyms staff would
+//   node scripts/uat/uat.mjs relations-switch --to=off|on   rebuild and restart with the relationship area off (or on again); data stays
 //   node scripts/uat/uat.mjs stop             stop the backend and the gateway
 //   node scripts/uat/uat.mjs teardown --yes   named instance only: stop, drop its database and account, delete its folder
 //
@@ -36,6 +39,7 @@ import {
   instanceConflict, instanceOf, issueServerCert, localAddresses, newUatEnv, otherInstances, portsFor, readEnvFile, roleFor, serverNames, uatHome,
   rewardsPortalEnv, rewardsCampaignsOn, REWARDS_CAMPAIGNS_UAT_FLAGS,
   AI_PROVIDER_SETTING, flexiOn, flexiPortalEnv,
+  PARTNER_RELATIONS_UAT_FLAGS, partnerRelationsEnv, partnerRelationsPortalEnv, partnerRelationsUat,
 } from './uat-lib.mjs';
 
 const FUNCTIONS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -258,6 +262,17 @@ async function health() {
     const ai = [...new Set((text.match(/\b[A-Z][A-Z0-9_]+(?==)/g) || []).filter(k => AI_PROVIDER_SETTING.test(k)))];
     check('No AI provider setting in the backend (nothing can be sent or spent)', alive(st.backend?.pid) && ai.length === 0, ai.length ? `found ${ai.join(', ')}` : 'none set');
   }
+  if (partnerRelationsUat(s)) {
+    const text = String(spawnSync('ps', ['eww', '-o', 'command=', '-p', String(st.backend?.pid ?? 0)], { encoding: 'utf8' }).stdout || '');
+    const want = partnerRelationsEnv(s);
+    check('Partner relationships switches as asked in the backend', PARTNER_RELATIONS_UAT_FLAGS.every(f => text.includes(` ${f}=true`) === (want[f] === 'true')) && text.includes(' KYC_ENFORCEMENT=on'), `UAT_PARTNER_RELATIONS=${s.UAT_PARTNER_RELATIONS}`);
+    const answer = await localGet(`https://${host}:${PT.api}/admin/partner-relationships/records`, { ca: caPem });
+    const expected = want.PARTNER_RELATIONSHIPS ? 401 : 404;
+    check('Relationship area answers as asked', answer.status === expected, `${answer.status} without signing in (${expected === 401 ? 'sign-in needed' : 'switched off'})`);
+    const built = path.join(portalOut(s), '.fitflex-uat-build.json');
+    const made = fs.existsSync(built) ? JSON.parse(fs.readFileSync(built, 'utf8')).partnerRelations : undefined;
+    check('Portal was built with the same switch', made === s.UAT_PARTNER_RELATIONS, `portal: ${made ?? 'unknown'}`);
+  }
   const page = await localGet(`https://${host}:${PT.portal}/uat-sign-in/`, { ca: caPem });
   check('HTTPS portal sign-in page', page.status === 200, `https://${host}:${PT.portal}/uat-sign-in/`);
   const redeem = await new Promise(resolve => {
@@ -364,6 +379,25 @@ async function flexi() {
   say('• Flexi is ready. When each person is ready to start: links --session-starting --only=kb_tester --testers=<tag>');
 }
 
+/** Partner relationships P1: the people and the made-up gyms, through the running backend's own routes. Prints no link and no PIN. */
+function relations() {
+  const s = loadSettings();
+  if (s.UAT_PARTNER_RELATIONS !== 'true') fail(`Partner relationships are not on for ${WHO}: add UAT_PARTNER_RELATIONS=true to ${P.env}, then build-portal and start.`, 2);
+  if (!alive(readState().backend?.pid)) fail('The backend is not running. Run start first.');
+  const at = [`--expect-db=${s.FITFLEX_EXPECTED_DB}`, `--api=http://127.0.0.1:${PT.backendInternal}`];
+  if (opt('suspend')) { runAsUat(s, 'scripts/uat/partner-relations-demo.mjs', [...at, `--suspend=${opt('suspend')}`]); return; }
+  runAsUat(s, 'scripts/uat-staff.mjs', ['accounts', at[0], '--only=pr_officer_a,pr_officer_b,pr_manager,pr_kyc,supervisor,gyms']);
+  runAsUat(s, 'scripts/uat/partner-relations-demo.mjs', [...at, `--owners=${path.join(P.home, 'owner-sign-in.txt')}`]);
+}
+async function relationsSwitch() {
+  const s = loadSettings(); const to = opt('to');
+  if (!partnerRelationsUat(s)) fail(`Partner relationships are not set up for ${WHO}.`, 2);
+  if (!['on', 'off'].includes(to)) fail('Say which: --to=off or --to=on.', 2);
+  fs.writeFileSync(P.env, fs.readFileSync(P.env, 'utf8').replace(/^UAT_PARTNER_RELATIONS=.*$/m, `UAT_PARTNER_RELATIONS=${to === 'on' ? 'true' : 'off'}`), { mode: 0o600 });
+  buildPortal();
+  await start();
+}
+
 // ── portal ─────────────────────────────────────────────────────────────────────────────────────────────────
 function buildPortal() {
   const s = loadSettings();
@@ -380,13 +414,14 @@ function buildPortal() {
     // P7.0 §8: the partner Plans & billing screens only in a partner commercial UAT build.
     // AI-3B.3: the Flexi staff and tester screens only in a Flexi UAT build.
     ...flexiPortalEnv(s),
+    ...partnerRelationsPortalEnv(s),
     ...(s.UAT_PARTNER_COMMERCIAL === 'true' ? { NEXT_PUBLIC_PARTNER_COMMERCIAL: 'true', NEXT_PUBLIC_PARTNER_COMMERCIAL_CENTRE: 'true' } : {}),
   };
   say(`• Building the UAT portal in ${repo} (a few minutes)…`);
   const r = spawnSync('npx', ['next', 'build'], { cwd: repo, env, stdio: 'inherit' });
   if (r.status !== 0) fail('Portal build failed.');
   const head = String(spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repo, encoding: 'utf8' }).stdout).trim();
-  fs.writeFileSync(path.join(repo, 'out', '.fitflex-uat-build.json'), JSON.stringify({ apiPlaceholder: API_PLACEHOLDER, env: 'uat', commit: head, builtAt: new Date().toISOString() }));
+  fs.writeFileSync(path.join(repo, 'out', '.fitflex-uat-build.json'), JSON.stringify({ apiPlaceholder: API_PLACEHOLDER, env: 'uat', commit: head, partnerRelations: s.UAT_PARTNER_RELATIONS, builtAt: new Date().toISOString() }));
   say(`• Portal built from ${head} for UAT. Restart with: node scripts/uat/uat.mjs start`);
 }
 
@@ -470,6 +505,6 @@ async function teardown() {
   } else say(`• ${P.home} kept: it is not the instance's own folder (FITFLEX_UAT_HOME). Delete it by hand if it holds nothing else.`);
 }
 
-const COMMANDS = { setup, start, teardown, health: async () => { process.exitCode = (await health()) ? 0 : 1; }, flexi, links: () => staff('links'), revoke: () => staff('revoke'), list: () => staff('list'), reset, 'build-portal': buildPortal, ca: caInfo, stop: () => { stopAll(); say('Stopped.'); } };
+const COMMANDS = { setup, start, teardown, health: async () => { process.exitCode = (await health()) ? 0 : 1; }, flexi, relations, 'relations-switch': relationsSwitch, links: () => staff('links'), revoke: () => staff('revoke'), list: () => staff('list'), reset, 'build-portal': buildPortal, ca: caInfo, stop: () => { stopAll(); say('Stopped.'); } };
 if (!COMMANDS[command]) fail(`Say what to do: ${Object.keys(COMMANDS).join(', ')}.`, 2);
 await COMMANDS[command]();

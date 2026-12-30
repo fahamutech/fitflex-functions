@@ -8,7 +8,7 @@
 //   - signing out ends every session of that test person on the server (sessionsValidAfter), not only in the browser;
 //   - only accounts named uat_gd_<role>[_<tester>] or uat_kb_tester[_<tester>] (the Flexi knowledge tester, AI-3B.2:
 //     one permission, knowledge_test, and nothing else) or uat_kb_lead (AI-3B.3: the person running a Flexi session;
-//     views and drafts, never reviews, approves, publishes or translates) can use any of this, and only while the backend runs as UAT
+//     views and drafts, never reviews, approves, publishes or translates) or uat_pr_<role> (partner relationships P1) can use any of this, and only while the backend runs as UAT
 //     (FITFLEX_ENV=uat, never NODE_ENV=production). Elsewhere the routes answer 404.
 // Nothing here logs the code or the session. The code reaches the server in a POST body, never in an address.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -17,7 +17,7 @@ export const UAT_PURPOSE = 'uat_sign_in';
 export const LINK_MINUTES = 15;
 export const SESSION_HOURS = 8;
 /** uat_gd_rep, uat_gd_supervisor, uat_gd_gyms, each optionally with a tester tag: uat_gd_rep_t2. AI-3B.2: uat_kb_tester[_t2]. */
-export const UAT_ACCOUNT = /^uat_(gd_(rep|supervisor|gyms)|kb_tester|kb_lead)(_[a-z0-9]{1,12})?$/;
+export const UAT_ACCOUNT = /^uat_(gd_(rep|supervisor|gyms)|kb_tester|kb_lead|pr_(officer_a|officer_b|manager|kyc))(_[a-z0-9]{1,12})?$/;
 export const ROLE_PERMISSIONS = Object.freeze({ rep: ['directory'], supervisor: ['directory_manage'], gyms: ['gyms'] });
 /** The Flexi knowledge tester (AI-3B.2 §7). Not one of the default roles: it is made only when asked for by name. */
 export const KB_TESTER_ROLE = 'kb_tester';
@@ -29,6 +29,12 @@ export const KB_TESTER_PERMISSIONS = Object.freeze(['knowledge_test']);
  */
 export const KB_LEAD_ROLE = 'kb_lead';
 export const KB_LEAD_PERMISSIONS = Object.freeze(['knowledge_view', 'knowledge_author']);
+
+/** Partner relationships P1: two officers, their manager, and a verification reviewer. Made only when asked for by name. */
+export const PR_PERMISSIONS = Object.freeze({
+  pr_officer_a: Object.freeze(['partner_relations']), pr_officer_b: Object.freeze(['partner_relations']),
+  pr_manager: Object.freeze(['partner_relations_manage']), pr_kyc: Object.freeze(['kyc']),
+});
 
 const sha256 = v => createHash('sha256').update(String(v)).digest('hex');
 

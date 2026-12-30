@@ -116,7 +116,7 @@ import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-s
 import { createLoyaltyRedemptionCaseService } from '../services/loyalty-redemption-case-service.mjs';
 import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
-import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymClaimsOn, gymDemandOn, gymDirectoryOn, gymImportOn } from '../shared/feature-flags.mjs';
+import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymClaimsOn, gymDemandOn, gymDirectoryOn, gymImportOn, partnerRelationshipsOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -287,6 +287,8 @@ import { createGymReferences } from '../infra/gym-references-pg.mjs';
 import { createGymVisibility } from '../services/gym-visibility.mjs';
 import { GYM_PURPOSES } from '../shared/gym-eligibility.mjs';
 import { createGymCommerceGate } from '../services/gym-commerce-gate.mjs';
+import { createPartnerLifecycleService } from '../services/partner-lifecycle-service.mjs';
+import { createPartnerRelationshipService } from '../services/partner-relationship-service.mjs';
 import { createGymStateService } from '../services/gym-state-service.mjs';
 import { createGymDirectoryService } from '../services/gym-directory-service.mjs';
 import { createGymClaimService } from '../services/gym-claim-service.mjs';
@@ -1607,6 +1609,16 @@ export const gymActivationService = createGymActivationService({
     return partner.error ? null : partnerKycService.overview(partner, { audience: 'admin' });
   },
 });
+// Partner relationships P1 (PARTNER_RELATIONSHIPS, off by default). The lifecycle only reads: gyms, claims, KYC, visits, payments and
+// the existing gates.
+export const partnerLifecycleService = createPartnerLifecycleService({
+  db, gymGate, partnerGate,
+  kycOf: async (userId) => {
+    const partner = await partnerKycService.resolvePartner('gym_owner', userId);
+    return partner.error ? null : partnerKycService.overview(partner, { audience: 'admin' });
+  },
+});
+export const partnerRelationshipService = createPartnerRelationshipService({ db, lifecycle: partnerLifecycleService, enabled: partnerRelationshipsOn });
 // Phase B · B4a: one partner progress tracker on GET /me/kyc (flag PARTNER_PROGRESS; read-only).
 export const partnerProgressService = createPartnerProgressService({ gyms, trainers, partnerGate, payoutEligibility });
 export const termsService = createTermsService({ users, partnerKycService, auditLog });
