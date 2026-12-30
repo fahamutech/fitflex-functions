@@ -263,7 +263,7 @@ Result: 5 of the seven can go to standard editorial review as they are; 2 cannot
 > 1. Choose your language.
 > 2. Tell us who you are: gym member, gym owner, personal trainer or fitness vendor.
 > 3. Tap Sign up, then enter your email address or tap Continue with Google.
-> 4. If you signed up with email, open the verification link we send you, then come back to the app and continue.
+> 4. If you signed up with email, we email you a 6-digit code. Go back to FitFlex where you started signing up, enter the code there, then choose your PIN.
 > 5. Complete your profile.
 > Signing up with only a mobile number is not available yet.
 
@@ -274,7 +274,7 @@ Result: 5 of the seven can go to standard editorial review as they are; 2 cannot
 | Review needed | B Product confirmation |
 | Waits for | RD-02 |
 | Approval route | Standard: author and a different reviewer |
-| Wording version | batch-1.r2 |
+| Wording version | batch-1.r3 |
 | Reviewer decision | Approve / Amend / Hold: ______ |
 
 ### 10 · I did not receive my verification code. What should I do?
@@ -549,8 +549,8 @@ Result: 5 of the seven can go to standard editorial review as they are; 2 cannot
 
 ### 46 · How do I add staff to my gym?
 
-> Open Manage staff and tap Add staff. Enter the person's details, create a 4-digit login PIN for them, and choose which owner features they can access.
-> A staff member can use only the features you choose. You can change what they can access, or remove them, at any time from the same screen.
+> Open Manage staff and tap Add staff. Enter the person's phone number or email, choose which owner features they can access, then tap Send invitation.
+> They open FitFlex from the invitation link and join with their own account; you never set a PIN for them. A staff member can use only the features you choose. You can change what they can access, or remove them, at any time from the same screen.
 
 | | |
 |---|---|
@@ -559,7 +559,7 @@ Result: 5 of the seven can go to standard editorial review as they are; 2 cannot
 | Review needed | B Product confirmation |
 | Waits for | RD-02 |
 | Approval route | Standard: author and a different reviewer |
-| Wording version | batch-1.r1 |
+| Wording version | batch-1.r3 |
 | Reviewer decision | Approve / Amend / Hold: ______ |
 
 ### 47 · How do I see who checked in?

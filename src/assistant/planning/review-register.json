@@ -66,7 +66,7 @@
     "Product to confirm where the language button appears on each screen so the answer can say exactly where to tap.",
     "No fee, commission, timescale or commercial term is stated, and no number of customers is promised.",
     "Registration is described in the mobile app, where it was verified. Whether a gym owner can also register on the web was not established.",
-    "Product to confirm how a new staff member signs in today (an invitation they accept, or a starting PIN given by the owner): the app contains both.",
+    "The invitation is sent only while organisation invitations are switched on for the app; Product to confirm before this answer is published.",
     "No fee, commission, payout timing or number of clients is stated.",
     "A web registration page for trainers exists in the portal; whether it is switched on for the public was not established, so only the app is described."
    ],
@@ -3448,7 +3448,7 @@
    "number": 6,
    "title": "Create a FitFlex account",
    "question": "How do I create an account?",
-   "answer": "Open the FitFlex app and sign up with your email address or with Google.\n1. Choose your language.\n2. Tell us who you are: gym member, gym owner, personal trainer or fitness vendor.\n3. Tap Sign up, then enter your email address or tap Continue with Google.\n4. If you signed up with email, open the verification link we send you, then come back to the app and continue.\n5. Complete your profile.\nSigning up with only a mobile number is not available yet.",
+   "answer": "Open the FitFlex app and sign up with your email address or with Google.\n1. Choose your language.\n2. Tell us who you are: gym member, gym owner, personal trainer or fitness vendor.\n3. Tap Sign up, then enter your email address or tap Continue with Google.\n4. If you signed up with email, we email you a 6-digit code. Go back to FitFlex where you started signing up, enter the code there, then choose your PIN.\n5. Complete your profile.\nSigning up with only a mobile number is not available yet.",
    "productKey": "registration",
    "sensitivity": "public",
    "businessOwner": "Product",
@@ -3468,12 +3468,13 @@
     "role.welcomeSubtitle",
     "auth.signUp",
     "auth.continueWithGoogle",
-    "auth.verifyEmailBody",
     "auth.phoneSignUpUnavailable",
-    "onboarding.title"
+    "onboarding.title",
+    "pin.codeSentTo",
+    "pin.chooseTitle"
    ],
-   "sourceRef": "Proposed draft AI-2D1 · app wording: lang.title, role.welcomeSubtitle, auth.signUp, auth.continueWithGoogle, auth.verifyEmailBody, auth.phoneSignUpUnavailable, onboarding.title",
-   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)"
+   "sourceRef": "Proposed draft AI-2D1, revised · app wording: lang.title, role.welcomeSubtitle, auth.signUp, auth.continueWithGoogle, auth.phoneSignUpUnavailable, onboarding.title, pin.codeSentTo, pin.chooseTitle",
+   "sourceVersion": "fitflexmobile main 6e40261 (lib/shared/i18n.dart, English)"
   },
   "verification-code-not-received": {
    "articleKey": "verification-code-not-received",
@@ -3966,7 +3967,7 @@
    "number": 46,
    "title": "Add staff to your gym",
    "question": "How do I add staff to my gym?",
-   "answer": "Open Manage staff and tap Add staff. Enter the person's details, create a 4-digit login PIN for them, and choose which owner features they can access.\nA staff member can use only the features you choose. You can change what they can access, or remove them, at any time from the same screen.",
+   "answer": "Open Manage staff and tap Add staff. Enter the person's phone number or email, choose which owner features they can access, then tap Send invitation.\nThey open FitFlex from the invitation link and join with their own account; you never set a PIN for them. A staff member can use only the features you choose. You can change what they can access, or remove them, at any time from the same screen.",
    "productKey": "gym_owner_tools",
    "sensitivity": "public",
    "businessOwner": "Partnerships",
@@ -3978,17 +3979,20 @@
     "RD-02"
    ],
    "openPoints": [
-    "Product to confirm how a new staff member signs in today (an invitation they accept, or a starting PIN given by the owner): the app contains both."
+    "The invitation is sent only while organisation invitations are switched on for the app; Product to confirm before this answer is published."
    ],
    "evidence": [
     "staff.title",
     "staff.addStaff",
     "staff.noStaffBody",
     "staff.editStaff",
-    "staff.removeStaff"
+    "staff.removeStaff",
+    "invite.send",
+    "invite.copyLink",
+    "invite.sheetBody"
    ],
-   "sourceRef": "Proposed draft AI-2D1 · app wording: staff.title, staff.addStaff, staff.noStaffBody, staff.editStaff, staff.removeStaff",
-   "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)"
+   "sourceRef": "Proposed draft AI-2D1, revised · app wording: staff.title, staff.addStaff, staff.noStaffBody, staff.editStaff, staff.removeStaff, invite.send, invite.copyLink, invite.sheetBody",
+   "sourceVersion": "fitflexmobile main 6e40261 (lib/shared/i18n.dart, English)"
   },
   "owner-checkins": {
    "articleKey": "owner-checkins",

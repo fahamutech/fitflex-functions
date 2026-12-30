@@ -38,11 +38,12 @@
   },
   {
    "en": "trainer",
-   "used": "Trainer Binafsi",
+   "used": "trainer",
    "alternatives": [
+    "Trainer Binafsi (the name of the account type in the app)",
     "mkufunzi binafsi (ruled out by the decided glossary; listed only so the reviewer sees it)"
    ],
-   "note": "Decided glossary, October 2026."
+   "note": "Owner decision, 30 December 2026: \"trainer\". \"mkufunzi\" and \"kocha\" are still not used."
   },
   {
    "en": "check-in",
@@ -88,12 +89,12 @@
   },
   {
    "en": "renew",
-   "used": "kuhuisha",
+   "used": "kulipa tena",
    "alternatives": [
-    "kulipia tena",
+    "kuhuisha",
     "ku-renew"
    ],
-   "note": "No decided term; reviewer to choose."
+   "note": "The Kiswahili app's button says \"Lipa tena\"; reviewer to confirm."
   },
   {
    "en": "fitness vendor",
@@ -105,11 +106,11 @@
   },
   {
    "en": "app button and screen names",
-   "used": "left exactly as the English article writes them (for example Contact support, View gyms)",
+   "used": "the label the Kiswahili app shows, in straight quotes (for example \"Tuma mwaliko\")",
    "alternatives": [
-    "the label the Kiswahili app actually shows"
+    "the English label"
    ],
-   "note": "The reviewer replaces each with the label a Kiswahili user sees on the screen."
+   "note": "Read from the app's Kiswahili wording on 30 December 2026; the reviewer checks each against the screen."
   }
  ],
  "entries": {
@@ -391,91 +392,91 @@
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuona kiasi kilichokatwa nikiwa hapa. Tafadhali usilipe tena, na wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada kuhusu kiasi hicho."
+   "text": "Kwenye chat hii siwezi kuona kiasi kilichokatwa. Tafadhali usilipe tena, na wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada kuhusu kiasi hicho."
   },
   "knowledge.reply.moneyRefundStatus": {
    "sourceHash": "a39708f1e20a",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuona marejesho ya fedha nikiwa hapa, kwa hiyo siwezi kukuambia yamefikia wapi wala yatafika lini. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
+   "text": "Kwenye chat hii siwezi kuona marejesho ya pesa, kwa hiyo siwezi kukuambia yamefikia wapi wala yatafika lini. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
   },
   "knowledge.reply.moneyReversal": {
    "sourceHash": "6520216998b0",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kurudisha wala kuhamisha malipo nikiwa hapa, na mazungumzo haya hayaanzishi urejeshaji wa malipo. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada; mtoa huduma wako wa pesa kwa simu au benki yako pia wanaweza kukushauri."
+   "text": "Kwenye chat hii siwezi kurudisha muamala wala kuhamisha malipo, na chat hii haianzishi ombi la kurudisha muamala. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada; mtandao wako wa simu au benki yako pia wanaweza kukushauri."
   },
   "knowledge.reply.moneyUnauthorised": {
    "sourceHash": "221d0391f93b",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuona wala kusimamisha malipo nikiwa hapa. Kama kuna malipo yamefanyika ambayo hukuyafanya wewe, wasiliana mara moja na mtoa huduma wako wa pesa kwa simu au benki yako, kisha iarifu huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
+   "text": "Kwenye chat hii siwezi kuona wala kuzuia malipo. Kama kuna malipo ambayo hukuyafanya wewe, wasiliana mara moja na mtandao wako wa simu au benki yako, kisha ijulishe huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
   },
   "knowledge.reply.neverShareCode": {
    "sourceHash": "24c57fb15718",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Tafadhali usitume PIN, nenosiri wala namba ya matumizi ya mara moja hapa, wala kwa mtu yeyote. FitFlex haitakuomba kamwe kwenye mazungumzo. Kama umeituma kwa bahati mbaya, ibadilishe na wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
+   "text": "Tafadhali usitume PIN, nenosiri wala msimbo wa OTP hapa, na usimpe mtu yeyote. FitFlex haitakuomba vitu hivi kamwe kwenye chat. Kama umempa mtu kwa bahati mbaya, badilisha PIN au nenosiri lako na uwasiliane na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
   },
   "knowledge.reply.partnerMoney": {
    "sourceHash": "aa86893f963d",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuona taarifa za hesabu wala malipo ya washirika nikiwa hapa, na siwezi kusema mshirika analipwa lini wala kiasi gani. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
+   "text": "Kwenye chat hii siwezi kuona statement wala malipo wanayolipwa washirika, na siwezi kusema mshirika analipwa lini wala kiasi gani. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
   },
   "knowledge.reply.paymentCare": {
    "sourceHash": "997fe531c8f3",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuangalia malipo nikiwa hapa. Kama pesa imeshatoka kwenye akaunti yako, usilipe tena: wasiliana na huduma kwa wateja ya FitFlex."
+   "text": "Kwenye chat hii siwezi kuangalia malipo. Kama pesa imeshatoka kwenye akaunti yako, usilipe tena: wasiliana na huduma kwa wateja ya FitFlex."
   },
   "knowledge.reply.paymentDuplicate": {
    "sourceHash": "621a024fcc7f",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuangalia kilichokatwa nikiwa hapa. Tafadhali usilipe tena, na wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada kuhusu makato hayo."
+   "text": "Kwenye chat hii siwezi kuangalia kiasi kilichokatwa. Tafadhali usilipe tena, na wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada kuhusu makato hayo."
   },
   "knowledge.reply.paymentFailed": {
    "sourceHash": "d121dd8dc7a5",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuangalia kilichotokea kwenye malipo nikiwa hapa. Kabla ya kujaribu tena, angalia kama pesa imetoka kwenye akaunti yako. Kama imetoka, usilipe tena: wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
+   "text": "Kwenye chat hii siwezi kuangalia kilichotokea kwenye malipo. Kabla ya kujaribu tena, angalia kama pesa imetoka kwenye akaunti yako. Kama imetoka, usilipe tena: wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
   },
   "knowledge.reply.paymentNoConfirmation": {
    "sourceHash": "9ab5c913940a",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuangalia malipo nikiwa hapa, kwa hiyo siwezi kuthibitisha kama malipo yako yamefika. Tafadhali usilipe tena kwa kitu kilekile. Wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
+   "text": "Kwenye chat hii siwezi kuangalia malipo, kwa hiyo siwezi kuthibitisha kama malipo yako yamefika. Tafadhali usilipe tena kwa kitu kilekile. Wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
   },
   "knowledge.reply.paymentPending": {
    "sourceHash": "77cc229965fc",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuangalia malipo nikiwa hapa. Wakati malipo yanaonyesha yanasubiri, tafadhali usilipe tena kwa kitu kilekile. Yakiendelea kusubiri, wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
+   "text": "Kwenye chat hii siwezi kuangalia malipo. Kama malipo yako bado yanasubiri, tafadhali usilipe tena kwa kitu kilekile. Yakiendelea kusubiri, wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada."
   },
   "knowledge.reply.paymentReceipt": {
    "sourceHash": "12fec3951454",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuona malipo wala kutuma risiti nikiwa hapa. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada kuhusu risiti yako."
+   "text": "Kwenye chat hii siwezi kuona malipo wala kutuma risiti. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada kuhusu risiti yako."
   },
   "knowledge.reply.paymentRefund": {
    "sourceHash": "205ff5031624",
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kuangalia malipo wala kuamua kuhusu marejesho ya fedha nikiwa hapa, na mazungumzo haya hayaanzishi ombi la marejesho ya fedha. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada kuhusu marejesho ya fedha."
+   "text": "Kwenye chat hii siwezi kuangalia malipo wala kuamua kuhusu refund, na chat hii haianzishi ombi la kurejeshewa pesa. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada kuhusu kurejeshewa pesa."
   },
   "knowledge.reply.privacyLegal": {
    "sourceHash": "9676af203fb8",
@@ -489,7 +490,7 @@
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Pole kwamba haikufanya kazi. Siwezi kulifuatilia nikiwa hapa. Hii inaweza kusaidia:"
+   "text": "Pole, haikufanya kazi. Kwenye chat hii siwezi kufuatilia tatizo hilo. Hii inaweza kusaidia:"
   },
   "knowledge.reply.clarifyMany": {
    "sourceHash": "ae4145b1b6a0",
@@ -503,7 +504,7 @@
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Nimepata makala moja ambayo huenda ndiyo unayoimaanisha. Je, ni hii?"
+   "text": "Nimepata makala moja ambayo huenda ndiyo unayotafuta. Ni hii?"
   },
   "knowledge.reply.noAnswer": {
    "sourceHash": "fd3ae7cce4dd",
@@ -559,7 +560,7 @@
    "sourceVersion": "code",
    "priority": "P1",
    "kind": "proposal",
-   "text": "Siwezi kukufanyia hilo nikiwa hapa. Makala hii inaeleza jinsi unavyoweza kulifanya mwenyewe:"
+   "text": "Siwezi kukufanyia hilo kwenye chat hii. Makala hii inaeleza jinsi ya kufanya mwenyewe:"
   },
   "knowledge.reply.notAvailable": {
    "sourceHash": "fecf9ab590cf",
@@ -594,7 +595,7 @@
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Kuwa Trainer Binafsi kwenye FitFlex"
+   "text": "Kuwa trainer kwenye FitFlex"
   },
   "article.become-vendor.title": {
    "sourceHash": "83083e579435",
@@ -608,7 +609,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Weka nafasi ya kipindi na Trainer Binafsi"
+   "text": "Weka kipindi na trainer"
   },
   "article.change-language.title": {
    "sourceHash": "6eeb86de4abb",
@@ -636,7 +637,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Tumia manufaa yanayolipiwa na kampuni yako"
+   "text": "Tumia benefits zinazolipiwa na kampuni yako"
   },
   "article.corporate-join-company.title": {
    "sourceHash": "5e95b122d114",
@@ -650,7 +651,7 @@
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "FitFlex for Business (FitFlex kwa makampuni)"
+   "text": "FitFlex for Business"
   },
   "article.create-account.title": {
    "sourceHash": "dbf1d7985b9e",
@@ -671,7 +672,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Mpe mtu mwingine nafasi yako ya tukio"
+   "text": "Mpe mtu mwingine tiketi yako"
   },
   "article.find-gym.title": {
    "sourceHash": "ffa54b02cb9b",
@@ -685,7 +686,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Tafuta Trainer Binafsi"
+   "text": "Tafuta trainer"
   },
   "article.fitflex-app-download.title": {
    "sourceHash": "fb4fb874d49c",
@@ -699,7 +700,7 @@
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Alama ya Verified kwenye gym"
+   "text": "Alama ya \"Imethibitishwa\" kwenye gym"
   },
   "article.gym-reviews.title": {
    "sourceHash": "e0e6f44d4883",
@@ -727,7 +728,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Jiunge na changamoto"
+   "text": "Jiunge na challenge"
   },
   "article.owner-add-staff.title": {
    "sourceHash": "9af7398d7fdc",
@@ -769,7 +770,7 @@
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Gym shiriki na gym zilizoorodheshwa"
+   "text": "Gym washirika na gym zilizoorodheshwa"
   },
   "article.pass-expiry.title": {
    "sourceHash": "c305feeea98a",
@@ -783,7 +784,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Pasi inayoonyesha inasubiri"
+   "text": "Pasi ambayo bado inasubiri"
   },
   "article.payment-failed.title": {
    "sourceHash": "a1c4f9ee0721",
@@ -797,21 +798,21 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Malipo yanayoonyesha yanasubiri"
+   "text": "Malipo ambayo bado yanasubiri"
   },
   "article.record-activity.title": {
    "sourceHash": "ac01615b8c1c",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Rekodi mazoezi yako"
+   "text": "Rekodi shughuli yako"
   },
   "article.renew-pass.title": {
    "sourceHash": "66cf54677eef",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Huisha pasi yako"
+   "text": "Lipia pasi yako tena"
   },
   "article.report-problem-gym.title": {
    "sourceHash": "afee63d0ee5d",
@@ -832,14 +833,14 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Mipango ya mazoezi kutoka kwa Trainer Binafsi wako"
+   "text": "Mipango ya mazoezi kutoka kwa trainer wako"
   },
   "article.upgrade-pass.title": {
    "sourceHash": "2cf884a259e5",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Pandisha daraja la pasi yako"
+   "text": "Boresha pasi yako"
   },
   "article.vendor-add-product.title": {
    "sourceHash": "6cf461a252d8",
@@ -860,7 +861,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Hujapata namba ya uthibitisho au kiungo"
+   "text": "Hujapata msimbo au kiungo cha uthibitisho"
   },
   "article.what-is-a-pass.title": {
    "sourceHash": "4a72abba05ca",
@@ -895,7 +896,7 @@
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Nawezaje kuwa Trainer Binafsi kwenye FitFlex?"
+   "text": "Nawezaje kuwa trainer kwenye FitFlex?"
   },
   "article.become-vendor.question": {
    "sourceHash": "4d7a6f2d0042",
@@ -909,7 +910,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Nawezaje kuweka nafasi ya kipindi na Trainer Binafsi?"
+   "text": "Nawezaje kuweka kipindi na trainer?"
   },
   "article.change-language.question": {
    "sourceHash": "3575e28934c1",
@@ -937,7 +938,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Nawezaje kutumia manufaa yanayolipiwa na kampuni yangu?"
+   "text": "Nawezaje kutumia benefits zinazolipiwa na kampuni yangu?"
   },
   "article.corporate-join-company.question": {
    "sourceHash": "0e61bfca5417",
@@ -972,7 +973,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Naweza kumpa mtu mwingine nafasi yangu?"
+   "text": "Naweza kumpa mtu mwingine tiketi yangu?"
   },
   "article.find-gym.question": {
    "sourceHash": "77a053058f98",
@@ -986,7 +987,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Nawezaje kupata Trainer Binafsi?"
+   "text": "Nawezaje kupata trainer?"
   },
   "article.fitflex-app-download.question": {
    "sourceHash": "5576f319a9ad",
@@ -1028,7 +1029,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Nawezaje kujiunga na changamoto?"
+   "text": "Nawezaje kujiunga na challenge?"
   },
   "article.owner-add-staff.question": {
    "sourceHash": "4eafd520d822",
@@ -1105,14 +1106,14 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Nawezaje kurekodi mazoezi yangu?"
+   "text": "Nawezaje kurekodi shughuli yangu?"
   },
   "article.renew-pass.question": {
    "sourceHash": "c012f1ebdea0",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Nawezaje kuhuisha pasi yangu?"
+   "text": "Nawezaje kulipia pasi yangu tena?"
   },
   "article.report-problem-gym.question": {
    "sourceHash": "f1d8b8fc76d7",
@@ -1133,14 +1134,14 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Mipango ya mazoezi kutoka kwa Trainer Binafsi inafanyaje kazi?"
+   "text": "Mipango ya mazoezi kutoka kwa trainer inafanyaje kazi?"
   },
   "article.upgrade-pass.question": {
    "sourceHash": "6e0cb592f6c9",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Nawezaje kupandisha daraja la pasi yangu?"
+   "text": "Nawezaje kuboresha pasi yangu?"
   },
   "article.vendor-add-product.question": {
    "sourceHash": "f5293ab809ff",
@@ -1161,7 +1162,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Sijapata namba yangu ya uthibitisho. Nifanye nini?"
+   "text": "Sijapata msimbo wangu wa uthibitisho. Nifanye nini?"
   },
   "article.what-is-a-pass.question": {
    "sourceHash": "21e05028fe8a",
@@ -1196,287 +1197,287 @@
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Jisajili kwenye app ya FitFlex na uchague Personal Trainer. Kama tayari una akaunti ya FitFlex, tumia Become a trainer.\nKamilisha wasifu wako na kila kipengele kwenye skrini ya Verification, kisha uwasilishe kwa ajili ya ukaguzi. FitFlex hukagua taarifa na nyaraka zako na kukujulisha matokeo. Kuidhinishwa hakufanyiki kiotomatiki."
+   "text": "Jisajili kwenye app ya FitFlex na uchague \"Trainer Binafsi\". Kama tayari una akaunti ya FitFlex, gusa \"Kuwa trainer\".\nKamilisha wasifu wako na kila kipengele kwenye skrini ya \"Uthibitisho\", kisha utume ili FitFlex ikague. FitFlex itakagua taarifa na nyaraka zako, kisha itakujulisha matokeo. Kutuma maombi hakumaanishi kuwa umekubaliwa."
   },
   "article.become-vendor.answer": {
    "sourceHash": "1a2f4149599e",
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Jisajili kwenye app ya FitFlex na uchague Fitness Vendor. Kama tayari una akaunti ya FitFlex, tumia Open a store.\nKamilisha kila kipengele kwenye skrini ya Verification na uwasilishe kwa ajili ya ukaguzi. FitFlex hukagua taarifa na nyaraka zako na kukujulisha matokeo. Kuidhinishwa hakufanyiki kiotomatiki.\nUnaweza kuongeza bidhaa zako wakati unasubiri. Zitaonekana dukani mara uthibitisho wako utakapoidhinishwa."
+   "text": "Jisajili kwenye app ya FitFlex na uchague \"Muuzaji wa Bidhaa za Mazoezi\". Kama tayari una akaunti ya FitFlex, gusa \"Fungua duka\".\nKamilisha kila kipengele kwenye skrini ya \"Uthibitisho\", kisha utume ili FitFlex ikague. FitFlex itakagua taarifa na nyaraka zako, kisha itakujulisha matokeo. Kutuma maombi hakumaanishi kuwa umekubaliwa.\nUnaweza kuongeza bidhaa zako wakati unasubiri. Zitaonekana dukani uthibitisho wako ukikubaliwa."
   },
   "article.book-trainer.answer": {
    "sourceHash": "b33e94d16a60",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua ukurasa wa Trainer Binafsi na ubonyeze Book a session.\n1. Chagua muda unaoutaka.\n2. Kagua muhtasari wa nafasi uliyoweka na uthibitishe.\n3. Lipa.\nHadi malipo yako yathibitishwe, nafasi uliyoweka huonyesha kuwa imeombwa; vipindi vyako huthibitishwa mara malipo yanapothibitishwa. Kama muda uliouchagua umechukuliwa na mtu mwingine punde tu, chagua mwingine. Trainer Binafsi ambaye bado hajaweka bei ya kipindi hawezi kuwekewa nafasi."
+   "text": "Fungua ukurasa wa trainer na uguse \"Weka kipindi\".\n1. Chagua muda unaoutaka.\n2. Kagua muhtasari wa vipindi na uthibitishe.\n3. Lipa.\nHadi malipo yako yathibitishwe, kipindi kinaonyesha kuwa kimeombwa tu; vipindi vyako vinathibitishwa malipo yakithibitishwa. Kama mtu mwingine ametoka kuchukua muda huo, chagua mwingine. Trainer ambaye bado hajaweka bei ya kipindi hawezi kuwekewa kipindi."
   },
   "article.change-language.answer": {
    "sourceHash": "ba4610da84cf",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Bonyeza kitufe cha lugha kwenye app. Kimeandikwa Switch to Swahili au Switch to English, na app hubadilika papo hapo. Pia unachagua lugha mara ya kwanza unapofungua app. Chaguo lako huhifadhiwa kwenye simu yako."
+   "text": "Gusa kitufe cha lugha kwenye app. App ikiwa kwa Kiswahili kimeandikwa \"Badilisha lugha iwe Kiingereza\"; ikiwa kwa English kimeandikwa \"Switch to Swahili\". App inabadilika papo hapo. Pia unachagua lugha mara ya kwanza unapofungua app. Chaguo lako linahifadhiwa kwenye simu yako."
   },
   "article.checkin-how.answer": {
    "sourceHash": "ecbfea9d41e2",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Onyesha QR code yako ya FitFlex mapokezi, au skani QR code iliyo mlangoni mwa gym.\n1. Fungua Gym check-in kwenye app.\n2. Bonyeza Show my QR ili mapokezi waiskani, au bonyeza Scan gym QR kisha elekeza kamera yako kwenye code iliyo mlangoni.\n3. App itathibitisha kuwa umefanya check-in.\nKama umetoka kulipia pasi, QR code yako hufunguka mara malipo yanapothibitishwa. Ili kuskani, app inahitaji ruhusa ya kutumia kamera yako."
+   "text": "Onyesha QR code yako ya FitFlex mapokezi, au skani QR code iliyo mlangoni mwa gym.\n1. Fungua \"Kuingia gym\" kwenye app.\n2. Gusa \"Onyesha QR yangu\" ili mapokezi waiskani, au gusa \"Skani QR ya gym\" kisha elekeza kamera yako kwenye code iliyo mlangoni.\n3. App itathibitisha kuwa umeingia.\nKama umetoka kulipia pasi sasa hivi, QR code yako itafunguka malipo yakithibitishwa. Ili kuskani, app inahitaji ruhusa ya kutumia kamera yako."
   },
   "article.contact-support.answer": {
    "sourceHash": "36dcdea63a64",
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Bonyeza Contact support kwenye app ya FitFlex.\nTueleze kilichotokea na, inapowezekana, kilitokea lini na kwenye gym gani.\nTafadhali usitume PIN yako, nenosiri lako wala taarifa za kadi yako."
+   "text": "Gusa \"Wasiliana na msaada\" kwenye app ya FitFlex.\nTueleze kilichotokea na, kama inasaidia, kilitokea lini na kwenye gym gani.\nTafadhali usitume PIN yako, nenosiri lako wala taarifa za kadi yako."
   },
   "article.corporate-benefit-use.answer": {
    "sourceHash": "d407d0629f54",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Huhitaji kufanya jambo lolote la ziada: manufaa hutumika yenyewe unapofanya check-in kwenye gym au unapomaliza kipindi na Trainer Binafsi. Manufaa yakiisha, pasi yako mwenyewe ndiyo hutumika.\nKwa baadhi ya pasi zinazodhaminiwa, unalipa sehemu yako mara moja kabla ya kuitumia pasi kwa mwezi huo; app huonyesha kiasi.\nUnaweza kuona ulichotumia kwenye My wellness benefits. Ukurasa huohuo una What your sponsor can see, unaoeleza ni taarifa gani zinaonekana kwa taasisi yako."
+   "text": "Huhitaji kufanya chochote cha ziada: benefits zinatumika zenyewe unapofanya check-in kwenye gym au unapomaliza kipindi na trainer. Zikiisha, pasi yako mwenyewe ndiyo inatumika.\nKwa baadhi ya pasi zinazolipiwa na mdhamini, unalipa sehemu yako mara moja ndipo uweze kutumia pasi kwa mwezi huo; app inaonyesha kiasi.\nUnaweza kuona ulichotumia kwenye \"Benefits zangu za afya\". Ukurasa huohuo una \"Mdhamini wako anaona nini\", inayoeleza taarifa zako ambazo kampuni au shirika lako linaona."
   },
   "article.corporate-join-company.answer": {
    "sourceHash": "8d90671fe7e0",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua akaunti ya FitFlex, au ingia kwenye akaunti yako, kisha thibitisha barua pepe au namba ya simu ambayo taasisi yako inayo kukuhusu. Manufaa yako huongezwa mara unapoithibitisha, na huonekana kwenye My wellness benefits. Kama taasisi yako imekutumia mwaliko, unaweza pia kuukubali kwenye Invitations ndani ya app."
+   "text": "Fungua akaunti ya FitFlex, au ingia kwenye akaunti yako, kisha thibitisha barua pepe au namba ya simu yako ambayo kampuni au shirika lako linayo. Benefits zako zinaongezwa ukishathibitisha, na zinaonekana kwenye \"Benefits zangu za afya\". Kama kampuni au shirika lako limekutumia mwaliko, unaweza pia kuukubali kwenye \"Mialiko\" ndani ya app."
   },
   "article.corporate-what.answer": {
    "sourceHash": "a8368634a2a4",
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "FitFlex for Business huiwezesha taasisi, kama vile mwajiri, kuwapa watu wake manufaa ya ustawi kupitia FitFlex, kwa mfano kwenda gym na vipindi na Trainer Binafsi.\nHuanzishwa kupitia makubaliano kati ya taasisi na FitFlex, na kinachojumuishwa hutegemea makubaliano hayo.\nKama taasisi yako tayari inafanya kazi na FitFlex, app huonyesha manufaa yako kwenye \"From your employer, insurer or club\".\nIli kuuliza kuhusu makubaliano kwa ajili ya taasisi yako, wasiliana na FitFlex kupitia ukurasa wa msaada."
+   "text": "FitFlex for Business inawezesha kampuni au shirika, kwa mfano mwajiri, kuwapa watu wake benefits za mazoezi na afya kupitia FitFlex, kama kwenda gym na vipindi na trainer.\nInaanzishwa kwa makubaliano kati ya kampuni au shirika na FitFlex, na kinachojumuishwa kinategemea makubaliano hayo.\nKama kampuni au shirika lako tayari linafanya kazi na FitFlex, app inaonyesha benefits zako kwenye \"Kutoka kwa mwajiri, bima au klabu yako\".\nIli kuuliza kuhusu makubaliano kwa kampuni au shirika lako, wasiliana na FitFlex kupitia ukurasa wa msaada."
   },
   "article.create-account.answer": {
-   "sourceHash": "773fb6927ec4",
-   "sourceVersion": "batch-1.r1",
+   "sourceHash": "d3dbef93c7f5",
+   "sourceVersion": "batch-1.r3",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua app ya FitFlex na ujisajili kwa barua pepe yako au kwa Google.\n1. Chagua lugha yako.\n2. Tuambie wewe ni nani: mwanachama wa gym, mmiliki wa gym, Trainer Binafsi au muuzaji wa bidhaa za mazoezi.\n3. Bonyeza Sign up, kisha weka barua pepe yako au bonyeza Continue with Google.\n4. Kama umejisajili kwa barua pepe, fungua kiungo cha uthibitisho tunachokutumia, kisha rudi kwenye app na uendelee.\n5. Kamilisha wasifu wako.\nKujisajili kwa namba ya simu pekee bado hakupatikani."
+   "text": "Fungua app ya FitFlex na ujisajili kwa barua pepe yako au kwa Google.\n1. Chagua lugha yako.\n2. Tuambie wewe ni nani: mwanachama wa gym, mmiliki wa gym, trainer binafsi au muuzaji wa bidhaa za mazoezi.\n3. Gusa \"Jisajili\", kisha weka barua pepe yako au gusa \"Endelea na Google\".\n4. Kama umejisajili kwa barua pepe, tutakutumia msimbo (code) wa tarakimu 6. Rudi kwenye FitFlex pale ulipoanza kujisajili, weka msimbo huo hapo, kisha weka PIN yako.\n5. Kamilisha wasifu wako.\nKujisajili kwa namba ya simu pekee bado hakupatikani."
   },
   "article.event-results.answer": {
    "sourceHash": "8c760c3b92c2",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua tukio kwenye app na uangalie Your result. Matokeo huonekana mara mwandaaji anapoyachapisha. Kama ulimaliza na huoni matokeo yako, muulize mwandaaji."
+   "text": "Fungua tukio kwenye app na uangalie \"Matokeo yako\". Matokeo yanaonekana mwandaaji akishayachapisha. Kama ulimaliza na huoni matokeo yako, muulize mwandaaji."
   },
   "article.event-transfer.answer": {
    "sourceHash": "88b6376aecb1",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Ndiyo, kama wewe ndiye uliyenunua nafasi hiyo na bado haijachukuliwa.\n1. Fungua nafasi hiyo kwenye usajili wako wa tukio na ubonyeze Change runner.\n2. Weka taarifa za mkimbiaji mpya na uthibitishe kuwa amekupa ruhusa.\n3. Hifadhi.\nKiungo cha zamani na QR ya tiketi huacha kufanya kazi, na mkimbiaji mpya hupata kiungo kipya kwa SMS. Unaweza kubadilisha mkimbiaji mara chache tu, kama inavyoonyeshwa kwenye app, na ni kabla usajili haujafungwa. Nafasi haiwezi kubadilishwa baada ya kuchukuliwa au baada ya vifaa vyake kuchukuliwa."
+   "text": "Ndiyo, kama wewe ndiye uliyenunua tiketi hiyo na bado haijachukuliwa.\n1. Fungua tiketi hiyo kwenye usajili wako wa tukio na uguse \"Badilisha mkimbiaji\".\n2. Weka taarifa za mkimbiaji mpya na uthibitishe kuwa una ruhusa yake.\n3. Hifadhi.\nKiungo cha zamani na QR ya tiketi vitaacha kufanya kazi, na mkimbiaji mpya atapata kiungo kipya kwa SMS. Unaweza kubadilisha mkimbiaji mara chache tu (idadi inaonekana kwenye app), na kabla usajili haujafungwa. Tiketi haiwezi kubadilishwa ikishachukuliwa au vifaa vyake vya mbio vikishachukuliwa."
   },
   "article.find-gym.answer": {
    "sourceHash": "8823f0cd8617",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua orodha ya gym kwenye app na utafute kwa jina la gym au eneo ulilopo. Fungua gym ili uone taarifa zake. Alama ya Verified inaonyesha kuwa FitFlex imeithibitisha gym hiyo.\nIli kuona gym unazoweza kwenda kwa pasi ya FitFlex, fungua pasi na ubonyeze View gyms."
+   "text": "Fungua orodha ya gym kwenye app na utafute kwa jina la gym au eneo ulilopo. Fungua gym ili uone taarifa zake. Alama ya \"Imethibitishwa\" inaonyesha kuwa FitFlex imeithibitisha gym hiyo.\nIli kuona gym unazoweza kwenda kwa pasi ya FitFlex, fungua pasi na uguse \"Tazama gym\"."
   },
   "article.find-trainer.answer": {
    "sourceHash": "ca773118f566",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Bonyeza Find a trainer kwenye app. Unaweza kutafuta kwenye orodha ya Trainer Binafsi, na ukurasa wa gym pia huonyesha Trainer Binafsi waliopo kwenye gym hiyo. Fungua Trainer Binafsi ili uone wasifu wake."
+   "text": "Gusa \"Tafuta trainer\" kwenye app. Unaweza kutafuta kwenye orodha ya ma-trainer, na ukurasa wa gym pia unaonyesha ma-trainer wa gym hiyo. Fungua trainer ili uone wasifu wake."
   },
   "article.fitflex-app-download.answer": {
    "sourceHash": "684640132c94",
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Android: FitFlex ipo Google Play. Tafuta \"Fitflex Af\" kwenye Play Store kwenye simu yako na uisakinishe.\niPhone: app ya FitFlex bado haipo kwenye App Store. Inafanyiwa majaribio, na ni wajaribuji walioalikwa pekee wanaoweza kusakinisha toleo la majaribio."
+   "text": "Android: FitFlex ipo Google Play. Tafuta \"Fitflex Af\" kwenye Play Store kwenye simu yako na uipakue.\niPhone: app ya FitFlex bado haipo kwenye App Store. Bado inajaribiwa, na walioalikwa kujaribu pekee ndio wanaoweza kupakua toleo la majaribio."
   },
   "article.gym-badges.answer": {
    "sourceHash": "7926ea1db55c",
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Alama ya Verified inaonyesha kuwa FitFlex imeithibitisha gym hiyo.\nPeke yake haikuambii kuwa gym hiyo inakubali pasi za FitFlex, wala kuwa pasi yako inaweza kutumika hapo. Ili kuona unaweza kutumia pasi yako wapi, fungua orodha ya gym za pasi yako kwenye app."
+   "text": "Alama ya \"Imethibitishwa\" inaonyesha kuwa FitFlex imeithibitisha gym hiyo.\nAlama hiyo peke yake haimaanishi kuwa gym inakubali pasi za FitFlex, wala kuwa pasi yako inaweza kutumika hapo. Ili kuona unaweza kutumia pasi yako wapi, fungua orodha ya gym za pasi yako kwenye app."
   },
   "article.gym-reviews.answer": {
    "sourceHash": "c9c7db7a1c43",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Wanachama waliofanya check-in kwenye gym wanaweza kuipa alama na kuandika maoni mafupi. Fanya check-in kwenye gym kwanza, kisha fungua gym hiyo na ubonyeze Write a review. Unaweza kufuta maoni yako baadaye; alama uliyotoa huondolewa kwenye wastani. Kama umechagua jina la mtumiaji, watu wengine huliona hilo badala ya jina lako."
+   "text": "Mwanachama aliyefanya check-in kwenye gym anaweza kuipa alama na kuandika maoni mafupi. Fanya check-in kwenye gym kwanza, kisha fungua gym hiyo na uguse \"Andika maoni\". Unaweza kufuta maoni yako baadaye; alama yako itaondolewa kwenye wastani. Kama umechagua jina la mtumiaji, watu wengine wanaona jina hilo badala ya jina lako."
   },
   "article.gyms-for-my-tier.answer": {
    "sourceHash": "6735b9ed7932",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua pasi yako, au pasi unayofikiria kununua, na ubonyeze View gyms. Orodha huonyesha gym unazoweza kwenda kwa pasi hiyo. Ni gym zinazofanya kazi pekee ndizo huorodheshwa, na pasi ya daraja la juu hujumuisha gym za pasi zilizo chini yake. Kama orodha ni tupu, bado hakuna gym zinazofanya kazi kwa pasi hiyo."
+   "text": "Fungua pasi yako, au pasi unayofikiria kununua, na uguse \"Tazama gym\". Orodha inaonyesha gym unazoweza kwenda kwa pasi hiyo. Gym zinazofanya kazi tu ndizo zinaonekana, na pasi ya juu inajumuisha gym za pasi zilizo chini yake. Kama orodha haina kitu, bado hakuna gym zinazofanya kazi kwa pasi hiyo."
   },
   "article.how-fitflex-differs-from-membership.answer": {
    "sourceHash": "666f115484bb",
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Uanachama wa kawaida wa gym ni wa gym moja. Pasi ya FitFlex ni ya mtandao wa gym: inakuwezesha kwenda kwenye gym shiriki zinazokubali pasi yako, bila kujiunga na kila moja.\nSi kila gym inakubali kila pasi. App huonyesha gym unazoweza kwenda kwa pasi yako.\nPasi ya FitFlex haijihuishi yenyewe: unalipa tena ukiwa tayari."
+   "text": "Uanachama wa kawaida wa gym ni wa gym moja. Pasi ya FitFlex ni ya mtandao wa gym nyingi: inakuwezesha kwenda kwenye gym washirika zinazokubali pasi yako, bila kujiunga na kila moja.\nSi kila gym inakubali kila pasi. App inaonyesha gym unazoweza kwenda kwa pasi yako.\nPasi ya FitFlex haijirudii yenyewe: unalipa tena ukiwa tayari."
   },
   "article.join-challenge.answer": {
    "sourceHash": "6727ded777f8",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua changamoto kwenye app na ubonyeze Join challenge. Changamoto kutoka FitFlex, kwa Trainer Binafsi wako, gym yako au kampuni yako huonekana kwenye orodha yako ya changamoto. Changamoto iliyositishwa kwa muda haipokei watu wapya kwa sasa."
+   "text": "Fungua challenge kwenye app na uguse \"Jiunge na challenge\". Challenge kutoka FitFlex, kwa trainer wako, gym yako au kampuni yako zinaonekana kwenye orodha yako ya challenge. Challenge iliyositishwa kwa muda haipokei watu wapya kwa sasa."
   },
   "article.owner-add-staff.answer": {
-   "sourceHash": "0e45ec6619ca",
-   "sourceVersion": "batch-1.r1",
+   "sourceHash": "c627d6603a57",
+   "sourceVersion": "batch-1.r3",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua Manage staff na ubonyeze Add staff. Weka taarifa za mtu huyo, mtengenezee PIN ya kuingia yenye tarakimu 4, na uchague ni huduma zipi za mmiliki anazoweza kutumia.\nMfanyakazi anaweza kutumia huduma ulizomchagulia pekee. Unaweza kubadilisha anachoweza kutumia, au kumwondoa, wakati wowote kwenye skrini hiyohiyo."
+   "text": "Fungua \"Simamia wafanyakazi\" na uguse \"Ongeza mfanyakazi\". Weka namba ya simu au barua pepe ya mtu huyo, chagua sehemu za mmiliki anazoweza kutumia, kisha gusa \"Tuma mwaliko\".\nAtafungua FitFlex kwa kiungo (link) cha mwaliko na kujiunga kwa akaunti yake mwenyewe; wewe humwekei PIN. Mfanyakazi anaweza kutumia sehemu ulizomchagulia tu. Unaweza kubadilisha anachoweza kutumia, au kumwondoa, wakati wowote kwenye skrini hiyohiyo."
   },
   "article.owner-checkins.answer": {
    "sourceHash": "65e7e6f6633d",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua Check-ins kwenye dashibodi ya gym yako. Inaonyesha check-in za leo, za mwezi huu na za hivi karibuni zaidi, na hutenganisha ziara za wanachama wako mwenyewe na ziara zilizokuja kupitia FitFlex. Ili kumfanyia mwanachama check-in wewe mwenyewe, bonyeza Scan Member QR na uelekeze kamera kwenye code yake."
+   "text": "Fungua \"Mahudhurio\" kwenye dashibodi ya gym yako. Inaonyesha check-in za leo, za mwezi huu na za hivi karibuni, na inatenganisha ziara za wanachama wako na ziara za kupitia FitFlex. Ili kumfanyia mwanachama check-in wewe mwenyewe, gusa \"Skani QR ya Mwanachama\" na uelekeze kamera kwenye code yake."
   },
   "article.owner-join.answer": {
    "sourceHash": "da88d478c60f",
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Jisajili kwenye app ya FitFlex na uchague Gym Owner. Weka taarifa za gym yako, kamilisha kila kipengele kwenye skrini ya Verification, kisha uwasilishe kwa ajili ya ukaguzi.\nFitFlex hukagua taarifa na nyaraka zako na kukujulisha matokeo. Kuidhinishwa hakufanyiki kiotomatiki, na app hukuonyesha wakati gym yako bado haijaidhinishwa."
+   "text": "Jisajili kwenye app ya FitFlex na uchague \"Mmiliki wa Gym\". Weka taarifa za gym yako, kamilisha kila kipengele kwenye skrini ya \"Uthibitisho\", kisha utume ili FitFlex ikague.\nFitFlex itakagua taarifa na nyaraka zako, kisha itakujulisha matokeo. Kutuma maombi hakumaanishi kuwa umekubaliwa, na app inakuonyesha wakati gym yako bado haijaidhinishwa."
   },
   "article.owner-kyc.answer": {
    "sourceHash": "b1d8bceb736e",
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Skrini ya Verification kwenye app inaorodhesha kile ambacho gym yako inatakiwa kuwasilisha. Weka kila nyaraka kama picha inayoonekana vizuri au PDF, isiyozidi MB 10, pembe zote zikionekana na bila kitu kilichofunikwa.\nKila kipengele kikikamilika, wasilisha kwa ajili ya ukaguzi. FitFlex ikihitaji taarifa zaidi, app itakuomba urekebishe vipengele husika na uwasilishe tena."
+   "text": "Skrini ya \"Uthibitisho\" kwenye app ina orodha ya vitu ambavyo gym yako inatakiwa kutuma. Weka kila nyaraka kama picha inayoonekana vizuri au PDF, isiyozidi MB 10, pembe zote zionekane na kusiwe na kitu kilichofunikwa.\nKila kipengele kikikamilika, tuma ili FitFlex ikague. FitFlex ikihitaji taarifa zaidi, app itakuomba urekebishe vipengele husika na utume tena."
   },
   "article.owner-photos.answer": {
    "sourceHash": "0d0f4df371d3",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua Home photo and logo kwenye mipangilio yako na uongeze au ubadilishe picha. Huonekana kwenye ukurasa wako wa mwanzo papo hapo. FitFlex hukagua picha mpya na inaweza kuiondoa picha inayokiuka kanuni za picha zinazoonyeshwa kwenye skrini hiyo; tutakueleza sababu."
+   "text": "Fungua \"Picha ya mwanzo na nembo\" kwenye mipangilio yako, kisha ongeza au badilisha picha. Inaonekana kwenye Home yako papo hapo. FitFlex inakagua picha mpya na inaweza kuondoa picha inayovunja kanuni za picha zilizo kwenye skrini hiyo; tutakueleza sababu."
   },
   "article.partner-vs-listed-gym.answer": {
    "sourceHash": "b3f5c401d8b7",
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Gym shiriki ya FitFlex inashiriki kwenye FitFlex: unaweza kufanya check-in hapo kwa pasi ya FitFlex ambayo gym hiyo inaikubali.\nGym iliyoorodheshwa huonyeshwa kwa taarifa tu. Kuorodheshwa hakumaanishi kuwa unaweza kutumia pasi ya FitFlex au kufanya check-in hapo.\nHata kwenye gym shiriki, si kila pasi inakubaliwa. App huonyesha gym unazoweza kwenda kwa pasi yako.\nAlama ya Verified inaonyesha kuwa FitFlex imeithibitisha gym hiyo. Peke yake haikuambii kuwa gym hiyo inashiriki wala kuwa pasi yako inakubaliwa hapo."
+   "text": "Gym mshirika wa FitFlex inashiriki kwenye FitFlex: unaweza kufanya check-in hapo kwa pasi ya FitFlex ambayo gym hiyo inaikubali.\nGym iliyoorodheshwa inaonyeshwa kwa taarifa tu. Kuwa kwenye orodha hakumaanishi kuwa unaweza kutumia pasi ya FitFlex au kufanya check-in hapo.\nHata kwenye gym mshirika, si kila pasi inakubaliwa. App inaonyesha gym unazoweza kwenda kwa pasi yako.\nAlama ya \"Imethibitishwa\" inaonyesha kuwa FitFlex imeithibitisha gym hiyo. Alama hiyo peke yake haimaanishi kuwa gym hiyo ni mshirika wala kuwa pasi yako inakubaliwa hapo."
   },
   "article.pass-expiry.answer": {
    "sourceHash": "5ac1652e5049",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Pasi yako huisha tarehe ya mwisho iliyoonyeshwa juu yake. Hakuna kinachojihuisha chenyewe na hakuna malipo yanayokatwa kiotomatiki.\nUkitumia ziara zote zilizo kwenye pasi yako kabla ya tarehe hiyo, app huonyesha kuwa hakuna ziara zilizobaki. Ili kuendelea kwenda gym kupitia FitFlex, chagua pasi na ulipe tena."
+   "text": "Pasi yako inaisha tarehe ya mwisho iliyoandikwa kwenye pasi. Haijirudii yenyewe, na hakuna pesa inayokatwa yenyewe.\nUkimaliza ziara zote za pasi yako kabla ya tarehe hiyo, app inaonyesha kuwa hakuna ziara zilizobaki. Ili kuendelea kwenda gym kupitia FitFlex, chagua pasi na ulipe tena."
   },
   "article.pass-pending.answer": {
    "sourceHash": "ffda119e4d80",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Inamaanisha bado tunathibitisha malipo yako. QR yako ya check-in hufunguka mara malipo yanapothibitishwa.\nWakati malipo yanakaguliwa huwezi kununua pasi nyingine. Unaweza kufungua View payment kwenye pasi yako ili kuyaona. Kama pesa imeshatoka kwenye akaunti yako, usilipe tena: bonyeza Contact support kwenye app."
+   "text": "Inamaanisha bado tunathibitisha malipo yako. QR yako ya check-in inafunguka malipo yakithibitishwa.\nWakati malipo yanakaguliwa huwezi kununua pasi nyingine. Unaweza kufungua \"Angalia malipo\" kwenye pasi yako ili kuyaona. Kama pesa imeshatoka kwenye akaunti yako, usilipe tena: gusa \"Wasiliana na msaada\" kwenye app."
   },
   "article.payment-failed.answer": {
    "sourceHash": "925f3ead0319",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Cha kufanya kinategemea kile app inachoonyesha.\n- Payment did not go through: app inakuambia hakuna pesa iliyochukuliwa. Unaweza kujaribu tena.\n- The payment request has ended: ombi halikuidhinishwa kwenye simu yako, au muda wake uliisha. Unaweza kutuma ombi tena.\n- Still waiting: usianzishe malipo ya pili. Kama uliyaidhinisha, mpango wako utasasishwa muda mfupi ujao.\n- We received your payment: yanahitaji kukaguliwa na timu yetu. Huhitaji kulipa tena.\nKama pesa imeshatoka kwenye akaunti yako na app haionyeshi malipo hayo, usilipe tena: bonyeza Contact support kwenye app."
+   "text": "Cha kufanya kinategemea kile app inachoonyesha.\n- \"Malipo hayakukamilika\": app inakuambia hakuna pesa iliyokatwa. Unaweza kujaribu tena.\n- \"Ombi la malipo limeisha\": ombi halikukubaliwa kwenye simu yako, au muda wake uliisha. Unaweza kutuma ombi tena.\n- \"Bado tunasubiri\": usianzishe malipo mengine. Kama umeshakubali malipo, mpango wako utasasishwa baada ya muda mfupi.\n- \"Tumepokea malipo yako\": timu yetu inahitaji kuyakagua. Huhitaji kulipa tena.\nKama pesa imeshatoka kwenye akaunti yako na app haionyeshi malipo hayo, usilipe tena: gusa \"Wasiliana na msaada\" kwenye app."
   },
   "article.payment-pending.answer": {
    "sourceHash": "2586fb3e2702",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Inamaanisha malipo bado hayajathibitishwa. Usianzishe malipo ya pili.\n- Kama uliombwa kuidhinisha malipo kwenye simu yako, yaidhinishe hapo; ukurasa kwenye app hujisasisha wenyewe.\n- Kama app inasema bado inasubiri na umeshaidhinisha malipo, mpango wako utasasishwa muda mfupi ujao. Unaweza kufunga ukurasa.\n- Kama app inasema tumepokea malipo yako na yanahitaji kukaguliwa na timu yetu, huhitaji kulipa tena.\nKama pesa imetoka kwenye akaunti yako na hakuna kinachobadilika, usilipe tena: bonyeza Contact support kwenye app."
+   "text": "Inamaanisha malipo bado hayajathibitishwa. Usianzishe malipo mengine.\n- Kama uliombwa kukubali malipo kwenye simu yako, yakubali hapo; ukurasa kwenye app unajisasisha wenyewe.\n- Kama app inasema \"Bado tunasubiri\" na umeshakubali malipo, mpango wako utasasishwa baada ya muda mfupi. Unaweza kufunga ukurasa.\n- Kama app inasema \"Tumepokea malipo yako\" na timu yetu inahitaji kuyakagua, huhitaji kulipa tena.\nKama pesa imetoka kwenye akaunti yako na hakuna kinachobadilika, usilipe tena: gusa \"Wasiliana na msaada\" kwenye app."
   },
   "article.record-activity.answer": {
    "sourceHash": "02bd697b5b30",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua Activity kwenye app na ubonyeze Log activity, kisha eleza ulichofanya na uhifadhi.\nIli kurekodi mbio wakati unakimbia, fungua Run na ubonyeze Start. Unaweza kufunga skrini yako; mbio huendelea kurekodiwa, na simu yako huonyesha taarifa wakati huo. Bonyeza Finish, zikague, kisha uzihifadhi au uzifute. Kurekodi mbio kunahitaji ruhusa ya kutumia eneo ulilopo.\nUnaweza pia kuwasha kuhesabu hatua. FitFlex husoma kihesabu hatua cha simu yako na kuongeza hatua za kila siku kwenye mazoezi yako; ukizima, kuhesabu husimama.\nBaada ya kwenda gym unaweza pia kurekodi ulichofanya ukiwa huko."
+   "text": "Fungua \"Shughuli\" kwenye app na uguse \"Rekodi shughuli\", kisha eleza ulichofanya na uhifadhi.\nIli kurekodi mbio wakati unakimbia, fungua \"Mbio\" na uguse \"Anza\". Unaweza ku-lock simu yako; mbio zinaendelea kurekodiwa, na simu yako inaonyesha notification wakati huo. Gusa \"Maliza\", zikague, kisha uzihifadhi au uzifute. Kurekodi mbio kunahitaji ruhusa ya kujua mahali ulipo.\nUnaweza pia kuwasha kuhesabu hatua. FitFlex inasoma kihesabu hatua cha simu yako na kuongeza hatua za kila siku kwenye shughuli zako; ukizima, kuhesabu kunasimama.\nBaada ya kwenda gym unaweza pia kurekodi ulichofanya ukiwa huko."
   },
   "article.renew-pass.answer": {
    "sourceHash": "e61699408c71",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Chagua pasi kwenye app na ulipe tena. Hakuna kinachojihuisha chenyewe na hakuna malipo yanayokatwa kiotomatiki.\nPasi yako inapokaribia kuisha au imeshaisha, app huonyesha hilo kwenye pasi yako pamoja na kitufe cha Pay again. Ukilipia pasi inayofuata kabla ya ile ya sasa kuisha, app huonyesha tarehe ambayo pasi inayofuata itaanza."
+   "text": "Chagua pasi kwenye app na ulipe tena. Pasi haijirudii yenyewe, na hakuna pesa inayokatwa yenyewe.\nPasi yako ikikaribia kuisha au ikiisha, app inaonyesha hilo kwenye pasi yako pamoja na kitufe cha \"Lipa tena\". Ukilipia pasi inayofuata kabla ya hii ya sasa kuisha, app inaonyesha tarehe ambayo pasi inayofuata itaanza."
   },
   "article.report-problem-gym.answer": {
    "sourceHash": "6d3c81759d85",
    "sourceVersion": "wave-1.r0",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Bonyeza Contact support kwenye app ya FitFlex na utueleze.\nInasaidia ukiweka:\n- jina la gym na mahali ilipo\n- tarehe uliyokwenda\n- maelezo mafupi ya kilichotokea\nTafadhali usiweke PIN yako, nenosiri lako wala taarifa za kadi yako."
+   "text": "Gusa \"Wasiliana na msaada\" kwenye app ya FitFlex na utueleze.\nInasaidia ukiweka:\n- jina la gym na mahali ilipo\n- tarehe uliyokwenda\n- maelezo mafupi ya kilichotokea\nTafadhali usiweke PIN yako, nenosiri lako wala taarifa za kadi yako."
   },
   "article.shop-order-track.answer": {
    "sourceHash": "f68bb593c328",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua My orders dukani na ubonyeze oda husika. Order progress huonyesha imefikia wapi: Pending, Accepted, Being prepared, Packed, kisha On the way au Ready for pickup, na Delivered. Oda yako hupelekwa kwa muuzaji mara malipo yako yanapothibitishwa."
+   "text": "Fungua \"Oda zangu\" dukani na uguse oda hiyo. \"Hatua za oda\" inaonyesha imefikia wapi: \"Inasubiri\", \"Imekubaliwa\", \"Inaandaliwa\", \"Imefungashwa\", kisha \"Iko njiani\" au \"Iko tayari kuchukuliwa\", na \"Imefikishwa\". Oda yako inakwenda kwa muuzaji malipo yako yakithibitishwa."
   },
   "article.trainer-plans.answer": {
    "sourceHash": "43dd9f3a7a2d",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Trainer Binafsi wako anaweza kukuandalia mpango na kukutumia kwenye app. Hakuna kinachobadilika hadi uukubali.\nMpango ukifika, bonyeza Take a look, kisha Accept plan au No thanks. Ukiukubali, unakuwa mpango wako na vipindi vyake vinakuwa mazoezi yako. Trainer Binafsi wako anaweza kuuondoa mpango au kukutumia mpya kabla hujajibu."
+   "text": "Trainer wako anaweza kukuandalia mpango na kukutumia kwenye app. Hakuna kinachobadilika hadi uukubali.\nMpango ukifika, gusa \"Uangalie\", kisha \"Kubali mpango\" au \"Hapana, asante\". Ukiukubali, unakuwa mpango wako na vipindi vyake vinakuwa mazoezi yako. Trainer wako anaweza kuuondoa mpango au kukutumia mpya kabla hujajibu."
   },
   "article.upgrade-pass.answer": {
    "sourceHash": "2548284df985",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua pasi yako kwenye app, chagua mpango wa daraja la juu zaidi na ulipe tofauti inayoonyeshwa.\nUnalipa tofauti pekee. Mpango wako mpya huisha tarehe ileile ya mpango wako wa sasa, na ziara ulizokwisha kutumia bado zinahesabika. Kupandishwa daraja huanza mara malipo yako yanapothibitishwa.\nUnaweza kupandisha daraja wakati mpango wako wa sasa unaendelea tu. Kama unakaribia kuisha, unaweza pia kusubiri na kuchagua mpango wa juu zaidi utakapolipa tena. Kama tayari uko kwenye mpango wa juu kabisa, hakuna wa kupandia."
+   "text": "Fungua pasi yako kwenye app, chagua mpango wa juu zaidi na ulipe tofauti inayoonyeshwa.\nUnalipa tofauti tu. Mpango wako mpya unaisha tarehe ileile ya mpango wako wa sasa, na ziara ulizotumia bado zinahesabiwa. Mpango mpya unaanza malipo yako yakithibitishwa.\nUnaweza kuboresha tu wakati mpango wako wa sasa bado unaendelea. Kama unakaribia kuisha, unaweza pia kusubiri na kuchagua mpango wa juu zaidi utakapolipa tena. Kama tayari uko kwenye mpango wa juu kabisa, hakuna mwingine wa juu yake."
   },
   "article.vendor-add-product.answer": {
    "sourceHash": "40a11c26242d",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Kwenye zana zako za muuzaji, bonyeza Add product, jaza taarifa za bidhaa na uhifadhi."
+   "text": "Kwenye sehemu yako ya muuzaji kwenye app, gusa \"Ongeza bidhaa\", jaza taarifa za bidhaa na uhifadhi."
   },
   "article.vendor-orders.answer": {
    "sourceHash": "19aa06ffe4a1",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Fungua oda zako kwenye zana zako za muuzaji. Oda hukufikia mara malipo ya mwanachama yanapothibitishwa; hadi hapo huonyesha kuwa inasubiri uthibitisho wa malipo. Kisha isogeze oda kwenye hatua zake kadri unavyoishughulikia: Accepted, Being prepared, Packed, kisha On the way au Ready for pickup, na Delivered. Mwanachama huona kila hatua."
+   "text": "Fungua oda zako kwenye sehemu yako ya muuzaji kwenye app. Oda inakufikia malipo ya mwanachama yakithibitishwa; kabla ya hapo inaonyesha \"Inasubiri uthibitisho wa malipo\". Kisha isogeze oda hatua kwa hatua unavyoishughulikia: \"Imekubaliwa\", \"Inaandaliwa\", \"Imefungashwa\", kisha \"Iko njiani\" au \"Iko tayari kuchukuliwa\", na \"Imefikishwa\". Mwanachama anaona kila hatua."
   },
   "article.verification-code-not-received.answer": {
    "sourceHash": "7285477755c3",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Hakikisha barua pepe au namba ya simu ni sahihi, kisha omba mpya.\n1. Kwa barua pepe, angalia kwenye kikasha chako na kwenye folda ya spam.\n2. Bonyeza Resend the link, au Send a new code. Huenda ukalazimika kusubiri kidogo kabla ya kuomba tena.\n3. Weka namba mpya kabisa uliyotumiwa. Namba ya zamani huenda imeisha muda.\n4. Kama app inasema namba nyingi mno zimeombwa, jaribu tena baadaye.\nKama bado haifiki, bonyeza Contact support kwenye app."
+   "text": "Hakikisha barua pepe au namba ya simu ni sahihi, kisha omba msimbo mpya.\n1. Kwa barua pepe, angalia kwenye inbox na kwenye folda ya spam.\n2. Gusa \"Tuma kiungo tena\", au \"Tuma msimbo mpya\". Huenda ukahitaji kusubiri kidogo kabla ya kuomba tena.\n3. Weka msimbo wa mwisho uliotumiwa. Msimbo wa zamani huenda umeisha muda.\n4. Kama app inasema misimbo mingi mno imeombwa, jaribu tena baadaye.\nKama bado haujafika, gusa \"Wasiliana na msaada\" kwenye app."
   },
   "article.what-is-a-pass.answer": {
    "sourceHash": "9a95fbdac6b8",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "Pasi ya FitFlex inakuwezesha kwenda kwenye gym washirika zinazoikubali bila kujiunga na kila gym peke yake.\nPasi ina idadi ya ziara na tarehe ya mwisho; pasi yako huonyesha umebakiwa na ziara ngapi na tarehe inayoisha. Kuna pasi kadhaa, na pasi ya daraja la juu hujumuisha gym za pasi zilizo chini yake. Hakuna kinachojihuisha chenyewe: unalipa tena ukiwa tayari.\nKabla ya kulipa, app huonyesha bei ya kila pasi na gym unazoweza kwenda kwa pasi hiyo."
+   "text": "Pasi ya FitFlex inakuwezesha kwenda kwenye gym washirika zinazoikubali bila kujiunga na kila gym peke yake.\nPasi ina idadi ya ziara na tarehe ya mwisho; pasi yako inaonyesha ziara ngapi zimebaki na tarehe inayoisha. Kuna pasi kadhaa, na pasi ya juu inajumuisha gym za pasi zilizo chini yake. Pasi haijirudii yenyewe: unalipa tena ukiwa tayari.\nKabla ya kulipa, app inaonyesha bei ya kila pasi na gym unazoweza kwenda kwa pasi hiyo."
   },
   "article.what-is-fitflex.answer": {
    "sourceHash": "7debe14306e8",
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "FitFlex Africa ni jukwaa la mazoezi na ustawi nchini Tanzania linalounganisha gym, Trainer Binafsi, maduka ya bidhaa za mazoezi, changamoto na ustawi wa wafanyakazi ndani ya app moja.\nWanachama hulitumia kutafuta gym, kufanya check-in kwa QR code, kuweka nafasi kwa Trainer Binafsi, kununua bidhaa za mazoezi na kurekodi mazoezi yao. Wamiliki wa gym, Trainer Binafsi na wauzaji wa bidhaa za mazoezi hulitumia kutoa huduma zao na kusimamia kazi zao. Waajiri na taasisi nyingine wanaweza kuwapa watu wao manufaa ya ustawi kupitia jukwaa hili.\nApp huonyesha kinachopatikana kwako."
+   "text": "FitFlex Africa ni platform ya mazoezi na afya nchini Tanzania inayounganisha gym, ma-trainer binafsi, maduka ya bidhaa za mazoezi, challenge na afya ya wafanyakazi kazini kwenye app moja.\nWanachama wanaitumia kutafuta gym, kufanya check-in kwa QR code, kuweka vipindi na ma-trainer, kununua bidhaa za mazoezi na kurekodi shughuli zao. Wamiliki wa gym, ma-trainer na wauzaji wa bidhaa za mazoezi wanaitumia kutoa huduma zao na kusimamia kazi zao. Waajiri na mashirika mengine wanaweza kuwapa watu wao benefits za mazoezi na afya kupitia FitFlex.\nApp inaonyesha kinachopatikana kwako."
   },
   "article.where-fitflex-operates.answer": {
    "sourceHash": "798f09b4913c",
@@ -1490,7 +1491,7 @@
    "sourceVersion": "batch-1.r1",
    "priority": "P2",
    "kind": "proposal",
-   "text": "FitFlex ni kwa ajili ya wanachama wa gym, wamiliki wa gym, Trainer Binafsi na wauzaji wa bidhaa za mazoezi, pamoja na taasisi zinazowapa watu wao manufaa ya ustawi.\nWanachama wa gym hutafuta gym, huweka nafasi kwa Trainer Binafsi na hununua vifaa. Wamiliki wa gym husimamia gym zao na kuungana na wanachama. Trainer Binafsi hutoa huduma zao na kusimamia wateja wao. Wauzaji wa bidhaa za mazoezi huuza vifaa vya afya na virutubisho. Mwajiri, kampuni ya bima au klabu inaweza kuwapa watu wake manufaa kupitia FitFlex."
+   "text": "FitFlex ni kwa ajili ya wanachama wa gym, wamiliki wa gym, ma-trainer binafsi na wauzaji wa bidhaa za mazoezi, pamoja na kampuni na mashirika yanayowapa watu wao benefits za mazoezi na afya.\nWanachama wa gym wanatafuta gym, wanaweka vipindi na ma-trainer na wananunua vifaa. Wamiliki wa gym wanasimamia gym zao na kuwasiliana na wanachama. Ma-trainer wanatoa huduma zao na kusimamia wateja wao. Wauzaji wanauza vifaa vya afya na virutubisho. Mwajiri, kampuni ya bima au klabu inaweza kuwapa watu wake benefits kupitia FitFlex."
   },
   "assistant.copy.noInformation": {
    "sourceHash": "fd3ae7cce4dd",

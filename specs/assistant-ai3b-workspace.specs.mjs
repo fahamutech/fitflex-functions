@@ -229,8 +229,11 @@ test('Kiswahili engineering review: generated, current, changes no draft and app
   assert.deepEqual([r.reviewed.entries, r.reviewed.workbook, r.reviewed.addedInAi3b, r.reviewed.existingHumanDrafts, r.existingHumanDraftsChanged, r.automaticallyApproved], [251, 210, 41, 59, 0, 0]);
   assert.equal(r.findings.length, r.total);
   assert.equal(r.byCheck.placeholders, 0, 'no draft lost or gained a placeholder');
+  const long = ok(await shut.ai3b.kiswahiliReview(viewer, { check: 'length' }));
+  assert.ok(long.findings.length >= 1 && long.findings.every(f => f.checks.some(c => c.check === 'length')));
+  // Since 30 December 2026 the drafts name each button as the Kiswahili app shows it.
   const labels = ok(await shut.ai3b.kiswahiliReview(viewer, { check: 'english_screen_label' }));
-  assert.ok(labels.findings.length >= 1 && labels.findings.every(f => f.checks.some(c => c.check === 'english_screen_label')));
+  assert.deepEqual([labels.findings.length, r.byCheck.english_screen_label], [0, 0], 'no draft quotes a button in English');
   assert.ok(r.findings.filter(f => f.revisedAlternative).every(f => f.revisedAlternative.status === 'suggestion_unreviewed'));
   assert.deepEqual(r.expressionRevisions.map(x => [x.id, x.changed, x.status]), [['sw-a-112', true, 'synthetic_proposed'], ['sw-a-113', true, 'synthetic_proposed']], 'applied by AI-3B.2; both are still unapproved proposals');
   assert.deepEqual([r.languageExpressions.total, r.languageExpressions.inUse, r.languageExpressions.changedByThisReview], [409, 0, 0]);
