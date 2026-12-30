@@ -55,16 +55,17 @@ test('gym owners, trainers and vendors each accept partner terms and the verific
   }
   assert.deepEqual(requiredAgreements('corporate'), []);
   assert.equal(agreementText(requiredAgreements('trainer')[0].text, 'fr').lang, 'en');
-  // The gym terms mirror the Gym Partner Agreement v2.0: step-model payouts on
-  // the gym's own rates with no commission on Pass visits, commission only on
-  // its own plans, verified payout account, messaging limits, 90-day pilot.
+  // The gym terms follow the Gym Partner Agreement v2.0: step-model payouts on
+  // the gym's own rates less the Pass discount, with no commission on top, 17%
+  // commission only on its own plans, verified payout account, messaging limits, 90-day pilot.
   const gymTerms = agreementText(requiredAgreements('gym_owner')[0].text, 'en');
-  assert.equal(gymTerms.reference, 'FFA-GPA-001 (online) v2.0');
+  assert.equal(gymTerms.reference, 'FFA-GPA-001 (online) v2.1');
   const gym = JSON.stringify(gymTerms);
   for (const phrase of [
-    'daily, weekly and monthly rates', '8 to 14 visit-days at two weekly rates', 'never exceeds your monthly rate',
-    'No commission is deducted from Pass payouts', 'by the 5th day of the following month',
-    'between 10% and 15% of the price', 'makes no payout for their visits',
+    'daily, weekly and monthly rates', '8 to 14 visit-days at two weekly Pass rates', 'never exceeds your monthly Pass rate',
+    'less the Pass discount agreed with you', 'between 20% and 25% of your own rate', 'a lower one may be agreed',
+    'No commission is deducted from Pass payouts on top of the discount', 'by the 5th day of the following month',
+    'a platform commission of 17% of the price', 'makes no payout for their visits',
     'forty-eight (48) hours', 'FitFlex will remind you', 'non-exclusive',
     'cannot choose or change your own classification', 'no more than two promotional messages a week',
     'ninety (90) days',
@@ -72,6 +73,10 @@ test('gym owners, trainers and vendors each accept partner terms and the verific
     assert.ok(gym.includes(phrase), phrase);
   }
   assert.ok(!gym.includes('less the platform commission shown in your payout statement'), 'Pass payouts carry no commission');
+  // The Swahili text gives the same numbers.
+  const gymSw = JSON.stringify(agreementText(requiredAgreements('gym_owner')[0].text, 'sw'));
+  for (const phrase of ['kamisheni ya jukwaa ya asilimia 17 ya bei', 'kati ya asilimia 20 na 25 ya kiwango chako']) assert.ok(gymSw.includes(phrase), phrase);
+  assert.ok(!gymSw.includes('asilimia 10 na 15'), 'the earlier range is gone');
 });
 
 // ── Accepting ───────────────────────────────────────────────────────────────
