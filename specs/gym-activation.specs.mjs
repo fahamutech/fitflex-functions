@@ -102,7 +102,6 @@ test('AC-02 starting needs a confirmed owner and every term; it opens nothing', 
     assert.deepEqual([out.statusCode, out.body.error, out.body.field], [400, 'invalid_field', field], `${field} ${value}`);
   }
   assert.equal((await gymRow(id)).commercialStatus, 'none');
-  refused({ statusCode: (await ownerGymService.updateGym({ owner: { id: owner, gymIds: [id] }, gymId: id, body: {} })).status, body: { error: 'gym_not_active_yet' } }, 409, 'gym_not_active_yet');
 
   const g = must(await start(id)).gym;
   assert.deepEqual([g.stage, g.terms.tier, g.terms.commissionRate, g.terms.ratePerDay, g.terms.perVisitRate], ['setup', 'midtier', 12, 10000, 8000]);
@@ -117,6 +116,45 @@ test('AC-02 starting needs a confirmed owner and every term; it opens nothing', 
   const after2 = await gymRow(id);
   assert.deepEqual([after2.amenities, after2.tier, after2.commercialStatus, after2.status], [['Showers'], 'midtier', 'onboarding', 'pending_verification']);
   refused(await start(id), 409, 'already_started');
+});
+
+// What the owner app's gym form sends: the whole form, whatever was changed.
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWOQr7ICAAGPANREi4XaAAAAAElFTkSuQmCC';
+const form = (row, over = {}) => ({
+  name: row.name, location: row.location, tier: 'standard', ratePerDay: 0, ratePerWeek: 0, ratePerMonth: 0, perVisitRate: 0, venueType: 'physical', accessMode: 'paid_visit',
+  images: [], thumbnails: [], classes: [], trainerPass: { enabled: false, options: { daily: 0, weekly: 0, monthly: 0 } }, ...over,
+});
+
+test('AC-02b once the claim is approved the owner adds photos and prices, before staff start; the listing stays as it is', async () => {
+  const { id, owner } = await claimed(); const as = { id: owner, gymIds: [id] };
+  const before = await gymRow(id); const { listing: listed } = must(await call(directory.adminDirectoryGet, SUPERVISOR, { id }));
+  const saved = await ownerGymService.updateGym({ owner: as, gymId: id, body: form(before, { images: [PNG], thumbnails: [PNG], equipment: ['Racks'], ratePerDay: 10000, ratePerMonth: 150000, perVisitRate: 10000, tier: 'premium', commissionRate: 1, status: 'active' }) });
+  assert.equal(saved.error, undefined, JSON.stringify(saved)); assert.deepEqual(saved.notSaved, []);
+  const row = await gymRow(id);
+  assert.deepEqual([row.images, row.equipment, Number(row.ratePerDay), row.ratePerWeek, Number(row.ratePerMonth)], [[PNG], ['Racks'], 10000, null, 150000]);
+  for (const k of ['commercialStatus', 'status', 'ownershipStatus', 'listingVisibility', 'tier', 'commissionRate', 'perVisitRate', 'name', 'location', 'amenities', 'operatingHours']) assert.deepEqual(row[k], before[k], k);
+  assert.equal(await may(id), 'directory_only'); assert.equal(await may(id, GYM_PURPOSES.DIRECT_PLAN), 'directory_only');
+  // The owner's photos are not put on the public listing.
+  assert.deepEqual(must(await call(directory.adminDirectoryGet, SUPERVISOR, { id })).listing.photos, listed.photos);
+  // A changed public detail is named, not saved, and does not lose the photo sent with it.
+  const kept = await ownerGymService.updateGym({ owner: as, gymId: id, body: form(before, { name: 'Another name', images: [PNG, PNG], thumbnails: [PNG, PNG], ratePerDay: 10000, coordinates: { lat: -6.1, lng: 39.2 } }) });
+  assert.deepEqual(kept.notSaved, ['name', 'coordinates']);
+  const after2 = await gymRow(id);
+  assert.deepEqual([after2.name, after2.images.length, after2.ratePerMonth], [before.name, 2, null]);
+  for (const bad of [-1, 10.5, 'x', 10_000_001]) assert.deepEqual(await ownerGymService.updateGym({ owner: as, gymId: id, body: { ratePerDay: bad } }), { error: 'invalid_field', status: 400, field: 'ratePerDay' });
+  assert.equal((await ownerGymService.updateGym({ owner: as, gymId: id, body: { images: ['https://elsewhere.example/a.png'] } })).error, 'invalid_media_src');
+  // Staff see the owner's prices, and the terms they set are what counts.
+  assert.deepEqual((await view(id)).ownerPrices, { ratePerDay: 10000, ratePerWeek: null, ratePerMonth: null }); assert.equal((await view(id)).terms, null);
+  const g = must(await start(id, { ...TERMS, ratePerDay: 12000 })).gym;
+  assert.deepEqual([g.terms.ratePerDay, g.terms.perVisitRate, g.ownerPrices], [12000, 8000, null]);
+  assert.equal((await gymRow(id)).images.length, 2);
+});
+
+test('AC-02c only a confirmed owner: not another owner, and not while the claim is still open', async () => {
+  const { id, owner } = await claimed();
+  assert.deepEqual(await ownerGymService.updateGym({ owner: { id: uid('own'), gymIds: [] }, gymId: id, body: { ratePerDay: 5000 } }), { error: 'not_your_gym', status: 403 });
+  await db('Gym').where({ id }).update({ ownershipStatus: 'claim_pending' }); await gyms.refreshByIdAsync(id);
+  assert.deepEqual(await ownerGymService.updateGym({ owner: { id: owner, gymIds: [id] }, gymId: id, body: { ratePerDay: 5000 } }), { error: 'gym_not_active_yet', status: 409 });
 });
 
 test('AC-03 activating is refused with the list of what is missing, from here and from the older state route', async () => {

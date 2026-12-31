@@ -131,7 +131,8 @@ export const ownerUpdateGym = {
       const owner = effectiveOperator(req, await resolveRequestUser(req));
       const result = await ownerGymService.updateGym({ owner, gymId: req.params.gymId, body: req.body || {} });
       if (result.error) return res.status(result.status).json(errorBody(result));
-      res.json(withoutDirectoryFields(result.gym));
+      // A claimed listing (docs/gym-claims.md): `notSaved` names the public details FitFlex keeps until set-up starts.
+      res.json({ ...withoutDirectoryFields(result.gym), ...(result.notSaved?.length ? { notSaved: result.notSaved } : {}) });
     } catch (err) {
       console.error('[ownerUpdateGym] error:', err.message, err.meta || '');
       res.status(500).json({ error: 'update_gym_failed', detail: err.message });
