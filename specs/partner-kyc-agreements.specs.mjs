@@ -63,7 +63,7 @@ test('gym owners, trainers and vendors each accept partner terms and the verific
   const gym = JSON.stringify(gymTerms);
   for (const phrase of [
     'daily, weekly and monthly rates', '8 to 14 visit-days at two weekly Pass rates', 'never exceeds your monthly Pass rate',
-    'less the Pass discount agreed with you', 'between 20% and 25% of your own rate', 'a lower one may be agreed',
+    'less the Pass discount agreed with you', 'between 20% and 25% of your own rate', 'a lower one may be agreed', 'never exceed 75% of what the member paid',
     'No commission is deducted from Pass payouts on top of the discount', 'by the 5th day of the following month',
     'a platform commission of 17% of the price', 'makes no payout for their visits',
     'forty-eight (48) hours', 'FitFlex will remind you', 'non-exclusive',
@@ -75,7 +75,7 @@ test('gym owners, trainers and vendors each accept partner terms and the verific
   assert.ok(!gym.includes('less the platform commission shown in your payout statement'), 'Pass payouts carry no commission');
   // The Swahili text gives the same numbers.
   const gymSw = JSON.stringify(agreementText(requiredAgreements('gym_owner')[0].text, 'sw'));
-  for (const phrase of ['kamisheni ya jukwaa ya asilimia 17 ya bei', 'kati ya asilimia 20 na 25 ya kiwango chako']) assert.ok(gymSw.includes(phrase), phrase);
+  for (const phrase of ['kamisheni ya jukwaa ya asilimia 17 ya bei', 'kati ya asilimia 20 na 25 ya kiwango chako', 'hayazidi kamwe asilimia 75 ya alicholipa mwanachama']) assert.ok(gymSw.includes(phrase), phrase);
   assert.ok(!gymSw.includes('asilimia 10 na 15'), 'the earlier range is gone');
 });
 
