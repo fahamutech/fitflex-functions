@@ -15,11 +15,12 @@ Proposed values, and what a member can do with them when all visits are at one l
 | Pass | budget | maxVisits | maxLuxury | Standard | Mid-tier | Premium | Luxury |
 |---|---|---|---|---|---|---|---|
 | Basic | 16 | 30 | 1 | 16 | 8 | 4 | 1 |
-| Pro | 40 | 30 | - | 30 | 20 | 10 | 5 |
-| Premium | 96 | 30 | - | 30 | 30 | 24 | 12 |
+| Pro | 40 | 30 | 3 | 30 | 20 | 10 | 3 |
+| Premium | 96 | 30 | 6 | 30 | 30 | 24 | 6 |
 | Executive | 224 | 30 | - | 30 | 30 | 30 | 28 |
 
-After its one Luxury visit a Basic pass still gives 8 Standard visits, or 4 Mid-tier, or 2 Premium.
+With all its Luxury visits used, a pass still gives, at Standard, Mid-tier or Premium: Basic 8, 4 or 2; Pro 16, 8 or 4;
+Premium 24, 24 or 12.
 
 Basic keeps its rule of one gym a day.
 

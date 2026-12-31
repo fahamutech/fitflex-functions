@@ -7,7 +7,7 @@ import { settingsWithTiers } from './fixtures/tier-settings.mjs';
 
 const TIERS = [
   { key: 'basic', label: 'Basic', monthlyPrice: 60_000, visits: 16, gymAccess: 'standard', allGyms: { budget: 16, maxVisits: 30, maxLuxury: 1 } },
-  { key: 'pro', label: 'Pro', monthlyPrice: 150_000, visits: 18, gymAccess: 'midtier', allGyms: { budget: 40, maxVisits: 30 } },
+  { key: 'pro', label: 'Pro', monthlyPrice: 150_000, visits: 18, gymAccess: 'midtier', allGyms: { budget: 40, maxVisits: 30, maxLuxury: 3 } },
 ];
 const DAY = 86_400_000;
 const ago = d => new Date(Date.now() - d * DAY).toISOString();
@@ -59,7 +59,7 @@ test('GET /passes and the upgrade options say how many visits each level gets', 
   assert.deepEqual(basic.visitsByLevel, [{ level: 'standard', visits: 16 }, { level: 'midtier', visits: 8 }, { level: 'premium', visits: 4 }, { level: 'luxury_executive', visits: 1 }]);
   assert.deepEqual([basic.visitCap, basic.gymAccess], [16, 'luxury_executive']);
   const up = await svc.upgradeOptions('m1');
-  assert.deepEqual(up.options[0].visitsByLevel.map(l => l.visits), [30, 20, 10, 5]);
+  assert.deepEqual(up.options[0].visitsByLevel.map(l => l.visits), [30, 20, 10, 3]);
 });
 
 test('a public gym carries the level a pass visit counts as', () => {
