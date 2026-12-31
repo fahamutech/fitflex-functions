@@ -587,7 +587,10 @@ test('routes: CSV and PDF exports — headers, file names, one audit row each wi
   assert.equal((await call(vendorReportSales, as(V), { query: { format: 'pdf' } })).body.error, 'invalid_format');
   setPdfkitLoaderForTests(async () => { throw new Error('Cannot find package pdfkit'); });
   assert.deepEqual((await call(vendorReportSummary, as(V), { query: { format: 'pdf' } })).body, { error: 'pdf_unavailable' });
-  assert.equal((await call(vendorReportSales, as(V), { query: { from: '2026-01-01', to: '2026-12-31' } })).body.error, 'invalid_range', 'a future end date is refused');
+  // Two days ahead of the clock, so it stays a future date in Dar es Salaam whenever the test runs.
+  const ahead = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+  const future = (await call(vendorReportSales, as(V), { query: { from: ahead, to: ahead } })).body;
+  assert.deepEqual([future.error, future.reason], ['invalid_range', 'future'], 'a future end date is refused');
 });
 
 // ── paidAt ──────────────────────────────────────────────────────────────────
