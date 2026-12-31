@@ -381,14 +381,19 @@ export function createOperatorService({
   /**
    * Member-scans-gym mode (Tech Brief §5): the member scans the static QR
    * posted at the entrance. Same BL-012 validation and logging as a staff
-   * scan, recorded as method 'member_scanned'.
+   * scan, recorded as method 'member_scanned'. With `preview`, nothing is
+   * recorded: only what the visit would do (check-in-service probe).
    */
-  async function memberScanGym({ memberId, gymQr }) {
+  async function memberScanGym({ memberId, gymQr, preview = false }) {
     // The signed payload itself (printed before) or the https URL carrying it as ?q= (web QR). Old codes keep working.
     const claim = verifyGymQr(extractQrPayload(gymQr));
     if (!claim) return { status: 400, body: { ok: false, failure: 'invalid_gym_qr' } };
     const gym = gyms.find(g => g.id === claim.gymId);
     if (!gym) return { status: 404, body: { ok: false, failure: 'gym_not_found' } };
+    if (preview) {
+      const seen = await checkInService.probe({ memberId, gymId: gym.id });
+      return { status: seen.ok ? 200 : 409, body: { ...seen, preview: true, gym: { id: gym.id, name: gym.name, tier: gym.tier } } };
+    }
     const performed = await checkInService.perform({ memberId, gymId: gym.id, method: 'member_scanned' });
     // An idempotent repeat can return a web check-in row: strip its bookkeeping like every other response.
     const result = performed.checkin ? { ...performed, checkin: publicCheckin(performed.checkin) } : performed;

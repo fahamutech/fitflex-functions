@@ -34,7 +34,8 @@ Luxury) counts as the level its price belongs to: `passLevel` on the public gym 
 - `GET /me`: `passVisits: { visitsMade, levels: [{ level, listed, left, max, after }] }`. `after` is what each level is
   left with once one visit is made at that level. `visitCap - visitsUsed` stays right for older apps.
 - `GET /gyms`, `GET /gyms/:id`: `passLevel`.
-- `POST /operator/verify-qr` and the browser check-in preview: `passVisits`, `passLevel` and `drops`
+- `POST /operator/verify-qr`, the browser check-in preview and `POST /me/checkins/scan` with `{ preview: true }`
+  (records nothing): `passVisits`, `passLevel` and `drops`
   (`[{ level, from, to }]`: higher levels that lose a visit if this one is made). `visitCap - visitsUsed` (and
   `visitsLeft`) is the visits left **at this gym**.
 - A recorded check-in and a `visits_exhausted` refusal: `passVisits`.
