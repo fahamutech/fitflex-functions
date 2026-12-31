@@ -176,7 +176,7 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
       if (visitCapOf(row) === null) return bad(tier, 'visits', { hint: '-1 for unlimited, or a whole number above 0' });
       if (!PASS_GYM_ACCESS.includes(row.gymAccess)) return bad(tier, 'gymAccess', { allowed: PASS_GYM_ACCESS });
       if (passPlanOf(row) === false) {
-        return bad(tier, 'allGyms', { hint: `budget ${PASS_BUDGET_MIN} to ${PASS_BUDGET_MAX} and maxVisits 1 to ${PASS_MAX_VISITS_LIMIT}, whole numbers` });
+        return bad(tier, 'allGyms', { hint: `budget ${PASS_BUDGET_MIN} to ${PASS_BUDGET_MAX} and maxVisits 1 to ${PASS_MAX_VISITS_LIMIT}, whole numbers; maxLuxury 1 to ${PASS_MAX_VISITS_LIMIT} or absent` });
       }
     }
     // Same effect as an empty list: every row switched off (active/enabled false).

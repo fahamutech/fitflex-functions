@@ -6,8 +6,9 @@
 // see how many times a pass still opens each level ("Luxury 2 times, or Standard 16 times"), which is all
 // `passVisitSummary` returns.
 //
-// The plan of a tier is its Settings row's `allGyms: { budget, maxVisits }`. A tier without one, or the switch off,
-// keeps the older rule (gymAccess + visits).
+// The plan of a tier is its Settings row's `allGyms: { budget, maxVisits, maxLuxury? }`. A tier without one, or the switch
+// off, keeps the older rule (gymAccess + visits). `maxLuxury` keeps Luxury from using up a pass: once it is reached, what
+// is left of the pass is for the levels below (Basic: 1 Luxury visit, and then still 8 Standard ones).
 
 /** The gym levels a FitFlex Pass opens, lowest first. */
 export const PASS_LEVELS = Object.freeze(['standard', 'midtier', 'premium', 'luxury_executive']);
@@ -38,7 +39,7 @@ export function passLevelOf(gym) {
 }
 
 /**
- * The plan in a Settings tier row: { budget, maxVisits }, null when the row has none, or false when it has one that
+ * The plan in a Settings tier row: { budget, maxVisits, maxLuxury? }, null when the row has none, or false when it has one that
  * cannot be used (never read as "no limit").
  */
 export function passPlanOf(row) {
@@ -46,8 +47,10 @@ export function passPlanOf(row) {
   if (p === undefined || p === null) return null;
   const ok = typeof p === 'object'
     && Number.isInteger(p.budget) && p.budget >= PASS_BUDGET_MIN && p.budget <= PASS_BUDGET_MAX
-    && Number.isInteger(p.maxVisits) && p.maxVisits >= 1 && p.maxVisits <= PASS_MAX_VISITS_LIMIT;
-  return ok ? Object.freeze({ budget: p.budget, maxVisits: p.maxVisits }) : false;
+    && Number.isInteger(p.maxVisits) && p.maxVisits >= 1 && p.maxVisits <= PASS_MAX_VISITS_LIMIT
+    && (p.maxLuxury === undefined || p.maxLuxury === null
+      || (Number.isInteger(p.maxLuxury) && p.maxLuxury >= 1 && p.maxLuxury <= PASS_MAX_VISITS_LIMIT));
+  return ok ? Object.freeze({ budget: p.budget, maxVisits: p.maxVisits, ...(p.maxLuxury ? { maxLuxury: p.maxLuxury } : {}) }) : false;
 }
 
 /**
@@ -55,19 +58,35 @@ export function passPlanOf(row) {
  * visit from before the switch-over counts by the gym level recorded on it.
  */
 export function visitWeight(checkin) {
-  return LEVEL_WEIGHT[checkin?.passVisit?.level] ?? LEVEL_WEIGHT[checkin?.gymTier] ?? 1;
+  return LEVEL_WEIGHT[levelOfVisit(checkin)] ?? 1;
 }
+
+const levelOfVisit = c => (LEVEL_WEIGHT[c?.passVisit?.level] ? c.passVisit.level : c?.gymTier);
+/** Luxury, and a gym dearer than Luxury: what `maxLuxury` counts. */
+const isLuxury = level => LEVEL_WEIGHT[level] >= LEVEL_WEIGHT.luxury_executive;
 
 /** Usage of a pass this cycle, from the check-ins that consumed a visit. */
 export function cycleUsageOf(consumedCheckins) {
   const rows = consumedCheckins ?? [];
-  return { visitsUsedInCycle: rows.length, budgetUsedInCycle: rows.reduce((sum, c) => sum + visitWeight(c), 0) };
+  return {
+    visitsUsedInCycle: rows.length,
+    budgetUsedInCycle: rows.reduce((sum, c) => sum + visitWeight(c), 0),
+    luxuryUsedInCycle: rows.filter(c => isLuxury(levelOfVisit(c))).length,
+  };
 }
+
+/** `usage` with the visits of `more` on top (both from cycleUsageOf). */
+export const addUsage = (usage, more) => ({
+  visitsUsedInCycle: usage.visitsUsedInCycle + more.visitsUsedInCycle,
+  budgetUsedInCycle: usage.budgetUsedInCycle + more.budgetUsedInCycle,
+  luxuryUsedInCycle: usage.luxuryUsedInCycle + more.luxuryUsedInCycle,
+});
 
 /** How many more visits at this level the plan allows after `usage`. */
 function visitsLeftAt(level, plan, usage) {
   const byBudget = Math.floor((plan.budget - usage.budgetUsedInCycle) / LEVEL_WEIGHT[level]);
-  return Math.max(0, Math.min(byBudget, plan.maxVisits - usage.visitsUsedInCycle));
+  const byLuxury = plan.maxLuxury && isLuxury(level) ? plan.maxLuxury - usage.luxuryUsedInCycle : Infinity;
+  return Math.max(0, Math.min(byBudget, plan.maxVisits - usage.visitsUsedInCycle, byLuxury));
 }
 
 export const canVisitLevel = (level, plan, usage) => visitsLeftAt(level, plan, usage) > 0;
@@ -76,7 +95,7 @@ export const canVisitLevel = (level, plan, usage) => visitsLeftAt(level, plan, u
 export const passVisitRecord = (level, plan) => ({ level, budget: plan.budget, maxVisits: plan.maxVisits });
 
 const countsAt = (plan, usage) => Object.fromEntries(COUNTED_LEVELS.map(l => [l, visitsLeftAt(l, plan, usage)]));
-const NOTHING_USED = Object.freeze({ visitsUsedInCycle: 0, budgetUsedInCycle: 0 });
+const NOTHING_USED = Object.freeze(cycleUsageOf([]));
 
 /** The catalogue view of a plan: how many visits a cycle at each level, when they are all made at that level. */
 export function visitsByLevel(plan) {
@@ -103,7 +122,7 @@ export function passVisitSummary(plan, usage) {
     levels: COUNTED_LEVELS.map(level => ({
       level, listed: level !== ABOVE_LUXURY, left: left[level], max: max[level],
       after: left[level] > 0
-        ? countsAt(plan, { visitsUsedInCycle: usage.visitsUsedInCycle + 1, budgetUsedInCycle: usage.budgetUsedInCycle + LEVEL_WEIGHT[level] })
+        ? countsAt(plan, addUsage(usage, cycleUsageOf([{ passVisit: { level } }])))
         : null,
     })),
   };

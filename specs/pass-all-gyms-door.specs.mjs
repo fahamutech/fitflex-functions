@@ -6,7 +6,7 @@ import { createOperatorService } from '../src/services/operator-service.mjs';
 import { issue, issueGymQr } from '../src/auth/qr-token.mjs';
 import { settingsWithTiers } from './fixtures/tier-settings.mjs';
 
-const TIERS = [{ key: 'basic', label: 'Basic', monthlyPrice: 60_000, visits: 16, gymAccess: 'standard', allGyms: { budget: 16, maxVisits: 30 } }];
+const TIERS = [{ key: 'basic', label: 'Basic', monthlyPrice: 60_000, visits: 16, gymAccess: 'standard', allGyms: { budget: 16, maxVisits: 30, maxLuxury: 1 } }];
 const DAY = 86_400_000;
 const ago = d => new Date(Date.now() - d * DAY).toISOString();
 const col = rows => ({ rows, find: p => rows.find(p), filter: p => rows.filter(p), findByIdAsync: async id => rows.find(r => r.id === id) ?? null, findAsync: async p => rows.find(p) ?? null, filterAsync: async p => rows.filter(p), insertAsync: async r => { rows.push(r); return r; } });
@@ -30,15 +30,16 @@ test('the scanner says the visits left at this gym and which higher level loses 
   const std = (await d.verify('std')).body;
   assert.equal(std.eligible, true);
   assert.equal(std.visitCap - std.visitsUsed, 16);
-  assert.deepEqual(std.drops.at(-1), { level: 'luxury_executive', from: 2, to: 1 });
+  assert.deepEqual(std.drops.at(-1), { level: 'premium', from: 4, to: 3 });
   const lux = (await d.verify('lux')).body;
   assert.equal(lux.eligible, true);
-  assert.equal(lux.visitCap - lux.visitsUsed, 2);
+  assert.equal(lux.visitCap - lux.visitsUsed, 1);
   const done = (await d.checkIn('lux')).body;
   assert.equal(done.ok, true);
   assert.equal('passVisit' in done.checkin, false);
   assert.deepEqual(d.checkins.rows[0].passVisit, { level: 'luxury_executive', budget: 16, maxVisits: 30 });
-  assert.equal(done.passVisits.levels.find(l => l.level === 'luxury_executive').left, 1);
+  assert.equal(done.passVisits.levels.find(l => l.level === 'luxury_executive').left, 0);
+  assert.equal((await d.verify('std')).body.passVisits.levels.find(l => l.level === 'standard').left, 8);
 });
 
 test('a member who scans the gym can look first: nothing is recorded until they check in', async () => {
@@ -46,7 +47,7 @@ test('a member who scans the gym can look first: nothing is recorded until they 
   const d = door();
   const look = await d.scan('std', true);
   assert.equal(look.status, 200);
-  assert.deepEqual(look.body.drops.at(-1), { level: 'luxury_executive', from: 2, to: 1 });
+  assert.deepEqual(look.body.drops.at(-1), { level: 'premium', from: 4, to: 3 });
   assert.equal(d.checkins.rows.length, 0);
   const go = await d.scan('std');
   assert.equal(go.body.ok, true);

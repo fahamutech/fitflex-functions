@@ -7,16 +7,19 @@ opens the levels its `gymAccess` covers and every visit counts once.
 
 Every pass opens Standard, Mid-tier, Premium and Luxury/Executive gyms. A visit to a higher level uses up more of the
 pass: 1, 2, 4 and 8, the same for every pass. A pass has a **budget** of these and a **highest number of visits** a
-cycle. Both live in the tier's Settings row: `allGyms: { "budget": 16, "maxVisits": 30 }`.
+cycle, and may have a **highest number of Luxury visits** (`maxLuxury`), so that Luxury alone never uses up the pass. They
+live in the tier's Settings row: `allGyms: { "budget": 16, "maxVisits": 30, "maxLuxury": 1 }`.
 
 Proposed values, and what a member can do with them when all visits are at one level:
 
-| Pass | budget | maxVisits | Standard | Mid-tier | Premium | Luxury |
-|---|---|---|---|---|---|---|
-| Basic | 16 | 30 | 16 | 8 | 4 | 2 |
-| Pro | 40 | 30 | 30 | 20 | 10 | 5 |
-| Premium | 96 | 30 | 30 | 30 | 24 | 12 |
-| Executive | 224 | 30 | 30 | 30 | 30 | 28 |
+| Pass | budget | maxVisits | maxLuxury | Standard | Mid-tier | Premium | Luxury |
+|---|---|---|---|---|---|---|---|
+| Basic | 16 | 30 | 1 | 16 | 8 | 4 | 1 |
+| Pro | 40 | 30 | - | 30 | 20 | 10 | 5 |
+| Premium | 96 | 30 | - | 30 | 30 | 24 | 12 |
+| Executive | 224 | 30 | - | 30 | 30 | 30 | 28 |
+
+After its one Luxury visit a Basic pass still gives 8 Standard visits, or 4 Mid-tier, or 2 Premium.
 
 Basic keeps its rule of one gym a day.
 
@@ -25,7 +28,7 @@ returns only that, and `publicCheckin` removes `passVisit` from a check-in.
 
 A gym whose day price is above its level (over 5,000 at Standard, 10,000 at Mid-tier, 20,000 at Premium, 40,000 at
 Luxury) counts as the level its price belongs to: `passLevel` on the public gym says which. Above 40,000 it is
-`above_luxury` (16), which is never listed as a level.
+`above_luxury` (16), which is never listed as a level and counts towards `maxLuxury`.
 
 ## What the API adds while it is on
 

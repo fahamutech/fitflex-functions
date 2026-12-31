@@ -152,7 +152,7 @@ export function classifyVisit(todaysCheckins, gymId) {
  * @param {Object} ctx.subscription { status, tier, expiresAt }
  * @param {Object} ctx.gym { id, tier, operatingHours }
  * @param {Array}  ctx.todaysCheckins same-day check-ins for the member
- * @param {Object} ctx.cycleUsage { visitsUsedInCycle, budgetUsedInCycle } (pass-visits cycleUsageOf)
+ * @param {Object} ctx.cycleUsage from pass-visits cycleUsageOf
  * @param {Date}   ctx.now
  * @param {Object} ctx.tierConfig the subscription tier's config from platform Settings
  *   (settingsService.getTierConfig); required for any tiered pass, else the

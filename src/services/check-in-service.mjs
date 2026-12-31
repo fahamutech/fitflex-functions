@@ -4,7 +4,7 @@
 import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, passPlanFor, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
 import { CHECKIN_STATUS, sourceForMethod, isDuplicateVisit, isDuplicateIntent } from '../shared/checkin-status.mjs';
 import { localDay } from '../shared/member-progress.mjs';
-import { cycleUsageOf, higherLevelDrops, passLevelOf, passVisitSummary } from '../shared/pass-visits.mjs';
+import { addUsage, cycleUsageOf, higherLevelDrops, passLevelOf, passVisitSummary } from '../shared/pass-visits.mjs';
 import { randomUUID } from 'node:crypto';
 import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 
@@ -232,11 +232,6 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
     const left = passVisitsAfter({ sub, homeTrainer, cycleUsage });
     return left.passVisits ? { ...left, passLevel: passLevelOf(gym) } : {};
   }
-  const withVisit = (usage, row) => {
-    const one = cycleUsageOf([row]);
-    return { visitsUsedInCycle: usage.visitsUsedInCycle + 1, budgetUsedInCycle: usage.budgetUsedInCycle + one.budgetUsedInCycle };
-  };
-
   /** The member's own entitlement (home trainer, or pass + gym + cap + hours) for this visit. */
   function validateOwn({ gym, sub, homeTrainer, todays, cycleUsage, now }) {
     return homeTrainer
@@ -325,7 +320,7 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
         throw err;
       }
       recorded(row);
-      const usageNow = row.visitConsumed ? withVisit(cycleUsage, row) : cycleUsage;
+      const usageNow = row.visitConsumed ? addUsage(cycleUsage, cycleUsageOf([row])) : cycleUsage;
       return { ok: true, checkin: row, visitNumberInCycle: row.visitNumberInCycle, ...passVisitsAfter({ sub, homeTrainer, cycleUsage: usageNow }) };
     },
 

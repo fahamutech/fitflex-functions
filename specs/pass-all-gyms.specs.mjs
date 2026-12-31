@@ -6,11 +6,11 @@ import { createSettingsService } from '../src/services/settings-service.mjs';
 import { publicCheckin } from '../src/shared/checkin-status.mjs';
 import { validateCheckIn } from '../src/shared/check-in-rules.mjs';
 import { calculateMemberSettlement } from '../src/shared/settlement-engine.mjs';
-import { PASS_LEVELS, cycleUsageOf, higherLevelDrops, passLevelOf, passPlanOf, passVisitSummary, visitsAtGym, visitsByLevel } from '../src/shared/pass-visits.mjs';
+import { PASS_LEVELS, canVisitLevel, cycleUsageOf, higherLevelDrops, passLevelOf, passPlanOf, passVisitSummary, visitsAtGym, visitsByLevel } from '../src/shared/pass-visits.mjs';
 import { memoryPlatformSettings } from './fixtures/tier-settings.mjs';
 
 const TIERS = [
-  { key: 'basic',     label: 'Basic',     monthlyPrice: 60_000,  visits: 16, gymAccess: 'standard',         allGyms: { budget: 16,  maxVisits: 30 } },
+  { key: 'basic',     label: 'Basic',     monthlyPrice: 60_000,  visits: 16, gymAccess: 'standard',         allGyms: { budget: 16,  maxVisits: 30, maxLuxury: 1 } },
   { key: 'pro',       label: 'Pro',       monthlyPrice: 150_000, visits: 18, gymAccess: 'midtier',          allGyms: { budget: 40,  maxVisits: 30 } },
   { key: 'premium',   label: 'Premium',   monthlyPrice: 250_000, visits: 24, gymAccess: 'premium',          allGyms: { budget: 96,  maxVisits: 30 } },
   { key: 'executive', label: 'Executive', monthlyPrice: 400_000, visits: 28, gymAccess: 'luxury_executive', allGyms: { budget: 224, maxVisits: 30 } },
@@ -44,14 +44,14 @@ const left = r => Object.fromEntries(r.passVisits.levels.filter(l => l.listed).m
 
 test('what each pass gives at each level (Standard, Mid-tier, Premium, Luxury)', () => {
   const got = Object.fromEntries(TIERS.map(t => [t.key, visitsByLevel(passPlanOf(t)).map(l => l.visits)]));
-  assert.deepEqual(got, { basic: [16, 8, 4, 2], pro: [30, 20, 10, 5], premium: [30, 30, 24, 12], executive: [30, 30, 30, 28] });
+  assert.deepEqual(got, { basic: [16, 8, 4, 1], pro: [30, 20, 10, 5], premium: [30, 30, 24, 12], executive: [30, 30, 30, 28] });
 });
 
-test('Basic opens a Luxury gym twice, then says what is left elsewhere', async () => {
+test('Basic opens a Luxury gym once, and the rest stays for the other levels', async () => {
   const w = world();
   const first = await w.go('lux', 1);
   assert.equal(first.ok, true);
-  assert.deepEqual(left(first), { standard: 8, midtier: 4, premium: 2, luxury_executive: 1 });
+  assert.deepEqual(left(first), { standard: 8, midtier: 4, premium: 2, luxury_executive: 0 });
   assert.deepEqual(left(await w.go('std', 2)), { standard: 7, midtier: 3, premium: 1, luxury_executive: 0 });
   const refused = await w.go('lux', 3);
   assert.equal(refused.ok, false);
@@ -64,7 +64,7 @@ test('before a check-in the member learns only about higher levels that lose a v
   const w = world();
   const p = await w.look('std', 1);
   assert.equal(p.visitsLeft, 16);
-  assert.deepEqual(p.drops, [{ level: 'midtier', from: 8, to: 7 }, { level: 'premium', from: 4, to: 3 }, { level: 'luxury_executive', from: 2, to: 1 }]);
+  assert.deepEqual(p.drops, [{ level: 'midtier', from: 8, to: 7 }, { level: 'premium', from: 4, to: 3 }]);
   assert.deepEqual((await w.look('lux', 1)).drops, []);
   await w.go('std', 1);
   // 15 left: another Standard visit takes nothing from Premium or Luxury.
@@ -83,7 +83,7 @@ test('the same gym twice in a day uses one visit; Basic stays at one gym a day',
   await w.go('lux', 1);
   const again = await w.go('lux', 1);
   assert.equal(again.idempotent, true);
-  assert.equal(left(again).luxury_executive, 1);
+  assert.deepEqual([left(again).luxury_executive, left(again).standard], [0, 8]);
   assert.equal((await w.go('std', 1)).failure, 'basic_daily_limit');
 });
 
@@ -145,14 +145,25 @@ test('switching over mid-cycle: nobody has fewer visits left than the day before
 
 test('an upgrade keeps what was used and opens the rest', async () => {
   const w = world();
-  await w.go('lux', 1); await w.go('lux', 2);
-  assert.equal((await w.go('std', 3)).failure, 'visits_exhausted');
+  await w.go('lux', 1);
+  assert.equal((await w.go('lux', 2)).failure, 'visits_exhausted');
+  for (let d = 2; d < 10; d++) assert.equal((await w.go('std', d)).ok, true);   // eight Standard visits after the Luxury one
+  assert.equal((await w.go('std', 10)).failure, 'visits_exhausted');
   w.sub.tier = 'pro';
-  assert.deepEqual(left(await w.look('lux', 3)), { standard: 24, midtier: 12, premium: 6, luxury_executive: 3 });
+  assert.deepEqual(left(await w.look('lux', 11)), { standard: 21, midtier: 12, premium: 6, luxury_executive: 3 });
+});
+
+test('a pass without a Luxury limit can spend it all there; a gym dearer than Luxury counts towards the limit', async () => {
+  const free = world({ tiers: [{ ...TIERS[0], allGyms: { budget: 16, maxVisits: 30 } }] });
+  await free.go('lux', 1);
+  assert.deepEqual(left(await free.go('lux', 2)), { standard: 0, midtier: 0, premium: 0, luxury_executive: 0 });
+  const plan = passPlanOf(TIERS[0]);
+  assert.equal(visitsAtGym(plan, { tier: 'standard', ratePerDay: 50_000 }), 1);
+  assert.equal(canVisitLevel('luxury_executive', plan, cycleUsageOf([{ gymTier: 'standard', passVisit: { level: 'above_luxury' } }])), false);
 });
 
 test('Settings refuses half a plan, and a broken one stored anyway opens nothing', async () => {
-  for (const allGyms of [{}, { budget: 7, maxVisits: 30 }, { budget: 16 }, { budget: 16, maxVisits: 0 }, { budget: 16, maxVisits: 32 }, { budget: '16', maxVisits: 30 }, true, 'x']) {
+  for (const allGyms of [{}, { budget: 7, maxVisits: 30 }, { budget: 16 }, { budget: 16, maxVisits: 0 }, { budget: 16, maxVisits: 32 }, { budget: 16, maxVisits: 30, maxLuxury: 0 }, { budget: 16, maxVisits: 30, maxLuxury: '1' }, { budget: '16', maxVisits: 30 }, true, 'x']) {
     const tiers = [{ ...TIERS[0], allGyms }, ...TIERS.slice(1)];
     const r = await settings().adminUpdate({ body: { subscriptionTiers: tiers, reason: 'Test of a broken plan' }, actorId: 'a1' });
     assert.equal(r.error, 'invalid_subscription_tier');

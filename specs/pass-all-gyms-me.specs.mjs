@@ -6,7 +6,7 @@ import { publicGym } from '../src/services/gym-service.mjs';
 import { settingsWithTiers } from './fixtures/tier-settings.mjs';
 
 const TIERS = [
-  { key: 'basic', label: 'Basic', monthlyPrice: 60_000, visits: 16, gymAccess: 'standard', allGyms: { budget: 16, maxVisits: 30 } },
+  { key: 'basic', label: 'Basic', monthlyPrice: 60_000, visits: 16, gymAccess: 'standard', allGyms: { budget: 16, maxVisits: 30, maxLuxury: 1 } },
   { key: 'pro', label: 'Pro', monthlyPrice: 150_000, visits: 18, gymAccess: 'midtier', allGyms: { budget: 40, maxVisits: 30 } },
 ];
 const DAY = 86_400_000;
@@ -27,11 +27,11 @@ afterEach(() => { delete process.env.PASS_ALL_GYMS; });
 test('GET /me: visits left at each level, and a count older apps still read right', async () => {
   on();
   const me = await service([pass], [visit('lux', 'luxury_executive', 2, { passVisit: { level: 'luxury_executive', budget: 16, maxVisits: 30 } })]).me({ id: 'm1', userType: 'member' });
-  assert.deepEqual(me.passVisits.levels.filter(l => l.listed).map(l => [l.level, l.left, l.max]), [['standard', 8, 16], ['midtier', 4, 8], ['premium', 2, 4], ['luxury_executive', 1, 2]]);
+  assert.deepEqual(me.passVisits.levels.filter(l => l.listed).map(l => [l.level, l.left, l.max]), [['standard', 8, 16], ['midtier', 4, 8], ['premium', 2, 4], ['luxury_executive', 0, 1]]);
   assert.equal(me.passVisits.visitsMade, 1);
   assert.equal(me.visitsUsed, 1);
   assert.equal(me.visitCap - me.visitsUsed, 8);
-  assert.doesNotMatch(JSON.stringify(me), /budget|weight/);
+  assert.doesNotMatch(JSON.stringify(me), /budget|weight|maxLuxury/);
 });
 
 test('GET /me: a newer gym plan does not hide what the FitFlex Pass has left', async () => {
@@ -56,7 +56,7 @@ test('GET /passes and the upgrade options say how many visits each level gets', 
   on();
   const svc = service();
   const basic = svc.listPasses()[0];
-  assert.deepEqual(basic.visitsByLevel, [{ level: 'standard', visits: 16 }, { level: 'midtier', visits: 8 }, { level: 'premium', visits: 4 }, { level: 'luxury_executive', visits: 2 }]);
+  assert.deepEqual(basic.visitsByLevel, [{ level: 'standard', visits: 16 }, { level: 'midtier', visits: 8 }, { level: 'premium', visits: 4 }, { level: 'luxury_executive', visits: 1 }]);
   assert.deepEqual([basic.visitCap, basic.gymAccess], [16, 'luxury_executive']);
   const up = await svc.upgradeOptions('m1');
   assert.deepEqual(up.options[0].visitsByLevel.map(l => l.visits), [30, 20, 10, 5]);
