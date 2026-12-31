@@ -9,7 +9,8 @@ A gym owner finds the listing of their gym, says it is theirs and sends papers. 
 - A claim is its own record (`GymClaim`) pointing at the gym. No gym is ever created or copied.
 - While it is open, only the gym's `ownershipStatus` changes: one open claim = `claim_pending`, two or more = `disputed`, none = `unclaimed`. A database trigger keeps this in step.
 - Approval links the claimant's account to the gym (`User.gymIds`) and sets `claimed`. The other open claims on that gym are refused with `another_owner_approved`.
-- **Approval never makes a gym a partner.** The gym stays a listing: no sales, passes, check-ins or prices. The owner's own gym edit answers `409 gym_not_active_yet`. Becoming a partner is Phase 5.
+- **Approval never makes a gym a partner.** The gym stays a listing: no sales, passes or check-ins. Becoming a partner is Phase 5.
+- **After approval the owner can get the partner profile ready** with their own gym edit (`PUT /owner/gyms/:gymId`): photos, equipment, classes, trainer pass and their day, week and month prices. None of it is shown on the public listing. The details the public sees (name, place, pin, hours, amenities, description) stay FitFlex's until set-up starts: a changed one is not saved and is named in `notSaved`. Tier, commission and what FitFlex pays per pass visit are never the owner's.
 - It does not touch the recorded permission to publish, either way.
 
 ## Who can claim what

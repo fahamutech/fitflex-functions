@@ -9,7 +9,7 @@ import { hashPassword } from '../auth/password-credentials.mjs';
 import { normalizePhone } from '../shared/identifiers.mjs';
 import { checkMediaFields, storedMedia } from '../shared/media-src.mjs';
 import { trainerMedia, PROFILE_LIMITS } from './trainer-service.mjs';
-import { isDirectoryOnly } from '../shared/gym-state.mjs';
+import { OWNERSHIP, isDirectoryOnly } from '../shared/gym-state.mjs';
 
 // Gym photos are shown to every member: data URI or our own storage path only (media-src.mjs).
 // At most GYM_MAX_IMAGES of each, counted before anything is decoded. A gym stored with more before
@@ -28,6 +28,20 @@ const gymMediaProblem = (row, prior, actor) => checkMediaFields(
   },
 );
 const actorOf = person => person?.personId || person?.id || null;
+
+// A listing whose owner is confirmed but whose set-up has not started. Its owner may already get the partner profile
+// ready: none of these is on the public listing (its photos are GymListingPhoto), and nothing can be sold with them.
+const CLAIMED_RATES = ['ratePerDay', 'ratePerWeek', 'ratePerMonth'];
+const CLAIMED_RATE_MAX = 10_000_000;
+const CLAIMED_PROFILE = ['images', 'thumbnails', 'equipment', 'classes', 'trainerPass'];
+// What the public sees stays FitFlex's until set-up starts. The app sends the whole form, so a change here is answered
+// (`notSaved`) instead of refusing the photos that came with it.
+const CLAIMED_PUBLIC = ['name', 'location', 'coordinates', 'operatingHours', 'amenities', 'description'];
+const comparable = (key, v) => {
+  if (key === 'coordinates') return v?.lat == null || v?.lng == null ? null : `${Number(v.lat)},${Number(v.lng)}`;
+  if (Array.isArray(v)) return v.length ? JSON.stringify(v) : null;
+  return typeof v === 'string' ? v.trim() || null : v == null ? null : JSON.stringify(v);
+};
 
 // What a gym owner may set when they add a trainer (the trainer edits it after).
 const OWNER_TRAINER_FIELDS = Object.freeze([
@@ -197,13 +211,36 @@ export function createOwnerGymService({ gyms, users, trainers, invoices, auditLo
     return { list };
   }
 
+  /**
+   * The owner of a claimed listing gets its partner profile ready (photos, equipment, classes, their prices) before
+   * FitFlex starts the set-up. The gym stays a listing: its state, tier, commission and pass rate are not touched, and
+   * staff see the owner's prices when they set the terms (gym-activation-service).
+   */
+  async function updateClaimedListing({ owner, prior, body }) {
+    if (prior.ownershipStatus !== OWNERSHIP.CLAIMED || prior.mergedIntoGymId || prior.archivedAt) return { error: 'gym_not_active_yet', status: 409 };
+    const sent = ownerInput(body);
+    const patch = {};
+    for (const k of CLAIMED_RATES) {
+      if (sent[k] === undefined) continue;
+      const rate = sent[k] === null || sent[k] === '' ? 0 : Number(sent[k]);
+      if (!Number.isInteger(rate) || rate < 0 || rate > CLAIMED_RATE_MAX) return { error: 'invalid_field', status: 400, field: k };
+      patch[k] = rate || null; // no price is no price: a listing never carries a placeholder
+    }
+    const row = gymService.normalizeGymPayload(Object.fromEntries(CLAIMED_PROFILE.filter(k => sent[k] !== undefined).map(k => [k, sent[k]])), prior);
+    const badMedia = await gymMediaProblem(row, prior, actorOf(owner));
+    if (badMedia) return badMedia;
+    for (const k of CLAIMED_PROFILE) if (sent[k] !== undefined) patch[k] = row[k];
+    const notSaved = CLAIMED_PUBLIC.filter(k => sent[k] !== undefined && comparable(k, sent[k]) !== comparable(k, prior[k]));
+    const gym = Object.keys(patch).length ? (await gyms.updateAsync(g => g.id === prior.id, patch)) || { ...prior, ...patch } : prior;
+    return { gym, trainersNotLinked: [], notSaved };
+  }
+
   async function updateGym({ owner, gymId, body }) {
     const ids = ownerGymIdsOf(owner);
     if (!ids.includes(gymId)) return { error: 'not_your_gym', status: 403 };
     const prior = gyms.find(g => g.id === gymId);
     if (!prior) return { error: 'gym_not_found', status: 404 };
-    // A listing its owner has claimed is not a partner yet: it has no prices to set, and FitFlex keeps its public details.
-    if (isDirectoryOnly(prior)) return { error: 'gym_not_active_yet', status: 409 };
+    if (isDirectoryOnly(prior)) return updateClaimedListing({ owner, prior, body });
     // The classification is FitFlex's, set after inspection: an owner may
     // propose one when adding a gym, but never change it afterwards. A gym
     // leaving free-online mode goes back to Standard until FitFlex classifies it.

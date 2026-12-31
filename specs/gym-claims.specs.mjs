@@ -276,10 +276,12 @@ test('CL-08 approval links the account to the same gym, refuses the others, and 
   assert.deepEqual([other.status, other.reasonCode], ['rejected', 'another_owner_approved']);
   assert.equal(JSON.stringify(other).includes('Met at the gym'), false);
   assert.deepEqual((await db('User').where({ id: rival.sub }).first()).gymIds ?? [], []);
-  // Linked, and still not a partner: refused by the gate, by the owner's own edit, and by the database.
+  // Linked, and still not a partner: refused by the gate and by the database, whatever prices the owner has noted.
   const gate = await gymGate.check(g.id, GYM_PURPOSES.CHECKIN);
   assert.deepEqual([gate.allowed, gate.code], [false, 'directory_only']);
-  assert.deepEqual(await ownerGymService.updateGym({ owner: user, gymId: g.id, body: { ratePerMonth: 50000 } }), { error: 'gym_not_active_yet', status: 409 });
+  const noted = await ownerGymService.updateGym({ owner: user, gymId: g.id, body: { ratePerMonth: 50000 } });
+  assert.equal(noted.error, undefined, JSON.stringify(noted));
+  assert.deepEqual([(await gymRow(g.id)).commercialStatus, (await gymGate.check(g.id, GYM_PURPOSES.DIRECT_PLAN)).code], ['none', 'directory_only']);
   await assert.rejects(db('Checkin').insert({ id: uid('chk'), gymId: g.id }), /gym_not_partner/);
   await orgMembershipService.syncUser(as.sub);
   // Nobody else can claim it now, and it is not offered.

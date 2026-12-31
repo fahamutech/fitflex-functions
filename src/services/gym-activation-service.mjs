@@ -22,6 +22,7 @@ const PAGE = 25;
 export const PARTNER_TIERS = Object.freeze(GYM_TIERS.filter(t => t !== 'online'));
 export const STAGES = Object.freeze({ claimed: COMMERCIAL.NONE, setup: COMMERCIAL.ONBOARDING, live: COMMERCIAL.ACTIVE, paused: COMMERCIAL.SUSPENDED });
 const RATES = ['ratePerDay', 'ratePerWeek', 'ratePerMonth', 'perVisitRate'];
+const OWNER_RATES = ['ratePerDay', 'ratePerWeek', 'ratePerMonth'];
 const RATE_MAX = 10_000_000;
 
 const bad = (field, reason = 'invalid', extra = {}) => fail('invalid_field', 400, { field, reason, ...extra });
@@ -124,6 +125,8 @@ export function createGymActivationService({ db, gyms, enabled = () => false, ky
       gym: {
         id: gym.id, name: gym.name, address: gym.location || null, stage: stageOf(gym), operatingStatus: gym.operatingStatus, listingVisibility: gym.listingVisibility, reason: gym.commercialStatusReason ?? null, since: iso(gym.stateChangedAt),
         terms: gym.commercialStatus === COMMERCIAL.NONE ? null : { tier: gym.tier, commissionRate: Number(gym.commissionRate), ...Object.fromEntries(RATES.map(k => [k, Number(gym[k])])) },
+        // What the owner asks before the terms are set: a starting point for staff, never the terms themselves.
+        ownerPrices: gym.commercialStatus === COMMERCIAL.NONE && OWNER_RATES.some(k => Number(gym[k]) > 0) ? Object.fromEntries(OWNER_RATES.map(k => [k, Number(gym[k]) || null])) : null,
         owners: owners.map(o => ({ id: o.id, name: o.displayName ?? null, phone: o.phone ?? null, email: o.email ?? null, verified: o.id === kycOwnerId && checks.find(c => c.key === 'kyc').ok })), kycCaseId,
         checks, tiers: PARTNER_TIERS,
         can: { start: gym.commercialStatus === COMMERCIAL.NONE && checks[0].ok && gym.operatingStatus === OPERATING.OPEN, activate: [COMMERCIAL.ONBOARDING, COMMERCIAL.SUSPENDED].includes(gym.commercialStatus) && ready },

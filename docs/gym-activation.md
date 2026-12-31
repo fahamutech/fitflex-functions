@@ -36,7 +36,8 @@ Both apply only to gyms that began as directory listings, and to partner gyms su
 ## Good to know
 
 - While a gym is being set up it is not in the public directory: that list only holds gyms that are not partners. It comes back as a partner gym when it is activated.
-- The directory's photos stay on the listing. The owner adds the partner profile's photos.
+- The directory's photos stay on the listing. The owner adds the partner profile's photos, from the moment their claim is approved.
+- Prices the owner saved before set-up come to staff as `ownerPrices`. They are a starting point: the terms staff save replace them.
 - Terms are changed later where every partner gym's are, in the admin gym form.
 
 ## Turning it on
