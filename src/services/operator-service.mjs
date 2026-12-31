@@ -6,12 +6,13 @@ import { withoutDirectoryFields } from '../shared/gym-state.mjs';
 import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { resolveOperatorGymSelection, operatorGymIds } from '../shared/operator-gym-selection.mjs';
 import { CHECKIN_STATUS, publicCheckin } from '../shared/checkin-status.mjs';
-import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
+import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, passPlanFor, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
 import { issue as issueQr, verify as verifyQrToken, issueGymQr, verifyGymQr } from '../auth/qr-token.mjs';
 import { extractQrPayload } from './web-gym-profile-service.mjs';
 import { gymCustomPassesOn } from '../shared/feature-flags.mjs';
 import { effectiveSubscriptionStatus } from '../shared/subscription-status.mjs';
 import { daysLeft } from '../shared/member-status.mjs';
+import { cycleUsageOf, higherLevelDrops, passLevelOf, passVisitSummary } from '../shared/pass-visits.mjs';
 
 function sameEatDate(a, b) {
   const fmt = new Intl.DateTimeFormat('en-CA', {
@@ -91,6 +92,7 @@ export function createOperatorService({
     let reason = 'no_active_pass';
     let visitsUsed = 0;
     let visitCap = null;
+    let everyGym = {};   // PASS_ALL_GYMS: { passVisits, passLevel, drops }
     if (gymSelection.requiresGymSelection) {
       reason = 'select_gym';
     } else if (!gym) {
@@ -119,17 +121,27 @@ export function createOperatorService({
       const since = +new Date(sub.cycleStartedAt);
       const own = fundedBySubscription(sub);
       const allCheckins = await checkins.filterAsync(c => c.memberId === member.id && c.visitConsumed && c.status !== CHECKIN_STATUS.VOIDED && +new Date(c.timestamp) >= since && own(c));
-      visitsUsed = allCheckins.length;
+      const cycleUsage = cycleUsageOf(allCheckins);
+      const tierConfig = settingsService.getTierConfig(sub.tier);
+      visitsUsed = cycleUsage.visitsUsedInCycle;
       visitCap = settingsService.visitCapForTier(sub.tier);
+      const plan = passPlanFor(sub, tierConfig);
+      const passLevel = plan ? passLevelOf(gym) : null;
+      if (passLevel) {
+        const passVisits = passVisitSummary(plan, cycleUsage);
+        everyGym = { passVisits, passLevel, drops: higherLevelDrops(passVisits, passLevel) };
+        // Older scanners show visitCap - visitsUsed: the visits left at THIS gym.
+        visitCap = visitsUsed + passVisits.levels.find(l => l.level === passLevel).left;
+      }
       const now = new Date();
       const allTodaysCheckins = await checkins.filterAsync(c => c.memberId === member.id && sameEatDate(c.timestamp, now) && c.status !== CHECKIN_STATUS.VOIDED && own(c));
       const validation = validateCheckIn({
         subscription: sub,
         gym,
         todaysCheckins: allTodaysCheckins,
-        cycleUsage: { visitsUsedInCycle: visitsUsed },
+        cycleUsage,
         now,
-        tierConfig: settingsService.getTierConfig(sub.tier),
+        tierConfig,
       });
       if (validation.ok) {
         eligible = true;
@@ -152,6 +164,7 @@ export function createOperatorService({
         reason,
         visitsUsed,
         visitCap,
+        ...everyGym,
       },
     };
   }

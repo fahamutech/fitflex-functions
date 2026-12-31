@@ -3,6 +3,7 @@
 
 import { SUBSCRIPTION_GRACE_HOURS } from './constants.mjs';
 import { effectiveSubscriptionStatus } from './subscription-status.mjs';
+import { canVisitLevel, passLevelOf, passVisitRecord } from './pass-visits.mjs';
 
 /**
  * Check-in failure codes mapped to specific user-facing CTAs (per BL-012).
@@ -107,6 +108,13 @@ function tierRulesFor(subscription, tierConfig) {
   return usable;
 }
 
+/**
+ * The every-gym plan a check-in on this subscription follows (PASS_ALL_GYMS), or null: only a FitFlex Pass has one.
+ * A gym's own plan with a tier label keeps that tier's visits and gym access.
+ */
+export const passPlanFor = (subscription, tierConfig) =>
+  (subscription && !GYM_BOUND_TYPES.has(subscription.type) ? tierConfig?.allGyms ?? null : null);
+
 /** Does this tier's gym access cover the gym? A gym plan (no tier) covers its own gym. */
 const tierCoversGym = (tierCfg, gym) => {
   if (tierCfg === UNTIERED_GYM_PLAN) return true;   // gym-bound: subscriptionCoversGym already checked the gym
@@ -138,13 +146,13 @@ export function classifyVisit(todaysCheckins, gymId) {
 }
 
 /**
- * BL-012: validate a check-in attempt sequentially. Returns { ok, failure?, visitConsumed }.
+ * BL-012: validate a check-in attempt sequentially. Returns { ok, failure?, visitConsumed, passVisit? }.
  *
  * @param {Object} ctx
  * @param {Object} ctx.subscription { status, tier, expiresAt }
  * @param {Object} ctx.gym { id, tier, operatingHours }
  * @param {Array}  ctx.todaysCheckins same-day check-ins for the member
- * @param {Object} ctx.cycleUsage { visitsUsedInCycle }
+ * @param {Object} ctx.cycleUsage { visitsUsedInCycle, budgetUsedInCycle } (pass-visits cycleUsageOf)
  * @param {Date}   ctx.now
  * @param {Object} ctx.tierConfig the subscription tier's config from platform Settings
  *   (settingsService.getTierConfig); required for any tiered pass, else the
@@ -168,7 +176,10 @@ export function validateCheckIn({ subscription, gym, todaysCheckins, cycleUsage,
   if (!tierCfg) {
     return { ok: false, failure: CHECKIN_FAILURE.TIER_NOT_CONFIGURED };
   }
-  if (!tierCoversGym(tierCfg, gym)) {
+  // PASS_ALL_GYMS: the pass opens every level, and the gym's level decides how much of it a visit uses up.
+  const plan = passPlanFor(subscription, tierCfg);
+  const level = plan ? passLevelOf(gym) : null;
+  if (plan ? !level : !tierCoversGym(tierCfg, gym)) {
     return { ok: false, failure: CHECKIN_FAILURE.TIER_NOT_COVERED };
   }
 
@@ -179,8 +190,10 @@ export function validateCheckIn({ subscription, gym, todaysCheckins, cycleUsage,
   }
 
   // 3. Visits remaining (skip for unlimited tiers)
-  if (Number.isFinite(tierCfg.visitCap) && visit.consumesVisit &&
-      cycleUsage.visitsUsedInCycle >= tierCfg.visitCap) {
+  const noneLeft = plan
+    ? !canVisitLevel(level, plan, cycleUsage)
+    : Number.isFinite(tierCfg.visitCap) && cycleUsage.visitsUsedInCycle >= tierCfg.visitCap;
+  if (visit.consumesVisit && noneLeft) {
     return { ok: false, failure: CHECKIN_FAILURE.VISITS_EXHAUSTED };
   }
 
@@ -189,7 +202,7 @@ export function validateCheckIn({ subscription, gym, todaysCheckins, cycleUsage,
     return { ok: false, failure: CHECKIN_FAILURE.GYM_CLOSED };
   }
 
-  return { ok: true, visitConsumed: visit.consumesVisit, sameDaySameGym: visit.sameDaySameGym };
+  return { ok: true, visitConsumed: visit.consumesVisit, sameDaySameGym: visit.sameDaySameGym, ...(plan ? { passVisit: passVisitRecord(level, plan) } : {}) };
 }
 
 /**

@@ -8,6 +8,8 @@ import { COMMERCIAL, OWNERSHIP, LISTING, OPERATING, ORIGIN, PUBLICATION_BASIS, s
 import { DIRECTORY_MANAGE, mayManageListings, mayManagePartners, needsScope } from '../shared/directory-access.mjs';
 import { randomUUID } from 'node:crypto';
 import { normalizeTrainerPassConfig, TRAINER_PASS_PERIODS } from '../shared/trainer-access.mjs';
+import { passAllGymsOn } from '../shared/feature-flags.mjs';
+import { passLevelOf } from '../shared/pass-visits.mjs';
 
 /**
  * What anyone may see of a gym (GET /gyms, GET /gyms/:id and gym discovery are
@@ -27,6 +29,9 @@ export function publicGym(gym) {
   if (!gym) return gym;
   const out = {};
   for (const k of PUBLIC_GYM_FIELDS) if (gym[k] !== undefined) out[k] = gym[k];
+  // PASS_ALL_GYMS: the level a FitFlex Pass visit here counts as, so the app can say how many times a pass opens this gym.
+  const passLevel = passAllGymsOn() ? passLevelOf(gym) : null;
+  if (passLevel) out.passLevel = passLevel;
   return out;
 }
 
