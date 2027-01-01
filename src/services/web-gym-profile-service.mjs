@@ -6,6 +6,7 @@
 import { createHmac } from 'node:crypto';
 import { verifyGymQr } from '../auth/qr-token.mjs';
 import { gymAccessTiers } from '../shared/check-in-rules.mjs';
+import { visitsAtGym } from '../shared/pass-visits.mjs';
 import { mediaSrcShapeProblem } from '../shared/media-src.mjs';
 import { documentLogoUrl, publicBaseUrl } from '../shared/vendor-documents.mjs';
 
@@ -193,6 +194,11 @@ export function createWebGymProfileService({ gymService, settingsService, traine
   function passTiersFor(gym, L) {
     return settingsService.publicTiers()
       .filter(t => (gymAccessTiers(t.gymAccess) || []).includes(gym.tier))
+      .map(t => {
+        // An every-gym pass (PASS_ALL_GYMS) says how many times it opens THIS gym.
+        const plan = t.visitsByLevel ? settingsService.getTierConfig(t.key)?.allGyms : null;
+        return plan ? { ...t, visits: visitsAtGym(plan, gym) } : t;
+      })
       .map(t => ({
         key: t.key,
         label: text(t.label, 80) ?? t.key,

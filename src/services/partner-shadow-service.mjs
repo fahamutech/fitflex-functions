@@ -17,6 +17,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { PARTNER_TYPES, PARTNER_TYPE_OF_ROLE, SUBJECT_TYPE_OF_PARTNER_TYPE, PARTNER_TYPE_OF_SUBJECT_TYPE, normaliseEntitlements, UNLIMITED } from '../shared/partner-plans.mjs';
 import { effectiveMode, evaluateShadow, eatDay, resolveCommercial, subscriptionApplies, arrangementIsLive, membershipIsLive } from '../shared/partner-commercial.mjs';
+import { isCalendarDay } from '../shared/date-of-birth.mjs';
 import { SHADOW_MAP } from '../shared/partner-shadow-map.mjs';
 import { safeErrorCode, SAFE_ERROR_CODE } from '../shared/safe-error.mjs';
 import { partnerPlansOn as defaultPlansOn, partnerPlansEnforceMode as defaultCeiling } from '../shared/feature-flags.mjs';
@@ -30,7 +31,7 @@ const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const given = v => v !== undefined && v !== null && v !== '';
 const gymIdsOf = u => (Array.isArray(u?.gymIds) && u.gymIds.length ? u.gymIds : u?.gymId ? [u.gymId] : []);
 const sha = v => createHash('sha256').update(String(v)).digest('hex').slice(0, 32);
-const day = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+const day = v => (isCalendarDay(String(v || '')) ? String(v) : null);
 
 export function createPartnerShadowService({
   db, plans, verifyToken, now = () => new Date(), plansOn = defaultPlansOn, ceiling = defaultCeiling, logger = console,

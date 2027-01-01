@@ -9,7 +9,7 @@ import { db } from '../src/infra/knex-store.mjs';
 import { purgeB2BBilling } from './fixtures/ledger-cleanup.mjs';
 import { gyms, b2bService, b2bProgramService, b2bConsumptionService as usage, signJwt as sign } from '../src/bootstrap/services.mjs';
 import { b2bPrograms, b2bBenefits } from '../src/bootstrap/collections.mjs';
-import { createB2BLifecycleService, followingPeriod, NOTICE } from '../src/services/b2b-lifecycle-service.mjs';
+import { createB2BLifecycleService, followingPeriod, movedToFollowingPeriod, NOTICE } from '../src/services/b2b-lifecycle-service.mjs';
 import { createOpsService } from '../src/services/ops-service.mjs';
 import { registerB2BJobs } from '../src/services/b2b-jobs.mjs';
 import { localDay, addDays } from '../src/shared/member-progress.mjs';
@@ -121,6 +121,11 @@ test('rules: the period that follows a programme, and when notices go out', () =
   assert.deepEqual(followingPeriod('2028-01-01', '2028-01-31'), { startDate: '2028-02-01', endDate: '2028-02-29' });   // …in a leap year
   assert.deepEqual(followingPeriod('2026-03-15', '2026-06-14'), { startDate: '2026-06-15', endDate: '2026-09-14' });   // not month-aligned: the same number of days
   assert.deepEqual(followingPeriod('2026-11-10', '2026-11-10'), { startDate: '2026-11-11', endDate: '2026-11-11' });
+  // A benefit's own dates keep their place: whole months by month (also across a 29 February), anything else by days.
+  const moved = day => movedToFollowingPeriod(day, '2027-01-01', '2027-12-31');
+  assert.deepEqual(['2027-01-01', '2027-02-28', '2027-07-01', '2027-12-31'].map(moved), ['2028-01-01', '2028-02-29', '2028-07-01', '2028-12-31']);
+  assert.equal(movedToFollowingPeriod('2027-01-30', '2027-01-01', '2027-01-31'), '2027-02-28');
+  assert.equal(movedToFollowingPeriod('2026-04-01', '2026-03-15', '2026-06-14'), '2026-07-02');
   assert.deepEqual([NOTICE.benefitStartsWithinDays, NOTICE.benefitEndsWithinDays, [...NOTICE.programEndsWithinDays], NOTICE.allowanceWarnPct], [1, 7, [30, 7], 80]);
 });
 
