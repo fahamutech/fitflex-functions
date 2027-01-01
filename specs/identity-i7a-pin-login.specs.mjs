@@ -117,7 +117,8 @@ test('a verified number or email + PIN signs in, with no code', async () => {
     const other = await personWithPin(p.pin);
     const [mine, theirs] = [await personRow(p.user.personId), await personRow(other.user.personId)];
     assert.match(mine.pinHash, /^scrypt:/);
-    assert.equal(mine.pinHash.includes(p.pin), false);
+    // By part: the digits of a PIN can turn up inside a random salt or hash by chance.
+    assert.equal(mine.pinHash.split(/[:$]/).includes(p.pin), false);
     assert.notEqual(mine.pinHash, theirs.pinHash);
   });
 });
