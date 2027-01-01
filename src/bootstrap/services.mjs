@@ -46,6 +46,7 @@ import { azampayPaymentsOn, azampayTrainerProductsOn, azampayShopOrdersOn, azamp
 import { orgOnlySponsorsOn, identityFlag, trainerSessionOutcomesOn, vendorVatOn, eventsModuleOn } from '../shared/feature-flags.mjs';
 import { createPgEventStore } from '../infra/event-store-pg.mjs';
 import { createPaymentReferenceStore } from '../infra/payment-reference-store.mjs';
+import { createLipaNambaService } from '../services/lipa-namba-service.mjs';
 import { smsSender as plainSmsSender, emailSender } from '../infra/verification-senders.mjs';
 import { createSmsProvider } from '../integrations/sms/provider.mjs';
 import { createSmsService } from '../services/sms-service.mjs';
@@ -117,7 +118,7 @@ import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-s
 import { createLoyaltyRedemptionCaseService } from '../services/loyalty-redemption-case-service.mjs';
 import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
-import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymClaimsOn, gymDemandOn, gymDirectoryOn, gymImportOn, gymPaymentQrOn } from '../shared/feature-flags.mjs';
+import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymClaimsOn, gymDemandOn, gymDirectoryOn, gymImportOn, gymPaymentQrOn, lipaNambaPaymentsOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -807,6 +808,10 @@ export const authService = createAuthService({
 });
 
 export const paymentReferenceStore = createPaymentReferenceStore({ db });
+// Paying FitFlex's own Lipa Namba by hand, checked by staff (LIPA_NAMBA_PAYMENTS, off by default).
+export const lipaNambaService = createLipaNambaService({
+  db, references: q => createPaymentReferenceStore({ db: q }), settings: () => settingsService.adminGet(), enabled: lipaNambaPaymentsOn,
+});
 // A renewal paid before the member's current plan ended is stored 'scheduled' and becomes
 // active when its start comes: on the member's next read or check-in, or by the sweep job.
 // When it starts the member is told and the usual activation events run (they did not run

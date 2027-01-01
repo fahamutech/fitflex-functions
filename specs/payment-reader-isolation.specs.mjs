@@ -52,6 +52,7 @@ const READERS = {
   'src/services/trainer-outcome-reconciliation.mjs': 'by_reference', // trainer bookings: JOIN ON b.paymentRequestId
   // The payer's own request by id, then a product allow-list (payableProducts): PARTNER_BILLING is on no list.
   'src/services/mobile-money-service.mjs': 'product_allow_list',
+  'src/services/lipa-namba-service.mjs': 'product_allow_list',   // LIPA_NAMBA_PRODUCTS: a FitFlex Pass and a gym's own plans
   // Member transaction references (R-13): every member product, never a partner billing row (separate namespace).
   // One provider transaction paying two products is refused by the database (payment_reference_cross_product_guard).
   'src/infra/payment-reference-store.mjs': 'helper',

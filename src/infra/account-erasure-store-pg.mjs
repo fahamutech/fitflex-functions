@@ -51,6 +51,8 @@ async function anonymisePayments(trx, id) {
     // Two notes are data, not free text: settlement reads what a payment was for from them.
     note: trx.raw(`CASE WHEN note = 'trainer_pass' OR note LIKE ? THEN note END`, [`${UPGRADE_NOTE_PREFIX}%`]),
   });
+  // What the member sent to show they paid (their SMS, their receipt) goes; the payment and its transaction ID stay.
+  await trx('PaymentProof').where({ memberId: id }).del();
   // A rejected refund must have a decision note (refund_ck).
   await trx('Refund').where({ memberId: id }).update({
     note: null, decisionNoteSw: null, paidTo: null,

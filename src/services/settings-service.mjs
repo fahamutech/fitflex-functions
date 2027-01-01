@@ -9,6 +9,7 @@ import { defaultSubscriptionTiers } from '../shared/default-subscription-tiers.m
 import { PASS_GYM_ACCESS } from '../shared/check-in-rules.mjs';
 import { checkReason } from '../shared/admin-reason.mjs';
 import { passAllGymsOn } from '../shared/feature-flags.mjs';
+import { validateLipaNambaSettings } from '../shared/lipa-namba.mjs';
 import { PASS_BUDGET_MAX, PASS_BUDGET_MIN, PASS_MAX_VISITS_LIMIT, passPlanOf, visitsByLevel } from '../shared/pass-visits.mjs';
 
 const DEFAULT_SPECIALTIES = [
@@ -205,7 +206,7 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
   }
 
   // Cosmetic settings (trainer specialties) need no reason; pricing, payout and payment settings do.
-  const REASONED_KEYS = ['subscriptionTiers', 'payoutBands', 'paymentPeriodDays', 'payoutModel', 'currency'];
+  const REASONED_KEYS = ['subscriptionTiers', 'payoutBands', 'paymentPeriodDays', 'payoutModel', 'currency', 'manualPayment'];
 
   async function adminUpdate({ body, actorId }) {
     const sensitive = REASONED_KEYS.some(k => body[k] !== undefined);
@@ -217,6 +218,9 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
       const inUse = await tierTakenAway(body.subscriptionTiers);
       if (inUse) return inUse;
     }
+    // The Lipa Namba members pay by hand (LIPA_NAMBA_PAYMENTS). Saved here whether or not the switch is on.
+    const lipaNamba = body.manualPayment === undefined ? null : validateLipaNambaSettings(body.manualPayment);
+    if (lipaNamba?.error) return { ...lipaNamba, status: 400 };
     const current = ensureDefaultSettings();
     const before = { ...current };
     const allowed = ['subscriptionTiers', 'payoutBands', 'paymentPeriodDays', 'payoutModel', 'currency', 'trainerSpecialties'];
@@ -224,6 +228,7 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
     for (const k of allowed) {
       if (body[k] !== undefined) updates[k] = body[k];
     }
+    if (lipaNamba) updates.manualPayment = lipaNamba.value;
     updates.updatedAt = new Date().toISOString();
     // One database transaction: the settings change and its audit row commit together or not at all
     // (the in-memory copy changes only after the commit). `transaction` is always wired in production.

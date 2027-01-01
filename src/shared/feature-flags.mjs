@@ -1031,6 +1031,13 @@ export const passAllGymsOn = () => on('PASS_ALL_GYMS');
 export const gymPaymentQrOn = () => on('GYM_PAYMENT_QR');
 
 /**
+ * Members may pay FitFlex's own Lipa Namba by hand and send the SMS, a receipt or the transaction ID; staff check it and
+ * approve (LIPA_NAMBA_PAYMENTS; docs/lipa-namba-payments.md). Needs the Lipa Namba in Settings too. Meant for the time
+ * before AzamPay is live. Off: GET /payments/options has no `lipaNamba` block and the member's routes answer 404 feature_disabled.
+ */
+export const lipaNambaPaymentsOn = () => on('LIPA_NAMBA_PAYMENTS');
+
+/**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
  * docs/plans/rewards-m0-assessment-2026-12-16.md; owner approval 2026-12-16). ALL OFF unless set. Precedence:
  *   LOYALTY                    umbrella. Off: every /admin/loyalty*, /owner/loyalty*, /me/loyalty* and /loyalty* route
