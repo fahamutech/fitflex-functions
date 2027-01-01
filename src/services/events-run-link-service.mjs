@@ -11,6 +11,7 @@ import { analyseRun } from '../shared/events-run-checks.mjs';
 import { registrationStatusOf, rulesOf, sha256hex } from '../shared/events-results-rules.mjs';
 import { fingerprintOf } from '../shared/events-ops-rules.mjs';
 import { createIdempotency } from '../shared/organizer-idempotency.mjs';
+import { typeProfile } from '../shared/events-types.mjs';
 
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const plain = row => (row ? JSON.parse(JSON.stringify(row, (_, v) => (typeof v === 'bigint' ? Number(v) : v))) : null);
@@ -40,6 +41,7 @@ export function createEventsRunLinkService({ db, results, recordRun, now = () =>
     if (!reg || reg.participantUserId !== userId) return fail('registration_not_found', 404);
     if (reg.status !== 'confirmed') return fail('registration_not_confirmed', 409);
     const ctx = await load({ eventId: reg.eventId });
+    if (typeProfile(ctx.event.eventType).discipline !== 'run') return fail('run_link_not_available', 409);
     const ticket = plain(await db('EventTicket').where({ registrationId: reg.id }).whereIn('status', ['active', 'used_for_entry']).first());
     if (!ticket) return fail('ticket_revoked', 409);
     return { reg, event: ctx.event, categories: ctx.categories, category: ctx.categories.find(c => c.id === reg.categoryId) };

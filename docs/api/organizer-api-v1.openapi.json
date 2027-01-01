@@ -2022,7 +2022,10 @@
             "type": "string"
           },
           "distanceM": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
