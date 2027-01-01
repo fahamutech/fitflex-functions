@@ -19,6 +19,10 @@ const MAX_SYNC_RECORDS = 62;
 const MAX_SYNC_AGE_DAYS = 35;
 // One day's steps from a phone or health platform.
 const MAX_DAILY_DEVICE_STEPS = 100_000;
+// A day's step total, one per local day whichever of the phone's sources
+// counted it: `steps:yyyy-mm-dd`. Everything else a health platform sends is
+// a workout.
+const DAY_TOTAL_ID = /^steps:\d{4}-\d{2}-\d{2}$/;
 // Records the member owns and may delete. Trainer- and gym-sourced
 // activities belong to that relationship.
 const MEMBER_SOURCES = new Set(['device', 'fitflex', 'manual']);
@@ -33,6 +37,7 @@ const MAX_LOG_AGE_DAYS = 91;
 const INTENSITIES = ['low', 'moderate', 'high'];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
 const DEFAULT_WINDOW_DAYS = 90;
 const MAX_WINDOW_DAYS = 366;
 // Clock skew allowance for "not in the future".
@@ -62,6 +67,8 @@ export function estimateWalkKm(steps, heightCm) {
 }
 // Platforms that count steps only; their distance is estimated from steps.
 const STEP_ONLY_PLATFORMS = new Set(['phone_sensor']);
+
+const inRange = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 
 function parseDate(value) {
   if (typeof value !== 'string' || !value) return null;
@@ -163,6 +170,15 @@ export function createActivityService({ activities, users = null, routes = null,
    * Daily step totals only grow during a day, so an existing record keeps
    * the higher count — a reinstall or a late reading never lowers it.
    * Nothing is estimated here: no reading, no record.
+   *
+   * Two kinds of record:
+   * - a day's steps (`steps:yyyy-mm-dd`). The phone's own counter and a
+   *   health platform often count the same steps, so a day is ONE record
+   *   across them, from whichever counted more — never the sum;
+   * - a workout from a health platform (a watch's run, ride, gym session…),
+   *   with its minutes and, when measured, distance and calories. Workouts
+   *   start private. One that overlaps a run the member recorded in FitFlex
+   *   is that same run, so it's left out.
    */
   async function syncDevice(memberId, body = {}) {
     const records = body.records;
@@ -175,32 +191,68 @@ export function createActivityService({ activities, users = null, routes = null,
       if (!APP_SYNC_PLATFORMS.has(r.devicePlatform)) return { error: 'invalid_device_platform', status: 400 };
       const externalId = typeof r.externalId === 'string' ? r.externalId.trim().slice(0, 120) : '';
       if (!externalId) return { error: 'invalid_external_id', status: 400 };
-      if (r.type !== 'walking') return { error: 'invalid_type', status: 400 };
+      const isDay = DAY_TOTAL_ID.test(externalId);
+      const stepsOnly = STEP_ONLY_PLATFORMS.has(r.devicePlatform);
+      if (isDay || stepsOnly ? r.type !== 'walking' : !ACTIVITY_TYPES.includes(r.type)) return { error: 'invalid_type', status: 400 };
       const startedAt = parseDate(r.startedAt);
       if (!startedAt) return { error: 'invalid_started_at', status: 400 };
       if (+startedAt > +now() + FUTURE_SLACK_MS) return { error: 'started_in_future', status: 400 };
       if (+now() - +startedAt > MAX_SYNC_AGE_DAYS * DAY_MS) return { error: 'too_old', status: 400 };
+      const deviceName = typeof r.deviceName === 'string' ? r.deviceName.trim().slice(0, 60) || null : null;
+      const base = { devicePlatform: r.devicePlatform, externalId, type: r.type, startedAt: startedAt.toISOString(), deviceName };
+      const distanceKm = stepsOnly ? null : r.distanceKm ?? null;
+      if (distanceKm != null && !inRange(distanceKm, 0, LIMITS.distanceKm)) return { error: 'invalid_distance', status: 400 };
+      if (!isDay && !stepsOnly) {
+        // A workout's steps are already in the day's total.
+        if (r.steps != null) return { error: 'invalid_steps', status: 400 };
+        if (!inRange(r.durationMinutes, 1, LIMITS.durationMinutes)) return { error: 'invalid_duration', status: 400 };
+        const calories = r.calories ?? null;
+        if (calories != null && !inRange(calories, 0, LIMITS.calories)) return { error: 'invalid_calories', status: 400 };
+        clean.push({ ...base, workout: true, distanceKm, durationMinutes: Math.round(r.durationMinutes), calories: calories == null ? null : Math.round(calories) });
+        continue;
+      }
       const steps = r.steps;
       if (!Number.isInteger(steps) || steps < 0 || steps > MAX_DAILY_DEVICE_STEPS) return { error: 'invalid_steps', status: 400 };
-      const deviceName = typeof r.deviceName === 'string' ? r.deviceName.trim().slice(0, 60) || null : null;
-      clean.push({ devicePlatform: r.devicePlatform, externalId, startedAt: startedAt.toISOString(), steps, deviceName });
+      clean.push({ ...base, distanceKm, steps });
     }
 
-    const mine = (await activities.filterByColumnAsync('userId', memberId)).filter(a => a.source === 'device');
+    const all = await activities.filterByColumnAsync('userId', memberId);
+    const mine = all.filter(a => a.source === 'device');
+    const recorded = all.filter(a => a.source === 'fitflex' && a.durationMinutes);
     const heightCm = users ? (await users.findByIdAsync(memberId))?.memberProfile?.heightCm : null;
-    const distanceFor = (platform, steps) => (STEP_ONLY_PLATFORMS.has(platform) ? estimateWalkKm(steps, heightCm) : null);
+    // Step-only sources get an estimate; a health platform's is what it measured.
+    const distanceFor = (r, steps) => (STEP_ONLY_PLATFORMS.has(r.devicePlatform) ? estimateWalkKm(steps, heightCm) : r.distanceKm);
     let created = 0, updated = 0, unchanged = 0;
     // New step rows go to the groups in the member's default sharing only —
     // never public, friends, followers or company (owner decision
     // 2026-10-19). Looked up once; rows already saved keep theirs.
     let deviceShare;
     for (const r of clean) {
-      const existing = mine.find(a => a.devicePlatform === r.devicePlatform && a.externalId === r.externalId);
+      if (r.workout) {
+        const outcome = await saveWorkout(memberId, r, mine, recorded);
+        created += outcome === 'created'; updated += outcome === 'updated'; unchanged += outcome === 'unchanged';
+        continue;
+      }
+      const existing = mine.find(a => a.devicePlatform === r.devicePlatform && a.externalId === r.externalId)
+        ?? (DAY_TOTAL_ID.test(r.externalId) ? mine.find(a => a.externalId === r.externalId) : undefined);
       if (existing) {
-        const steps = Math.max(r.steps, existing.steps ?? 0);
-        const distanceKm = distanceFor(r.devicePlatform, steps);
+        const before = existing.steps ?? 0;
+        // Another source counted this day too: the higher count stands.
+        if (existing.devicePlatform !== r.devicePlatform) {
+          if (r.steps <= before) { unchanged += 1; continue; }
+          const patch = { steps: r.steps, distanceKm: distanceFor(r, r.steps), devicePlatform: r.devicePlatform, deviceName: r.deviceName };
+          await activities.updateByIdAsync(existing.id, patch);
+          Object.assign(existing, patch);
+          updated += 1;
+          continue;
+        }
+        const steps = Math.max(r.steps, before);
+        // A measured distance belongs to the reading it came with.
+        const distanceKm = r.steps >= before || STEP_ONLY_PLATFORMS.has(r.devicePlatform) ? distanceFor(r, steps) : null;
         if (steps !== existing.steps || (distanceKm != null && distanceKm !== existing.distanceKm)) {
-          await activities.updateByIdAsync(existing.id, { steps, distanceKm, ...(r.deviceName && { deviceName: r.deviceName }) });
+          const patch = { steps, ...(distanceKm != null && { distanceKm }), ...(r.deviceName && { deviceName: r.deviceName }) };
+          await activities.updateByIdAsync(existing.id, patch);
+          Object.assign(existing, patch);
           updated += 1;
         } else unchanged += 1;
         continue;
@@ -213,7 +265,7 @@ export function createActivityService({ activities, users = null, routes = null,
         source: 'device',
         startedAt: r.startedAt,
         steps: r.steps,
-        durationMinutes: null, distanceKm: distanceFor(r.devicePlatform, r.steps), activeMinutes: null, calories: null,
+        durationMinutes: null, distanceKm: distanceFor(r, r.steps), activeMinutes: null, calories: null,
         intensity: null, workoutId: null, gymId: null, trainerId: null, notes: null,
         devicePlatform: r.devicePlatform,
         externalId: r.externalId,
@@ -232,6 +284,47 @@ export function createActivityService({ activities, users = null, routes = null,
       }
     }
     return { created, updated, unchanged };
+  }
+
+  /** Saves or corrects one workout from a health platform. */
+  async function saveWorkout(memberId, r, mine, recorded) {
+    const metrics = { durationMinutes: r.durationMinutes, activeMinutes: r.durationMinutes, distanceKm: r.distanceKm, calories: r.calories };
+    const existing = mine.find(a => a.devicePlatform === r.devicePlatform && a.externalId === r.externalId);
+    if (existing) {
+      const next = { type: r.type, startedAt: r.startedAt, ...metrics };
+      const same = Object.entries(next).every(([k, v]) => (k === 'startedAt' ? +new Date(existing[k]) === +new Date(v) : (existing[k] ?? null) === v));
+      if (same) return 'unchanged';
+      await activities.updateByIdAsync(existing.id, next);
+      Object.assign(existing, next);
+      return 'updated';
+    }
+    const start = +new Date(r.startedAt), end = start + r.durationMinutes * MINUTE_MS;
+    if (recorded.some(a => {
+      const s = +new Date(a.startedAt);
+      return s < end && start < s + a.durationMinutes * MINUTE_MS;
+    })) return 'unchanged';
+    const row = {
+      id: `act_${randomUUID().slice(0, 12)}`,
+      userId: memberId,
+      type: r.type,
+      source: 'device',
+      startedAt: r.startedAt,
+      steps: null, ...metrics,
+      intensity: null, workoutId: null, gymId: null, trainerId: null, notes: null,
+      devicePlatform: r.devicePlatform, externalId: r.externalId, deviceName: r.deviceName,
+      // Private until the member shares it.
+      shareWith: null,
+      createdAt: now().toISOString(),
+    };
+    try {
+      await activities.insertAsync(row);
+    } catch (err) {
+      // Unique (user, platform, externalId): a parallel sync saved it first.
+      if (/unique|duplicate/i.test(err.message ?? '')) return 'unchanged';
+      throw err;
+    }
+    mine.push(row);
+    return 'created';
   }
 
   /**
