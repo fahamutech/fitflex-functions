@@ -56,6 +56,9 @@ import { createSubscriptionService } from '../services/subscription-service.mjs'
 import { createAccountService } from '../services/account-service.mjs';
 import { TERMINAL as ORDER_TERMINAL_STATUSES } from '../shared/order-lifecycle.mjs';
 import { createGymPaymentQrService } from '../services/gym-payment-qr-service.mjs';
+import { createStravaService } from '../services/strava-service.mjs';
+import { createStravaStore } from '../infra/strava-store-pg.mjs';
+import { stravaConfig } from '../shared/strava.mjs';
 import { createGymPassSaleService } from '../services/gym-pass-sale-service.mjs';
 import { createGymCashBookService } from '../services/gym-cash-book-service.mjs';
 import { createGymPlanSalesService } from '../services/gym-plan-sales-service.mjs';
@@ -851,7 +854,13 @@ const accountErasure = createAccountErasure({
 });
 export const accountService = createAccountService({
   users, trainers, trainerBookings, checkins, approvalStatusForRole,
-  eraseAccount: (userId, options) => accountErasure.erase(userId, options),
+  // The Strava connection goes with the account; once it has, Strava is told that FitFlex's permission has ended.
+  eraseAccount: async (userId, options) => {
+    const endStrava = await stravaService.beforeDeletion(userId);
+    const erased = await accountErasure.erase(userId, options);
+    if (erased.ok) await endStrava();
+    return erased;
+  },
   initFirebaseAdmin: () => portalFirebaseAdmin.init(), getAdminAuth: () => portalFirebaseAdmin.auth(),
   firebaseConfigured: () => portalFirebaseAdmin.configured(),
   memberDobGuard: args => personalDetailsService.assertMemberProfileAge(args),
@@ -1321,6 +1330,12 @@ export const gymPassService = createGymPassService({
 export const activityService = createActivityService({
   activities, users, routes: activityRoutes,
   resolveShare: (memberId, raw) => socialService.resolveShare(memberId, raw),
+});
+// A member's own runs, to their own Strava, when they tap (STRAVA_SEND, off by default).
+export const stravaService = createStravaService({
+  store: createStravaStore({ db }), activities, routes: activityRoutes, config: stravaConfig,
+  signState: userId => signPurpose('strava_connect', { sub: userId }, '10m'),
+  readState: state => (typeof state === 'string' ? verifyPurpose(state, 'strava_connect')?.sub ?? null : null),
 });
 export const goalService = createGoalService({ goals, trainers });
 export const workoutService = createWorkoutService({
