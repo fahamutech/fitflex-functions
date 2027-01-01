@@ -262,7 +262,7 @@ test('GCB-16b someone new to the gym who is on FitFlex already keeps their one a
   const body = extra => ({ clientRef: 'same-sale-0001', ...sold({ kind: 'weekly' }, { onDate: '2027-01-15', member: { name: 'Neema', phone: number, ...extra } }) });
   const asked = await svc.add({ ...s, body: body() });
   assert.deepEqual([asked.error, asked.status], ['on_fitflex', 409]);
-  assert.ok(asked.maskedName.startsWith('N') && !asked.maskedName.includes('Neema'), 'enough to recognise them, not their name');
+  assert.equal(asked.maskedName, 'Neema S.', 'enough to ask "are you Neema?", not their full name');
   assert.equal(ok(await svc.month(s)).entries.length, 0, 'nothing is sold before the owner answers');
   const r = ok(await svc.add({ ...s, body: body({ existing: true }) }));
   assert.deepEqual([r.entry.member.id, r.entry.member.name], [m.id, 'Neema Sampuli'], 'their own account and name');

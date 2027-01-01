@@ -30,7 +30,7 @@ The owner picks any pass the gym sells: **daily, weekly, monthly, or one of its 
 | Someone who came with FitFlex Pass | a membership of this gym starts |
 | Someone new, `V2_INVITES` off | an account and a membership, at once |
 | Someone new, `V2_INVITES` on | an invitation with a link; the membership starts when they accept, from the day it was paid |
-| New to this gym, on FitFlex already | the app says so, with a masked name (`409 on_fitflex`), and the owner confirms it is them. The pass then goes to the account they have: at once, or when they accept the invitation, which is also in their app. Nobody gets a second account |
+| New to this gym, on FitFlex already | the app says so, with their first name and last initial, "Neema S." (`409 on_fitflex`), and the owner confirms it is them. The pass then goes to the account they have: at once, or when they accept the invitation, which is also in their app. Nobody gets a second account |
 
 - The payment's id is made from the sale (`paymentRequestId` on the entry). That is how one sale sent twice is one payment, and how the month counts it once: under passes, and not again as a desk payment. An invited person's payment gets that id when they accept.
 - A gym pass for several people is recorded for the person who paid. The others are added under Members, with no amount.

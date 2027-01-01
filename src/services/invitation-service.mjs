@@ -71,10 +71,17 @@ function parseIdentifier({ email, phone } = {}) {
   return null;
 }
 
-/** "Neema Abdallah" → "N**** A*******": enough to confirm, not to identify. */
-export function maskName(name) {
-  return String(name || '').trim().split(/\s+/).filter(Boolean)
-    .map(part => part[0].toUpperCase() + '*'.repeat(Math.max(part.length - 1, 1))).join(' ') || null;
+/**
+ * Who an exact phone or email belongs to, for someone who has that person in front of them: the first name and the last
+ * initial, "Neema S." (owner's decision, 1 January 2027: all stars could not be checked by asking "are you Neema?").
+ * A name that is really a number or an email stays hidden.
+ */
+export function shortName(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  if (/[@\d]/.test(parts.join(''))) return parts.map(p => p[0] + '*'.repeat(Math.max(p.length - 1, 1))).join(' ');
+  const first = parts[0][0].toUpperCase() + parts[0].slice(1);
+  return parts.length > 1 ? `${first} ${parts.at(-1)[0].toUpperCase()}.` : first;
 }
 
 export function createInvitationService({
@@ -238,7 +245,7 @@ export function createInvitationService({
     });
     if (!personId) return { found: false, maskedName: null };
     const persona = await db('User').where({ personId }).whereNotNull('displayName').orderBy('createdAt').first('displayName');
-    return { found: true, maskedName: maskName(persona?.displayName) };
+    return { found: true, maskedName: shortName(persona?.displayName) };
   }
 
   /**
@@ -259,7 +266,7 @@ export function createInvitationService({
     const blocked = await lookupBlocked(actor.id, orgType, orgId);
     if (blocked) return { error: blocked, status: 429 };
     await db('OrgLookupLog').insert({ id: id('olk'), actorUserId: actor.id, orgType, orgId, identifierType: identifier.type, identifierHash: sha256(identifier.value), found: true });
-    return { maskedName: maskName(known) };
+    return { maskedName: shortName(known) };
   }
 
   // ── Organisation side ────────────────────────────────────────────────────
