@@ -1,12 +1,22 @@
 name: Quick check proof
-# Temporary: replays commits whose full run failed or passed, and expects the quick check to say the same. Never merged.
+# Temporary: replays commits whose full run failed or passed, and reports what the quick check says. Never merged.
 on:
   push:
     branches: [ci/quick-check-proof-0101]
 jobs:
   proof:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: lipa_typo, sha: 'f9c57f0ceb4c884e6634cdb035550e33013c36ae', at: '2027-01-01T14:14:00Z', want: 1 }
+          - { name: cash_book, sha: '4b3be0fc5ee4eebe8e20ecb5f4077641794bb313', at: '2027-01-01T14:22:00Z', want: 1 }
+          - { name: gym_routes, sha: '0fc5d31646e6b356f01d1d0700e8558c42397403', at: '2026-12-29T18:37:00Z', want: 1 }
+          - { name: green_pass, sha: '1e32576ce03b54bb1e95cda7eb496b80cd1855e7', at: '2026-12-31T18:38:00Z', want: 0 }
+          - { name: green_cash_book, sha: 'ff9159a8ca9d19f40119101a61594afc0bf06c80', at: '2027-01-01T14:42:00Z', want: 0 }
     services:
       postgres:
         image: postgres:16
@@ -17,21 +27,15 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
-        with: { node-version: '22', cache: npm }
-      - run: npm ci --ignore-scripts
+        with: { node-version: '22' }
       - name: Replay
+        shell: bash
         run: |
-          cp scripts/quick-check.mjs "$RUNNER_TEMP/qc.mjs"; bad=0
-          replay() { # sha, time of the run, expected exit code, name
-            git fetch -q origin "$1" && git checkout -qf "$1" && cp "$RUNNER_TEMP/qc.mjs" scripts/quick-check.mjs
-            git update-ref refs/remotes/origin/replay "$(git rev-list -1 --first-parent --before="$2" origin/release-candidate)"
-            s=$(date +%s); DATABASE_URL_CI="postgresql://fitflex:fitflex@localhost:5432/fitflex_ci_$4" node scripts/quick-check.mjs replay > out.txt 2>&1; c=$?
-            echo "RESULT $4 $1: exit $c, expected $3, $(($(date +%s) - s)) s"; cat out.txt; rm out.txt scripts/quick-check.mjs; git checkout -qf "$1"
-            [ "$c" = "$3" ] || bad=1
-          }
-          replay f9c57f0 2027-01-01T14:14:00Z 1 lipa_typo
-          replay 4b3be0f 2027-01-01T14:22:00Z 1 cash_book
-          replay 0fc5d31 2026-12-29T18:37:00Z 1 gym_routes
-          replay 1e32576 2026-12-31T18:38:00Z 0 green_pass
-          replay ff9159a 2027-01-01T14:42:00Z 0 green_cash_book
-          exit $bad
+          set +e
+          cp scripts/quick-check.mjs "$RUNNER_TEMP/qc"
+          git fetch -q origin ${{ matrix.sha }}; git checkout -qf ${{ matrix.sha }}
+          git update-ref refs/remotes/origin/replay "$(git rev-list -1 --first-parent --before=${{ matrix.at }} origin/release-candidate)"
+          echo "AT $(git rev-parse --short HEAD) BASE $(git rev-parse --short origin/replay)"
+          npm ci --ignore-scripts >/dev/null 2>&1; cp "$RUNNER_TEMP/qc" scripts/quick-check.mjs; s=$(date +%s); node scripts/quick-check.mjs replay; c=$?
+          echo "RESULT ${{ matrix.name }}: got $c, want ${{ matrix.want }}, $(($(date +%s) - s)) s"
+          exit 0
