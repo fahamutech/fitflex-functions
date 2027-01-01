@@ -19,10 +19,13 @@ export const RULE_SCOPE = Object.freeze({
   SPECIAL_CONTRACT: 'special_contract'   // reserved: never resolved in MVP (DR-10)
 });
 
+// Ceilings are optional: a gym without one is paid its rate less the discount
+// (owner's decision, 30 Dec 2026). A discount is always needed.
+export const CEILING_FIELDS = Object.freeze(['dailyCeilingTzs', 'weeklyCeilingTzs', 'monthlyCeilingTzs']);
 export const REIMBURSEMENT_FIELDS = Object.freeze([
-  'dailyDiscountBps', 'weeklyDiscountBps', 'monthlyDiscountBps',
-  'dailyCeilingTzs', 'weeklyCeilingTzs', 'monthlyCeilingTzs'
+  'dailyDiscountBps', 'weeklyDiscountBps', 'monthlyDiscountBps', ...CEILING_FIELDS
 ]);
+const isRequired = field => !CEILING_FIELDS.includes(field);
 
 // Most specific first. Only these scopes are active in MVP:
 // reimbursement GLOBAL < GYM_TIER < GYM (DR-06, DR-10); network % GLOBAL <
@@ -89,12 +92,12 @@ function resolveFields({ rules, date, fields, precedence, ctx, family }) {
         break;
       }
     }
-    if (!found) missing.push(field);
+    if (!found && isRequired(field)) missing.push(field);
   }
   return { values, sources, missing };
 }
 
-/** Discounts and ceilings for one gym (gym tier drives ceilings, DR-06). */
+/** Discounts, and any ceilings, for one gym. A ceiling no rule sets is simply absent. */
 export function resolveReimbursementRule({ rules, date, gymTier, gymId }) {
   return resolveFields({ rules, date, fields: REIMBURSEMENT_FIELDS, precedence: REIMBURSEMENT_PRECEDENCE, ctx: { gymTier, gymId }, family: 'reimbursement' });
 }
@@ -137,13 +140,13 @@ export function deriveRateCardRuleValues({ rules, effectiveFrom, gymTier, gymId 
 export function resolveGymRateSnapshot({ rateCards, gymId, date }) {
   const card = resolveRateCard({ rateCards, gymId, date });
   if (!card) return { error: 'no_rate_card', missing: [] };
-  const missing = REIMBURSEMENT_FIELDS.filter(f => card[f] == null);
+  const missing = REIMBURSEMENT_FIELDS.filter(f => isRequired(f) && card[f] == null);
   if (missing.length) return { error: 'rate_card_incomplete', missing };
   return {
     snapshot: Object.freeze({
       gymId, gymTier: card.gymTier, rateCardId: card.id, rateCardVersion: card.version ?? null,
       retailDailyTzs: card.retailDailyTzs, retailWeeklyTzs: card.retailWeeklyTzs, retailMonthlyTzs: card.retailMonthlyTzs,
-      ...Object.fromEntries(REIMBURSEMENT_FIELDS.map(f => [f, card[f]])),
+      ...Object.fromEntries(REIMBURSEMENT_FIELDS.map(f => [f, card[f] ?? null])),
       ruleSources: card.ruleSources ? Object.freeze({ ...card.ruleSources }) : null
     })
   };

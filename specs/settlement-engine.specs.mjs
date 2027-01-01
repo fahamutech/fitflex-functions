@@ -34,6 +34,7 @@ describe('wholesale rate = MIN(floor(retail × (1 − discount)), ceiling)', () 
   test('floors to whole TZS (DR-17)', () => {
     assert.equal(calculateWholesaleRate(4_999, 2_500, 100_000), 3_749); // 3,749.25
     assert.equal(calculateWholesaleRate(1, 2_500, 100_000), 0);         // 0.75
+    assert.equal(calculateWholesaleRate(25_000, 2_000, null), 20_000);  // no ceiling
   });
   test('the Dar gyms resolve to the expected wholesale rates', () => {
     const w = id => calculateWholesaleRates(snap(id));

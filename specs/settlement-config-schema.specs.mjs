@@ -170,12 +170,11 @@ test('activation: maker-checker, closes the version it replaces, never starts in
 }));
 
 test('a rate card copies the rules in force on its start date; missing rules block approval', () => inRollback(async (trx) => {
-  // An online gym has no ceiling rules, so its card can't be approved.
+  // An online gym has no visits to pay for, so its card can't be approved.
   const online = await makeGym(trx, 'online');
   const onlineCard = (await service.createRateCard({ gymId: online, retailDailyTzs: 1000, retailWeeklyTzs: 3000, retailMonthlyTzs: 9000, actorId: 'maker' }, { trx })).rateCard;
   const blocked = await service.activate({ kind: 'rate_card', id: onlineCard.id, effectiveFrom: '2026-11-01', actorId: 'checker' }, { trx });
-  assert.equal(blocked.error, 'rule_missing');
-  assert.deepEqual(blocked.missing, ['dailyCeilingTzs', 'weeklyCeilingTzs', 'monthlyCeilingTzs']);
+  assert.equal(blocked.error, 'online_gym_not_settled');
   // And before the rules start there is nothing to copy either.
   const gymId = await makeGym(trx, 'standard');
   const early = (await service.createRateCard({ gymId, retailDailyTzs: 5000, retailWeeklyTzs: 15000, retailMonthlyTzs: 50000, actorId: 'maker' }, { trx })).rateCard;

@@ -67,14 +67,21 @@ describe('field-level rule precedence (DR-06, DR-07, DR-10)', () => {
       date: '2026-10-01', gymTier: 'standard', gymId: 'gym-A' });
     assert.equal(r.values.dailyCeilingTzs, 3_500);
   });
-  test('a missing field is reported, not defaulted', () => {
-    const r = resolveReimbursementRule({ rules: [rules[0]], date: '2026-10-01', gymTier: 'standard', gymId: 'gym-A' });
-    assert.deepEqual(r.missing, ['dailyCeilingTzs', 'weeklyCeilingTzs', 'monthlyCeilingTzs']);
-    const { dailyCeilingTzs, ...incomplete } = RATE_CARDS[0];
+  test('a missing discount is reported, not defaulted', () => {
+    const r = resolveReimbursementRule({ rules: [rules[1]], date: '2026-10-01', gymTier: 'standard', gymId: 'gym-A' });
+    assert.deepEqual(r.missing, ['dailyDiscountBps', 'weeklyDiscountBps', 'monthlyDiscountBps']);
+    const { dailyDiscountBps, ...incomplete } = RATE_CARDS[0];
     const s = resolveGymRateSnapshot({ rateCards: [incomplete], gymId: 'gym-A', date: '2026-10-01' });
     assert.equal(s.error, 'rate_card_incomplete');
-    assert.deepEqual(s.missing, ['dailyCeilingTzs']);
+    assert.deepEqual(s.missing, ['dailyDiscountBps']);
     assert.equal(s.snapshot, undefined);
+  });
+  test('a ceiling is optional: with none set, the gym is paid its rate less the discount', () => {
+    const r = resolveReimbursementRule({ rules: [rules[0]], date: '2026-10-01', gymTier: 'standard', gymId: 'gym-B' });
+    assert.deepEqual([r.missing, r.values.weeklyCeilingTzs], [[], undefined]);
+    const { dailyCeilingTzs, weeklyCeilingTzs, monthlyCeilingTzs, ...open } = RATE_CARDS[0];
+    const { snapshot } = resolveGymRateSnapshot({ rateCards: [open], gymId: 'gym-A', date: '2026-10-01' });
+    assert.deepEqual([snapshot.dailyCeilingTzs, snapshot.weeklyCeilingTzs, snapshot.monthlyCeilingTzs], [null, null, null]);
   });
   test('two effective rules at the same scope are a configuration error', () => {
     const clash = [...rules, rule('t2', { scopeType: 'gym_tier', scopeId: 'standard', dailyCeilingTzs: 4_000 })];
