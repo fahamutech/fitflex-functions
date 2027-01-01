@@ -1053,6 +1053,12 @@ export const gymPaymentQrOn = () => on('GYM_PAYMENT_QR');
 export const lipaNambaPaymentsOn = () => on('LIPA_NAMBA_PAYMENTS');
 
 /**
+ * A gym owner's own book of money in and out (GYM_CASH_BOOK; docs/gym-cash-book.md). Off: every route answers
+ * 404 feature_disabled and nothing else reads or writes the book.
+ */
+export const gymCashBookOn = () => on('GYM_CASH_BOOK');
+
+/**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
  * docs/plans/rewards-m0-assessment-2026-12-16.md; owner approval 2026-12-16). ALL OFF unless set. Precedence:
  *   LOYALTY                    umbrella. Off: every /admin/loyalty*, /owner/loyalty*, /me/loyalty* and /loyalty* route
