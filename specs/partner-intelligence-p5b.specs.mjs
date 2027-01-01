@@ -340,7 +340,8 @@ test('collection records allowlisted, pseudonymous fields only, never touches mo
   const c1 = ok(await ipost(`/observation/runs/${run.id}/collect`));
   assert.ok(c1.recorded >= 5, JSON.stringify(c1));
   const recs = await db('PartnerObservationRecord').where({ runId: run.id });
-  const text = JSON.stringify(recs);
+  // Our own random ids and one-way hashes are left out: four digits in a row turn up in them by chance.
+  const text = JSON.stringify(recs).replace(/\b[0-9a-f]{64}\b|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/g, '');
   for (const bad of [gymId, other, member, ...msgs.map(m => m.id), '+255', 'PIN', '4321', 'xxxxxxxx']) assert.ok(!text.includes(bad), `no ${bad} in observation records`);
   assert.deepEqual(Object.keys(recs[0]).sort(), ['day', 'id', 'isTest', 'meterKey', 'observedAt', 'outcome', 'partnerType', 'providerUnits', 'providerUnitsBasis', 'pseudoAccount', 'quantity', 'rowKey', 'runId', 'sizeBand'].sort());
   assert.ok(recs.every(r => /^[0-9a-f]{64}$/.test(r.pseudoAccount) && r.isTest === true && ['small', 'medium', 'large', 'unknown'].includes(r.sizeBand)));

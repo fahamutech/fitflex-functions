@@ -51,6 +51,8 @@ async function anonymisePayments(trx, id) {
     // Two notes are data, not free text: settlement reads what a payment was for from them.
     note: trx.raw(`CASE WHEN note = 'trainer_pass' OR note LIKE ? THEN note END`, [`${UPGRADE_NOTE_PREFIX}%`]),
   });
+  // What the member sent to show they paid (their SMS, their receipt) goes; the payment and its transaction ID stay.
+  await trx('PaymentProof').where({ memberId: id }).del();
   // The name a gym owner typed when they sold this person a pass in their own book.
   if (await trx.schema.hasColumn('GymCashEntry', 'memberName')) {
     await trx('GymCashEntry').whereIn('paymentRequestId', trx('PaymentRequest').where({ memberId: id }).select('id')).update({ memberName: null });
