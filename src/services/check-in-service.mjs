@@ -1,9 +1,10 @@
 // Check-in service: orchestrates BL-012 validation + BL-010/011 visit counting + logging.
 // Pure DI: receives repos via constructor.
 
-import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
+import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, passPlanFor, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
 import { CHECKIN_STATUS, sourceForMethod, isDuplicateVisit, isDuplicateIntent } from '../shared/checkin-status.mjs';
 import { localDay } from '../shared/member-progress.mjs';
+import { addUsage, cycleUsageOf, higherLevelDrops, passLevelOf, passVisitSummary } from '../shared/pass-visits.mjs';
 import { randomUUID } from 'node:crypto';
 import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 
@@ -37,12 +38,21 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
   // allowance, count toward today's gyms, or answer a rescan as the same-day repeat.
   const live = (c) => c.status !== CHECKIN_STATUS.VOIDED;
 
-  async function visitsUsedInCycle(memberId, sub) {
-    if (!sub) return 0;
+  async function usageInCycle(memberId, sub) {
+    if (!sub) return cycleUsageOf([]);
     const since = +new Date(sub.cycleStartedAt || sub.startedAt);
     const own = fundedBySubscription(sub);
     const rows = await checkins.filterAsync(c => c.memberId === memberId && +new Date(c.timestamp) >= since && c.visitConsumed && live(c) && own(c));
-    return rows.length;
+    return cycleUsageOf(rows);
+  }
+
+  /**
+   * PASS_ALL_GYMS: what the member's pass has left at each gym level, for the answer to a scan or a preview
+   * ({ passVisits }), or {} when this visit is not on such a pass.
+   */
+  function passVisitsAfter({ sub, homeTrainer, cycleUsage }) {
+    const plan = homeTrainer ? null : passPlanFor(sub, getTierConfig?.(sub?.tier));
+    return plan ? { passVisits: passVisitSummary(plan, cycleUsage) } : {};
   }
 
   async function todaysCheckins(memberId, now = new Date()) {
@@ -186,7 +196,7 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
       gym,
     );
 
-    const cycleUsage = { visitsUsedInCycle: await visitsUsedInCycle(memberId, sub) };
+    const cycleUsage = await usageInCycle(memberId, sub);
     const todays = await todaysCheckins(memberId, now);
 
     // Idempotency: re-entering the SAME gym on the same EAT day returns the
@@ -198,6 +208,7 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
     if (existingToday) {
       return { done: true, result: {
         ok: true,
+        ...passVisitsAfter({ sub, homeTrainer: existingToday.subscriptionId !== sub?.id, cycleUsage }),
         checkin: existingToday,
         visitNumberInCycle: existingToday.visitNumberInCycle,
         idempotent: true
@@ -216,6 +227,11 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
     return { done: false, gym, sub, homeTrainer, cycleUsage, todays };
   }
 
+  /** What a member hears with visits_exhausted on an every-gym pass: this gym's level, and what is left elsewhere. */
+  function exhausted({ gym, sub, homeTrainer, cycleUsage }) {
+    const left = passVisitsAfter({ sub, homeTrainer, cycleUsage });
+    return left.passVisits ? { ...left, passLevel: passLevelOf(gym) } : {};
+  }
   /** The member's own entitlement (home trainer, or pass + gym + cap + hours) for this visit. */
   function validateOwn({ gym, sub, homeTrainer, todays, cycleUsage, now }) {
     return homeTrainer
@@ -261,7 +277,8 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
       }
 
       const result = validateOwn({ gym, sub, homeTrainer, todays, cycleUsage, now });
-      if (!result.ok) return result;
+      // A level that is used up says what the pass still opens.
+      if (!result.ok) return result.failure === CHECKIN_FAILURE.VISITS_EXHAUSTED ? { ...result, ...exhausted({ gym, sub, homeTrainer, cycleUsage }) } : result;
 
       // Log check-in (all 8 BL-015 fields)
       const visitNumber = result.visitConsumed
@@ -280,6 +297,8 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
         gymTier: gym.tier,
         creditsDeductedTzs: 0,                 // roaming wired separately
         visitConsumed: !!result.visitConsumed,
+        // PASS_ALL_GYMS: the level this visit counted as and the limits it was accepted under, frozen for settlement.
+        ...(result.passVisit ? { passVisit: result.passVisit } : {}),
         // Settlement inputs: lifecycle, the member cycle (subscription) this
         // visit was validated against, its EAT day, and how it was recorded.
         status: CHECKIN_STATUS.VALID,
@@ -301,13 +320,14 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
         throw err;
       }
       recorded(row);
-      return { ok: true, checkin: row, visitNumberInCycle: row.visitNumberInCycle };
+      const usageNow = row.visitConsumed ? addUsage(cycleUsage, cycleUsageOf([row])) : cycleUsage;
+      return { ok: true, checkin: row, visitNumberInCycle: row.visitNumberInCycle, ...passVisitsAfter({ sub, homeTrainer, cycleUsage: usageNow }) };
     },
 
     /**
      * Read-only eligibility probe for the browser preview: the same decisions perform() makes, with no write,
      * no B2B hold and no visit consumed. → { ok: false, failure } | { ok: true, alreadyCheckedIn, funding, visitsLeft }
-     * (`visitsLeft` is null when the visit is not counted against a cap).
+     * (`visitsLeft` is null when the visit is not counted against a cap). On an every-gym pass also { passVisits, passLevel, drops }.
      */
     async probe({ memberId, gymId, now = new Date() }) {
       const a = await assess({ memberId, gymId, now });
@@ -319,7 +339,15 @@ export function createCheckInService({ users, gyms, subscriptions, checkins, get
         if (covered) return { ok: true, alreadyCheckedIn: false, funding: 'sponsor_benefit', visitsLeft: null };
       }
       const result = validateOwn({ gym, sub, homeTrainer, todays, cycleUsage, now });
-      if (!result.ok) return result;
+      if (!result.ok) return result.failure === CHECKIN_FAILURE.VISITS_EXHAUSTED ? { ...result, ...exhausted({ gym, sub, homeTrainer, cycleUsage }) } : result;
+      const { passVisits } = passVisitsAfter({ sub, homeTrainer, cycleUsage });
+      if (passVisits) {
+        const level = passLevelOf(gym);
+        return {
+          ok: true, alreadyCheckedIn: false, funding: 'pass', visitsLeft: passVisits.levels.find(l => l.level === level).left,
+          passVisits, passLevel: level, drops: higherLevelDrops(passVisits, level),
+        };
+      }
       const cap = homeTrainer ? null : getTierConfig?.(sub?.tier)?.visitCap;
       const visitsLeft = result.visitConsumed && Number.isFinite(cap) ? Math.max(0, cap - cycleUsage.visitsUsedInCycle) : null;
       return { ok: true, alreadyCheckedIn: false, funding: homeTrainer ? 'trainer_home' : 'pass', visitsLeft };

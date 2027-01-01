@@ -90,7 +90,7 @@ export function createSettlementClawbackService({ db = defaultDb, configService,
           const c = checkins.get(v.checkinId);
           return {
             checkinId: c.id, memberId: cycle.memberId, cycleId: cycle.subscriptionId, gymId: c.gymId, timestamp: iso(c.timestamp),
-            status, visitConsumed: b2b ? true : c.visitConsumed, subscriptionType: c.subscriptionType, gymTier: c.gymTier,
+            status, visitConsumed: b2b ? true : c.visitConsumed, subscriptionType: c.subscriptionType, gymTier: c.gymTier, passVisit: b2b ? null : c.passVisit ?? null,
           };
         };
         const known = stored.filter((v) => checkins.has(v.checkinId));

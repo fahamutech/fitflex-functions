@@ -87,11 +87,12 @@ export const isDuplicateVisit = (err) => err?.code === '23505'
   && /checkin_one_visit_per_day_uq|checkin_memberid_gymid_timestamp_unique/.test(`${err.constraint || ''} ${err.message || ''}`);
 
 // Web check-in (S2) bookkeeping that belongs in the audit trail, not on member- or owner-facing APIs.
-const WEB_ONLY_FIELDS = Object.freeze(['authSessionId', 'clientMeta', 'intentId']);
-/** A check-in row as a member or gym owner may be shown it: the web-only bookkeeping removed. */
+// `passVisit` (PASS_ALL_GYMS) is how the system counted the visit: members and gyms are only shown visits.
+const INTERNAL_FIELDS = Object.freeze(['authSessionId', 'clientMeta', 'intentId', 'passVisit']);
+/** A check-in row as a member or gym owner may be shown it: the internal bookkeeping removed. */
 export function publicCheckin(row) {
   if (!row || typeof row !== 'object') return row;
   const out = { ...row };
-  for (const k of WEB_ONLY_FIELDS) delete out[k];
+  for (const k of INTERNAL_FIELDS) delete out[k];
   return out;
 }

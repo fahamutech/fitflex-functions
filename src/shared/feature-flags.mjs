@@ -1017,6 +1017,13 @@ export const gymDemandOn = () => gymDirectoryOn() && on('GYM_DIRECTORY_PUBLIC') 
 export const gymImportOn = () => gymDirectoryOn() && on('GYM_IMPORT');
 
 /**
+ * Every FitFlex Pass opens every gym level, with fewer visits at the higher ones (PASS_ALL_GYMS; docs/pass-all-gyms.md).
+ * A tier follows it only when its Settings row also has `allGyms`. Off, or without that setting: a pass opens the levels
+ * its gymAccess covers and every visit counts once, as before.
+ */
+export const passAllGymsOn = () => on('PASS_ALL_GYMS');
+
+/**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
  * docs/plans/rewards-m0-assessment-2026-12-16.md; owner approval 2026-12-16). ALL OFF unless set. Precedence:
  *   LOYALTY                    umbrella. Off: every /admin/loyalty*, /owner/loyalty*, /me/loyalty* and /loyalty* route

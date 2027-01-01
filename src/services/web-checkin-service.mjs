@@ -58,18 +58,22 @@ export function createWebCheckinService({ gyms, checkInService, webGymProfile, d
 
   const refusal = failure => ({ status: 409, body: { ok: false, failure } });
 
+  /** PASS_ALL_GYMS: the visits the pass has left at each gym level, when the visit is on such a pass. */
+  const everyGym = r => (r.passVisits ? { passVisits: r.passVisits, ...(r.passLevel ? { passLevel: r.passLevel } : {}), ...(r.drops ? { drops: r.drops } : {}) } : {});
+
   /** Read-only: creates nothing, consumes nothing. */
   async function preview({ userId, intentToken }) {
     const g = await gymFromIntent(intentToken);
     if (g.failure) return refusal(g.failure);
     const p = await checkInService.probe({ memberId: userId, gymId: g.gym.id, now: new Date(now()) });
     const gym = { name: g.gym.name };
-    if (!p.ok) return { status: 200, body: { eligible: false, reason: p.failure, alreadyCheckedIn: false, gym } };
+    if (!p.ok) return { status: 200, body: { eligible: false, reason: p.failure, alreadyCheckedIn: false, gym, ...everyGym(p) } };
     return {
       status: 200,
       body: {
         eligible: true, alreadyCheckedIn: p.alreadyCheckedIn === true, gym,
         ...(Number.isFinite(p.visitsLeft) ? { visitsLeft: p.visitsLeft } : {}),
+        ...everyGym(p),
       },
     };
   }
@@ -85,7 +89,7 @@ export function createWebCheckinService({ gyms, checkInService, webGymProfile, d
       // One intent, one member: the same link used by someone else is that person's own visit.
       meta: { intentId: `${g.claims.jti}:${userId}`, authSessionId, clientMeta },
     });
-    if (!result.ok) return refusal(result.failure);
+    if (!result.ok) return { status: 409, body: { ok: false, failure: result.failure, ...everyGym(result) } };
     const c = result.checkin;
     // S3: true only for a newly recorded visit when the alert will go out (flags on and a registered device). It
     // does not wait for the push and says nothing about anyone else's account.
@@ -101,6 +105,7 @@ export function createWebCheckinService({ gyms, checkInService, webGymProfile, d
         alertQueued,
         checkin: { id: c.id, timestamp: c.timestamp, gym: { name: g.gym.name } },
         ...(Number.isFinite(result.visitNumberInCycle) ? { visitNumberInCycle: result.visitNumberInCycle } : {}),
+        ...everyGym(result),
       },
     };
   }
