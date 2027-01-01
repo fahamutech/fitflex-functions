@@ -1059,6 +1059,17 @@ export const lipaNambaPaymentsOn = () => on('LIPA_NAMBA_PAYMENTS');
 export const gymCashBookOn = () => on('GYM_CASH_BOOK');
 
 /**
+ * A gym owner sees the gym's own plans sold in the app, FitFlex's commission and the gym's share (GYM_PLAN_SALES;
+ * docs/gym-plan-sales.md). Off: the route answers 404 feature_disabled.
+ */
+export const gymPlanSalesOn = () => on('GYM_PLAN_SALES');
+/**
+ * The first EAT day whose sales count (GYM_PLAN_SALES_FROM, YYYY-MM-DD), so that sales made while testing are never shown
+ * as money for the gym. As it was written: when it is no real day the service stays off, whatever GYM_PLAN_SALES says.
+ */
+export const gymPlanSalesFrom = () => String(process.env.GYM_PLAN_SALES_FROM ?? '').trim();
+
+/**
  * Shop orders collected at a gym (GYM_PARCELS; docs/gym-parcels.md): the gym takes the parcel in, the buyer shows a code and
  * the gym hands it over. Off: every route answers 404 feature_disabled, and sellers mark pickup orders ready and delivered
  * themselves, as before.
