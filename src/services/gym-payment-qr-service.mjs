@@ -7,7 +7,13 @@ import { readPaymentQr } from '../shared/payment-qr.mjs';
 
 export const MAX_PER_GYM = 10;
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
-const view = (r, by) => ({ id: r.id, merchantName: r.merchantName, last4: r.last4, linkedAt: new Date(r.createdAt).toISOString(), linkedBy: by ?? null });
+/** Whose QR it is, as staff say it ("M-Pesa", "CRDB Bank"): a short line of plain text → string, null to clear, undefined when it is not one. */
+const providerName = (v) => {
+  if (v === null) return null;
+  const name = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+  return /^[\p{L}\p{N}][\p{L}\p{N} .,&'()/-]{1,39}$/u.test(name) ? name : undefined;
+};
+const view = (r, by) => ({ id: r.id, merchantName: r.merchantName, last4: r.last4, provider: r.provider ?? null, linkedAt: new Date(r.createdAt).toISOString(), linkedBy: by ?? null });
 
 export function createGymPaymentQrService({ db, enabled = () => false, now = () => new Date() }) {
   const off = () => fail('feature_disabled', 404);
@@ -46,12 +52,33 @@ export function createGymPaymentQrService({ db, enabled = () => false, now = () 
       if (old) return answer(old);
       const [{ n }] = await q('GymPaymentQr').where({ gymId: gym.id }).count({ n: '*' });
       if (Number(n) >= MAX_PER_GYM) return fail('too_many_payment_qrs', 409, { max: MAX_PER_GYM });
+      // Staff have named a QR of the same bank or company before: name this one the same. They can change it.
+      const known = read.acquirer && await q('GymPaymentQr').where({ acquirer: read.acquirer }).whereNotNull('provider').groupBy('provider').orderByRaw('count(*) desc, max("createdAt") desc').first('provider');
       const [row] = await q('GymPaymentQr').insert({
-        id: `gpq_${randomUUID().replace(/-/g, '').slice(0, 20)}`, gymId: gym.id, codeKey: read.key, merchantName: read.merchantName, last4: read.last4, createdBy: actor.sub, createdAt: now(),
+        id: `gpq_${randomUUID().replace(/-/g, '').slice(0, 20)}`, gymId: gym.id, codeKey: read.key, merchantName: read.merchantName, last4: read.last4, acquirer: read.acquirer, provider: known?.provider ?? null, createdBy: actor.sub, createdAt: now(),
       }).onConflict('codeKey').ignore().returning('*');
       if (!row) return answer(await taken()); // linked by someone else a moment ago
       await audit(q, actor, 'gym_payment_qr_linked', gym.id, row);
       return { code: view(row), already: false };
+    });
+  }
+
+  /** Staff say whose QR it is, for a gym with more than one on its counter. It changes nothing about checking in. */
+  async function name({ gymId, id, body = {}, actor }) {
+    if (!enabled()) return off();
+    const provider = providerName(body.provider);
+    if (provider === undefined) return fail('invalid_provider', 400);
+    return db.transaction(async (q) => {
+      const mine = { id: String(id), gymId: String(gymId) };
+      const old = await q('GymPaymentQr').where(mine).forUpdate().first();
+      if (!old) return fail('payment_qr_not_found', 404);
+      if (old.provider === provider) return { code: view(old) };
+      const [row] = await q('GymPaymentQr').where(mine).update({ provider }).returning('*');
+      await q('AuditLog').insert({
+        id: randomUUID(), at: now(), actor: actor.sub, action: 'gym_payment_qr_named', target: row.gymId, reason: null,
+        before: JSON.stringify({ paymentQrId: row.id, provider: old.provider }), after: JSON.stringify({ paymentQrId: row.id, provider }),
+      });
+      return { code: view(row) };
     });
   }
 
@@ -65,5 +92,5 @@ export function createGymPaymentQrService({ db, enabled = () => false, now = () 
     });
   }
 
-  return { find, list, link, unlink };
+  return { find, list, link, name, unlink };
 }
