@@ -51,16 +51,33 @@ const dayText = n => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`)
  */
 export function followingPeriod(startDate, endDate) {
   const start = addDays(endDate, 1);
-  const firstOfMonth = d => d.slice(8) === '01';
-  const lastOfMonth = d => addDays(d, 1).slice(8) === '01';
-  if (firstOfMonth(startDate) && lastOfMonth(endDate)) {
-    const months = (+endDate.slice(0, 4) - +startDate.slice(0, 4)) * 12 + (+endDate.slice(5, 7) - +startDate.slice(5, 7)) + 1;
-    const i = +start.slice(0, 4) * 12 + (+start.slice(5, 7) - 1) + months;
-    const next = `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-01`;
-    return { startDate: start, endDate: addDays(next, -1) };
-  }
+  const months = wholeMonths(startDate, endDate);
+  if (months) return { startDate: start, endDate: addDays(firstOfMonthAfter(start, months), -1) };
   return { startDate: start, endDate: addDays(start, daysBetween(startDate, endDate)) };
 }
+
+/**
+ * A day inside [start, end], moved to the same place in the period that follows. In whole calendar months 1 July stays
+ * 1 July, also across a 29 February, and the last day of a month stays the last day.
+ */
+export function movedToFollowingPeriod(day, startDate, endDate) {
+  const months = wholeMonths(startDate, endDate);
+  if (!months) return addDays(day, daysBetween(startDate, addDays(endDate, 1)));
+  const first = firstOfMonthAfter(day, months);
+  const last = addDays(firstOfMonthAfter(first, 1), -1);
+  const same = `${first.slice(0, 8)}${day.slice(8)}`;
+  return lastOfMonth(day) || same > last ? last : same;
+}
+
+const lastOfMonth = d => addDays(d, 1).slice(8) === '01';
+/** How many whole calendar months [start, end] is, or 0. */
+const wholeMonths = (start, end) => (start.slice(8) === '01' && lastOfMonth(end)
+  ? (+end.slice(0, 4) - +start.slice(0, 4)) * 12 + (+end.slice(5, 7) - +start.slice(5, 7)) + 1 : 0);
+/** The first of the month `n` months after the month of `d`. */
+const firstOfMonthAfter = (d, n) => {
+  const i = +d.slice(0, 4) * 12 + (+d.slice(5, 7) - 1) + n;
+  return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-01`;
+};
 
 export function createB2BLifecycleService({
   db, b2bService, programs, benefits, b2bProgramService,
@@ -275,7 +292,6 @@ export function createB2BLifecycleService({
       if (existing) return { program: existing, existing: true, benefits: [], skipped: [] };
 
       const period = followingPeriod(source.startDate, source.endDate);
-      const shift = daysBetween(source.startDate, period.startDate);
       const body = {
         name: source.name, description: source.description ?? undefined, programType: source.programType, startDate: period.startDate, endDate: period.endDate,
         eligibility: source.eligibility ?? undefined, budgetTzs: source.budgetTzs ?? undefined,
@@ -290,7 +306,7 @@ export function createB2BLifecycleService({
       const sourceBenefits = (await benefits.filterByColumnAsync('programId', source.id)).filter(b => ['draft', 'active', 'paused'].includes(b.status))
         .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
       for (const b of sourceBenefits) {
-        const moved = d => (d ? addDays(d, shift) : undefined);
+        const moved = d => (d ? movedToFollowingPeriod(d, source.startDate, source.endDate) : undefined);
         const out = await b2bProgramService.createBenefit({ access, programId: created.program.id, actorId, body: {
           name: b.name, description: b.description ?? undefined, benefitType: b.benefitType, fundingType: b.fundingType,
           sponsorAmountTzs: b.sponsorAmountTzs ?? undefined, sponsorShareBps: b.sponsorShareBps ?? undefined, sponsorCapTzs: b.sponsorCapTzs ?? undefined, beneficiaryAmountTzs: b.beneficiaryAmountTzs ?? undefined,
