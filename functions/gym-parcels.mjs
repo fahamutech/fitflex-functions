@@ -5,7 +5,7 @@ import { requireAuth } from '../src/auth/jwt.mjs';
 import { effectiveOperator, requireGymAccess, requireGymOwner } from '../src/auth/org-authz.mjs';
 import { gymParcelService as svc, resolveRequestUser } from '../src/bootstrap/services.mjs';
 import { gymParcelsOn } from '../src/shared/feature-flags.mjs';
-import { chain, routeGuard } from '../src/shared/route-guard.mjs';
+import { routeGuard } from '../src/shared/route-guard.mjs';
 import { createVendorLimiter, limitOrNull } from '../src/shared/vendor-rate-limit.mjs';
 
 const created = new Date().toISOString();
@@ -15,7 +15,7 @@ const BASE = '/owner/gyms/:gymId/parcels';
 
 const route = (method, path, who, guard, description, run) => ({
   created, method, path, description: `${who} (GYM_PARCELS): ${description} 403 not_your_gym.`,
-  onGuard: routeGuard(method, chain(on, ...guard)),
+  onGuard: routeGuard(method, [on, ...guard]),
   onRequest: async (req, res) => {
     if (limitOrNull(limiter, req.user.sub, res)) return undefined;
     try {

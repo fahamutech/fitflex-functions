@@ -20,6 +20,8 @@ after(async () => {
   await db('Notification').whereIn('userId', made.users).del();
   await db('MarketplaceNotification').whereIn('userId', made.users).del();
   await db('ShopStockMovement').whereIn('orderId', made.orders).del();
+  await db('AuditLog').whereIn('target', db('Refund').whereIn('memberId', made.users).select('id')).del();
+  await db('Refund').whereIn('memberId', made.users).del();
   await db('PaymentRequest').whereIn('orderId', made.orders).del();
   await db('AuditLog').whereIn('target', [...made.orders, ...made.gyms]).del();
   await db('ShopOrder').whereIn('id', made.orders).del();
@@ -225,9 +227,12 @@ test('GP-08 two sellers, one code: each parcel arrives and is handed over by its
   assert.equal(await statusOf(o), 'delivered');
 });
 
-test('GP-08b two sellers, one cancels while both are at the gym: only the other parcel is handed over', async () => {
+test('GP-08b two sellers, one part cancelled while both are at the gym: only the other parcel is handed over', async () => {
   const g = await gymWith(); const [a, b] = [await seller(), await seller()]; const o = await waiting(g, [a, b]);
-  ok(await move(o, b, 'cancelled'));
+  // No route cancels one seller's part today (409 multi_vendor_cancel_requires_admin), so the row is set as one would leave it.
+  no(await move(o, b, 'cancelled'), 409, 'multi_vendor_cancel_requires_admin');
+  const { fulfilments } = await db('ShopOrder').where({ id: o.id }).first('fulfilments');
+  await db('ShopOrder').where({ id: o.id }).update({ fulfilments: JSON.stringify(fulfilments.map(f => (f.vendorId === b.who.sub ? { ...f, status: 'cancelled' } : f))) });
   const code = (await pickupOf(o)).code; const seen = ok(await check(g, { code })); assert.deepEqual(seen.parcels.map(p => p.sellerName).length, 1);
   const here = (await desk(g)).atGym; assert.deepEqual(here.map(p => p.handOver).sort(), [false, true]);
   no(await give(g, { parcelIds: here.map(p => p.id), collector: 'self', code }), 409, 'order_cancelled');
