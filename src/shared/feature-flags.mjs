@@ -1063,6 +1063,13 @@ export const gymPlanSalesOn = () => on('GYM_PLAN_SALES');
 export const gymPlanSalesFrom = () => String(process.env.GYM_PLAN_SALES_FROM ?? '').trim();
 
 /**
+ * Shop orders collected at a gym (GYM_PARCELS; docs/gym-parcels.md): the gym takes the parcel in, the buyer shows a code and
+ * the gym hands it over. Off: every route answers 404 feature_disabled, and sellers mark pickup orders ready and delivered
+ * themselves, as before.
+ */
+export const gymParcelsOn = () => on('GYM_PARCELS');
+
+/**
  * A member sends their own recorded runs to their own Strava (STRAVA_SEND; docs/strava-send.md). Off: every route
  * answers 404 feature_disabled and nothing is ever sent to Strava. The routes are also off while a Strava setting is
  * missing (stravaConfig in strava.mjs).
