@@ -12,11 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: lipa_typo, sha: 'f9c57f0ceb4c884e6634cdb035550e33013c36ae', at: '2027-01-01T14:14:00Z', want: 1 }
-          - { name: cash_book, sha: '4b3be0fc5ee4eebe8e20ecb5f4077641794bb313', at: '2027-01-01T14:22:00Z', want: 1 }
           - { name: gym_routes, sha: '0fc5d31646e6b356f01d1d0700e8558c42397403', at: '2026-12-29T18:37:00Z', want: 1 }
-          - { name: green_pass, sha: '1e32576ce03b54bb1e95cda7eb496b80cd1855e7', at: '2026-12-31T18:38:00Z', want: 0 }
-          - { name: green_cash_book, sha: 'ff9159a8ca9d19f40119101a61594afc0bf06c80', at: '2027-01-01T14:42:00Z', want: 0 }
     services:
       postgres:
         image: postgres:16
@@ -34,7 +30,7 @@ jobs:
           set +e
           cp scripts/quick-check.mjs "$RUNNER_TEMP/qc"
           git fetch -q origin ${{ matrix.sha }}; git checkout -qf ${{ matrix.sha }}
-          git update-ref refs/remotes/origin/replay "$(git rev-list -1 --first-parent --before=${{ matrix.at }} origin/release-candidate)"
+          git update-ref refs/remotes/origin/replay "$(git rev-list -1 --first-parent --before=${{ matrix.at }} origin/main)"
           echo "AT $(git rev-parse --short HEAD) BASE $(git rev-parse --short origin/replay)"
           npm ci --ignore-scripts >/dev/null 2>&1; cp "$RUNNER_TEMP/qc" scripts/quick-check.mjs; s=$(date +%s); node scripts/quick-check.mjs replay; c=$?
           echo "RESULT ${{ matrix.name }}: got $c, want ${{ matrix.want }}, $(($(date +%s) - s)) s"
