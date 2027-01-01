@@ -266,7 +266,7 @@ import {
   eventsApiTokenTtlSeconds, eventsApiMaxClients, eventsApiDefaultRate, eventsApiAllowlist, eventsWebhookMaxEndpoints, eventsWebhookTimeoutMs, eventsWebhookMaxAttempts,
   eventsWebhookBatch, eventsFeedLagSeconds, eventsExportMaxRows,
 } from '../shared/events-config.mjs';
-import { eventsFavouritesOn, eventsRegistrationOn, eventsPlaceHandoverOn, eventsClosingSoonHours, eventAutoCompleteGraceHours } from '../shared/feature-flags.mjs';
+import { eventsFavouritesOn, eventsMoreTypesOn, eventsRegistrationOn, eventsPlaceHandoverOn, eventsClosingSoonHours, eventAutoCompleteGraceHours } from '../shared/feature-flags.mjs';
 import { mustChangeStartCredential } from '../shared/credential-change.mjs';
 import { createHeroImageService } from '../services/hero-image-service.mjs';
 import { createPgHeroImageStore } from '../infra/hero-image-store-pg.mjs';
@@ -1731,6 +1731,7 @@ export const eventsOrganizerService = createEventsOrganizerService({
   closingSoonHours: eventsClosingSoonHours, autoCompleteGraceHours: eventAutoCompleteGraceHours,
   // S3: the overview counters (eventsRegistrationService is defined below; only called later).
   registrationTotals: organizerId => eventsRegistrationService.organizerTotals(organizerId),
+  moreTypes: eventsMoreTypesOn,
 });
 // S5: a bilingual in-app notice to an organizer's owner and admins (payout schedule changed, API client events, webhook auto-disabled).
 const notifyOrganizerTeam = async (organizerId, { id, type, en, sw, roles = ['owner', 'admin'] }) => {
@@ -1744,7 +1745,7 @@ const notifyOrganizerTeam = async (organizerId, { id, type, en, sw, roles = ['ow
 export const eventsAdminService = createEventsAdminService({ db, catalogue: eventCatalogueStore, organizerService: eventsOrganizerService, closingSoonHours: eventsClosingSoonHours, getRefunds: () => eventsRefundsService, notifyTeam: notifyOrganizerTeam });
 export const eventsDiscoveryService = createEventsDiscoveryService({
   catalogue: eventCatalogueStore, closingSoonHours: eventsClosingSoonHours,
-  flags: { module: eventsModuleOn, favourites: eventsFavouritesOn, registration: eventsRegistrationOn },
+  flags: { module: eventsModuleOn, favourites: eventsFavouritesOn, registration: eventsRegistrationOn, moreTypes: eventsMoreTypesOn },
   // S5: the ops switches the apps and the portal read (webhooks is false without EVENTS_WEBHOOK_SECRET_KEY: fail closed).
   waitlistView: () => (eventsWaitlistOn() ? eventsWaitlistService.view() : null),
   opsOptions: () => ({ kit: eventsKitOpsOn(), api: eventsOrganizerApiOn(), webhooks: eventsWebhooksOn() && Boolean(webhookKeyRing()), kitOffline: eventsKitOfflineOn() && Boolean(eventTicketKeyRing()) }),

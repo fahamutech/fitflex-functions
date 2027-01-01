@@ -20,7 +20,7 @@ const schemas = {
   Error: obj({ error: { type: 'string', description: 'A stable machine code, e.g. invalid_client, insufficient_scope, event_not_found.' }, requestId: str }, ['error'], { description: 'Every error is { error, ...extra } (D5). 5xx bodies carry requestId.' }),
   TokenRequest: obj({ grant_type: { const: 'client_credentials' }, client_id: str, client_secret: str }),
   TokenResponse: obj({ access_token: str, token_type: { const: 'Bearer' }, expires_in: { type: 'integer', example: 900 } }),
-  Category: obj({ id: str, name: str, distanceM: int }),
+  Category: obj({ id: str, name: str, distanceM: nullable(int) }),
   CollectionPoint: obj({ id: str, name: str }),
   Event: obj({ id: str, title: str, slug: str, status: str, startsAt: str, endsAt: str, timezone: str, categories: arr(ref('Category')), collectionPoints: arr(ref('CollectionPoint')) }),
   EventList: obj({ items: arr(ref('Event')), nextCursor: nstr }),

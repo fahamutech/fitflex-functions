@@ -9,6 +9,7 @@ import {
   summaryView, detailView, distanceBucket, PUBLIC_STATUSES, EVENT_TYPES, DISTANCE_BUCKETS, PRICE_BUCKETS, SORTS, REGIONS, REGION_CODES, TIMEZONES,
   DEFAULT_CLOSING_SOON_HOURS, PAYOUT_SCHEDULES,
 } from '../shared/events-document.mjs';
+import { MORE_EVENT_TYPES } from '../shared/events-types.mjs';
 
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const CANDIDATE_CAP = 500;
@@ -63,6 +64,8 @@ export function createEventsDiscoveryService({
       regions: REGIONS.map(r => ({ code: r.code, name: { ...r.name } })),
       timezones: [...TIMEZONES],
       types: [...EVENT_TYPES],
+      // EVENTS_MORE_TYPES (additive, its own key): an old app builds its filter from `types`, and would show a raw code for these.
+      ...(discovery && on('moreTypes') ? { moreTypes: [...MORE_EVENT_TYPES] } : {}),
       distances: [...DISTANCE_BUCKETS],
       prices: [...PRICE_BUCKETS],
       sorts: [...SORTS],
@@ -72,7 +75,11 @@ export function createEventsDiscoveryService({
   const shareUrlOf = event => `${String(shareBase()).replace(/\/+$/, '')}/events/${encodeURIComponent(event.slug || event.id)}`;
 
   async function list({ query = {}, userId = null }) {
-    const types = toList(query.type).filter(t => EVENT_TYPES.includes(t));
+    // An app that can draw the added types says so (?moreTypes=1). An old build does not, and is never sent one: it would call the
+    // people at a yoga session runners and show a raw code for the type.
+    const known = on('moreTypes') && ['1', 'true'].includes(String(query.moreTypes ?? '')) ? [...EVENT_TYPES, ...MORE_EVENT_TYPES] : [...EVENT_TYPES];
+    const asked = toList(query.type).filter(t => known.includes(t));
+    const types = asked.length ? asked : known;
     const distances = toList(query.distance).filter(d => DISTANCE_BUCKETS.includes(d));
     const region = query.region && REGION_CODES.includes(String(query.region)) ? String(query.region) : null;
     const price = PRICE_BUCKETS.includes(query.price) ? query.price : 'any';
