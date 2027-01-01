@@ -56,6 +56,7 @@ import { createSubscriptionService } from '../services/subscription-service.mjs'
 import { createAccountService } from '../services/account-service.mjs';
 import { TERMINAL as ORDER_TERMINAL_STATUSES } from '../shared/order-lifecycle.mjs';
 import { createGymPaymentQrService } from '../services/gym-payment-qr-service.mjs';
+import { createGymPassSaleService } from '../services/gym-pass-sale-service.mjs';
 import { createGymCashBookService } from '../services/gym-cash-book-service.mjs';
 import { createOperatorService } from '../services/operator-service.mjs';
 import { createOwnerGymService } from '../services/owner-gym-service.mjs';
@@ -961,7 +962,14 @@ export const memberManagement = createMemberManagementService({
 // A gym's own payment QR, linked by staff, checks members in too (GYM_PAYMENT_QR, off by default).
 export const gymPaymentQrService = createGymPaymentQrService({ db, enabled: gymPaymentQrOn });
 // A gym owner's own book of money in and out (GYM_CASH_BOOK, off by default).
-export const gymCashBookService = createGymCashBookService({ db, enabled: gymCashBookOn, customPassesOn: gymCustomPassesOn });
+export const gymCashBookService = createGymCashBookService({
+  db, enabled: gymCashBookOn, customPassesOn: gymCustomPassesOn,
+  // The invitation service is built further down; it is only called later.
+  passSales: createGymPassSaleService({
+    db, gymGate, onMembershipActivated: lifecycle.activated, registerMember: args => memberManagement.registerMember(args), invitesOn: () => identityFlag('V2_INVITES'),
+    invitations: { create: args => invitationService.create(args), cancel: args => invitationService.cancel(args), markRefunded: args => invitationService.markRefunded(args) },
+  }),
+});
 
 export const operatorService = createOperatorService({
   users, gyms, subscriptions, checkins, checkInService, publicUserId, settingsService, memberManagement,
