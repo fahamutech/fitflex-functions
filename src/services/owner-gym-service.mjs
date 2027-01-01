@@ -33,7 +33,7 @@ const actorOf = person => person?.personId || person?.id || null;
 // ready: none of these is on the public listing (its photos are GymListingPhoto), and nothing can be sold with them.
 const CLAIMED_RATES = ['ratePerDay', 'ratePerWeek', 'ratePerMonth'];
 const CLAIMED_RATE_MAX = 10_000_000;
-const CLAIMED_PROFILE = ['images', 'thumbnails', 'equipment', 'classes', 'trainerPass'];
+const CLAIMED_PROFILE = ['images', 'thumbnails', 'equipment', 'classes', 'trainerPass', 'ownPassesOnly'];
 // What the public sees stays FitFlex's until set-up starts. The app sends the whole form, so a change here is answered
 // (`notSaved`) instead of refusing the photos that came with it.
 const CLAIMED_PUBLIC = ['name', 'location', 'coordinates', 'operatingHours', 'amenities', 'description'];
