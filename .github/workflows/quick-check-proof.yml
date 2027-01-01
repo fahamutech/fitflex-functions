@@ -1,0 +1,37 @@
+name: Quick check proof
+# Temporary: replays commits whose full run failed or passed, and expects the quick check to say the same. Never merged.
+on:
+  push:
+    branches: [ci/quick-check-proof-0101]
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: fitflex, POSTGRES_PASSWORD: fitflex, POSTGRES_DB: postgres }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm }
+      - run: npm ci --ignore-scripts
+      - name: Replay
+        run: |
+          cp scripts/quick-check.mjs "$RUNNER_TEMP/qc.mjs"; bad=0
+          replay() { # sha, time of the run, expected exit code, name
+            git fetch -q origin "$1" && git checkout -qf "$1" && cp "$RUNNER_TEMP/qc.mjs" scripts/quick-check.mjs
+            git update-ref refs/remotes/origin/replay "$(git rev-list -1 --first-parent --before="$2" origin/release-candidate)"
+            s=$(date +%s); DATABASE_URL_CI="postgresql://fitflex:fitflex@localhost:5432/fitflex_ci_$4" node scripts/quick-check.mjs replay > out.txt 2>&1; c=$?
+            echo "RESULT $4 $1: exit $c, expected $3, $(($(date +%s) - s)) s"; cat out.txt; rm out.txt scripts/quick-check.mjs; git checkout -qf "$1"
+            [ "$c" = "$3" ] || bad=1
+          }
+          replay f9c57f0 2027-01-01T14:14:00Z 1 lipa_typo
+          replay 4b3be0f 2027-01-01T14:22:00Z 1 cash_book
+          replay 0fc5d31 2026-12-29T18:37:00Z 1 gym_routes
+          replay 1e32576 2026-12-31T18:38:00Z 0 green_pass
+          replay ff9159a 2027-01-01T14:42:00Z 0 green_cash_book
+          exit $bad
