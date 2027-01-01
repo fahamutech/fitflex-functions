@@ -967,7 +967,7 @@ export const gymCashBookService = createGymCashBookService({
   // The invitation service is built further down; it is only called later.
   passSales: createGymPassSaleService({
     db, gymGate, onMembershipActivated: lifecycle.activated, registerMember: args => memberManagement.registerMember(args), invitesOn: () => identityFlag('V2_INVITES'),
-    invitations: { create: args => invitationService.create(args), cancel: args => invitationService.cancel(args), markRefunded: args => invitationService.markRefunded(args) },
+    invitations: { recognise: args => invitationService.recognise(args), create: args => invitationService.create(args), cancel: args => invitationService.cancel(args), markRefunded: args => invitationService.markRefunded(args) },
   }),
 });
 

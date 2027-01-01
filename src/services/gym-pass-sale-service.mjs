@@ -2,7 +2,8 @@
 // scan at the door and be reminded before it ends. Selling one therefore starts or extends a membership, with the same
 // records as adding or renewing a member:
 //   - a member of the gym: their membership runs longer, or starts again;
-//   - someone new: invited, and the membership starts when they accept (V2_INVITES), or given an account at once.
+//   - someone new: invited, and the membership starts when they accept (V2_INVITES), or given an account at once;
+//   - new to the gym but on FitFlex already: the owner confirms it is them, and the pass goes to the account they have.
 // The payment's id is made from the sale, so a sale sent twice is one payment and the book can tell it is its own.
 import { createHash } from 'node:crypto';
 import { FITFLEX_VISIT_TYPES } from '../shared/member-status.mjs';
@@ -24,13 +25,21 @@ export function createGymPassSaleService({ db, registerMember, invitations, invi
   /** The newest invitation that carries a sale's payment (one sent again after it lapsed carries it on). */
   const invitationOf = (q, gymId, paymentId) => q('Invitation').where({ gymId }).whereRaw(`payload->'payment'->>'id' = ?`, [paymentId]).orderBy('createdAt', 'desc').first();
 
-  /** A new person's side of a sale, before anything is written in the book → { memberId } | { invited } | error. */
+  /**
+   * The side of a sale of someone new to the gym, before anything is written in the book → { memberId } | { invited } |
+   * error. `on_fitflex` { maskedName }: they have an account already, and the owner has not yet said that it is them.
+   */
   async function welcome({ owner, gym, buyer, pass, amountTzs, from, paymentId }) {
     const contact = buyer.phone ? { phone: buyer.phone } : { email: buyer.email };
     const same = await db('User as u').where({ 'u.userType': 'member' }).where(w => (buyer.phone ? w.whereIn('u.phone', phoneForms(buyer.phone)) : w.where({ 'u.email': buyer.email })))
       .whereExists(db('Subscription as s').whereRaw('s."memberId" = u.id').where({ 's.homeGymId': gym.id, 's.type': 'direct_sub' })).first('u.id');
     if (invitesOn()) {
       if (same) return fail('already_a_member', 409);
+      if (!buyer.existing) {
+        // They still have to accept, so a wrong number gives nothing away: with no answers left, the sale just goes on.
+        const known = await invitations.recognise({ actor: owner, orgType: 'gym', orgId: gym.id, body: contact });
+        if (known && !known.error) return fail('on_fitflex', 409, { maskedName: known.maskedName });
+      }
       const end = iso(passExpiry(from, pass.durationValue, pass.durationUnit));
       const r = await invitations.create({ actor: owner, orgType: 'gym', orgId: gym.id, paymentId, body: { role: 'member', ...contact, durationUnit: UNIT[pass.durationUnit], startDate: iso(from), endDate: end, paidAmount: amountTzs } });
       if (r.error) return r;
@@ -40,11 +49,16 @@ export function createGymPassSaleService({ db, registerMember, invitations, invi
     }
     const memberId = `usr_${hash('member', paymentId).slice(0, 12)}`;
     if (same && same.id !== memberId) return fail('already_a_member', 409);
-    if (!same) {
-      if (buyer.email && await db('User').where({ userType: 'member', email: buyer.email }).whereNot({ id: memberId }).first('id')) return fail('email_already_registered', 409);
-      await registerMember({ id: memberId, displayName: buyer.name, ...contact });
+    if (same) return { memberId };
+    // One person has one account: someone who is a member elsewhere, or only has the app, keeps theirs.
+    const has = await db('User').where({ userType: 'member' }).where(w => (buyer.phone ? w.whereIn('phone', phoneForms(buyer.phone)) : w.where({ email: buyer.email }))).orderBy('createdAt').first('id', 'displayName');
+    if (has?.id === memberId) return { memberId };
+    if (!has) { await registerMember({ id: memberId, displayName: buyer.name, ...contact }); return { memberId }; }
+    if (!buyer.existing) {
+      const known = await invitations.recognise({ actor: owner, orgType: 'gym', orgId: gym.id, body: contact, name: has.displayName ?? null });
+      return known.error ? known : fail('on_fitflex', 409, { maskedName: known.maskedName });
     }
-    return { memberId };
+    return { memberId: has.id };
   }
 
   /** The membership and its payment, in the book's own transaction → { membership, sub } | error. */
