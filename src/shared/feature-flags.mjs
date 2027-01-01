@@ -607,6 +607,15 @@ export function eventsFavouritesOn() {
   return eventsModuleOn() && on('EVENTS_FAVOURITES');
 }
 
+/**
+ * Events beyond running races (docs/events-more-types.md): meet-up, indoor cycling, group workout, jogging and walks, cycling,
+ * hiking, and copying an event. Off by default; needs EVENTS_MODULE. While off an organizer cannot choose an added type, the
+ * options probe does not mention them and no public list returns one.
+ */
+export function eventsMoreTypesOn() {
+  return eventsModuleOn() && on('EVENTS_MORE_TYPES');
+}
+
 /** S3 (read here for the options probe only): member registration. Needs EVENTS_MODULE too. */
 export function eventsRegistrationOn() {
   return eventsModuleOn() && on('EVENTS_REGISTRATION');
@@ -672,6 +681,12 @@ export function eventAutoCompleteGraceHours() {
 /** The route guard every events route but GET /events/options uses: 404 feature_disabled while the module is off. */
 export function requireEventsModule(req, res, next) {
   if (!eventsModuleOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/** Copying an event: 404 feature_disabled unless EVENTS_MORE_TYPES (with EVENTS_MODULE) is on. */
+export function requireEventsMoreTypes(req, res, next) {
+  if (!eventsMoreTypesOn()) return res.status(404).json({ error: 'feature_disabled' });
   next();
 }
 

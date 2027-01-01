@@ -4,7 +4,9 @@
 // The hold model (also in db/migrations/20270110090200-events-orders.cjs):
 //   createOrderWithHolds  ONE transaction — ticket-type rows locked FOR UPDATE in id order, sale window and
 //                         per-order limits checked, `held` raised with a conditional UPDATE
-//                         (sold + held + q <= capacity; zero rows = capacity_unavailable, nothing written),
+//                         (sold + held + q <= capacity; zero rows = capacity_unavailable, nothing written), the
+//                         category's own limit checked over the sum of its ticket types under its row lock
+//                         (event-category-capacity.mjs: categories are always locked before ticket types),
 //                         then the order (awaiting_payment, holdExpiresAt), its lines, its registrations
 //                         (reserved) and one `hold` movement per line.
 //   commitOrder           held → sold per line, one `commit` movement per line, order confirmed,
@@ -28,6 +30,7 @@ import { randomUUID } from 'node:crypto';
 import { assertTransition } from '../shared/events-lifecycle.mjs';
 import { quoteLines, normaliseFeeRule, NO_FEE } from '../shared/events-pricing.mjs';
 import { updateIf } from '../shared/conditional-update.mjs';
+import { lockLimitedCategories, categoryShortfall } from './event-category-capacity.mjs';
 
 const UNIQUE_VIOLATION = '23505';
 const CHECK_VIOLATION = '23514';
@@ -198,7 +201,8 @@ export function createPgEventStore({ db, now = () => new Date(), feeRule = NO_FE
 
   async function createCategory(input) {
     for (const key of ['eventId', 'name']) if (!nonEmpty(input?.[key])) return fail(`${key}_required`, 400);
-    if (!isInt(input.distanceMeters) || input.distanceMeters <= 0) return fail('invalid_distance', 400);
+    // No distance at all is fine here (a session, a meet-up); which types need one is the document validator's rule.
+    if (input.distanceMeters != null && (!isInt(input.distanceMeters) || input.distanceMeters <= 0)) return fail('invalid_distance', 400);
     const at = now();
     const row = rowOf(CATEGORY_COLUMNS, { status: 'active', ...input, id: input.id || newId('evc') });
     try {
@@ -373,7 +377,8 @@ export function createPgEventStore({ db, now = () => new Date(), feeRule = NO_FE
         if (event.status !== 'published') throw refusal('event_not_open', 409, { eventStatus: event.status });
         if (event.registrationClosesAt && at > new Date(event.registrationClosesAt)) throw refusal('registration_closed', 409);
 
-        // Always in id order, so two checkouts never wait on each other in a circle.
+        // Categories before ticket types, each in id order, so two checkouts never wait on each other in a circle.
+        const limited = await lockLimitedCategories(trx, ids);
         const types = (await trx('EventTicketType').whereIn('id', ids).where({ eventId }).orderBy('id').forUpdate()).map(plain);
         const byId = new Map(types.map(t => [t.id, t]));
         for (const id of ids) if (!byId.has(id)) throw refusal('ticket_type_not_found', 404, { ticketTypeId: id });
@@ -393,6 +398,10 @@ export function createPgEventStore({ db, now = () => new Date(), feeRule = NO_FE
         if (quote.error) throw refusal(quote.error, quote.status, quote);
         // Price drift (S3 §3.5): the client's quoted total must equal what the locked rows price to — before any hold.
         if (expectedTotalTzs != null && quote.totalTzs !== expectedTotalTzs) throw refusal('price_changed', 409, { quotedTotalTzs: expectedTotalTzs, totalTzs: quote.totalTzs });
+
+        // The category's own limit, over the sum of its ticket types (20 bikes stay 20 however many kinds of ticket sell them).
+        const short = await categoryShortfall(trx, limited, parsed.lines.map(l => ({ ...l, categoryId: byId.get(l.ticketTypeId).categoryId })));
+        if (short) throw refusal('capacity_unavailable', 409, short);
 
         const orderId = newId('eor');
         const cycle = 1;
