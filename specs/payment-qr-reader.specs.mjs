@@ -18,7 +18,7 @@ const key = o => { const r = readPaymentQr(paymentQr(o)); assert.equal(r.ok, tru
 
 test('PQ-01 the standard\'s own sample is read, with its checksum', () => {
   const r = readPaymentQr(`  ${SAMPLE}\n`);
-  assert.deepEqual([r.ok, r.merchantName, r.last4, r.oneTime], [true, 'YN RESTAURANTS', '5678', false]);
+  assert.deepEqual([r.ok, r.merchantName, r.last4, r.oneTime, r.acquirer], [true, 'YN RESTAURANTS', '5678', false, '01001']);
   assert.match(r.key, /^[0-9a-f]{64}$/);
   assert.equal(JSON.stringify(r).includes('12345678'), false, 'the merchant number itself is not returned');
 });
@@ -29,6 +29,7 @@ test('PQ-02 whose QR it is: the merchant and the store count; the name, the amou
   assert.notEqual(key({}), key({ merchant: '12345679' }));
   assert.notEqual(key({ store: 'MASAKI' }), key({ store: 'MBEZI' }));
   assert.notEqual(key({}), key({ extra: tag('31', tag('00', 'other.network')) }), 'another network on the same QR is another QR');
+  assert.equal(readPaymentQr(paymentQr({ extra: tag('31', tag('00', 'other.network')) })).acquirer, null, 'two networks: no single company to name');
 });
 
 test('PQ-03 a code made for one payment is marked, by its method or by an amount', () => {

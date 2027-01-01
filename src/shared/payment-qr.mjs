@@ -39,9 +39,10 @@ function fields(text) {
 export const looksLikePaymentQr = text => typeof text === 'string' && text.trim().startsWith('000201');
 
 /**
- * → { ok: true, key, oneTime, merchantName, last4 } | { ok: false, error: 'not_payment_qr' | 'payment_qr_damaged' }
+ * → { ok: true, key, oneTime, merchantName, last4, acquirer } | { ok: false, error: 'not_payment_qr' | 'payment_qr_damaged' }
  * `key` says whose QR it is: every merchant account in it plus the store label, so two branches with their own store label
- * are told apart and the amount, the reference or the printed name can change without a new link.
+ * are told apart and the amount, the reference or the printed name can change without a new link. `acquirer` is TIPS' code for
+ * the bank or mobile money company behind the QR, when that is the only network on it. No public list gives the codes' names.
  */
 export function readPaymentQr(raw) {
   const text = typeof raw === 'string' ? raw.trim() : '';
@@ -53,13 +54,15 @@ export function readPaymentQr(raw) {
   const accounts = [...all].filter(([tag]) => tag >= '02' && tag <= '51').map(([tag, value]) => `${tag}=${value}`).sort();
   if (!accounts.length) return { ok: false, error: 'not_payment_qr' };
   const store = fields(all.get('62') ?? '')?.get('03') ?? '';
-  const tips = fields(all.get('26') ?? '')?.get('02');
-  const digits = (tips ?? accounts[0].split('=')[1]).replace(/\D/g, '');
+  const tips = fields(all.get('26') ?? '');
+  const acquirer = accounts.length === 1 ? tips?.get('01') ?? '' : '';
+  const digits = (tips?.get('02') ?? accounts[0].split('=')[1]).replace(/\D/g, '');
   return {
     ok: true,
     key: createHash('sha256').update(JSON.stringify([accounts, store])).digest('hex'),
     oneTime: all.get('01') === '12' || all.has('54'),
     merchantName: (all.get('59') ?? '').trim().slice(0, 60) || null,
     last4: digits.slice(-4) || null,
+    acquirer: /^\d{2,11}$/.test(acquirer) ? acquirer : null,
   };
 }

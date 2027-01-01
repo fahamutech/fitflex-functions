@@ -10,7 +10,7 @@ import { sign } from '../src/auth/jwt.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
 import { crc16 } from '../src/shared/payment-qr.mjs';
 import { memberScanGymQr } from '../functions/checkins.mjs';
-import { adminGymPaymentQrLink, adminGymPaymentQrUnlink, adminGymPaymentQrs } from '../functions/gym-payment-qr.mjs';
+import { adminGymPaymentQrLink, adminGymPaymentQrName, adminGymPaymentQrUnlink, adminGymPaymentQrs } from '../functions/gym-payment-qr.mjs';
 
 const uid = p => `${p}_pq_${randomUUID().slice(0, 8)}`;
 const made = { gyms: [], users: [], subs: [] };
@@ -29,8 +29,8 @@ after(async () => {
 });
 
 const tag = (id, value) => `${id}${String(value.length).padStart(2, '0')}${value}`;
-function paymentQr({ merchant = String(randomInt(1e9, 9e9)), method = '11' } = {}) {
-  const open = `${tag('00', '01')}${tag('01', method)}${tag('26', tag('00', 'tz.go.bot.tips') + tag('01', '01001') + tag('02', merchant))}${tag('52', '7997')}${tag('53', '834')}${tag('58', 'TZ')}${tag('59', 'MADE UP GYM')}6304`;
+function paymentQr({ merchant = String(randomInt(1e9, 9e9)), method = '11', acquirer = '01001' } = {}) {
+  const open = `${tag('00', '01')}${tag('01', method)}${tag('26', tag('00', 'tz.go.bot.tips') + tag('01', acquirer) + tag('02', merchant))}${tag('52', '7997')}${tag('53', '834')}${tag('58', 'TZ')}${tag('59', 'MADE UP GYM')}6304`;
   return open + crc16(open);
 }
 const res = () => ({ statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, set() { return this; }, setHeader() {}, json(b) { this.body = b; return this; } });
@@ -65,10 +65,10 @@ const visits = async (gymId) => db('Checkin').where({ gymId });
 test('GPQ-01 off: the staff routes do not exist and a payment QR is refused as before; on: staff with `gyms` only', async () => {
   const g = await gym(); const as = await member(g); const qr = paymentQr();
   delete process.env.GYM_PAYMENT_QR;
-  for (const r of [adminGymPaymentQrs, adminGymPaymentQrLink, adminGymPaymentQrUnlink]) assert.deepEqual([(await call(r, STAFF, { params: { gymId: g, id: 'x' } })).statusCode], [404]);
+  for (const r of [adminGymPaymentQrs, adminGymPaymentQrLink, adminGymPaymentQrName, adminGymPaymentQrUnlink]) assert.deepEqual([(await call(r, STAFF, { params: { gymId: g, id: 'x' } })).statusCode], [404]);
   assert.deepEqual((await scan(as, { gymQr: qr })).body, { ok: false, failure: 'invalid_gym_qr' });
   process.env.GYM_PAYMENT_QR = 'true';
-  for (const r of [adminGymPaymentQrs, adminGymPaymentQrLink, adminGymPaymentQrUnlink]) {
+  for (const r of [adminGymPaymentQrs, adminGymPaymentQrLink, adminGymPaymentQrName, adminGymPaymentQrUnlink]) {
     assert.equal((await call(r, null, { params: { gymId: g } })).statusCode, 401);
     assert.equal((await call(r, as, { params: { gymId: g } })).statusCode, 403);
     assert.equal((await call(r, OTHER, { params: { gymId: g } })).statusCode, 403);
@@ -128,4 +128,22 @@ test('GPQ-05 the ordinary rules still decide, and an unknown QR says so', async 
     assert.deepEqual([out.statusCode, out.body], [404, { ok: false, failure: 'payment_qr_unknown' }]);
   }
   assert.equal((await visits(g)).length, 0);
+});
+
+test('GPQ-06 whose QR it is: staff name it, and the next QR of the same bank or company gets the name by itself', async () => {
+  const [a, b] = [await gym(), await gym()]; const acquirer = String(randomInt(1e9, 9e9)); const other = String(randomInt(1e9, 9e9));
+  const name = (gymId, id, provider, as = STAFF) => call(adminGymPaymentQrName, as, { params: { gymId, id }, body: { provider } });
+  const first = must(await link(a, paymentQr({ acquirer }))).code;
+  assert.equal(first.provider, null);
+  for (const bad of [undefined, '', 'x', 42, '<b>M-Pesa</b>', 'https://x.test', 'M'.repeat(41)]) assert.deepEqual([(await name(a, first.id, bad)).statusCode], [400], String(bad));
+  assert.equal((await name(b, first.id, 'M-Pesa')).statusCode, 404, 'not from another gym');
+  assert.equal(must(await name(a, first.id, '  CRDB   Bank ')).code.provider, 'CRDB Bank');
+  must(await name(a, first.id, 'CRDB Bank'));
+  assert.equal((await db('AuditLog').where({ target: a, action: 'gym_payment_qr_named' })).length, 1, 'saving the same name again is no change');
+  assert.equal(must(await link(b, paymentQr({ acquirer }))).code.provider, 'CRDB Bank');
+  assert.equal(must(await link(b, paymentQr({ acquirer: other }))).code.provider, null);
+  const codes = must(await call(adminGymPaymentQrs, STAFF, { params: { gymId: b } })).codes;
+  assert.deepEqual(codes.map(c => c.provider).sort(), ['CRDB Bank', null].sort());
+  assert.equal('acquirer' in codes[0], false);
+  assert.equal(must(await name(a, first.id, null)).code.provider, null);
 });

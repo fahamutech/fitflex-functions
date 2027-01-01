@@ -16,7 +16,8 @@ Most gyms already have a payment QR on the counter. FitFlex staff link it to the
 - Only QRs that follow the TANQR standard (Bank of Tanzania, 2022; EMVCo merchant-presented QR) with a correct checksum.
 - Whose QR it is comes from the merchant accounts in it plus the store label. A new amount, reference or printed name does not need a new link. A new merchant number does.
 - A code made for one payment (on a card machine or a phone) cannot be linked: it may carry the payment company's own account, shared by many shops.
-- Kept: a one-way key, the merchant name and the last 4 digits. The scanned text is never stored or logged.
+- Kept: a one-way key, the merchant name, the last 4 digits, and whose QR it is. The scanned text is never stored or logged.
+- **Whose QR it is** (M-Pesa, Mixx by Yas, CRDB Bank): staff pick it, so a gym with several QRs can tell them apart. The QR itself carries only a code for the bank or company, and no public list of those codes was found. So the first QR of each is named by staff, and later ones with the same code get the same name by themselves; staff can change it. It is for staff only and plays no part in a check-in.
 - Two branches with exactly the same QR cannot be told apart: the second link is refused, and that branch uses the FitFlex QR.
 
 ## What it does not solve
@@ -29,9 +30,9 @@ A phone's own camera shows only text for a payment QR, never a FitFlex page. Onl
 
 | Who | Route |
 |---|---|
-| Staff with `gyms` | `GET` and `POST /admin/gyms/:gymId/payment-qrs`, `DELETE /admin/gyms/:gymId/payment-qrs/:id` |
+| Staff with `gyms` | `GET` and `POST /admin/gyms/:gymId/payment-qrs`, `PATCH` (`provider`) and `DELETE /admin/gyms/:gymId/payment-qrs/:id` |
 | Member, trainer | `POST /me/checkins/scan` with `{ gymQr, preview: true }`, then `{ gymQr, confirmGymId }` |
 
 ## Turning it on
 
-Deploy (the migration adds one table), set `GYM_PAYMENT_QR=true` in BFast and `NEXT_PUBLIC_GYM_PAYMENT_QR=true` in the portal, link the gyms, then send members an app built with `PAYMENT_QR_CHECKIN=true`. Before that: check with the payment companies, or a lawyer, that their terms allow the QR to be read this way.
+Deploy (the migrations add one table), set `GYM_PAYMENT_QR=true` in BFast and `NEXT_PUBLIC_GYM_PAYMENT_QR=true` in the portal, link the gyms, then send members an app built with `PAYMENT_QR_CHECKIN=true`. Before that: check with the payment companies, or a lawyer, that their terms allow the QR to be read this way.
