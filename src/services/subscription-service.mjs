@@ -7,6 +7,7 @@ import { PASS_TIERS } from '../shared/constants.mjs';
 import { currentSubscription, effectiveSubscriptionStatus, SCHEDULED } from '../shared/subscription-status.mjs';
 import { trainerPassOptions, trainerGymAccess, hideTrainerPass } from '../shared/trainer-access.mjs';
 import { publicGym } from './gym-service.mjs';
+import { standardPlanRates } from '../shared/gym-standard-plans.mjs';
 import { toSessionUser } from '../shared/session-user.mjs';
 import { fundedBySubscription, passPlanFor } from '../shared/check-in-rules.mjs';
 import { cycleUsageOf, passVisitSummary } from '../shared/pass-visits.mjs';
@@ -72,11 +73,7 @@ export function createSubscriptionService({
 
   // A7: gym direct plans — durations drive real expiry (A1).
   const DIRECT_PLAN_DAYS = Object.freeze({ daily: 1, weekly: 7, monthly: 30 });
-  const directPlanAmount = (gym, plan) => ({
-    daily: Number(gym.ratePerDay || 0),
-    weekly: Number(gym.ratePerWeek || 0),
-    monthly: Number(gym.ratePerMonth || 0),
-  })[plan];
+  const directPlanAmount = (gym, plan) => standardPlanRates(gym)[plan];
 
   const positiveTzs = (v) => {
     const n = Math.round(Number(v));

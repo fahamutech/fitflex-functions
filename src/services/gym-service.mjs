@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { normalizeTrainerPassConfig, TRAINER_PASS_PERIODS } from '../shared/trainer-access.mjs';
 import { passAllGymsOn } from '../shared/feature-flags.mjs';
 import { passLevelOf } from '../shared/pass-visits.mjs';
+import { sellsOwnPassesOnly } from '../shared/gym-standard-plans.mjs';
 
 /**
  * What anyone may see of a gym (GET /gyms, GET /gyms/:id and gym discovery are
@@ -32,6 +33,8 @@ export function publicGym(gym) {
   // PASS_ALL_GYMS: the level a FitFlex Pass visit here counts as, so the app can say how many times a pass opens this gym.
   const passLevel = passAllGymsOn() ? passLevelOf(gym) : null;
   if (passLevel) out.passLevel = passLevel;
+  // Only its own passes are for sale: the standard prices read 0, so an app that knows nothing of this offers none of them.
+  if (sellsOwnPassesOnly(gym)) Object.assign(out, { ownPassesOnly: true, ratePerDay: 0, ratePerWeek: 0, ratePerMonth: 0 });
   return out;
 }
 
@@ -131,6 +134,8 @@ export function createGymService({ gyms, users, checkins, auditLog, onGymRemoved
       ratePerDay: Number(body.ratePerDay ?? prior.ratePerDay ?? body.perVisitRate ?? prior.perVisitRate ?? 0),
       ratePerWeek: Number(body.ratePerWeek ?? prior.ratePerWeek ?? 0),
       ratePerMonth: Number(body.ratePerMonth ?? prior.ratePerMonth ?? 0),
+      // The gym sells only the passes it designed itself (docs/custom-gym-passes-api.md, "Rate card").
+      ownPassesOnly: typeof body.ownPassesOnly === 'boolean' ? body.ownPassesOnly : (prior.ownPassesOnly ?? false),
       images,
       thumbnails,
       operatingHours: body.operatingHours ?? prior.operatingHours ?? null,
