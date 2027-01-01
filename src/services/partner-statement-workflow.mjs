@@ -22,6 +22,7 @@
 import { randomUUID } from 'node:crypto';
 import { readReceiptUrl } from '../shared/receipt-url.mjs';
 import { statementPaySecondPersonOn } from '../shared/feature-flags.mjs';
+import { openTransferFor } from '../shared/payout-transfers.mjs';
 
 export const STATEMENT_STATUSES = ['draft', 'submitted', 'approved', 'payable', 'paid', 'voided'];
 const HOLDABLE = ['draft', 'submitted', 'approved', 'payable'];
@@ -93,9 +94,10 @@ export function createStatementWorkflow({ db, table, lineTable, lineKey, auditPr
   });
 
   /** Put a statement on hold. A payable one goes back to approved. */
-  const hold = ({ id, reason, actorId }) => step(id, 'held', actorId, async (s) => {
+  const hold = ({ id, reason, actorId }) => step(id, 'held', actorId, async (s, q) => {
     if (!HOLDABLE.includes(s.status)) return wrongStatus(s, HOLDABLE.join('|'));
     if (!text(reason)) return fail('reason_required', 400);
+    if (await openTransferFor(q, table, s.id)) return fail('transfer_in_progress');
     const patch = { holdReason: text(reason), heldBy: actorId, heldAt: now() };
     if (s.status === 'payable') Object.assign(patch, { status: 'approved', payableAt: null, destinationSnapshot: null });
     return { patch, audit: { reason: text(reason) } };
@@ -118,8 +120,10 @@ export function createStatementWorkflow({ db, table, lineTable, lineKey, auditPr
   });
 
   /** payable → paid: record that the money went. */
-  const pay = ({ id, paymentReference, receiptUrl, actorId }) => step(id, 'paid', actorId, async (s) => {
+  const pay = ({ id, paymentReference, receiptUrl, actorId }) => step(id, 'paid', actorId, async (s, q) => {
     if (s.status !== 'payable') return wrongStatus(s, 'payable');
+    // The money is on its way through AzamPay (or may be): paying by hand as well would pay twice.
+    if (await openTransferFor(q, table, s.id)) return fail('transfer_in_progress');
     if (statementPaySecondPersonOn()) {
       // A legacy statement with no recorded approver cannot be shown to differ from the payer: refuse rather than let anyone pay.
       if (!s.approvedBy) return fail('approver_unknown', 409);
@@ -134,6 +138,20 @@ export function createStatementWorkflow({ db, table, lineTable, lineKey, auditPr
     return {
       patch: { status: 'paid', paidBy: actorId, paidAt: now(), paymentReference: text(paymentReference), receiptUrl: receipt, destinationSnapshot: JSON.stringify(check.destination) },
       audit: { amountTzs: s.finalNetTzs, paymentReference: text(paymentReference), destination: check.destination },
+      after: onPaid,
+    };
+  });
+
+  /**
+   * payable → paid, because AzamPay confirmed the transfer. The money has gone, so the payout check is not run
+   * again. Only the payout transfer service calls this: no route reaches it.
+   */
+  const settleTransfer = ({ id, transfer }) => step(id, 'paid', transfer.requestedBy, async (s) => {
+    if (s.status !== 'payable') return wrongStatus(s, 'payable');
+    if (transfer.status !== 'succeeded' || transfer.amountTzs !== s.finalNetTzs) return fail('transfer_mismatch');
+    return {
+      patch: { status: 'paid', paidBy: transfer.requestedBy, paidAt: transfer.finishedAt, paymentReference: transfer.paymentReference, destinationSnapshot: JSON.stringify(transfer.destination) },
+      audit: { amountTzs: s.finalNetTzs, paymentReference: transfer.paymentReference, destination: transfer.destination, transferId: transfer.id },
       after: onPaid,
     };
   });
@@ -171,7 +189,7 @@ export function createStatementWorkflow({ db, table, lineTable, lineKey, auditPr
     };
   });
 
-  return { audit, submit, reject, approve, hold, release, markPayable, pay, requestVoid, cancelVoidRequest, voidStatement };
+  return { audit, submit, reject, approve, hold, release, markPayable, pay, settleTransfer, requestVoid, cancelVoidRequest, voidStatement };
 }
 
 // ── Weeks (East Africa Time) ──────────────────────────────────────────────────

@@ -89,8 +89,8 @@ test('payouts without the disbursement host are refused before any call', async 
   const live = azampaySettings({ AZAMPAY_APP_NAME: 'F', AZAMPAY_CLIENT_ID: 'cid', AZAMPAY_CLIENT_SECRET: 's', AZAMPAY_ENV: 'live', AZAMPAY_CALLBACK_USER: 'u', AZAMPAY_CALLBACK_PASSWORD: 'p', AZAMPAY_AUTH_URL: 'https://a.live', AZAMPAY_CHECKOUT_URL: 'https://c.live', AZAMPAY_DISBURSE_PUBLIC_KEY: PUB });
   let calls = 0;
   const c = createAzamPayClient({ settings: live, fetchFn: async () => { calls += 1; throw new Error('must not be called'); } });
-  await assert.rejects(c.disburse({ source: {}, destination: {}, amountTzs: 1000, externalReferenceId: 'p1', checksumText: 'x' }), (e) => e.code === 'payouts_not_configured');
-  await assert.rejects(c.nameLookup({ bankName: 'Tigo', accountNumber: '1', checksumText: 'x' }), (e) => e.code === 'payouts_not_configured');
+  await assert.rejects(c.disburse({ source: {}, destination: {}, amountTzs: 1000, externalReferenceId: 'p1' }), (e) => e.code === 'payouts_not_configured');
+  await assert.rejects(c.nameLookup({ bankName: 'Tigo', accountNumber: '1' }), (e) => e.code === 'payouts_not_configured');
   await assert.rejects(c.payoutStatus({ pgReferenceId: 'pg', bankName: 'Tigo' }), (e) => e.code === 'payouts_not_configured');
   assert.equal(calls, 0);
 });
@@ -142,10 +142,10 @@ test('parseCallback: our reference, every transaction id, the status, nothing se
   for (const k of ['password', 'user', 'signature', 'msisdn', 'clientId']) assert.equal(k in out.confirmed.raw, false, k);
 });
 
-test('disbursement checksum: Base64(RSA-PKCS1(SHA512 hex)) under the given key', () => {
+test('disbursement checksum: Base64(RSA-PKCS1(SHA512, the raw 64 bytes)) under the given key', () => {
   const c = disburseChecksum('abc', PUB);
-  const plain = privateDecrypt({ key: privateKey, padding: cryptoConstants.RSA_PKCS1_PADDING }, Buffer.from(c, 'base64')).toString('utf8');
-  assert.equal(plain, createHash('sha512').update('abc').digest('hex'));
+  const plain = privateDecrypt({ key: privateKey, padding: cryptoConstants.RSA_PKCS1_PADDING }, Buffer.from(c, 'base64'));
+  assert.deepEqual(plain, createHash('sha512').update('abc').digest());
 });
 
 // ── the client, against a fake AzamPay ─────────────────────────────────────
@@ -275,10 +275,10 @@ test('client: payouts stay closed without AzamPay\'s disbursement key; with it t
   const f = fakeAzamPay();
   const c = createAzamPayClient({ settings: settings(), fetchFn: f.fetchFn });
   assert.equal(c.payoutsConfigured(), false);
-  await assert.rejects(c.disburse({ source: {}, destination: {}, amountTzs: 1000, externalReferenceId: 'po_1', checksumText: 'x' }), (e) => e.code === 'payouts_not_configured');
-  const k = createAzamPayClient({ settings: settings({ disbursePublicKey: PUB }), fetchFn: f.fetchFn });
-  await assert.rejects(k.disburse({ source: {}, destination: {}, amountTzs: 1000, externalReferenceId: 'x'.repeat(31), checksumText: 'x' }), (e) => e.code === 'invalid_reference');
-  const out = await k.disburse({ source: { bankName: 'Azampesa' }, destination: { bankName: 'Mpesa', accountNumber: '255754123456' }, amountTzs: 1000, externalReferenceId: 'po_1', checksumText: 'po_1|1000' });
+  await assert.rejects(c.disburse({ source: {}, destination: {}, amountTzs: 1000, externalReferenceId: 'po1' }), (e) => e.code === 'payouts_not_configured');
+  const k = createAzamPayClient({ settings: settings({ disbursePublicKey: PUB, disburseSource: { accountNumber: '255700000001', fullName: 'FitFlex', bankName: 'Azampesa' } }), fetchFn: f.fetchFn });
+  await assert.rejects(k.disburse({ source: {}, destination: {}, amountTzs: 1000, externalReferenceId: 'x'.repeat(31) }), (e) => e.code === 'invalid_reference');
+  const out = await k.disburse({ destination: { bankName: 'Vodacom', fullName: 'A B', accountNumber: '255754123456' }, amountTzs: 1000, externalReferenceId: 'po1' });
   assert.equal(out.pgReferenceId, 'pg1');
   const sent = f.calls.find((x) => x.path === '/api/v1/azampay/disburse');
   assert.equal(sent.host, 'api-disbursement-sandbox.azampay.co.tz');

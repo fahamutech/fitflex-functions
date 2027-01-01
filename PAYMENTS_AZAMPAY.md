@@ -30,7 +30,7 @@ Built dormant. Nothing is offered until the flags below are set on the server.
 | `AZAMPAY_SHOP_ORDERS` | `on` to make a member's own shop order payable (needs `AZAMPAY_PAYMENTS`). Off: a shop order is confirmed by staff as before. |
 | `AZAMPAY_CALLBACK_USER`, `AZAMPAY_CALLBACK_PASSWORD` | A second shared secret on every callback (compared in constant time). **Required when `AZAMPAY_ENV=live`**: without both, AzamPay is CLOSED and the server logs `[azampay] MISCONFIGURED (live_callback_auth_missing)`. Optional in the sandbox; when set, the callback must carry them. |
 | `AZAMPAY_PAGE_HOSTS` | Optional, comma-separated host names. A payment-page address is passed to a client only when it is https, has no user part and is on `azampay.co.tz` (or a sub-domain) or one of these hosts. |
-| `AZAMPAY_DISBURSE_PUBLIC_KEY` | Payouts only: the RSA public key (PEM) AzamPay gives for the disbursement checksum. Payouts stay closed without it. |
+| `AZAMPAY_DISBURSE_PUBLIC_KEY` | Payouts only: see "Payouts (disbursement)" below for this and the other payout settings. |
 
 No longer read (remove from the server when convenient; leaving them set does nothing): `TUNZAA_PAYMENTS`,
 `TUNZAA_SANDBOX_SETTLES`, `TUNZAA_TRAINER_PRODUCTS`, `EVENTS_PAYMENTS_TUNZAA`, `MALIPO_API_KEY`, `MALIPO_API_SECRET`,
@@ -288,11 +288,58 @@ are the settlement path AzamPay itself uses and how staff resolve held payments.
 collections, payouts, the settlement engine, refunds and pricing are untouched. An **organisation's** event order is
 still paid by a payment notice (`POST /b2b/organizations/:id/event-orders/:orderId/payment`), not by a phone prompt.
 
-## Payouts (disbursement) — client only
-`createAzamPayClient` has `disburse`, `nameLookup` and `payoutStatus`, and the checksum
-`Base64(RSA_PKCS1(SHA512(text)))`. **Not wired into the settlement "pay" step yet**: AzamPay must first give the
-checksum public key and say which fields form the checksum text. Until then statements are paid by hand as today.
-(Selcom was never used for payouts: only its payment webhook existed, and that is what was removed.)
+## Payouts (disbursement) — `AZAMPAY_PAYOUTS`, off
+A **payable** gym, trainer or vendor statement can be sent through AzamPay instead of being paid by hand. With the flag
+off nothing changes: the routes answer 404 `feature_disabled` and statements are paid by hand. It has **never been called
+against AzamPay** (sandbox or live). There is no portal screen for it yet.
+
+**Settings** (all empty by default; sending answers 503 `payouts_not_configured` until the first five are set)
+
+| Variable | Meaning |
+|---|---|
+| `AZAMPAY_DISBURSE_URL` | The payout host (live only; the sandbox has a default). |
+| `AZAMPAY_DISBURSE_PUBLIC_KEY` | The RSA public key AzamPay gives for the checksum. |
+| `AZAMPAY_DISBURSE_SOURCE_ACCOUNT`, `AZAMPAY_DISBURSE_SOURCE_NAME` | The FitFlex account AzamPay pays from. |
+| `AZAMPAY_DISBURSE_SOURCE_BANK` | Its network; `Azampesa` unless set. |
+| `AZAMPAY_DISBURSE_CALLBACK_SECRET` | 32+ random characters. Register `<PUBLIC_API_URL>/webhooks/azampay/disbursement/<secret>`. |
+| `AZAMPAY_PAYOUTS` | The switch. |
+| `AZAMPAY_SANDBOX_PAYOUTS` | Test servers only: a sandbox payout moves no money but marks the statement paid. |
+| `AZAMPAY_PAYOUT_MAX_TZS` | The most one payout may be. Unset = 5,000,000. |
+
+**The path**
+1. `POST /admin/payout-transfers { statementType, statementId }` (`settlements_pay`; never whoever approved the statement).
+   The payout check runs again, the account must be the verified **mobile-money** account the statement was cleared
+   for, and AzamPay's name lookup must match it. In another name: 409 `name_mismatch` with the registered name; send
+   again with `confirmedName` once someone has checked it.
+2. The attempt (`PayoutTransfer`) is committed, then AzamPay is called. A statement has at most one transfer that has
+   not failed (a unique index), and while it is open it can't be paid by hand or held (`transfer_in_progress`).
+3. AzamPay accepting it is `sent`, **not paid**. A plain refusal is `failed` and the statement can be sent or paid again.
+   Anything unclear (timeout, 5xx, duplicate reference, no payout reference) is `unknown` and is **never sent again by itself**.
+4. The callback, or the `payout-transfers` job (every 5 minutes, status query), records success or failure. Success marks
+   the statement paid with AzamPay's reference, and does what paying by hand does (gym payout row, orders settled, partner told).
+5. No clear answer: a **different** person than the sender records what AzamPay said on `POST /admin/payout-transfers/:id/resolve`
+   with evidence. `not_paid` waits 24 hours after sending, because it lets the statement be paid again.
+
+`GET /admin/payout-transfers` lists them and `POST /admin/payout-transfers/:id/check` asks AzamPay now. The full account
+number is never stored on a transfer, logged or returned. Unclear, unmatched, mismatching and contradicting answers raise
+an ops exception (`payout_transfer:*`).
+
+**To switch it off**: unset `AZAMPAY_PAYOUTS`. Nothing new can be sent; transfers already sent are still followed and settled.
+Keep the other settings until none is `sending`, `sent` or `unknown`.
+
+**Not covered**: bank accounts (paid by hand; AzamPay's bank payouts are unconfirmed), legacy payout details, AzamPesa as a
+partner's payout wallet (the account form does not offer it, though AzamPay pays it free), and AzamPay's payout fee, which is
+not deducted from the partner or recorded.
+
+### ASSUMPTIONS for payouts (confirm each with AzamPay before the flag goes on)
+AzamPay's docs leave these open. They come from two other merchants' published integrations; one reports AzamPay accepting them (Aug 2026).
+1. **Checksum**: `Base64(RSA_PKCS1(SHA512(text)))` over the raw 64-byte digest. Payout `text` = source account + destination
+   account + `TZS` + amount + epoch seconds + our reference, no separator. Name lookup `text` = bank name + account number.
+2. **Bank names**: `Vodacom` (M-Pesa), `Yas` (Mixx by Yas), `Airtel`, `Halotel` (HaloPesa), `Azampesa`. `transferDetails.type` is `FUND`.
+3. **The callback has no signature**, so its address carries a secret. Ask AzamPay for a signature, a user and password, or
+   the addresses they call from (to allow only those at the edge).
+4. **The status query** settles only on an explicit `status` of `success` or `failure`; its `success: true` is not read as paid.
+5. **Limits and prefunding**: the most per payout and per day, and whether the source account must be topped up first.
 
 ## ASSUMPTIONS for bank checkout and the payment page (confirm each in the sandbox before either flag goes on)
 1. **The callback's `utilityref` is our `referenceId` (bank) / `externalId` (page).** The docs call `utilityref` the
@@ -351,7 +398,6 @@ checksum public key and say which fields form the checksum text. Until then stat
 - Held AzamPay money appears to staff as ops exceptions (and audit rows); there is no screen dedicated to it.
 - Not done yet (from the security review, to decide with a real sandbox callback): matching a transaction only on a
   signed field (the amount and `transid` are not signed by AzamPay); a unique index for single use.
-- Disbursement checksum: SHA-512 as hex is an ASSUMPTION; fields unknown (ask AzamPay).
 - Disbursement callback's `operator` enum lists only Airtel, Azampesa, Tigo — confirm M-Pesa / HaloPesa payouts.
 
 ## Early renewals start when the current plan ends (`SCHEDULED_RENEWALS`, off)

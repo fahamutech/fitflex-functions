@@ -41,6 +41,7 @@
 import { randomUUID } from 'node:crypto';
 import { readReceiptUrl } from '../shared/receipt-url.mjs';
 import { statementPaySecondPersonOn } from '../shared/feature-flags.mjs';
+import { openTransferFor } from '../shared/payout-transfers.mjs';
 import { db as defaultDb } from '../infra/knex-store.mjs';
 import { statementNet } from '../shared/settlement-rows.mjs';
 import { REFUND_CLAWBACK_HOLD_REASON, LIVE_ADJUSTMENT_STATUSES } from '../shared/refund-clawback.mjs';
@@ -165,9 +166,10 @@ export function createSettlementWorkflowService({ db = defaultDb, payoutEligibil
   }, opts);
 
   /** Put a statement on hold. A payable one goes back to approved. */
-  const hold = ({ id, reason, actorId }, opts) => step(id, 'held', actorId, async (s) => {
+  const hold = ({ id, reason, actorId }, opts) => step(id, 'held', actorId, async (s, q) => {
     if (!HOLDABLE.includes(s.status)) return wrongStatus(s, HOLDABLE.join('|'));
     if (!text(reason)) return fail('reason_required', 400);
+    if (await openTransferFor(q, 'GymSettlement', s.id)) return fail('transfer_in_progress');
     const patch = { holdReason: text(reason), heldBy: actorId, heldAt: now() };
     if (s.status === 'payable') Object.assign(patch, { status: 'approved', payableAt: null, destinationSnapshot: null });
     return { patch, audit: { reason: text(reason) } };
@@ -190,9 +192,35 @@ export function createSettlementWorkflowService({ db = defaultDb, payoutEligibil
     return { patch: { status: 'payable', payableAt: now(), destinationSnapshot: JSON.stringify(check.destination) }, audit: { destination: check.destination } };
   }, opts);
 
+  async function recordPayout(q, s, { at, reference }) {
+    const payout = {
+      id: randomUUID(), gymId: s.gymId, gymSettlementId: s.id, gymSettlementMode: 'live', amount: s.finalNetTzs, status: 'paid',
+      periodStart: s.periodStartDate, periodEnd: s.periodEndDate, paidAt: at, reference,
+    };
+    await q('GymPayout').insert(payout);
+    return payout;
+  }
+
+  /**
+   * payable → paid, because AzamPay confirmed the transfer. The money has gone, so the payout check is not run
+   * again. Only the payout transfer service calls this: no route reaches it.
+   */
+  const settleTransfer = ({ id, transfer }, opts) => step(id, 'paid', transfer.requestedBy, async (s, q) => {
+    if (s.status !== 'payable') return wrongStatus(s, 'payable');
+    if (transfer.status !== 'succeeded' || transfer.amountTzs !== s.finalNetTzs) return fail('transfer_mismatch');
+    const payout = await recordPayout(q, s, { at: transfer.finishedAt, reference: transfer.paymentReference });
+    return {
+      patch: { status: 'paid', paidBy: transfer.requestedBy, paidAt: transfer.finishedAt, paymentReference: transfer.paymentReference, destinationSnapshot: JSON.stringify(transfer.destination) },
+      audit: { amountTzs: s.finalNetTzs, paymentReference: transfer.paymentReference, payoutId: payout.id, destination: transfer.destination, transferId: transfer.id },
+      extra: { payout },
+    };
+  }, opts);
+
   /** payable → paid: record that the money went, and the payout. */
   const pay = ({ id, paymentReference, receiptUrl, actorId }, opts) => step(id, 'paid', actorId, async (s, q) => {
     if (s.status !== 'payable') return wrongStatus(s, 'payable');
+    // The money is on its way through AzamPay (or may be): paying by hand as well would pay twice.
+    if (await openTransferFor(q, 'GymSettlement', s.id)) return fail('transfer_in_progress');
     if (statementPaySecondPersonOn()) {
       // A legacy statement with no recorded approver cannot be shown to differ from the payer: refuse rather than let anyone pay.
       if (!s.approvedBy) return fail('approver_unknown', 409);
@@ -205,11 +233,7 @@ export function createSettlementWorkflowService({ db = defaultDb, payoutEligibil
     const check = await payoutEligibility.forGym(s.gymId, { at: now() });
     if (!check.ok) return fail('not_payable', 409, { reason: check.reason, ...(check.until ? { until: check.until } : {}) });
     const at = now();
-    const payout = {
-      id: randomUUID(), gymId: s.gymId, gymSettlementId: s.id, gymSettlementMode: 'live', amount: s.finalNetTzs, status: 'paid',
-      periodStart: s.periodStartDate, periodEnd: s.periodEndDate, paidAt: at, reference: text(paymentReference),
-    };
-    await q('GymPayout').insert(payout);
+    const payout = await recordPayout(q, s, { at, reference: text(paymentReference) });
     return {
       patch: { status: 'paid', paidBy: actorId, paidAt: at, paymentReference: text(paymentReference), receiptUrl: receipt, destinationSnapshot: JSON.stringify(check.destination) },
       audit: { amountTzs: s.finalNetTzs, paymentReference: text(paymentReference), payoutId: payout.id, destination: check.destination },
@@ -340,5 +364,5 @@ export function createSettlementWorkflowService({ db = defaultDb, payoutEligibil
     return query;
   }
 
-  return { submit, reject, approve, hold, release, markPayable, pay, requestVoid, cancelVoidRequest, voidStatement, list, proposeAdjustment, decideAdjustment };
+  return { submit, reject, approve, hold, release, markPayable, pay, settleTransfer, requestVoid, cancelVoidRequest, voidStatement, list, proposeAdjustment, decideAdjustment };
 }

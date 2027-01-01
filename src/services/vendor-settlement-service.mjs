@@ -123,8 +123,11 @@ export function createVendorSettlementService({
   }
 
   /** payable → paid: record that the money went, and tell the vendor. */
-  async function pay(args) {
-    const out = await workflow.pay(args);
+  const pay = async (args) => tellPaid(await workflow.pay(args));
+  /** payable → paid by a transfer AzamPay confirmed (payout-transfer-service only), and tell them. */
+  const settleTransfer = async (args) => tellPaid(await workflow.settleTransfer(args));
+
+  async function tellPaid(out) {
     if (out.statement) {
       const s = out.statement;
       try {
@@ -190,5 +193,5 @@ export function createVendorSettlementService({
   }
 
   const { submit, reject, approve, hold, release, markPayable, requestVoid, cancelVoidRequest, voidStatement } = workflow;
-  return { prepare, submit, reject, approve, hold, release, markPayable, pay, requestVoid, cancelVoidRequest, voidStatement, list, get, listMine, getMine };
+  return { prepare, submit, reject, approve, hold, release, markPayable, pay, settleTransfer, requestVoid, cancelVoidRequest, voidStatement, list, get, listMine, getMine };
 }
