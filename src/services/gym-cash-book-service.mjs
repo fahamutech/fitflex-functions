@@ -1,11 +1,11 @@
 // A gym owner's own book of money in and out (GYM_CASH_BOOK, off by default; docs/gym-cash-book.md).
 //   - What FitFlex already knows fills itself in: FitFlex Pass money paid to the gym, and memberships paid at the desk.
-//   - The owner writes down the rest: passes and other things sold outside the app, and every expense.
+//   - The owner writes down the rest: passes sold to a member (gym-pass-sale-service.mjs), other income, and every expense.
 //   - It is the gym's private book. It pays nobody, feeds no FitFlex report, and only the gym's owners can read it.
 import { randomUUID } from 'node:crypto';
 import { operatorGymIds } from '../shared/operator-gym-selection.mjs';
 import { standardPlanRates } from '../shared/gym-standard-plans.mjs';
-import { eatDay, FIRST_DAY, isDay, missingDays, monthRange, passesOnSale, readEntry, readMonth } from '../shared/gym-cash-book.mjs';
+import { eatDay, FIRST_DAY, isDay, missingDays, monthRange, passesOnSale, readBuyer, readEntry, readMonth } from '../shared/gym-cash-book.mjs';
 
 export const MAX_LISTED = 1000;
 const CLIENT_REF = /^[A-Za-z0-9._:-]{8,100}$/;
@@ -15,18 +15,23 @@ const FIELDS = ['category', 'amountTzs', 'onDate', 'method', 'note', 'pass'];
 const pick = r => Object.fromEntries(FIELDS.map(k => [k, r[k] ?? null]));
 const view = r => ({
   id: r.id, direction: r.direction, ...pick(r), by: r.by ?? null, createdAt: new Date(r.createdAt).toISOString(),
+  // Who bought the pass: a member, someone invited who has not accepted yet, or whose invitation lapsed.
+  ...(r.paymentRequestId ? { member: { id: r.memberId ?? null, name: r.member ?? r.memberName ?? null, state: r.memberId ? 'member' : ['pending', 'claimed', 'accepting'].includes(r.invitation) ? 'invited' : 'lapsed' } } : {}),
   changed: +new Date(r.updatedAt) !== +new Date(r.createdAt), ...(r.deletedAt ? { deletedAt: new Date(r.deletedAt).toISOString() } : {}),
 });
 
-export function createGymCashBookService({ db, enabled = () => false, customPassesOn = () => false, now = () => new Date() }) {
+export function createGymCashBookService({ db, passSales, enabled = () => false, customPassesOn = () => false, now = () => new Date() }) {
   const off = () => fail('feature_disabled', 404);
   const day = (q, col) => q.raw('to_char(??, \'YYYY-MM-DD\')', [col]);
-  const columns = q => ['e.id', 'e.gymId', 'e.direction', 'e.category', 'e.amountTzs', 'e.method', 'e.note', 'e.pass', 'e.createdAt', 'e.updatedAt', 'e.deletedAt', q.raw('to_char("e"."onDate", \'YYYY-MM-DD\') as "onDate"'), 'u.displayName as by'];
-  const entries = q => q('GymCashEntry as e').leftJoin('User as u', 'u.id', 'e.createdBy');
+  const columns = q => ['e.id', 'e.gymId', 'e.direction', 'e.category', 'e.amountTzs', 'e.method', 'e.note', 'e.pass', 'e.createdAt', 'e.updatedAt', 'e.deletedAt', q.raw('to_char("e"."onDate", \'YYYY-MM-DD\') as "onDate"'), 'u.displayName as by',
+    'e.paymentRequestId', 'e.memberName', 'e.membership', 'p.memberId', 'm.displayName as member',
+    q.raw(`CASE WHEN e."paymentRequestId" IS NOT NULL AND p.id IS NULL THEN (SELECT i.status FROM "Invitation" i WHERE i."gymId" = e."gymId" AND i.payload->'payment'->>'id' = e."paymentRequestId" ORDER BY i."createdAt" DESC LIMIT 1) END AS "invitation"`)];
+  const entries = q => q('GymCashEntry as e').leftJoin('User as u', 'u.id', 'e.createdBy')
+    .leftJoin('PaymentRequest as p', 'p.id', 'e.paymentRequestId').leftJoin('User as m', 'm.id', 'p.memberId');
   const mine = (owner, gymId) => operatorGymIds(owner).includes(String(gymId));
 
   async function passesOf(gym, q = db) {
-    const own = customPassesOn() ? await q('GymPassPlan').where({ gymId: gym.id, status: 'active' }).orderBy('priceTzs').orderBy('id').select('id', 'name', 'priceTzs') : [];
+    const own = customPassesOn() ? await q('GymPassPlan').where({ gymId: gym.id, status: 'active' }).orderBy('priceTzs').orderBy('id').select('id', 'name', 'priceTzs', 'durationValue', 'durationUnit', 'beneficiaryLimit') : [];
     return passesOnSale(standardPlanRates(gym), own);
   }
 
@@ -36,7 +41,9 @@ export function createGymCashBookService({ db, enabled = () => false, customPass
     const [statements, invoices, desk, written] = await Promise.all([
       within(db('GymSettlement').where({ gymId, mode: 'live', status: 'paid' }).where('finalNetTzs', '>', 0), 'paidAt').sum({ n: 'finalNetTzs' }).first(),
       within(db('Invoice').where({ gymId, status: 'paid' }), 'paidAt').sum({ n: 'amount' }).first(),
-      within(db('PaymentRequest as p').join('Subscription as s', 's.id', 'p.subscriptionId').where({ 's.homeGymId': gymId, 's.type': 'direct_sub', 'p.status': 'approved', 'p.provider': 'admin_manual' }), 'p.decidedAt').sum({ n: 'p.amountTzs' }).count({ c: '*' }).first(),
+      within(db('PaymentRequest as p').join('Subscription as s', 's.id', 'p.subscriptionId').where({ 's.homeGymId': gymId, 's.type': 'direct_sub', 'p.status': 'approved', 'p.provider': 'admin_manual' })
+        // A pass sold in the book is counted there.
+        .whereNotExists(db('GymCashEntry as own').whereRaw('own."paymentRequestId" = p.id')), 'p.decidedAt').sum({ n: 'p.amountTzs' }).count({ c: '*' }).first(),
       db('GymCashEntry').where({ gymId }).whereNull('deletedAt').where('onDate', '>=', r.from).where('onDate', '<', r.to)
         .groupBy('direction', 'category').select('direction', 'category').sum({ totalTzs: 'amountTzs' }).count({ count: '*' }),
     ]);
@@ -105,23 +112,50 @@ export function createGymCashBookService({ db, enabled = () => false, customPass
   async function add({ owner, gymId, body = {}, actor }) {
     if (!enabled()) return off();
     if (!mine(owner, gymId)) return fail('not_your_gym', 403);
-    if (typeof body?.clientRef !== 'string' || !CLIENT_REF.test(body.clientRef)) return fail('invalid_field', 400, { field: 'clientRef' });
-    return db.transaction(async (q) => {
-      const gym = await q('Gym').where({ id: String(gymId) }).first();
-      if (!gym) return fail('gym_not_found', 404);
-      // A repeated tap or a retry after a lost answer is the same entry, whatever the rate card says by then.
-      const same = { 'e.clientRef': body.clientRef };
-      const old = await one(q, gym.id, same);
-      if (old) return { entry: view(old), already: true };
-      const at = now();
-      const read = readEntry(body, { direction: body.direction, today: eatDay(at), passes: body.category === 'pass' ? await passesOf(gym, q) : [] });
-      if (read.error) return read;
+    const { clientRef } = body ?? {};
+    if (typeof clientRef !== 'string' || !CLIENT_REF.test(clientRef)) return fail('invalid_field', 400, { field: 'clientRef' });
+    const gym = await db('Gym').where({ id: String(gymId) }).first();
+    if (!gym) return fail('gym_not_found', 404);
+    // A repeated tap or a retry after a lost answer is the same entry, whatever the rate card says by then.
+    const same = async (q) => { const old = await one(q, gym.id, { 'e.clientRef': clientRef }); return old ? { entry: view(old), already: true } : null; };
+    const first = await same(db);
+    if (first) return first;
+    const at = now();
+    const isPass = body.category === 'pass';
+    const read = readEntry(body, { direction: body.direction, today: eatDay(at), passes: isPass ? await passesOf(gym) : [] });
+    if (read.error) return read;
+    const { fields } = read;
+    const save = async (q, more = {}) => {
       const id = `gce_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
-      const [made] = await q('GymCashEntry').insert({ id, gymId: gym.id, ...row(read.fields), clientRef: body.clientRef, createdBy: actor.sub, createdAt: at, updatedAt: at }).onConflict(['gymId', 'clientRef']).ignore().returning('id');
-      if (!made) return { entry: view(await one(q, gym.id, same)), already: true };
-      await change(q, id, actor, 'added', null, read.fields, at);
+      const [made] = await q('GymCashEntry').insert({ id, gymId: gym.id, ...row(fields), ...more, clientRef, createdBy: actor.sub, createdAt: at, updatedAt: at }).onConflict(['gymId', 'clientRef']).ignore().returning('id');
+      if (!made) return same(q);
+      await change(q, id, actor, 'added', null, fields, at);
       return { entry: view(await one(q, gym.id, { 'e.id': id })), already: false };
+    };
+    if (!isPass) return db.transaction(q => save(q));
+
+    // A pass is sold to somebody: the sale, its payment and the membership are one thing.
+    const who = readBuyer(body.member);
+    if (who.error) return who;
+    const refused = await passSales.refusal(gym);
+    if (refused) return refused;
+    const sale = { owner, gym, buyer: who.buyer, pass: fields.pass, amountTzs: fields.amountTzs, onDate: fields.onDate, from: new Date(`${fields.onDate}T00:00:00.000Z`), paymentId: passSales.paymentId(gym.id, clientRef), at };
+    const person = who.buyer.id ? { memberId: who.buyer.id } : await passSales.welcome(sale);
+    if (person.error) return person;
+    let started = null;
+    const out = await db.transaction(async (q) => {
+      await q.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`gym-cash-sale:${sale.paymentId}`]);
+      const old = await same(q);
+      if (old) return old;
+      if (person.invited) return save(q, { paymentRequestId: sale.paymentId, memberName: who.buyer.name, membership: JSON.stringify({ before: null, expiresAt: person.expiresAt }) });
+      const g = await passSales.grant(q, { ...sale, memberId: person.memberId, isNew: !who.buyer.id });
+      if (g.error) return g;
+      started = g.sub;
+      return save(q, { paymentRequestId: sale.paymentId, membership: JSON.stringify(g.membership) });
     });
+    if (out.error) return out;
+    if (started) await passSales.started(started);
+    return { ...out, ...(started ? { membershipEndsAt: new Date(started.expiresAt).toISOString() } : {}), ...(person.invited ? { invitation: person.invited } : {}) };
   }
 
   /** Lock an entry that still stands, then change it. */
@@ -137,24 +171,37 @@ export function createGymCashBookService({ db, enabled = () => false, customPass
 
   const correct = ({ owner, gymId, id, body = {}, actor }) => onEntry({ owner, gymId, id }, async (q, old) => {
     const at = now();
-    const gym = await q('Gym').where({ id: old.gymId }).first();
-    const read = readEntry(body, { direction: old.direction, today: eatDay(at), before: old, passes: body?.category === 'pass' ? await passesOf(gym, q) : [] });
+    const sale = old.paymentRequestId;
+    // A sale keeps its pass, its member and its day: those made a membership. Remove it and record it again to change them.
+    if (!sale && body?.category === 'pass') return fail('invalid_field', 400, { field: 'category' });
+    const read = readEntry(sale ? { ...body, category: 'pass', onDate: old.onDate } : body, { direction: old.direction, today: eatDay(at), sale: old.pass });
     if (read.error) return read;
     const { direction: _same, ...fields } = read.fields;
-    // jsonb does not keep the order of keys: compare field by field.
-    const key = f => JSON.stringify([f.category, f.amountTzs, f.onDate, f.method, f.note ?? null, f.pass && [f.pass.kind, f.pass.planId, f.pass.name, f.pass.unitPriceTzs, f.pass.quantity]]);
+    const key = f => JSON.stringify([f.category, f.amountTzs, f.onDate, f.method, f.note ?? null]);
     if (key(fields) === key(old)) return { entry: view(old) };
+    if (sale && fields.amountTzs !== old.amountTzs) await passSales.reprice(q, { gymId: old.gymId, paymentId: sale, amountTzs: fields.amountTzs });
     await q('GymCashEntry').where({ id: old.id }).update({ ...row(fields), updatedAt: at });
     await change(q, old.id, actor, 'corrected', old, fields, at);
     return { entry: view(await one(q, old.gymId, { 'e.id': old.id })) };
   });
 
-  const remove = ({ owner, gymId, id, actor }) => onEntry({ owner, gymId, id }, async (q, old) => {
-    const at = now();
-    await q('GymCashEntry').where({ id: old.id }).update({ deletedAt: at });
-    await change(q, old.id, actor, 'removed', old, null, at);
-    return { ok: true };
-  });
+  /** `membership`: what happened to the one a pass had made (ended | restored | kept | not_started); null for anything else. */
+  async function remove({ owner, gymId, id, actor }) {
+    if (!enabled()) return off();
+    if (!mine(owner, gymId)) return fail('not_your_gym', 403);
+    const entry = await db('GymCashEntry').where({ id: String(id), gymId: String(gymId) }).whereNull('deletedAt').first('paymentRequestId');
+    if (entry?.paymentRequestId) {
+      const refused = await passSales.withdraw({ owner, gymId: String(gymId), paymentId: entry.paymentRequestId });
+      if (refused) return refused;
+    }
+    return onEntry({ owner, gymId, id }, async (q, old) => {
+      const at = now();
+      const membership = old.paymentRequestId ? await passSales.undo(q, { paymentId: old.paymentRequestId, membership: old.membership, at }) : null;
+      await q('GymCashEntry').where({ id: old.id }).update({ deletedAt: at });
+      await change(q, old.id, actor, 'removed', old, null, at);
+      return { ok: true, membership };
+    });
+  }
 
   /** One entry, removed or not, with everything that was changed on it, newest first. */
   async function history({ owner, gymId, id }) {

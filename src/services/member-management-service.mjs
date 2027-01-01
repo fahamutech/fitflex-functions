@@ -235,20 +235,7 @@ export function createMemberManagementService({
     }
 
     const memberId = `usr_${randomUUID().slice(0, 8)}`;
-    const nowIso = new Date().toISOString();
-    const member = {
-      id: memberId,
-      displayName: displayName.trim(),
-      email,
-      phone: phone?.trim() || null,
-      firebaseUid,
-      userType: 'member',
-      accountStatus: 'active',
-      approvalStatus: 'approved',
-      onboardingCompleted: true,
-      createdAt: nowIso,
-    };
-    await users.upsertAsync((u) => u.id === memberId, member);
+    const member = await registerMember({ id: memberId, displayName, email, phone, firebaseUid });
 
     const { subscription: sub, payment } = await activateDirectMembership({
       memberId, gymId: assignedGymId, tier, startDate, endDate, paidAmount,
@@ -257,12 +244,22 @@ export function createMemberManagementService({
     return { member: toSessionUser(member), subscription: sub, payment, credentialCreated };
   }
 
+  /** A new member's account, made by their gym. Shared by the desk form above and a pass sold in the owner's book. */
+  async function registerMember({ id, displayName, email = null, phone = null, firebaseUid = null }) {
+    const member = {
+      id, displayName: displayName.trim(), email, phone: phone?.trim() || null, firebaseUid, userType: 'member',
+      accountStatus: 'active', approvalStatus: 'approved', onboardingCompleted: true, createdAt: new Date().toISOString(),
+    };
+    await users.upsertAsync((u) => u.id === id, member);
+    return member;
+  }
+
   /**
    * A direct plan for `memberId` at `gymId`, with its desk payment if one was
    * taken. Shared by the desk sale above and by an accepted member invitation
    * (Identity V2 · I6), so both create exactly the same records.
    */
-  async function activateDirectMembership({ memberId, gymId, tier, startDate, endDate, paidAmount, paidAt = null }) {
+  async function activateDirectMembership({ memberId, gymId, tier, startDate, endDate, paidAmount, paidAt = null, paymentId = null }) {
     const nowIso = new Date().toISOString();
     const startIso = toIso(startDate);
     const endIso = toIso(endDate);
@@ -286,7 +283,7 @@ export function createMemberManagementService({
     if (paidAmount && Number(paidAmount) > 0) {
       const paidIso = paidAt ? toIso(paidAt) : nowIso;
       payment = {
-        id: `pay_${randomUUID().slice(0, 8)}`,
+        id: paymentId || `pay_${randomUUID().slice(0, 8)}`,
         memberId,
         subscriptionId: sub.id,
         tier: tier || 'basic',
@@ -718,6 +715,7 @@ export function createMemberManagementService({
 
   return {
     createMember,
+    registerMember,
     activateDirectMembership,
     listMembers,
     getMemberStats,

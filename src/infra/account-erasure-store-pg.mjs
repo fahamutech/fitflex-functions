@@ -53,6 +53,10 @@ async function anonymisePayments(trx, id) {
   });
   // What the member sent to show they paid (their SMS, their receipt) goes; the payment and its transaction ID stay.
   await trx('PaymentProof').where({ memberId: id }).del();
+  // The name a gym owner typed when they sold this person a pass in their own book.
+  if (await trx.schema.hasColumn('GymCashEntry', 'memberName')) {
+    await trx('GymCashEntry').whereIn('paymentRequestId', trx('PaymentRequest').where({ memberId: id }).select('id')).update({ memberName: null });
+  }
   // A rejected refund must have a decision note (refund_ck).
   await trx('Refund').where({ memberId: id }).update({
     note: null, decisionNoteSw: null, paidTo: null,

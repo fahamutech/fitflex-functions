@@ -11,7 +11,7 @@ import {
   gymReissueInvitation, gymMarkInvitationRefunded, myInvitations, acceptMyInvitation,
 } from '../functions/invitations.mjs';
 import { ownerCreateMember } from '../functions/owner-members.mjs';
-import { users } from '../src/bootstrap/services.mjs';
+import { invitationService, users } from '../src/bootstrap/services.mjs';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
@@ -110,6 +110,19 @@ test('desk payment → invitation → acceptance → subscription from the payme
     assert.deepEqual([membership.role, membership.status, membership.source], ['member', 'active', 'invite']);
 
     assert.equal((await invite(o, plan({ phone: p.phone }))).body.error, 'already_a_member');
+  });
+});
+
+test('a payment id comes from the sale that made the invitation, never from a request', async () => {
+  await on(async () => {
+    const o = await makeOwner(); const p = await personWithPhone(); const other = await personWithPhone();
+    const paymentId = uniq('pay_c');
+    const made = await invitationService.create({ actor: o.owner, orgType: 'gym', orgId: o.gymId, body: plan({ phone: p.phone, paidAmount: 9000 }), paymentId });
+    await accept(p, made.invitation.id);
+    assert.equal((await db('PaymentRequest').where({ memberId: p.user.id }).first()).id, paymentId);
+    const asked = await invite(o, plan({ phone: other.phone, paidAmount: 9000, paymentId: 'pay_mine' }));
+    await accept(other, asked.body.invitation.id);
+    assert.notEqual((await db('PaymentRequest').where({ memberId: other.user.id }).first()).id, 'pay_mine');
   });
 });
 

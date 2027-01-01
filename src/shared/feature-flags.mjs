@@ -1059,6 +1059,13 @@ export const lipaNambaPaymentsOn = () => on('LIPA_NAMBA_PAYMENTS');
 export const gymCashBookOn = () => on('GYM_CASH_BOOK');
 
 /**
+ * A member sends their own recorded runs to their own Strava (STRAVA_SEND; docs/strava-send.md). Off: every route
+ * answers 404 feature_disabled and nothing is ever sent to Strava. The routes are also off while a Strava setting is
+ * missing (stravaConfig in strava.mjs).
+ */
+export const stravaSendOn = () => on('STRAVA_SEND');
+
+/**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
  * docs/plans/rewards-m0-assessment-2026-12-16.md; owner approval 2026-12-16). ALL OFF unless set. Precedence:
  *   LOYALTY                    umbrella. Off: every /admin/loyalty*, /owner/loyalty*, /me/loyalty* and /loyalty* route

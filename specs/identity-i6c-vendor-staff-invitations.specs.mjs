@@ -97,7 +97,7 @@ test('a known person accepts a vendor staff invitation: persona, permissions and
     const p = await verifiedPerson();
 
     const look = await call(vendorPeopleLookup, v.claims, { params: { vendorId: v.vendorId }, body: { email: p.email } });
-    assert.deepEqual(look.body, { found: true, maskedName: 'N**** A*******' });
+    assert.deepEqual(look.body, { found: true, maskedName: 'Neema A.' });
     assert.equal((await db('OrgLookupLog').where({ actorUserId: v.vendor.id }).first()).orgType, 'vendor');
 
     const sent = await invite(v, { email: p.email, vendorRole: 'orders_manager', permissions: ['orders', 'customers'] });

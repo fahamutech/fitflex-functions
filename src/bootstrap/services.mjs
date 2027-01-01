@@ -57,6 +57,10 @@ import { createSubscriptionService } from '../services/subscription-service.mjs'
 import { createAccountService } from '../services/account-service.mjs';
 import { TERMINAL as ORDER_TERMINAL_STATUSES } from '../shared/order-lifecycle.mjs';
 import { createGymPaymentQrService } from '../services/gym-payment-qr-service.mjs';
+import { createStravaService } from '../services/strava-service.mjs';
+import { createStravaStore } from '../infra/strava-store-pg.mjs';
+import { stravaConfig } from '../shared/strava.mjs';
+import { createGymPassSaleService } from '../services/gym-pass-sale-service.mjs';
 import { createGymCashBookService } from '../services/gym-cash-book-service.mjs';
 import { createOperatorService } from '../services/operator-service.mjs';
 import { createOwnerGymService } from '../services/owner-gym-service.mjs';
@@ -854,7 +858,13 @@ const accountErasure = createAccountErasure({
 });
 export const accountService = createAccountService({
   users, trainers, trainerBookings, checkins, approvalStatusForRole,
-  eraseAccount: (userId, options) => accountErasure.erase(userId, options),
+  // The Strava connection goes with the account; once it has, Strava is told that FitFlex's permission has ended.
+  eraseAccount: async (userId, options) => {
+    const endStrava = await stravaService.beforeDeletion(userId);
+    const erased = await accountErasure.erase(userId, options);
+    if (erased.ok) await endStrava();
+    return erased;
+  },
   initFirebaseAdmin: () => portalFirebaseAdmin.init(), getAdminAuth: () => portalFirebaseAdmin.auth(),
   firebaseConfigured: () => portalFirebaseAdmin.configured(),
   memberDobGuard: args => personalDetailsService.assertMemberProfileAge(args),
@@ -966,7 +976,14 @@ export const memberManagement = createMemberManagementService({
 // A gym's own payment QR, linked by staff, checks members in too (GYM_PAYMENT_QR, off by default).
 export const gymPaymentQrService = createGymPaymentQrService({ db, enabled: gymPaymentQrOn });
 // A gym owner's own book of money in and out (GYM_CASH_BOOK, off by default).
-export const gymCashBookService = createGymCashBookService({ db, enabled: gymCashBookOn, customPassesOn: gymCustomPassesOn });
+export const gymCashBookService = createGymCashBookService({
+  db, enabled: gymCashBookOn, customPassesOn: gymCustomPassesOn,
+  // The invitation service is built further down; it is only called later.
+  passSales: createGymPassSaleService({
+    db, gymGate, onMembershipActivated: lifecycle.activated, registerMember: args => memberManagement.registerMember(args), invitesOn: () => identityFlag('V2_INVITES'),
+    invitations: { recognise: args => invitationService.recognise(args), create: args => invitationService.create(args), cancel: args => invitationService.cancel(args), markRefunded: args => invitationService.markRefunded(args) },
+  }),
+});
 
 export const operatorService = createOperatorService({
   users, gyms, subscriptions, checkins, checkInService, publicUserId, settingsService, memberManagement,
@@ -1315,6 +1332,12 @@ export const gymPassService = createGymPassService({
 export const activityService = createActivityService({
   activities, users, routes: activityRoutes,
   resolveShare: (memberId, raw) => socialService.resolveShare(memberId, raw),
+});
+// A member's own runs, to their own Strava, when they tap (STRAVA_SEND, off by default).
+export const stravaService = createStravaService({
+  store: createStravaStore({ db }), activities, routes: activityRoutes, config: stravaConfig,
+  signState: userId => signPurpose('strava_connect', { sub: userId }, '10m'),
+  readState: state => (typeof state === 'string' ? verifyPurpose(state, 'strava_connect')?.sub ?? null : null),
 });
 export const goalService = createGoalService({ goals, trainers });
 export const workoutService = createWorkoutService({
