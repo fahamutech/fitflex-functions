@@ -312,6 +312,12 @@ export function createAdminPaymentService({
     return (await references.holders(key, { excludeId: request.id })).length > 0;
   }
 
+  /**
+   * A member's receipt or message with no transaction ID in it proves nothing by itself: whoever approves it writes down the
+   * transaction they found on the Lipa Namba statement, so the same money can never pay twice.
+   */
+  const referenceMissing = (request, finalRef) => (request.proofAt && !finalRef ? { error: 'reference_required', status: 400 } : null);
+
   /** The member's ID, when an approval has no reference typed and none recorded yet. */
   const memberRefFor = (request, typedOrRecorded) => (!typedOrRecorded ? (request.memberReference || null) : null);
 
@@ -383,7 +389,7 @@ export function createAdminPaymentService({
     const memberRef = decision === 'approve' ? memberRefFor(request, reference || request.reference) : null;
     const finalRef = reference || request.reference || memberRef;
     if (decision === 'approve') {
-      const blocked = approvalBlocked(request, actorId, automated, reference);
+      const blocked = approvalBlocked(request, actorId, automated, reference) ?? referenceMissing(request, finalRef);
       if (blocked) return blocked;
       const can = await upgradeApprovable(subscriptions, request);
       if (!can.ok) return { error: can.error, status: 409 };
@@ -467,6 +473,8 @@ export function createAdminPaymentService({
     const memberRef = approving ? memberRefFor(request, reference ?? request.reference) : null;
     const finalRef = (reference ?? request.reference) || memberRef || (reference ?? request.reference);
     if (approving) {
+      const missing = referenceMissing(request, finalRef);
+      if (missing) return missing;
       const can = await upgradeApprovable(subscriptions, request);
       if (!can.ok) return { error: can.error, status: 409 };
       const problem = await checkConfirmation(request, { reference: reference ?? request.reference, amountTzs });
@@ -522,6 +530,8 @@ export function createAdminPaymentService({
     // Nothing typed: keep the reference the payment has, else the transaction ID the member gave
     // when paying (memberReference, slice A3).
     const finalReference = typed ?? request.reference ?? text(request.memberReference, 120) ?? null;
+    const missing = referenceMissing(request, finalReference);
+    if (missing) return missing;
     if (await finalReferenceTaken(request, finalReference) || await referenceUsedElsewhere(request, finalReference)) {
       return { error: 'reference_already_used', status: 409 };
     }

@@ -1046,6 +1046,13 @@ export const passAllGymsOn = () => on('PASS_ALL_GYMS');
 export const gymPaymentQrOn = () => on('GYM_PAYMENT_QR');
 
 /**
+ * Members may pay FitFlex's own Lipa Namba by hand and send the SMS, a receipt or the transaction ID; staff check it and
+ * approve (LIPA_NAMBA_PAYMENTS; docs/lipa-namba-payments.md). Needs the Lipa Namba in Settings too. Meant for the time
+ * before AzamPay is live. Off: GET /payments/options has no `lipaNamba` block and the member's routes answer 404 feature_disabled.
+ */
+export const lipaNambaPaymentsOn = () => on('LIPA_NAMBA_PAYMENTS');
+
+/**
  * A gym owner's own book of money in and out (GYM_CASH_BOOK; docs/gym-cash-book.md). Off: every route answers
  * 404 feature_disabled and nothing else reads or writes the book.
  */
