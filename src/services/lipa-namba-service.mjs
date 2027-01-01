@@ -27,9 +27,9 @@ export function createLipaNambaService({ db, references, settings, enabled = () 
   const details = () => settings()?.manualPayment ?? null;
   const on = () => Boolean(enabled() && lipaNambaConfigured(details()));
 
-  /** The `lipaNamba` block of GET /payments/options; null while there is nothing to offer. */
+  /** The `lipaNamba` block of GET /payments/options; null while there is nothing to offer. An admin gets it too: the portal says whether it is on. */
   function options(role) {
-    if (role !== 'member' || !on()) return null;
+    if (!['member', 'admin'].includes(role) || !on()) return null;
     const d = details();
     return { number: d.lipaNamba, accountName: d.accountName, network: d.network ?? null, qr: d.qr ?? null, proofs: Object.values(PROOF_KINDS), products: [...LIPA_NAMBA_PRODUCTS] };
   }

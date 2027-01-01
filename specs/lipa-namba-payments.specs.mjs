@@ -120,7 +120,7 @@ test('LN-04 the details staff save: digits, a name, and a lasting TANQR or none'
 
 // ── the routes ─────────────────────────────────────────────────────────────
 
-test('LN-05 off: nothing is offered and nothing is taken; on: a member sees the number, nobody else does', async () => {
+test('LN-05 off: nothing is offered and nothing is taken; on: a member (and an admin, for the portal) sees the number, nobody else does', async () => {
   const p = await unpaid();
   delete process.env.LIPA_NAMBA_PAYMENTS;
   assert.equal('lipaNamba' in must(await call(paymentOptions, p.as)), false);
@@ -129,6 +129,7 @@ test('LN-05 off: nothing is offered and nothing is taken; on: a member sees the 
   const shown = must(await call(paymentOptions, p.as)).lipaNamba;
   assert.deepEqual([shown.number, shown.accountName, shown.network, shown.qr, shown.products], [NUMBER, 'FITFLEX AFRICA', 'M-Pesa', null, ['FITFLEX_PASS', 'GYM_SUBSCRIPTION']]);
   assert.equal('lipaNamba' in must(await call(paymentOptions, { sub: 'x', userType: 'trainer' })), false);
+  assert.equal(must(await call(paymentOptions, STAFF)).lipaNamba.number, NUMBER);
   for (const r of [memberPaymentProof, memberPaymentProofReceipt]) assert.equal((await call(r, null, { params: { id: p.id } })).statusCode, 401);
   for (const r of [adminPaymentProof, adminPaymentProofFile]) for (const as of [null, p.as, OTHER]) assert.ok([401, 403].includes((await call(r, as, { params: { id: p.id } })).statusCode));
 });
