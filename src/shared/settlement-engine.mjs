@@ -18,6 +18,7 @@
 import { SUBSCRIPTION_GRACE_HOURS } from './constants.mjs';
 import { localDay } from './member-progress.mjs';
 import { CHECKIN_STATUS } from './checkin-status.mjs';
+import { visitWeight } from './pass-visits.mjs';
 
 export const SETTLEMENT_ENGINE_VERSION = 'settlement-engine/1';
 
@@ -158,10 +159,21 @@ export function applyMonotonicGuard(visitCount, rates) {
   };
 }
 
-/** A gym's preliminary payout for its qualifying visit-days in one member cycle. */
-export function calculatePreliminaryGymPayout(visitCount, snapshot) {
+/**
+ * A gym's preliminary payout for its qualifying visit-days in one member cycle.
+ * `atMostDaily` (a cycle on an every-gym pass, PASS_ALL_GYMS): a weekly or
+ * monthly price never pays more than the same visits at the daily price, so
+ * the gym is then settled on the daily bracket.
+ */
+export function calculatePreliminaryGymPayout(visitCount, snapshot, { atMostDaily = false } = {}) {
   const rates = calculateWholesaleRates(snapshot);
-  return { rates, ...applyMonotonicGuard(visitCount, rates) };
+  const guarded = applyMonotonicGuard(visitCount, rates);
+  const dailyTzs = visitCount * rates.dailyTzs;
+  if (!atMostDaily || guarded.guardedPreliminaryTzs <= dailyTzs) return { rates, ...guarded };
+  return {
+    rates, bracket: VISIT_BRACKET.DAILY, rawPreliminaryTzs: dailyTzs, guardedPreliminaryTzs: dailyTzs,
+    monotonicGuardApplied: false, guardSourceVisitCount: visitCount, dailyLimitApplied: true
+  };
 }
 
 // ── network cap and allocation ───────────────────────────────────────────────
@@ -236,7 +248,9 @@ export function allocateNetworkCap(preliminaries, capTzs) {
  *     stays unpaid.
  *  6. allowance, chronologically (DR-01). DISPUTED/FLAGGED visits occupy
  *     allowance slots so resolving them can never push payable visits past
- *     the allowance.
+ *     the allowance. A visit made on an every-gym pass (PASS_ALL_GYMS)
+ *     carries the limits its check-in was accepted under (`passVisit`) and is
+ *     held to those, counting what every visit before it used up.
  *  7. DISPUTED / FLAGGED / unknown status are held (DR-14)
  *  8. a gym without a rate snapshot is held (never paid at 0 or a guess)
  */
@@ -254,6 +268,7 @@ export function classifyVisits({ cycle, visits, gymIdsWithRates }) {
   const results = [];
   const dayOwner = new Map();   // "EAT day:gym" → the visit that holds it
   let slot = 0;
+  let budgetUsed = 0;
 
   for (const v of ordered) {
     if (ids.has(v.checkinId)) throw new Error(`duplicate checkinId: ${v.checkinId}`);
@@ -283,7 +298,11 @@ export function classifyVisits({ cycle, visits, gymIdsWithRates }) {
       out(VISIT_OUTCOME.EXCLUDED, VISIT_ELIGIBILITY.NOT_CONSUMED); continue;
     }
     slot += 1;
-    if (slot > cycle.visitAllowance) {
+    budgetUsed += visitWeight(v);
+    const overAllowance = v.passVisit
+      ? slot > v.passVisit.maxVisits || budgetUsed > v.passVisit.budget
+      : slot > cycle.visitAllowance;
+    if (overAllowance) {
       out(VISIT_OUTCOME.EXCLUDED, VISIT_ELIGIBILITY.OVER_ALLOWANCE, { allowanceSlot: slot }); continue;
     }
     if (v.status === CHECKIN_STATUS.DISPUTED) { out(VISIT_OUTCOME.HELD, VISIT_ELIGIBILITY.DISPUTED, { allowanceSlot: slot }); continue; }
@@ -335,7 +354,7 @@ function snapshotOf(s, rates) {
  *     networkPayoutBps, visitAllowance }
  * @param {Array}  args.visits  check-ins assigned by the caller, each
  *   { checkinId, memberId, cycleId, gymId, timestamp, status, visitConsumed,
- *     subscriptionType, passTier?, gymTier? }
+ *     subscriptionType, passTier?, gymTier?, passVisit? }
  * @param {Array}  args.gymRates  immutable rate snapshots, one per gym:
  *   { gymId, gymTier, rateCardId, rateCardVersion, retail{Daily,Weekly,Monthly}Tzs,
  *     {daily,weekly,monthly}DiscountBps, {daily,weekly,monthly}CeilingTzs, ruleSources? }
@@ -367,13 +386,14 @@ export function calculateMemberSettlement({ cycle, visits = [], gymRates = [] })
   }
 
   // Preliminary per gym (bracket + monotonic guard).
+  const atMostDaily = visits.some(v => v.passVisit);
   const gymRows = [...perGym.entries()].map(([gymId, counts]) => {
     const s = snapshots.get(gymId);
     if (!s) {
       warnings.push({ code: 'no_rate_card', gymId });
       return { gymId, gymTier: null, counts, prelim: null, snapshot: null };
     }
-    const prelim = calculatePreliminaryGymPayout(counts.payable, s);
+    const prelim = calculatePreliminaryGymPayout(counts.payable, s, { atMostDaily });
     return { gymId, gymTier: s.gymTier, counts, prelim, snapshot: snapshotOf(s, prelim.rates) };
   }).sort(byGymId);
 
@@ -401,7 +421,7 @@ export function calculateMemberSettlement({ cycle, visits = [], gymRates = [] })
       calculationBasis: g.prelim
         ? { visitCount: g.counts.payable, bracket: g.prelim.bracket, guardSourceVisitCount: g.prelim.guardSourceVisitCount,
             capApplied: allocation.capApplied, allocationRatio: allocation.capApplied ? `${networkCapTzs}/${allocation.totalPreliminaryTzs}` : null,
-            remainderRank: a.remainderRank }
+            remainderRank: a.remainderRank, ...(g.prelim.dailyLimitApplied ? { dailyLimitApplied: true } : {}) }
         : null
     };
   });

@@ -8,7 +8,8 @@ import { currentSubscription, effectiveSubscriptionStatus, SCHEDULED } from '../
 import { trainerPassOptions, trainerGymAccess, hideTrainerPass } from '../shared/trainer-access.mjs';
 import { publicGym } from './gym-service.mjs';
 import { toSessionUser } from '../shared/session-user.mjs';
-import { fundedBySubscription } from '../shared/check-in-rules.mjs';
+import { fundedBySubscription, passPlanFor } from '../shared/check-in-rules.mjs';
+import { cycleUsageOf, passVisitSummary } from '../shared/pass-visits.mjs';
 import { PRODUCT_TYPES, MEMBER_ACCESS_PRODUCTS, productTypeOfPayment, isMemberPayment } from '../shared/payment-product.mjs';
 import { mobileMoneyInFlight } from '../shared/mobile-money-claim.mjs';
 import { upgradeNote, upgradeOf, upgradeDifference, isSponsoredPassId } from '../shared/pass-upgrade.mjs';
@@ -46,9 +47,11 @@ export function createSubscriptionService({
           label: cfg.label,
           price: cfg.price,
           monthlyPrice: cfg.price,
-          visitCap: Number.isFinite(cfg.visitCap) ? cfg.visitCap : null,
+          visitCap: t.visitsByLevel ? t.visits : (Number.isFinite(cfg.visitCap) ? cfg.visitCap : null),
           visits: t.visits,
-          gymAccess: cfg.gymAccess ?? null,
+          gymAccess: t.gymAccess ?? null,
+          // PASS_ALL_GYMS: how many visits a cycle the pass gives at each gym level.
+          ...(t.visitsByLevel ? { visitsByLevel: t.visitsByLevel } : {}),
           trainerDiscountPct: PASS_TIERS[t.key]?.trainerDiscountPct ?? 0,
         };
       })
@@ -347,7 +350,7 @@ export function createSubscriptionService({
     const options = catalogue
       .map(t => ({ ...t, differenceTzs: upgradeDifference(held.fromPrice, settingsService.priceForTier(t.key)) }))
       .filter(t => t.differenceTzs && PASS_TIERS[t.key]?.accessMode !== 'free_online')
-      .map(t => ({ tier: t.key, label: t.label, monthlyPrice: t.monthlyPrice, visits: t.visits, gymAccess: t.gymAccess, differenceTzs: t.differenceTzs }))
+      .map(t => ({ tier: t.key, label: t.label, monthlyPrice: t.monthlyPrice, visits: t.visits, gymAccess: t.gymAccess, ...(t.visitsByLevel ? { visitsByLevel: t.visitsByLevel } : {}), differenceTzs: t.differenceTzs }))
       .sort((a, b) => a.differenceTzs - b.differenceTzs);
     return {
       status: 200,
@@ -465,12 +468,19 @@ export function createSubscriptionService({
         }),
     };
     let visitsUsed = 0, visitCap = null;
+    const usageOf = async (s) => {
+      const since = +new Date(s.cycleStartedAt);
+      const own = fundedBySubscription(s);
+      return cycleUsageOf(await checkins.filterAsync(c => c.memberId === uid && c.visitConsumed && c.status !== CHECKIN_STATUS.VOIDED && +new Date(c.timestamp) >= since && own(c)));
+    };
+    // PASS_ALL_GYMS: what the FitFlex Pass has left at each gym level, also while a gym's own plan is the newer one.
+    const passPlan = passSub ? passPlanFor(passSub, settingsService.getTierConfig?.(passSub.tier)) : null;
+    const passVisits = passPlan ? passVisitSummary(passPlan, await usageOf(passSub)) : null;
     if (sub) {
-      const since = +new Date(sub.cycleStartedAt);
-      const own = fundedBySubscription(sub);
-      const visitCheckins = await checkins.filterAsync(c => c.memberId === uid && c.visitConsumed && c.status !== CHECKIN_STATUS.VOIDED && +new Date(c.timestamp) >= since && own(c));
-      visitsUsed = visitCheckins.length;
+      visitsUsed = (await usageOf(sub)).visitsUsedInCycle;
       visitCap = settingsService.visitCapForTier(sub.tier);
+      // Older app builds show visitCap - visitsUsed: the most visits the pass can still give.
+      if (passVisits && sub.id === passSub.id) visitCap = visitsUsed + Math.max(...passVisits.levels.map(l => l.left));
     }
     const pubId = await publicUserId(user);
     // Renewals already paid for, waiting for the current plan to end (startsAt = when they begin).
@@ -478,7 +488,7 @@ export function createSubscriptionService({
       .filter(s => s.status === SCHEDULED)
       .sort((a, b) => +new Date(a.startedAt) - +new Date(b.startedAt))
       .map(s => ({ id: s.id, type: s.type, tier: s.tier ?? null, plan: s.plan ?? null, homeGymId: s.homeGymId ?? null, startsAt: s.startedAt, expiresAt: s.expiresAt }));
-    return { user: { ...toSessionUser(user), publicId: pubId, userCode: pubId }, subscription: sub, pendingPayment, pendingPayments, entitlements, visitsUsed, visitCap, scheduledRenewals };
+    return { user: { ...toSessionUser(user), publicId: pubId, userCode: pubId }, subscription: sub, pendingPayment, pendingPayments, entitlements, visitsUsed, visitCap, ...(passVisits ? { passVisits } : {}), scheduledRenewals };
   }
 
   // GET /me/checkins. Without from/to: the newest 50 (what older app builds
