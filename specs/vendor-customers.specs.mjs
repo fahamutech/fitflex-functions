@@ -887,7 +887,7 @@ test('pay-later sales and customer payments are not in VendorSettlement prepare,
   };
   assert.equal((await settlements.prepare({ actorId: 'adm_s4' })).error, undefined);
   const before = await statement();
-  assert.deepEqual(before.statements, [[1, 50_000, 5_000, 45_000]]);
+  assert.deepEqual(before.statements, [[1, 50_000, 8_500, 41_500]]);
 
   const requestsBefore = await db('PaymentRequest').count('* as n').first().then(r => Number(r.n));
   const appCustomer = (await db('VendorCustomer').where({ vendorId: v, buyerUserId: buyer }).first()).id;

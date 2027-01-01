@@ -885,9 +885,9 @@ test('a paid order snapshots line costs (variant, else product, else null); orde
   };
   assert.equal((await settlements.prepare({ actorId: 'adm_stock' })).error, undefined);
   const before = await statementOf();
-  assert.deepEqual(before.totals, [v, 1, 50_000, 5_000, 45_000], 'sales and 10% commission from the order lines');
+  assert.deepEqual(before.totals, [v, 1, 50_000, 8_500, 41_500], 'sales and 17% commission from the order lines');
   const share = vendorShareOfOrder({ ...after1, items: after1.items }, v);
-  assert.deepEqual([share.salesTzs, share.commissionTzs, share.payoutTzs], [50_000, 5_000, 45_000]);
+  assert.deepEqual([share.salesTzs, share.commissionTzs, share.payoutTzs], [50_000, 8_500, 41_500]);
 
   // Costs change after the sale; the statement, rebuilt, is the same.
   await call(vendorUpdateProduct, as(v), { params: { id: tee.id }, body: { costTzs: 14_000, variants: [{ name: 'S', costTzs: 14_500 }, { name: 'M', costTzs: 13_000 }] } });

@@ -115,7 +115,7 @@ test('listing → moderation → purchase → payment → fulfilment → stateme
   assert.equal(live.length, 1, 'prepared twice, still one line');
   assert.equal(again.statements.filter(s => s.vendorId === vendorId).length, 1);
   const statement = await db('VendorSettlement').where({ id: live[0].vendorSettlementId }).first();
-  assert.deepEqual([statement.salesTzs, statement.commissionTzs, statement.finalNetTzs], [60_000, 6_000, 54_000], '10% commission, fixed on the order line');
+  assert.deepEqual([statement.salesTzs, statement.commissionTzs, statement.finalNetTzs], [60_000, 10_200, 49_800], '17% commission, fixed on the order line');
 
   // Two people, a verified payout account, a reference: then it is paid, once.
   await settlements.submit({ id: statement.id, actorId: maker });

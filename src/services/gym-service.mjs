@@ -120,7 +120,7 @@ export function createGymService({ gyms, users, checkins, auditLog, onGymRemoved
         ? body.homepageVisible
         : (prior.homepageVisible ?? true),
       homepagePriority: Number(body.homepagePriority ?? prior.homepagePriority ?? 0),
-      commissionRate: Number(body.commissionRate ?? prior.commissionRate ?? 12),
+      commissionRate: Number(body.commissionRate ?? prior.commissionRate ?? 17),
       name: body.name ?? prior.name ?? 'Unnamed Gym',
       tier: isOnlineFree ? 'online' : (body.tier ?? prior.tier ?? 'standard'),
       location: body.location ?? prior.location ?? '',

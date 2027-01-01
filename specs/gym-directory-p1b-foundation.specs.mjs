@@ -242,11 +242,11 @@ test('S-15 invalid combinations are refused by the database and by the service',
   made.gyms.push(raw);
   await db('Gym').insert({ id: raw, name: 'Raw listing', location: 'x', venueType: 'physical', accessMode: 'paid_visit', commercialStatus: 'none', createdAt: new Date(), updatedAt: new Date() });
   assert.deepEqual(await fresh(raw).then(g => [g.status, g.commissionRate, g.perVisitRate, g.tier]), ['listed', null, null, null]);
-  // An older writer omitting the terms on a partner still gets the old defaults.
+  // An older writer omitting the terms on a partner still gets the defaults (commission 17, prices 0).
   const legacy = uid('gym');
   made.gyms.push(legacy);
   await db('Gym').insert({ id: legacy, name: 'Legacy', tier: 'standard', location: 'x', venueType: 'physical', accessMode: 'paid_visit', status: 'active', createdAt: new Date(), updatedAt: new Date() });
-  assert.deepEqual(await fresh(legacy).then(g => [g.commissionRate, g.perVisitRate]), [12, 0]);
+  assert.deepEqual(await fresh(legacy).then(g => [g.commissionRate, g.perVisitRate]), [17, 0]);
   // A directory listing cannot become commercial through its legacy status.
   const listing = await directoryRecord();
   await assert.rejects(db('Gym').where({ id: listing }).update({ status: 'active' }), e => e.code === 'P0001');

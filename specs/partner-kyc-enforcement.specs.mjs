@@ -302,7 +302,7 @@ test('F5: an owner can edit their gym but not its badge, commission, placement, 
   const gymId = reg.gymIds[0];
   created.gyms.push(gymId);
   const fresh = await gyms.findByIdAsync(gymId);
-  assert.deepEqual([fresh.commissionRate, Number(fresh.homepagePriority), fresh.paymentBank, fresh.tinNumber], [12, 0, null, null]);
+  assert.deepEqual([fresh.commissionRate, Number(fresh.homepagePriority), fresh.paymentBank, fresh.tinNumber], [17, 0, null, null]);
   assert.equal(fresh.verified, false); // incomplete profile; the owner's "true" is ignored
 
   // FitFlex sets the commercial fields; the owner then edits the name.

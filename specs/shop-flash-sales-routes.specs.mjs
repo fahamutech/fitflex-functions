@@ -292,7 +292,7 @@ test('routes: vendor proposes (staff need `products`), price check, admin queue 
   made.orders.push(ok.body.id);
   assert.deepEqual([ok.body.totalTzs, ok.body.items[0].priceTzs, ok.body.items[0].commissionTzs], [69_000, 69_000, undefined], 'buyers never see the commission');
   const stored = await db('ShopOrder').where({ id: ok.body.id }).first();
-  assert.deepEqual([stored.items[0].commissionTzs, stored.items[0].vendorPayoutTzs], [6_900, 62_100]);
+  assert.deepEqual([stored.items[0].commissionTzs, stored.items[0].vendorPayoutTzs], [11_730, 57_270]);
 });
 
 test('rate limit: 20 creates a minute per vendor, then 429 rate_limited', async () => {
@@ -341,9 +341,9 @@ test('vendor settlement: an order placed in a flash sale is settled on its sale-
   const mine = prepared.statements.filter(s => s.vendorId === v);
   assert.equal(mine.length, 1, JSON.stringify(prepared));
   const detail = await settle.get(mine[0].id);
-  // 2 × 69,000 = 138,000 sales; 10 % commission 13,800; the vendor receives 124,200.
-  assert.deepEqual([detail.statement.salesTzs, detail.statement.commissionTzs, detail.statement.finalNetTzs], [138_000, 13_800, 124_200]);
-  assert.deepEqual(detail.lines.map(l => [l.orderId, l.salesTzs, l.payoutTzs]), [[out.body.id, 138_000, 124_200]]);
+  // 2 × 69,000 = 138,000 sales; 17 % commission 23,460; the vendor receives 114,540.
+  assert.deepEqual([detail.statement.salesTzs, detail.statement.commissionTzs, detail.statement.finalNetTzs], [138_000, 23_460, 114_540]);
+  assert.deepEqual(detail.lines.map(l => [l.orderId, l.salesTzs, l.payoutTzs]), [[out.body.id, 138_000, 114_540]]);
 });
 
 test('contract (1)(2): X-FF-Shop-Caps gates the `sale` object (tolerant parsing), everyone pays the sale price; serverNow on product answers', async () => {

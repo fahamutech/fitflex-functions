@@ -884,7 +884,7 @@ test('walk-in sales are not in VendorSettlement prepare, /vendor/payments or the
   };
   assert.equal((await settlements.prepare({ actorId: 'adm_walkin' })).error, undefined);
   const before = await statement(v);
-  assert.deepEqual(before.statements, [[1, 50_000, 5_000, 45_000]]);
+  assert.deepEqual(before.statements, [[1, 50_000, 8_500, 41_500]]);
 
   // Counter sales, a split one and a voided one, by both vendors.
   for (let i = 0; i < 3; i += 1) assert.equal((await sell(as(v), saleBody([{ productId: p.id, qty: 2 }], [{ method: 'cash', amountTzs: 50_000 }, { method: 'mpesa', amountTzs: 50_000, reference: `R${i}` }]))).status, 201);
