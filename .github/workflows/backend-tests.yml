@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main, develop, release-candidate]
 
+# A newer push to a pull request stops the run of the older one: nobody needs that answer any more. A push to main,
+# develop or release-candidate has a group of its own (the run id), so those runs are never stopped.
+concurrency:
+  group: backend-tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Run Backend Unit Tests
