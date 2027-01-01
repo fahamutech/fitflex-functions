@@ -15,6 +15,7 @@ import { localHourMinuteIn, localTimeIn } from '../shared/events-participants.mj
 import { swahiliTime } from '../shared/vendor-documents.mjs';
 import { cardName, encodeCursor, decodeCursor, parseLimit } from '../shared/events-ops-rules.mjs';
 import { tzInfo } from '../shared/events-document.mjs';
+import { categoryHasRoomSql, placesTaken } from '../infra/event-category-capacity.mjs';
 
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const plain = row => (row ? JSON.parse(JSON.stringify(row, (_, v) => (typeof v === 'bigint' ? Number(v) : v))) : null);
@@ -137,7 +138,8 @@ export function createEventsWaitlistService({
         await trx.raw('select pg_advisory_xact_lock(hashtext(?))', [`wlj:${userId}`]);
         const locked = plain(await trx('EventTicketType').where({ id: tt.id }).forUpdate().first());
         const queued = await trx('EventWaitlistEntry').where({ ticketTypeId: tt.id }).whereIn('status', LIVE).first('id');
-        if (Number(locked.sold) + Number(locked.held) < Number(locked.capacity) && !queued) throw storeRefusal('not_sold_out', 409);
+        const categoryFull = cat.capacity !== null && await placesTaken(trx, cat.id) >= Number(cat.capacity);
+        if (Number(locked.sold) + Number(locked.held) < Number(locked.capacity) && !queued && !categoryFull) throw storeRefusal('not_sold_out', 409);
         const sameCategory = trx('EventWaitlistEntry').where({ eventId: event.id, categoryId: tt.categoryId }).whereIn('status', LIVE).where(b => b.where({ userId }).orWhere({ contactKey }));
         if (await sameCategory.first('id')) throw storeRefusal('already_registered', 409);
         const lapses = Number((await trx('EventWaitlistEntry').where({ eventId: event.id, userId, status: 'expired' }).count({ n: '*' }).first()).n);
@@ -356,6 +358,7 @@ export function createEventsWaitlistService({
         const event = plain(await db('Event').where({ id: tt.eventId }).first());
         const cat = plain(await db('EventCategory').where({ id: tt.categoryId }).first());
         if (!event || event.status !== 'published' || tt.status !== 'active' || cat?.status !== 'active') return;
+        if (cat.capacity !== null && await placesTaken(db, cat.id) >= Number(cat.capacity)) return;   // the category itself is full
         const closeMs = registrationCloseOf(event, cat, tt);
         const at = +stamp();
         if (closeMs <= at) return;
@@ -403,8 +406,8 @@ export function createEventsWaitlistService({
   async function promote({ eventId = null } = {}) {
     const stats = { types: 0, attempted: 0, offered: 0, closed: 0, skippedEntries: 0, deferred: 0 };
     stats.closed += await closeStale();
-    const types = await db('EventWaitlistEntry as w').join('EventTicketType as t', 't.id', 'w.ticketTypeId').join('Event as e', 'e.id', 'w.eventId')
-      .where('w.status', 'waiting').whereNull('w.blockedReason').where('e.status', 'published').whereRaw('t.capacity - t.sold - t.held >= 1')
+    const types = await db('EventWaitlistEntry as w').join('EventTicketType as t', 't.id', 'w.ticketTypeId').join('Event as e', 'e.id', 'w.eventId').join('EventCategory as c', 'c.id', 't.categoryId')
+      .where('w.status', 'waiting').whereNull('w.blockedReason').where('e.status', 'published').whereRaw('t.capacity - t.sold - t.held >= 1').whereRaw(categoryHasRoomSql('c'))
       .modify(q => { if (eventId) q.where('w.eventId', eventId); }).distinct('w.ticketTypeId').orderBy('w.ticketTypeId');
     for (const t of types) { stats.types += 1; await promoteType(t.ticketTypeId, stats); }
     return stats;

@@ -20,6 +20,7 @@
 import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
 import { parseToken, verifyToken, sha256hex, QR_PREFIX } from '../shared/events-ticket-token.mjs';
 import { KIT_OPEN_STATUSES } from '../shared/events-kit-view.mjs';
+import { isDoorCheckIn } from '../shared/events-types.mjs';
 import { normaliseBib, cardName, encodeCursor, decodeCursor, parseLimit, MANUAL_REASONS } from '../shared/events-ops-rules.mjs';
 import { FEED_TYPES } from './events-sync-service.mjs';
 
@@ -153,7 +154,7 @@ export function createEventsKitOfflineService({
     if (typeof body.label === 'string' && body.label.trim().length > 40) return fail('validation_failed', 422, { fields: [{ path: 'label', code: 'tooLong' }] });
     if ((body.clientKind ?? 'web') !== 'web') return fail('validation_failed', 422, { fields: [{ path: 'clientKind', code: 'invalid' }] });
     if (!KIT_OPEN_STATUSES.includes(event.status)) return fail('event_not_open', 409, { eventStatus: event.status });
-    if (event.kitProvided !== true) return fail('kit_not_provided', 409);
+    if (event.kitProvided !== true && !isDoorCheckIn(event)) return fail('kit_not_provided', 409);
     if (body.bibRange !== undefined && body.bibRange !== null && !MANAGE_ROLES.includes(actor.role)) return fail('forbidden_role', 403);
 
     let block = null;
@@ -383,7 +384,7 @@ export function createEventsKitOfflineService({
     return {
       header: {
         snapshotSeq: seq, takenAt: iso(takenAt), serverTime: stamp().toISOString(), validUntil: iso(device.expiresAt), ...(delta ? { sinceSeq } : {}),
-        event: { status: event.status, timezone: event.timezone, kitProvided: event.kitProvided === true },
+        event: { status: event.status, timezone: event.timezone, kitProvided: event.kitProvided === true, ...(isDoorCheckIn(event) ? { doorCheckIn: true } : {}) },
         collectionPoints: points.map(p => ({ id: p.id, name: p.name })), categories: cats.map(c => ({ id: c.id, name: c.name })), rowCount,
       },
       rows, removed, nextCursor,

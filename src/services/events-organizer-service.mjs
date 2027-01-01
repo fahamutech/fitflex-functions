@@ -3,7 +3,7 @@
 //   createOrganizer     POST /me/organizer: persona (event_organizer, under the caller's Person) + EventOrganizer
 //                       (draft) + owner staff row + PartnerKycCase(event_organizer) + OrgMembership(organizer)
 //   me / summary        what the portal shell needs
-//   events              list / create / get / patch (CAS + nested upsert + validation + material-change rule)
+//   events              list / create / get / patch (CAS + nested upsert + validation + material-change rule) / copy (EVENTS_MORE_TYPES)
 //   transition          submit | withdraw | cancel | complete | archive (S1 transitionEvent + side effects)
 //   staff               list / invite (start-PIN invitation, org type organizer) / change role / remove
 //   syncOrganizerStatus the KYC hook: EventOrganizer.status is derived from the case (spec §2)
@@ -16,8 +16,9 @@ import {
 } from '../shared/events-organizer.mjs';
 import {
   parseEventPatch, parseNote, validateEvent, changedPaths, isMaterialPath, diffOf, allowedActionsFor, organizerView, rowView, slugify, validTimezone,
-  CANCEL_REASONS, DEFAULT_CLOSING_SOON_HOURS, NOTE_MAX,
+  CANCEL_REASONS, DEFAULT_CLOSING_SOON_HOURS, NOTE_MAX, hasPaidTicket, DAY_MS,
 } from '../shared/events-document.mjs';
+import { typeProfile, sameKind, isMoreType, ALL_EVENT_TYPES } from '../shared/events-types.mjs';
 import { paginate } from '../shared/pagination.mjs';
 import { isSensitiveReason, partnerReasonCode } from '../shared/partner-kyc.mjs';
 
@@ -47,6 +48,8 @@ export function createEventsOrganizerService({
   closingSoonHours = () => DEFAULT_CLOSING_SOON_HOURS, autoCompleteGraceHours = () => 6,
   // S3: (organizerId) → { registrationsTotal, awaitingPaymentTotal, confirmedTotal } for the overview (null until wired).
   registrationTotals = null,
+  // EVENTS_MORE_TYPES: may an organizer choose a type beyond the running ones?
+  moreTypes = () => false,
 }) {
   const nowIso = () => now().toISOString();
   const audit = async (actor, action, target, before, after) => {
@@ -171,19 +174,66 @@ export function createEventsOrganizerService({
     return `${base}-${randomUUID().slice(0, 8)}`;
   }
 
-  /** POST /organizer/events {title}: a draft with placeholder dates (the wizard fills them in). */
+  /** POST /organizer/events { title, type? }: a draft with placeholder dates (the wizard fills them in). `type` counts only while EVENTS_MORE_TYPES is on. */
   async function createEvent({ ctx, body = {}, actorId }) {
     if (!EVENT_EDITOR_ROLES.includes(ctx.role)) return fail('forbidden_role', 403);
     const title = typeof body.title === 'string' ? body.title.trim() : '';
     if (title.length < 3 || title.length > 80) return fail('event_invalid', 422, { fields: [{ path: 'title', code: title ? 'length' : 'required', min: 3, max: 80 }] });
     const startsAt = new Date(+now() + 30 * 86_400_000);
+    const eventType = moreTypes() && ALL_EVENT_TYPES.includes(body.type) ? body.type : 'road';
     const created = await eventStore.createEvent({
-      organizerId: ctx.organizer.id, slug: await uniqueSlug(title), title, eventType: 'road', timezone: ctx.organizer.timezone || 'Africa/Dar_es_Salaam',
+      organizerId: ctx.organizer.id, slug: await uniqueSlug(title), title, eventType, timezone: ctx.organizer.timezone || 'Africa/Dar_es_Salaam',
       startsAt, endsAt: new Date(+startsAt + 6 * 3_600_000), registrationClosesAt: new Date(+startsAt - 86_400_000),
     });
     if (created.error) return created;
     await audit(actorId, 'events.event_created', created.id, null, { organizerId: ctx.organizer.id, title });
     return { status: 201, id: created.id, version: created.version };
+  }
+
+  /**
+   * POST /organizer/events/:id/copy { startsAt? } (EVENTS_MORE_TYPES): a new DRAFT with the same texts, place, pictures, categories and ticket
+   * types, and every date moved by the same amount. Without `startsAt` it is the same weekday and time in the first week that leaves two days
+   * to get it approved, which is what a weekly ride or class needs. Sales, registrations, results, review notes and the frozen texts stay behind.
+   */
+  async function copyEvent({ ctx, eventId, body = {}, actorId }) {
+    const found = await own(ctx, eventId);
+    if (found.error) return found;
+    const { event: src, categories, collectionPoints } = found.joined;
+    const from = +new Date(src.startsAt);
+    let to;
+    if (body.startsAt !== undefined && body.startsAt !== null && body.startsAt !== '') {
+      to = +new Date(body.startsAt);
+      if (!Number.isFinite(to)) return fail('event_invalid', 422, { fields: [{ path: 'startsAt', code: 'required' }] });
+      if (to < +now() + DAY_MS) return fail('event_invalid', 422, { fields: [{ path: 'startsAt', code: 'startsTooSoon' }] });
+    } else {
+      to = from + 7 * DAY_MS;
+      const earliest = +now() + 2 * DAY_MS;
+      if (to < earliest) to += Math.ceil((earliest - to) / (7 * DAY_MS)) * 7 * DAY_MS;
+    }
+    const move = v => (v ? new Date(+new Date(v) + to - from) : null);
+    // What belongs to this one event and never to a copy: its address, its state, what people agreed to and what FitFlex decided about it.
+    const { id: _id, slug: _slug, status: _status, version: _version, termsSnapshot: _terms, refundPolicySnapshot: _refund, publishedAt: _published, cancelledAt: _cancelled, ...document } = src;
+    const created = await eventStore.createEvent({
+      ...document, organizerId: ctx.organizer.id, slug: await uniqueSlug(src.title),
+      startsAt: move(src.startsAt), endsAt: move(src.endsAt), registrationOpensAt: move(src.registrationOpensAt), registrationClosesAt: move(src.registrationClosesAt),
+      schedule: (src.schedule || []).map(s => ({ ...s, at: move(s.at)?.toISOString() ?? null })),
+    });
+    if (created.error) return created;
+    const nested = {
+      categories: categories.filter(c => c.status !== 'inactive').map(c => ({
+        name: c.name, distanceM: c.distanceMeters, startsAt: move(c.startTime), capacity: c.capacity, eligibility: c.eligibility, minAge: c.minAge,
+        ticketTypes: (c.ticketTypes || []).filter(t => t.status !== 'inactive').map(t => ({
+          name: t.name, priceTzs: t.priceTzs, capacity: t.capacity, saleOpensAt: move(t.saleOpensAt), saleClosesAt: move(t.saleClosesAt), minPerOrder: t.minPerOrder, maxPerOrder: t.maxPerOrder,
+        })),
+      })),
+      collectionPoints: collectionPoints.filter(p => p.status !== 'inactive').map(p => ({
+        name: p.name, address: p.address, lat: p.lat, lng: p.lng, instructions: p.instructions, windows: (p.openingWindows || []).map(w => ({ opensAt: move(w.opensAt), closesAt: move(w.closesAt) })),
+      })),
+    };
+    const filled = await catalogue.upsertNested(created.id, nested);
+    if (filled.error) { await catalogue.deleteDraft(created.id); return filled; }
+    await audit(actorId, 'events.event_copied', created.id, null, { organizerId: ctx.organizer.id, copiedFrom: src.id });
+    return { status: 201, id: created.id, version: created.version, startsAt: new Date(to).toISOString() };
   }
 
   /** The caller's event, joined; 403 not_your_organizer for anyone else's (never 404 to a stranger). */
@@ -221,6 +271,19 @@ export function createEventsOrganizerService({
     if (!EDITABLE_STATUSES.has(current.status)) return fail('invalid_transition', 409, { from: current.status, to: 'edit', allowed: [] });
 
     const { patch, nested, changeNote: rawNote } = parseEventPatch(body);
+    const type = patch.eventType ?? current.eventType;
+    if (type !== current.eventType) {
+      // Switched off: an added type is as unknown as it ever was. An event that already has one keeps it.
+      if (isMoreType(type) && !moreTypes()) return fail('event_invalid', 422, { fields: [{ path: 'type', code: 'required' }] });
+      // People signed up for a run, or for a class: once an event is out of draft it can change its type only within what it is.
+      if (current.status !== 'draft' && !sameKind(type, current.eventType)) return fail('event_invalid', 422, { fields: [{ path: 'type', code: 'frozen' }] });
+    }
+    const profile = typeProfile(type);
+    if (profile.distance === 'none') for (const c of nested?.categories ?? []) c.distanceM = null;
+    if (profile.distance === 'required') {
+      const missing = (nested?.categories ?? []).map((c, i) => (c.distanceM === null ? { path: `categories[${i}].distanceM`, code: 'required' } : null)).filter(Boolean);
+      if (missing.length) return fail('event_invalid', 422, { fields: missing });
+    }
     // S5 (D33): the payout schedule is free in a draft and locked from submission on; after publication only FitFlex changes it (admin route, with a reason).
     if (patch.payoutSchedule !== undefined && current.status !== 'draft') {
       if (patch.payoutSchedule === (current.payoutSchedule ?? null)) delete patch.payoutSchedule;
@@ -232,8 +295,15 @@ export function createEventsOrganizerService({
     // Validate the document as it would be after the save (patch mode: only what is present).
     const draft = { ...current, ...patch };
     if (nested?.categories) draft.categories = nested.categories.map(c => ({ ...c, distanceMeters: c.distanceM, startTime: c.startsAt, ticketTypes: c.ticketTypes }));
+    // A draft that stops being a race loses the distances it had.
+    const dropDistances = profile.distance === 'none' && !nested?.categories && joined.categories.some(c => c.distanceMeters !== null);
+    if (dropDistances) draft.categories = joined.categories.map(c => ({ ...c, distanceMeters: null }));
     if (nested?.collectionPoints) draft.collectionPoints = nested.collectionPoints.map(p => ({ ...p, openingWindows: p.windows }));
     const fields = validateEvent(draft, { mode: 'patch', now: now() });
+    // An added type approved as free has no payout schedule and maybe no refund rule, and the schedule is locked by now: it stays free.
+    if (isMoreType(type) && current.status !== 'draft' && !current.payoutSchedule && nested?.categories) {
+      nested.categories.forEach((c, i) => c.ticketTypes.forEach((t, j) => { if (Number(t.priceTzs) > 0) fields.push({ path: `categories[${i}].ticketTypes[${j}].priceTzs`, code: 'approvedAsFree' }); }));
+    }
     if (fields.length) return fail('event_invalid', 422, { fields });
 
     const before = organizerView(joined, viewOpts());
@@ -247,6 +317,7 @@ export function createEventsOrganizerService({
       const r = await catalogue.upsertNested(current.id, nested);
       if (r.error) return r;
     }
+    if (dropDistances) await catalogue.clearDistances(current.id);
     // S5 (M4): `event.updated` commits WITH the event row. The paths (never values) are known here already.
     const saved = await eventStore.updateEvent(current.id, patch, {
       expectedVersion,
@@ -506,7 +577,7 @@ export function createEventsOrganizerService({
   }
 
   return {
-    createOrganizer, me, summary, listEvents, createEvent, getEvent, patchEvent, transition, deleteEvent, changes,
+    createOrganizer, me, summary, listEvents, createEvent, copyEvent, getEvent, patchEvent, transition, deleteEvent, changes,
     listStaff, inviteStaff, changeStaffRole, removeStaff, syncOrganizerStatus, sweepOrganizerStatus, runLifecycle, moveEvent, actionsFor,
   };
 }

@@ -6,7 +6,7 @@ import '../src/bootstrap/init.mjs';
 import { requireAuth } from '../src/auth/jwt.mjs';
 import { requireOrganizer, requireActiveOrganizer, requireOpenOrganizer, loadOrganizer, organizerOf } from '../src/auth/events-authz.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { requireEventsModule, requireEventsRegistration } from '../src/shared/feature-flags.mjs';
+import { requireEventsModule, requireEventsMoreTypes, requireEventsRegistration } from '../src/shared/feature-flags.mjs';
 import { eventsOrganizerService as svc, eventsRegistrationService as registration, eventsPaymentsService as payments } from '../src/bootstrap/services.mjs';
 import { createVendorLimiter, limitOrNull } from '../src/shared/vendor-rate-limit.mjs';
 
@@ -60,14 +60,14 @@ export const organizerSummary = {
 
 export const organizerListEvents = {
   created, method: 'get', path: '/organizer/events',
-  description: 'Organizer owner / staff (read-only for ops, finance, timing): my events. ?status=<event status>&type=<road|trail|fun|charity|virtual>&cursor&limit (≤50). → { items: [summary + status, categoriesCount, distancesM, updatedAt, allowedActions[]], nextCursor, total }. Visible while suspended (no actions).',
+  description: 'Organizer owner / staff (read-only for ops, finance, timing): my events. ?status=<event status>&type=<road|trail|fun|charity|virtual; with EVENTS_MORE_TYPES on also meetup|indoor_cycling|group_workout|jog_walk|cycling|hiking>&cursor&limit (≤50). → { items: [summary + status, categoriesCount, distancesM, updatedAt, allowedActions[]], nextCursor, total }. Visible while suspended (no actions).',
   onGuard: anyOrganizer('get'),
   onRequest: async (req, res) => send(res, await svc.listEvents({ ctx: organizerOf(req), query: req.query || {} })),
 };
 
 export const organizerCreateEvent = {
   created, method: 'post', path: '/organizer/events',
-  description: 'Organizer owner / admin (organizer active): create a draft. Body { title (3–80) } → 201 { id, version }. 403 organizer_not_active | organizer_suspended | forbidden_role; 422 event_invalid.',
+  description: 'Organizer owner / admin (organizer active): create a draft. Body { title (3–80), type? (read only while EVENTS_MORE_TYPES is on; else every draft starts as road) } → 201 { id, version }. 403 organizer_not_active | organizer_suspended | forbidden_role; 422 event_invalid.',
   onGuard: editors('post'),
   onRequest: async (req, res) => send(res, await svc.createEvent({ ctx: organizerOf(req), body: req.body || {}, actorId: req.user.sub }), 201),
 };
@@ -81,9 +81,16 @@ export const organizerGetEvent = {
 
 export const organizerPatchEvent = {
   created, method: 'patch', path: '/organizer/events/:id',
-  description: 'Organizer owner / admin: save part of the document. Body { version (required, compare-and-set), ...partial fields: title, type, description { en, sw }, timezone, startsAt, endsAt, registrationOpensAt, registrationClosesAt, heroImageUrl, heroThumbUrl, heroImageAlt (alias coverAlt), venue { name, address, city, region, lat, lng }, routeUrl, routeImageUrl, routeImageAlt, accessibility { en, sw }, kitProvided, inclusions { en, sw }, categories [ { id?, name, distanceM, startsAt, capacity|null, eligibility { en, sw }, minAge, ticketTypes [ { id?, name, priceTzs, capacity|null, saleOpensAt, saleClosesAt, minPerOrder, maxPerOrder } ] } ] (full list: rows with id are updated, without id created, missing rows removed or made inactive when they carry inventory), collectionPoints [ { id?, name, address, lat, lng, windows [ { opensAt, closesAt } ], instructions { en, sw } } ], schedule [ { at, label { en, sw } } ], sponsors [ { name, logoUrl, url } ], contact { email, phone, whatsapp }, terms { en, sw }, refundPolicy { preset, text { en, sw } }, changeNote { en, sw }? }. status, slug, version bumps, publishedAt, cancelledAt and the frozen snapshots are never taken from the body. → { version, updatedAt, material }. 409 version_conflict, 422 event_invalid { fields: [{ path, code }] } (codes: required, length, wholeShillings, range, endAfterStart, closeBeforeStart, withinEvent, withinRegistration, beforeEvent, startsTooSoon, tooLong, unique, bothLanguages, httpsOnly, phone, email, minCategory, minTicket, maxGteMin, pinRequired, altRequired, frozen), 409 change_note_required { fields } for a material edit of a published event without changeNote, 409 invalid_transition when the status is not editable (submitted, in_progress, completed, cancelled, archived), 403 not_your_organizer | organizer_not_active | organizer_suspended | forbidden_role. Every save of a published event writes an EventChangeLog row.',
+  description: 'Organizer owner / admin: save part of the document. Body { version (required, compare-and-set), ...partial fields: title, type, description { en, sw }, timezone, startsAt, endsAt, registrationOpensAt, registrationClosesAt, heroImageUrl, heroThumbUrl, heroImageAlt (alias coverAlt), venue { name, address, city, region, lat, lng }, routeUrl, routeImageUrl, routeImageAlt, accessibility { en, sw }, kitProvided, inclusions { en, sw }, categories [ { id?, name, distanceM, startsAt, capacity|null, eligibility { en, sw }, minAge, ticketTypes [ { id?, name, priceTzs, capacity|null, saleOpensAt, saleClosesAt, minPerOrder, maxPerOrder } ] } ] (full list: rows with id are updated, without id created, missing rows removed or made inactive when they carry inventory), collectionPoints [ { id?, name, address, lat, lng, windows [ { opensAt, closesAt } ], instructions { en, sw } } ], schedule [ { at, label { en, sw } } ], sponsors [ { name, logoUrl, url } ], contact { email, phone, whatsapp }, terms { en, sw }, refundPolicy { preset, text { en, sw } }, changeNote { en, sw }? }. status, slug, version bumps, publishedAt, cancelledAt and the frozen snapshots are never taken from the body. → { version, updatedAt, material }. 409 version_conflict, 422 event_invalid { fields: [{ path, code }] } (codes: required, length, wholeShillings, range, endAfterStart, closeBeforeStart, withinEvent, withinRegistration, beforeEvent, startsTooSoon, tooLong, unique, bothLanguages, httpsOnly, phone, email, minCategory, minTicket, maxGteMin, pinRequired, altRequired, frozen, approvedAsFree: a paid ticket on an added type that was approved as free), 409 change_note_required { fields } for a material edit of a published event without changeNote, 409 invalid_transition when the status is not editable (submitted, in_progress, completed, cancelled, archived), 403 not_your_organizer | organizer_not_active | organizer_suspended | forbidden_role. Every save of a published event writes an EventChangeLog row.',
   onGuard: editors('patch'),
   onRequest: async (req, res) => send(res, await svc.patchEvent({ ctx: organizerOf(req), eventId: req.params.id, body: req.body || {}, actorId: req.user.sub })),
+};
+
+export const organizerCopyEvent = {
+  created, method: 'post', path: '/organizer/events/:id/copy',
+  description: 'Organizer owner / admin (EVENTS_MORE_TYPES on, else 404 feature_disabled): a new draft with the texts, place, pictures, categories and ticket types of one of my events (any status) and every date moved by the same amount. Body { startsAt? (ISO, at least 24 h ahead) }; without it, the same weekday and time in the first week that is at least 2 days away. Sales, registrations, results, review notes and frozen texts are not copied. → 201 { id, version, startsAt }. 403 not_your_organizer | organizer_not_active | organizer_suspended | forbidden_role; 422 event_invalid.',
+  onGuard: routeGuard('post', [requireEventsMoreTypes, requireAuth(...ORGANIZER_TYPES), requireActiveOrganizer('owner', 'admin')]),
+  onRequest: async (req, res) => send(res, await svc.copyEvent({ ctx: organizerOf(req), eventId: req.params.id, body: req.body || {}, actorId: req.user.sub }), 201),
 };
 
 export const organizerDeleteEvent = {
