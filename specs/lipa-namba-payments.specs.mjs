@@ -36,7 +36,7 @@ after(async () => {
   await db('User').whereIn('id', made).del();
   await db.destroy();
 });
-const setNumber = manualPayment => settingsService.adminUpdate({ body: { manualPayment, reason: 'spec: the Lipa Namba members pay' }, actorId: STAFF.sub });
+function setNumber(manualPayment) { return settingsService.adminUpdate({ body: { manualPayment, reason: 'spec: the Lipa Namba members pay' }, actorId: STAFF.sub }); }
 
 const tag = (id, value) => `${id}${String(value.length).padStart(2, '0')}${value}`;
 function paymentQr(method = '11') {
