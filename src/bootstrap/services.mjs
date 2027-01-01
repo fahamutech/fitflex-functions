@@ -56,6 +56,9 @@ import { createSubscriptionService } from '../services/subscription-service.mjs'
 import { createAccountService } from '../services/account-service.mjs';
 import { TERMINAL as ORDER_TERMINAL_STATUSES } from '../shared/order-lifecycle.mjs';
 import { createGymPaymentQrService } from '../services/gym-payment-qr-service.mjs';
+import { createStravaService } from '../services/strava-service.mjs';
+import { createStravaStore } from '../infra/strava-store-pg.mjs';
+import { stravaConfig } from '../shared/strava.mjs';
 import { createGymPassSaleService } from '../services/gym-pass-sale-service.mjs';
 import { createGymCashBookService } from '../services/gym-cash-book-service.mjs';
 import { createOperatorService } from '../services/operator-service.mjs';
@@ -846,6 +849,8 @@ const accountErasure = createAccountErasure({
     // Reports ABOUT the person (the account, a review they wrote, a thread they were in): open ones go, resolved
     // ones lose the reporter's words (src/services/social-report-erasure.mjs).
     (trx, { userId }) => forgetReportsAbout(trx, { userId }),
+    // Strava is told that FitFlex's permission to upload has ended; the connection itself goes with the account.
+    (trx, { userId }) => stravaService.forget(userId, trx),
   ],
 });
 export const accountService = createAccountService({
@@ -1318,6 +1323,12 @@ export const gymPassService = createGymPassService({
 export const activityService = createActivityService({
   activities, users, routes: activityRoutes,
   resolveShare: (memberId, raw) => socialService.resolveShare(memberId, raw),
+});
+// A member's own runs, to their own Strava, when they tap (STRAVA_SEND, off by default).
+export const stravaService = createStravaService({
+  store: createStravaStore({ db }), activities, routes: activityRoutes, config: stravaConfig,
+  signState: userId => signPurpose('strava_connect', { sub: userId }, '10m'),
+  readState: state => (typeof state === 'string' ? verifyPurpose(state, 'strava_connect')?.sub ?? null : null),
 });
 export const goalService = createGoalService({ goals, trainers });
 export const workoutService = createWorkoutService({
