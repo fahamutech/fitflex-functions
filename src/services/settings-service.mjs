@@ -221,6 +221,8 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
     // The Lipa Namba members pay by hand (LIPA_NAMBA_PAYMENTS). Saved here whether or not the switch is on.
     const lipaNamba = body.manualPayment === undefined ? null : validateLipaNambaSettings(body.manualPayment);
     if (lipaNamba?.error) return { ...lipaNamba, status: 400 };
+    // Members' money goes there: who changed it always says why, whatever ADMIN_REASONS_REQUIRED says.
+    if (lipaNamba && !checked.reason) return { error: 'reason_required', status: 400 };
     const current = ensureDefaultSettings();
     const before = { ...current };
     const allowed = ['subscriptionTiers', 'payoutBands', 'paymentPeriodDays', 'payoutModel', 'currency', 'trainerSpecialties'];
