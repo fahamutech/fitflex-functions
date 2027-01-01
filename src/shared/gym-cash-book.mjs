@@ -36,15 +36,11 @@ export function readMonth(value, today) {
   return { month: value };
 }
 
-/**
- * The passes a gym can record a sale of, from its rate card. A gym that sells only its own passes (Gym.ownPassesOnly) has
- * no standard plans on sale.
- */
-export function passesOnSale(gym, customPlans = [], { customOn = false } = {}) {
-  const standard = gym?.ownPassesOnly === true && customOn ? [] : [['daily', gym?.ratePerDay], ['weekly', gym?.ratePerWeek], ['monthly', gym?.ratePerMonth]];
+/** The passes a gym can record a sale of: its standard plans ({ daily, weekly, monthly } prices, 0 = not for sale), then its own. */
+export function passesOnSale(rates, customPlans = []) {
   return [
-    ...standard.map(([kind, rate]) => ({ kind, planId: null, name: null, priceTzs: Math.round(Number(rate || 0)) })).filter(p => p.priceTzs > 0),
-    ...(customOn ? customPlans : []).map(p => ({ kind: 'custom', planId: p.id, name: p.name, priceTzs: p.priceTzs })),
+    ...['daily', 'weekly', 'monthly'].map(kind => ({ kind, planId: null, name: null, priceTzs: Math.round(Number(rates?.[kind] || 0)) })).filter(p => p.priceTzs > 0),
+    ...customPlans.map(p => ({ kind: 'custom', planId: p.id, name: p.name, priceTzs: p.priceTzs })),
   ];
 }
 

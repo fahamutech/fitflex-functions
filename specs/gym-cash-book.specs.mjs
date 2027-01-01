@@ -68,12 +68,9 @@ test('GCB-01 months, missing days and the rate card, without a database', () => 
   const span = { from: '2027-01-01', to: '2027-02-01', today: '2027-01-06' };
   assert.deepEqual(missingDays({ ...span, startedOn: '2027-01-03', known: ['2027-01-04'] }), ['2027-01-03', '2027-01-05']);
   assert.deepEqual(missingDays({ ...span, startedOn: null, known: [] }), [], 'a gym that never wrote anything is asked nothing');
-  const g = { ratePerDay: 15000, ratePerWeek: 0, ratePerMonth: 150000 };
   const own = [{ id: 'p1', name: 'Siku 10', priceTzs: 90000 }];
-  assert.deepEqual(passesOnSale(g, own, { customOn: true }).map(p => [p.kind, p.priceTzs]), [['daily', 15000], ['monthly', 150000], ['custom', 90000]]);
-  assert.deepEqual(passesOnSale(g, own, { customOn: false }).map(p => p.kind), ['daily', 'monthly'], 'custom passes switched off');
-  assert.deepEqual(passesOnSale({ ...g, ownPassesOnly: true }, own, { customOn: true }).map(p => p.kind), ['custom'], 'the gym sells only its own passes');
-  assert.deepEqual(passesOnSale({ ...g, ownPassesOnly: true }, own, { customOn: false }).map(p => p.kind), ['daily', 'monthly']);
+  assert.deepEqual(passesOnSale({ daily: 15000, weekly: 0, monthly: 150000 }, own).map(p => [p.kind, p.priceTzs]), [['daily', 15000], ['monthly', 150000], ['custom', 90000]]);
+  assert.deepEqual(passesOnSale({ daily: 15000 }).map(p => p.kind), ['daily'], 'a gym with no passes of its own');
 });
 
 test('GCB-02 what may be written: every field is checked', () => {
@@ -118,6 +115,15 @@ test('GCB-04 a pass the gym does not sell is refused, and so is another gym\'s',
   no(await add(s, sold({ kind: 'daily', quantity: 0 })), 'invalid_field', 400, { field: 'pass.quantity', max: 1000 });
   no(await add(s, sold({ kind: 'other', name: 'x' }, { amountTzs: 5000 })), 'invalid_field', 400, { field: 'pass.name' });
   no(await add(s, sold({ kind: 'other', name: 'Bila bei' })), 'invalid_field', 400, { field: 'amountTzs', max: 1_000_000_000 });
+});
+
+test('GCB-04b a gym that sells only its own passes is not offered day, week and month', async () => {
+  const s = await setup({ ownPassesOnly: true }); const own = await plan(s.gymId, 'Siku 10', 90000);
+  const before = process.env.GYM_CUSTOM_PASSES; process.env.GYM_CUSTOM_PASSES = 'true';
+  try {
+    assert.deepEqual(ok(await svc.month(s)).passes.map(p => p.planId), [own]);
+    no(await add(s, sold({ kind: 'daily' })), 'plan_not_offered', 409);
+  } finally { if (before === undefined) delete process.env.GYM_CUSTOM_PASSES; else process.env.GYM_CUSTOM_PASSES = before; }
 });
 
 test('GCB-05 correcting a sale keeps the price of that day, also after the rate card changed or the pass stopped', async () => {

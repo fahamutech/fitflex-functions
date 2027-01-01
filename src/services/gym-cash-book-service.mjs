@@ -4,6 +4,7 @@
 //   - It is the gym's private book. It pays nobody, feeds no FitFlex report, and only the gym's owners can read it.
 import { randomUUID } from 'node:crypto';
 import { operatorGymIds } from '../shared/operator-gym-selection.mjs';
+import { standardPlanRates } from '../shared/gym-standard-plans.mjs';
 import { eatDay, FIRST_DAY, isDay, missingDays, monthRange, passesOnSale, readEntry, readMonth } from '../shared/gym-cash-book.mjs';
 
 export const MAX_LISTED = 1000;
@@ -25,9 +26,8 @@ export function createGymCashBookService({ db, enabled = () => false, customPass
   const mine = (owner, gymId) => operatorGymIds(owner).includes(String(gymId));
 
   async function passesOf(gym, q = db) {
-    const customOn = customPassesOn();
-    const custom = customOn ? await q('GymPassPlan').where({ gymId: gym.id, status: 'active' }).orderBy('priceTzs').orderBy('id').select('id', 'name', 'priceTzs') : [];
-    return passesOnSale(gym, custom, { customOn });
+    const own = customPassesOn() ? await q('GymPassPlan').where({ gymId: gym.id, status: 'active' }).orderBy('priceTzs').orderBy('id').select('id', 'name', 'priceTzs') : [];
+    return passesOnSale(standardPlanRates(gym), own);
   }
 
   /** Money in and out in one month. What FitFlex knows is read where it is kept and never copied into the book. */

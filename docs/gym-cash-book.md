@@ -21,7 +21,7 @@ What FitFlex knows is read where it is kept and never copied into the book, so a
 The owner picks any pass the gym sells: **daily, weekly, monthly, or one of its own custom passes**. The name and price come from the gym's rate card. They choose how many were sold, and can change the total (a discount). A pass that is on no list is written by name with its price.
 
 - The entry keeps the name and price of that day. Changing the rate card never changes an old entry.
-- Custom passes are offered while `GYM_CUSTOM_PASSES` is on. A gym that sells only its own passes (`Gym.ownPassesOnly`) is not offered the three standard plans.
+- Custom passes are offered while `GYM_CUSTOM_PASSES` is on. A gym that sells only its own passes is not offered the three standard plans (`standardPlanRates`, the same rule as everywhere that sells them).
 - This is for buyers **who are not added as members in the app**. Adding or renewing a member already records what they paid, so writing it here too would count it twice. The app says so on the screen.
 
 ## Rules
