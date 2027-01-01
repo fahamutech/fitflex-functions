@@ -128,9 +128,10 @@ const form = (row, over = {}) => ({
 test('AC-02b once the claim is approved the owner adds photos and prices, before staff start; the listing stays as it is', async () => {
   const { id, owner } = await claimed(); const as = { id: owner, gymIds: [id] };
   const before = await gymRow(id); const { listing: listed } = must(await call(directory.adminDirectoryGet, SUPERVISOR, { id }));
-  const saved = await ownerGymService.updateGym({ owner: as, gymId: id, body: form(before, { images: [PNG], thumbnails: [PNG], equipment: ['Racks'], ratePerDay: 10000, ratePerMonth: 150000, perVisitRate: 10000, tier: 'premium', commissionRate: 1, status: 'active' }) });
+  const saved = await ownerGymService.updateGym({ owner: as, gymId: id, body: form(before, { images: [PNG], thumbnails: [PNG], equipment: ['Racks'], ownPassesOnly: true, ratePerDay: 10000, ratePerMonth: 150000, perVisitRate: 10000, tier: 'premium', commissionRate: 1, status: 'active' }) });
   assert.equal(saved.error, undefined, JSON.stringify(saved)); assert.deepEqual(saved.notSaved, []);
   const row = await gymRow(id);
+  assert.equal(row.ownPassesOnly, true); // what it will sell (docs/custom-gym-passes-api.md, "Rate card")
   assert.deepEqual([row.images, row.equipment, Number(row.ratePerDay), row.ratePerWeek, Number(row.ratePerMonth)], [[PNG], ['Racks'], 10000, null, 150000]);
   for (const k of ['commercialStatus', 'status', 'ownershipStatus', 'listingVisibility', 'tier', 'commissionRate', 'perVisitRate', 'name', 'location', 'amenities', 'operatingHours']) assert.deepEqual(row[k], before[k], k);
   assert.equal(await may(id), 'directory_only'); assert.equal(await may(id, GYM_PURPOSES.DIRECT_PLAN), 'directory_only');

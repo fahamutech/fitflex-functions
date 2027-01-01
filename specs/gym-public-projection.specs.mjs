@@ -10,7 +10,7 @@ import { sign } from '../src/auth/jwt.mjs';
 import { users, gyms } from '../src/bootstrap/collections.mjs';
 import { listGyms, getGym, adminListGyms } from '../functions/gyms.mjs';
 import { discoverGyms } from '../functions/discover.mjs';
-import { ownerMyGyms } from '../functions/owner-gyms.mjs';
+import { ownerMyGyms, ownerUpdateGym } from '../functions/owner-gyms.mjs';
 import { publicGym } from '../src/services/gym-service.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
 
@@ -155,4 +155,23 @@ test('owners and admins still read the full gym', async () => {
   assert.equal(row.paymentNumber, '0100200300');
   assert.equal(row.tinNumber, '123-456-789');
   assert.equal(row.homepagePriority, 9);
+});
+
+test('own passes only: the owner saves it, the public gym offers no standard plan, and the owner still reads the prices', async () => {
+  process.env.GYM_CUSTOM_PASSES = 'true';
+  try {
+    const gymId = await makeGym();
+    const claims = { sub: await makeUser('gym_operator', { gymId, gymIds: [gymId] }), userType: 'gym_operator' };
+    const before = await call(getGym, { params: { id: gymId } });
+    assert.ok(!('ownPassesOnly' in before.body), 'a gym that did not choose it reads as before');
+    const saved = await call(ownerUpdateGym, { claims, params: { gymId }, body: { ownPassesOnly: true } });
+    assert.equal(saved.statusCode, 200, JSON.stringify(saved.body));
+    assert.equal((await db('Gym').where({ id: gymId }).first()).ownPassesOnly, true);
+    const shown = (await call(getGym, { params: { id: gymId } })).body;
+    assert.deepEqual([shown.ownPassesOnly, shown.ratePerDay, shown.ratePerWeek, shown.ratePerMonth], [true, 0, 0, 0]);
+    const mine = (await call(ownerMyGyms, { claims })).body.find(g => g.id === gymId);
+    assert.deepEqual([mine.ownPassesOnly, mine.ratePerDay, mine.ratePerWeek, mine.ratePerMonth], [true, 8000, 40000, 120000]);
+    await call(ownerUpdateGym, { claims, params: { gymId }, body: { ownPassesOnly: false } });
+    assert.equal((await call(getGym, { params: { id: gymId } })).body.ratePerMonth, 120000);
+  } finally { delete process.env.GYM_CUSTOM_PASSES; }
 });
