@@ -7,7 +7,7 @@
 // whole TZS (D4). Nested upserts run in one transaction: a category or ticket type that already carries
 // inventory (sold + held > 0) is never deleted, only made inactive, so the ledger keeps its anchor.
 import { randomUUID } from 'node:crypto';
-import { UNLIMITED_CAPACITY } from '../shared/events-document.mjs';
+import { UNLIMITED_CAPACITY, categoryPlacesLeft } from '../shared/events-document.mjs';
 
 export const newId = prefix => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
 const plain = row => (row ? JSON.parse(JSON.stringify(row, (_, v) => (typeof v === 'bigint' ? Number(v) : v))) : null);
@@ -94,7 +94,13 @@ export function createPgEventCatalogueStore({ db, now = () => new Date(), waitli
     for (const t of tts.map(plain)) {
       if (queued && queued.has(t.id)) t.waitlistQueued = true; if (!ticketsByCategory.has(t.categoryId)) ticketsByCategory.set(t.categoryId, []); ticketsByCategory.get(t.categoryId).push(t); }
     const categories = new Map();
-    for (const c of cats.map(plain)) { if (!categories.has(c.eventId)) categories.set(c.eventId, []); categories.get(c.eventId).push({ ...c, ticketTypes: ticketsByCategory.get(c.id) || [] }); }
+    for (const c of cats.map(plain)) {
+      if (!categories.has(c.eventId)) categories.set(c.eventId, []);
+      const joinedCategory = { ...c, ticketTypes: ticketsByCategory.get(c.id) || [] };
+      // The category's own limit is reached: every ticket type in it reads as sold out, whatever its own counters say.
+      if (categoryPlacesLeft(joinedCategory) === 0) for (const t of joinedCategory.ticketTypes) t.categoryFull = true;
+      categories.get(c.eventId).push(joinedCategory);
+    }
     const points = new Map();
     for (const p of pts.map(plain)) { if (!points.has(p.eventId)) points.set(p.eventId, []); points.get(p.eventId).push(p); }
     return { categories, points };
@@ -202,12 +208,13 @@ export function createPgEventCatalogueStore({ db, now = () => new Date(), waitli
       const at = now();
       try {
         if (nested.categories) {
-          const existing = (await trx('EventCategory').where({ eventId })).map(plain);
+          // Locked in id order before any ticket type, the order a checkout uses (event-category-capacity.mjs).
+          const existing = (await trx('EventCategory').where({ eventId }).orderBy('id').forNoKeyUpdate()).map(plain);
           const keep = new Set();
           let order = 0; // new rows get createdAt = at + n ms so the list keeps the order they were sent in
           for (const c of nested.categories) {
             const row = {
-              name: c.name, distanceMeters: Math.round(Number(c.distanceM)), startTime: c.startsAt ?? null, capacity: c.capacity === null ? null : Number(c.capacity),
+              name: c.name, distanceMeters: c.distanceM === null || c.distanceM === undefined ? null : Math.round(Number(c.distanceM)), startTime: c.startsAt ?? null, capacity: c.capacity === null ? null : Number(c.capacity),
               eligibility: json(c.eligibility || {}), minAge: c.minAge === null ? null : Number(c.minAge), status: 'active', updatedAt: at,
             };
             let id = c.id && existing.some(e => e.id === c.id) ? c.id : null;
@@ -268,6 +275,11 @@ export function createPgEventCatalogueStore({ db, now = () => new Date(), waitli
     }).catch(err => (err?.refusal ? err.refusal : Promise.reject(err)));
   }
 
+  /** A draft whose type has no distance (events-types.mjs) keeps none. */
+  async function clearDistances(eventId) {
+    await db('EventCategory').where({ eventId }).update({ distanceMeters: null, updatedAt: now() });
+  }
+
   // ── Change log ────────────────────────────────────────────────────────────
 
   async function appendChangeLog({ eventId, actorUserId = null, actorRole = null, fields = [], before = null, after = null, note = null, material = false, reason = null }) {
@@ -322,7 +334,7 @@ export function createPgEventCatalogueStore({ db, now = () => new Date(), waitli
   return {
     organizerForUser, getOrganizer, organizerByKycCase, organizerOfOwner, setOrganizerStatus, patchOrganizer,
     addStaff, staffOf, getStaff, setStaffRole, removeStaff,
-    loadJoined, listForOrganizer, listForAdmin, countByStatus, listPublicCandidates, patchEventRaw, deleteDraft, hasConfirmedRegistrations, upsertNested,
+    loadJoined, listForOrganizer, listForAdmin, countByStatus, listPublicCandidates, patchEventRaw, deleteDraft, hasConfirmedRegistrations, upsertNested, clearDistances,
     appendChangeLog, listChangeLog, countChangeLog,
     saveFavourite, removeFavourite, savedEventIds,
     dueTransitions,

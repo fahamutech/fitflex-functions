@@ -18,6 +18,7 @@
 // Σcommit − Σuncommit = sold. Money is whole TZS (D4). Nothing here logs a reference, phone or token.
 import { randomUUID } from 'node:crypto';
 import { storeRefusal, newId, movementKeyOf } from './event-store-pg.mjs';
+import { lockLimitedCategories, categoryShortfall } from './event-category-capacity.mjs';
 import { canTransition, deriveOrderStatus } from '../shared/events-lifecycle.mjs';
 import { apportion } from '../shared/events-refund-policy.mjs';
 import { deriveToken, newTicketId, sha256hex, displayCodeOf } from '../shared/events-ticket-token.mjs';
@@ -217,11 +218,14 @@ export function createPgEventMoneyStore({ db, eventStore, now = () => new Date()
 
   /** Capacity for every line of a lapsed order, read under the ticket-type locks. Writes nothing. */
   async function reholdCapacity(trx, order, lines, regs) {
+    const limited = await lockLimitedCategories(trx, lines.map(l => l.ticketTypeId));   // categories before ticket types, as in the store
     const types = await lockTicketTypes(trx, lines.map(l => l.ticketTypeId));
     for (const line of lines) {
       const t = types.get(line.ticketTypeId);
       if (!t || Number(t.capacity) - Number(t.sold) - Number(t.held) < line.quantity) return { error: 'capacity_unavailable', ticketTypeId: line.ticketTypeId };
     }
+    const short = await categoryShortfall(trx, limited, lines.map(l => ({ ticketTypeId: l.ticketTypeId, quantity: l.quantity, categoryId: types.get(l.ticketTypeId).categoryId })));
+    if (short) return { error: 'capacity_unavailable', ticketTypeId: short.ticketTypeId };
     // Only places the expiry cancelled come back; a place a person removed stays removed.
     const revivable = regs.filter(r => r.status === 'cancelled' && r.cancelReason === 'expired');
     if (revivable.length !== lines.reduce((n, l) => n + l.quantity, 0)) return { error: 'order_cancelled' };

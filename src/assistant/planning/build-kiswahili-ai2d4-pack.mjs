@@ -154,7 +154,7 @@ The knowledge base applies the same rule to stored translations: each one keeps 
 
 ## English that changed since the first inventory
 
-${revised.length} article answers are shown in their revision 1 wording: ${revised.map(a => `\`${a.articleKey}\``).join(', ')}. No Kiswahili existed for them, so no translation was lost; the AI-2D3 workbook would have had a translator work from superseded English.
+${revised.length} article answers are shown in their revised wording (revision 1, or revision 3 where a later one exists): ${revised.map(a => `\`${a.articleKey}\``).join(', ')}. No Kiswahili existed for them, so no translation was lost; the AI-2D3 workbook would have had a translator work from superseded English.
 
 ## Terminology direction (owner, AI-2D4 brief)
 

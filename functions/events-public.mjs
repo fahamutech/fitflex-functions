@@ -33,7 +33,7 @@ const favouritesGuard = method => routeGuard(method, [requireEventsModule, (req,
 
 export const eventsOptions = {
   created, method: 'get', path: '/events/options',
-  description: 'Public, no auth: which parts of the events module this server has switched on → { discovery, favourites, registration, currency: "TZS", closingSoonHours, regions: [{ code, name { en, sw } }], timezones[], types[], distances[], prices[], sorts[] }. Answers { discovery: false, … } while EVENTS_MODULE is off (the only events route that never 404s).',
+  description: 'Public, no auth: which parts of the events module this server has switched on → { discovery, favourites, registration, currency: "TZS", closingSoonHours, regions: [{ code, name { en, sw } }], timezones[], types[], moreTypes[] (only while EVENTS_MORE_TYPES is on), distances[], prices[], sorts[] }. Answers { discovery: false, … } while EVENTS_MODULE is off (the only events route that never 404s).',
   // S6 (additive): results { enabled, runs, public, rewards, medalArt } and runs { toleranceBps, maxDaysAfter }; every value is false / default while the flags are off.
   onRequest: async (_req, res) => res.json({
     ...svc.options(),
@@ -48,7 +48,7 @@ export const eventsOptions = {
 
 export const eventsList = {
   created, method: 'get', path: '/events',
-  description: 'Public (optional auth for isSaved / saved=1): published, registration-closed and in-progress events. ?q&from&to (ISO instants; a date-only YYYY-MM-DD means that whole day in Africa/Dar_es_Salaam — from = 00:00, to = 23:59:59.999 EAT)&type[]=road|trail|fun|charity|virtual&distance[]=5k|10k|21k|42k|other&region=<code>&price=free|under_20k|under_50k|any&availability=open&saved=1&sort=soonest|price_low|newest&cursor&limit (≤50) → { items: [EventSummary: id, slug, title, type, status, startsAt, endsAt, timezone, utcOffsetMinutes, timezoneAbbr, registrationOpensAt, registrationClosesAt, availability, venue { name, city, region }, heroThumbUrl, heroImageAlt, distancesM[], fromPriceTzs, currency, organizer { id, name, verified }, isSaved?, updatedAt], nextCursor, total }. availability: open | closing_soon (EVENTS_CLOSING_SOON_HOURS, default 72) | sold_out | closed | not_yet_open | in_progress.',
+  description: 'Public (optional auth for isSaved / saved=1): published, registration-closed and in-progress events. ?q&from&to (ISO instants; a date-only YYYY-MM-DD means that whole day in Africa/Dar_es_Salaam — from = 00:00, to = 23:59:59.999 EAT)&type[]=road|trail|fun|charity|virtual&moreTypes=1 (an app that can draw the EVENTS_MORE_TYPES types sends it; without it only running events are listed)&distance[]=5k|10k|21k|42k|other&region=<code>&price=free|under_20k|under_50k|any&availability=open&saved=1&sort=soonest|price_low|newest&cursor&limit (≤50) → { items: [EventSummary: id, slug, title, type, status, startsAt, endsAt, timezone, utcOffsetMinutes, timezoneAbbr, registrationOpensAt, registrationClosesAt, availability, venue { name, city, region }, heroThumbUrl, heroImageAlt, distancesM[], fromPriceTzs, currency, organizer { id, name, verified }, isSaved?, updatedAt], nextCursor, total }. availability: open | closing_soon (EVENTS_CLOSING_SOON_HOURS, default 72) | sold_out | closed | not_yet_open | in_progress.',
   onGuard: routeGuard('get', [requireEventsModule]),
   onRequest: async (req, res) => send(res, await svc.list({ query: req.query || {}, userId: optionalSessionClaims(req)?.sub ?? null })),
 };

@@ -20,6 +20,8 @@ export const DRAFT_FILES = Object.freeze([
   { file: 'flexi-knowledge-drafts-batch-1-revision-1.json', set: 'batch-1', revision: 1 },
   // AI-3B.2 (owner decision §2): the three alternative questions of `create-account` that did not say who registers.
   { file: 'flexi-knowledge-drafts-batch-1-revision-2.json', set: 'batch-1', revision: 2 },
+  // Owner decisions of 30 December 2026: `create-account` (a 6-digit code, not a link) and `owner-add-staff` (an invitation, not a PIN).
+  { file: 'flexi-knowledge-drafts-batch-1-revision-3.json', set: 'batch-1', revision: 3 },
   { file: 'flexi-knowledge-drafts-wave-1.json', set: 'wave-1', revision: 0 },
 ]);
 export const ARTICLE_FIELDS = Object.freeze(['title', 'question', 'answer']);

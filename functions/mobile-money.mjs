@@ -1,7 +1,7 @@
 // Pay a payment request by mobile money through AzamPay, the only payment method (owner decision 2026-11-17).
 import '../src/bootstrap/init.mjs';
 import { requireAuth } from '../src/auth/jwt.mjs';
-import { mobileMoneyService } from '../src/bootstrap/services.mjs';
+import { lipaNambaService, mobileMoneyService } from '../src/bootstrap/services.mjs';
 import { azampayTrainerProductsOn, eventsPaymentsAzampayOn, azampayShopOrdersOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
 import { appReturnPage } from '../src/shared/azampay-return.mjs';
@@ -47,10 +47,12 @@ const listsProducts = (role) => azampayTrainerProductsOn()
 
 export const paymentOptions = {
   created, method: 'get', path: '/payments/options',
-  description: 'Whether paying through AzamPay (the only payment method) is available, and in which environment (sandbox shows a test-mode notice in the app) → { enabled, provider: "azampay", environment, methods }. `methods` (additive) lists the ways a request can be paid now: "mobile_money" (POST /me/payments/:id/mobile-money), "bank" (AZAMPAY_BANK_CHECKOUT; POST /me/payments/:id/bank; then also `bank` { providers: ["CRDB","NMB"], maxAmountTzs }) and "page" (AZAMPAY_CHECKOUT_PAGE; POST /me/payments/:id/checkout-page; then also `page` { returnTo: ["app","web"] as configured, languages: ["en","sw"] }); [] while paying is off. There is no `manual` block any more (members do not pay by hand). While AZAMPAY_TRAINER_PRODUCTS is on (with AZAMPAY_PAYMENTS), or while a member may pay an event order (EVENTS_PAYMENTS_AZAMPAY) or a shop order (AZAMPAY_SHOP_ORDERS) this way, also `mobileMoney` { products }: the product kinds the caller may pay by mobile money (member: FITFLEX_PASS, GYM_SUBSCRIPTION, TRAINER_SERVICE, EVENT_ORDER, SHOP_ORDER as switched on; trainer: TRAINER_GYM_PASS; empty while paying is not offered).',
+  description: 'Whether paying through AzamPay (the only payment method) is available, and in which environment (sandbox shows a test-mode notice in the app) → { enabled, provider: "azampay", environment, methods }. `methods` (additive) lists the ways a request can be paid now: "mobile_money" (POST /me/payments/:id/mobile-money), "bank" (AZAMPAY_BANK_CHECKOUT; POST /me/payments/:id/bank; then also `bank` { providers: ["CRDB","NMB"], maxAmountTzs }) and "page" (AZAMPAY_CHECKOUT_PAGE; POST /me/payments/:id/checkout-page; then also `page` { returnTo: ["app","web"] as configured, languages: ["en","sw"] }); [] while paying is off. There is no `manual` block any more. While LIPA_NAMBA_PAYMENTS is on and Settings hold a Lipa Namba, a member also gets `lipaNamba` { number, accountName, network, qr (the text of its QR, or null), proofs: ["sms","receipt","transaction_id"], products }: pay it by hand, then POST /me/payments/:id/proof. While AZAMPAY_TRAINER_PRODUCTS is on (with AZAMPAY_PAYMENTS), or while a member may pay an event order (EVENTS_PAYMENTS_AZAMPAY) or a shop order (AZAMPAY_SHOP_ORDERS) this way, also `mobileMoney` { products }: the product kinds the caller may pay by mobile money (member: FITFLEX_PASS, GYM_SUBSCRIPTION, TRAINER_SERVICE, EVENT_ORDER, SHOP_ORDER as switched on; trainer: TRAINER_GYM_PASS; empty while paying is not offered).',
   onGuard: requireAuth(),
   onRequest: async (req, res) => res.json({
     ...mobileMoneyService.options(),
+    // Switch off, or no Lipa Namba saved: no `lipaNamba` key.
+    ...(lipaNambaService.options(req?.user?.userType) ? { lipaNamba: lipaNambaService.options(req.user.userType) } : {}),
     // Switches off: no `mobileMoney` key (members: FITFLEX_PASS + GYM_SUBSCRIPTION).
     ...(listsProducts(req?.user?.userType) ? { mobileMoney: { products: mobileMoneyService.payableProducts(req?.user?.userType) } } : {}),
   })

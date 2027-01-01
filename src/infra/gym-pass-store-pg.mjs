@@ -73,8 +73,10 @@ export function createPgGymPassStore({ db, now = () => new Date() }) {
       if (!p || p.purchaserId !== purchaserId) return fail('not_found', 404);
       if (p.status !== 'pending_payment') return fail('not_cancellable', 409);
       // A mobile-money prompt is on the member's phone: cancelling now would strand the money.
-      const request = p.paymentRequestId ? await trx('PaymentRequest').where({ id: p.paymentRequestId }).first('status', 'provider', 'reference', 'promptedAt') : null;
+      const request = p.paymentRequestId ? await trx('PaymentRequest').where({ id: p.paymentRequestId }).first('status', 'provider', 'reference', 'promptedAt', 'proofAt') : null;
       if (pendingMobileMoneyInFlight(request)) return fail('payment_in_progress', 409);
+      // The member says they paid the Lipa Namba: staff find the money first.
+      if (request?.status === 'pending' && request.proofAt) return fail('manual_payment_submitted', 409);
       await trx('GymPassPurchase').where({ id: p.id }).update({ status: 'cancelled', updatedAt: at });
       if (p.paymentRequestId) {
         await trx('PaymentRequest').where({ id: p.paymentRequestId, status: 'pending' }).update({ status: 'cancelled', decidedAt: at });

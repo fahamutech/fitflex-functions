@@ -21,6 +21,8 @@
 export const STATUSES = ['pending', 'accepted', 'processing', 'packed', 'dispatched', 'ready_for_pickup', 'delivered', 'cancelled'];
 export const LEGACY_INPUTS = ['confirmed', 'fulfilled'];
 export const TERMINAL = new Set(['delivered', 'cancelled']);
+/** GYM_PARCELS: what the gym, not the seller, says about a parcel it holds: it is here, and the buyer has it. */
+export const GYM_ONLY_STATUSES = new Set(['ready_for_pickup', 'delivered']);
 
 /** Where an order sits on its way to the customer; used to combine vendors' progress. */
 const RANK = { pending: 0, confirmed: 1, accepted: 1, processing: 2, packed: 3, dispatched: 4, ready_for_pickup: 5, delivered: 6, fulfilled: 6 };

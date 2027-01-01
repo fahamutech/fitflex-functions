@@ -1,0 +1,136 @@
+{
+ "note": "Flexi knowledge drafts, batch 1, revision 3 (Kiswahili review, 30 December 2026). PROPOSED wording for review: nothing here is approved or published. Only the articles changed in this revision are listed; every other article stands as in revisions 1 and 2.",
+ "source": "docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1.json",
+ "revision": 3,
+ "counts": {
+  "articles": 2,
+  "changed": 2
+ },
+ "articles": [
+  {
+   "number": 6,
+   "articleKey": "create-account",
+   "categoryKey": "KB-02",
+   "productKey": "registration",
+   "audience": "public",
+   "authorisedRoles": [],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D1, revised · app wording: lang.title, role.welcomeSubtitle, auth.signUp, auth.continueWithGoogle, auth.phoneSignUpUnavailable, onboarding.title, pin.codeSentTo, pin.chooseTitle",
+   "sourceVersion": "fitflexmobile main 6e40261 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-30",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Product",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "lang.title",
+    "role.welcomeSubtitle",
+    "auth.signUp",
+    "auth.continueWithGoogle",
+    "auth.phoneSignUpUnavailable",
+    "onboarding.title",
+    "pin.codeSentTo",
+    "pin.chooseTitle"
+   ],
+   "openPoints": [
+    "Product to confirm the sign-up methods offered to customers today: the app also contains a PIN and SMS-code sign-up that may not be switched on.",
+    "Gym owners, trainers and vendors may need approval before they can use their account; not covered here."
+   ],
+   "en": {
+    "locale": "en",
+    "title": "Create a FitFlex account",
+    "question": "How do I create an account?",
+    "answer": "Open the FitFlex app and sign up with your email address or with Google.\n1. Choose your language.\n2. Tell us who you are: gym member, gym owner, personal trainer or fitness vendor.\n3. Tap Sign up, then enter your email address or tap Continue with Google.\n4. If you signed up with email, we email you a 6-digit code. Go back to FitFlex where you started signing up, enter the code there, then choose your PIN.\n5. Complete your profile.\nSigning up with only a mobile number is not available yet.",
+    "alternativeQuestions": [
+     "How do I sign up as a gym member?",
+     "How do I register a personal FitFlex account as a member?",
+     "How do I join FitFlex to access gyms?",
+     "Can I sign up with my phone number?"
+    ],
+    "keywords": [
+     "sign up",
+     "register",
+     "create account",
+     "join"
+    ]
+   },
+   "revision": {
+    "number": 3,
+    "changed": true,
+    "reason": "Owner decision, 30 December 2026. Signing up with email now sends a 6-digit code, not a link, and the code is typed where the sign-up was started. Step 4 says so. The title, the question, the alternative questions and every other step are unchanged.",
+    "supportingSource": "pin.codeSentTo (\"We sent a 6-digit code to {to}. Enter it below.\"), pin.chooseTitle; EMAIL.md on main (email codes, 30 December 2026).",
+    "remainingApproval": "Business owner approval by a second person; Kiswahili from a native speaker. This revision approves nothing.",
+    "enhancedApproval": false
+   }
+  },
+  {
+   "number": 46,
+   "articleKey": "owner-add-staff",
+   "categoryKey": "KB-07",
+   "productKey": "gym_owner_tools",
+   "audience": "roles",
+   "authorisedRoles": [
+    "gym_operator"
+   ],
+   "sensitivity": "public",
+   "capability": "explain",
+   "requiredFlags": [],
+   "requiredCommercialStatus": "None beyond the product being available",
+   "sourceRef": "Proposed draft AI-2D1, revised · app wording: staff.title, staff.addStaff, staff.noStaffBody, staff.editStaff, staff.removeStaff, invite.send, invite.copyLink, invite.sheetBody",
+   "sourceVersion": "fitflexmobile main 6e40261 (lib/shared/i18n.dart, English)",
+   "sourceCheckedOn": "2026-12-30",
+   "sourceVerifiedAt": null,
+   "businessOwner": "Partnerships",
+   "review": "Standard: author and a different reviewer",
+   "translationStatus": {
+    "en": "draft",
+    "sw": "not supplied: awaiting a human translation and native review"
+   },
+   "evidence": [
+    "staff.title",
+    "staff.addStaff",
+    "staff.noStaffBody",
+    "staff.editStaff",
+    "staff.removeStaff",
+    "invite.send",
+    "invite.copyLink",
+    "invite.sheetBody"
+   ],
+   "openPoints": [
+    "The invitation is sent only while organisation invitations are switched on for the app; Product to confirm before this answer is published."
+   ],
+   "en": {
+    "locale": "en",
+    "title": "Add staff to your gym",
+    "question": "How do I add staff to my gym?",
+    "answer": "Open Manage staff and tap Add staff. Enter the person's phone number or email, choose which owner features they can access, then tap Send invitation.\nThey open FitFlex from the invitation link and join with their own account; you never set a PIN for them. A staff member can use only the features you choose. You can change what they can access, or remove them, at any time from the same screen.",
+    "alternativeQuestions": [
+     "How do I add a receptionist?",
+     "Give my staff access",
+     "Manage staff"
+    ],
+    "keywords": [
+     "staff",
+     "receptionist",
+     "add staff",
+     "permissions"
+    ]
+   },
+   "revision": {
+    "number": 3,
+    "changed": true,
+    "reason": "Owner decision, 30 December 2026. The owner sends a staff member an invitation and does not create a PIN for them; the person opens FitFlex from the link in the invitation. The title, the question and the alternative questions are unchanged.",
+    "supportingSource": "invite.send (\"Send invitation\"), invite.copyLink (\"Copy invitation link\"), invite.sheetBody (\"They join with their own FitFlex account. You never set a PIN or password for them.\"), staff.permissionsHint.",
+    "remainingApproval": "Business owner approval by a second person; Kiswahili from a native speaker. This revision approves nothing.",
+    "enhancedApproval": false,
+    "note": "Audience is gym owners only. Staff members asking what they may do should be told to ask the gym owner, not given a list."
+   }
+  }
+ ]
+}

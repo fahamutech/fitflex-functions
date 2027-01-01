@@ -60,18 +60,18 @@ export const PERSONA_STARTERS = Object.freeze({
 });
 
 // AI-generated Kiswahili drafts. Unreviewed. Terms follow the decided glossary: "gym" stays "gym", a pass is "pasi",
-// a personal trainer is "Trainer Binafsi", customer support is "huduma kwa wateja", the support page is "ukurasa wa msaada".
+// a trainer is "trainer" (owner decision, 30 December 2026), customer support is "huduma kwa wateja", the support page is "ukurasa wa msaada".
 const SW_CANNOT = 'Ninaeleza jinsi mambo yanavyofanya kazi. Siwezi kuona akaunti yako wala malipo yako, na siwezi kuweka nafasi, kulipa au kubadilisha chochote kwa niaba yako.';
 const SW = Object.freeze({
   'knowledge.reply.ai3b2.partnershipWelcome': 'Asante kwa nia yako ya kufanya kazi na FitFlex. Siwezi kuthibitisha ushirikiano wa aina hii wala kutoa masharti hapa. Ili kuendelea, tafadhali wasiliana na FitFlex kupitia ukurasa wa msaada na utueleze kuhusu shirika lako na unachofikiria.',
   'knowledge.reply.ai3b2.partnershipWelcomeContact': 'Asante kwa nia yako ya kufanya kazi na FitFlex. Njia ya kuwasiliana na FitFlex kuhusu ushirikiano ni ukurasa wa msaada. Sina mawasiliano mengine ya kukupa.',
-  'knowledge.reply.ai3b2.registerNotPerformed': 'Siwezi kukusajili kutoka hapa, na hakuna usajili uliofanyika. Unajisajili mwenyewe kwenye programu ya FitFlex. Ni ipi kati ya hizi inakuelezea?',
+  'knowledge.reply.ai3b2.registerNotPerformed': 'Siwezi kukusajili kwenye chat hii, na hakuna usajili uliofanyika. Unajisajili mwenyewe kwenye app ya FitFlex. Ni ipi inakuhusu kati ya hizi?',
   'preview.ui2.greeting_guest': `Habari, mimi ni Flexi, msaidizi wa FitFlex. Niulize FitFlex ni nini, pasi inavyofanya kazi, jinsi ya kupata gym au jinsi ya kuanza. ${SW_CANNOT}`,
-  'preview.ui2.greeting_member': `Habari, mimi ni Flexi, msaidizi wa FitFlex. Naweza kukusaidia kupata gym unazoweza kutumia, kuelewa pasi yako, kuingia gym, kupata Trainer Binafsi, au kuwasiliana na huduma kwa wateja. ${SW_CANNOT}`,
+  'preview.ui2.greeting_member': `Habari, mimi ni Flexi, msaidizi wa FitFlex. Naweza kukusaidia kupata gym unazoweza kutumia, kuelewa pasi yako, kufanya check-in, kupata trainer, au kuwasiliana na huduma kwa wateja. ${SW_CANNOT}`,
   'preview.ui2.greeting_gym_owner': `Habari, mimi ni Flexi, msaidizi wa FitFlex. Naweza kueleza jinsi gym inavyojiunga na FitFlex, jinsi ya kusasisha taarifa za gym yako na jinsi ya kuona walioingia. ${SW_CANNOT}`,
-  'preview.ui2.greeting_trainer': `Habari, mimi ni Flexi, msaidizi wa FitFlex. Naweza kueleza jinsi ya kuwa Trainer Binafsi kwenye FitFlex na jinsi wanachama wanavyopata na kuweka nafasi kwa Trainer Binafsi. ${SW_CANNOT}`,
+  'preview.ui2.greeting_trainer': `Habari, mimi ni Flexi, msaidizi wa FitFlex. Naweza kueleza jinsi ya kuwa trainer kwenye FitFlex na jinsi wanachama wanavyopata trainer na kuweka vipindi. ${SW_CANNOT}`,
   'preview.ui2.greeting_vendor': `Habari, mimi ni Flexi, msaidizi wa FitFlex. Naweza kueleza jinsi ya kuuza kwenye FitFlex, jinsi ya kuongeza bidhaa na jinsi ya kusimamia oda. ${SW_CANNOT}`,
-  'preview.ui2.greeting_organisation': 'Habari, mimi ni Flexi, msaidizi wa FitFlex. Naweza kueleza FitFlex kwa makampuni na kuelekeza maulizo ya biashara au ushirikiano mahali sahihi. Siwezi kutoa bei wala kukubali masharti.',
+  'preview.ui2.greeting_organisation': 'Habari, mimi ni Flexi, msaidizi wa FitFlex. Naweza kueleza FitFlex kwa makampuni na kuelekeza maulizo ya biashara au ushirikiano mahali sahihi. Siwezi kutoa bei wala kukubaliana masharti.',
   'preview.ui2.languageChangedTo_en': 'Lugha imebadilishwa kuwa Kiingereza. Majibu mapya yatakuwa kwa Kiingereza.',
   'preview.ui2.languageChangedTo_sw': 'Lugha imebadilishwa kuwa Kiswahili. Majibu mapya yatakuwa kwa Kiswahili.',
   'preview.ui2.earlierMessagesKept': 'Ujumbe wa awali unabaki kama ulivyoandikwa.',
@@ -79,9 +79,9 @@ const SW = Object.freeze({
   'preview.ui2.englishOnlySuggestion': 'Kwa Kiingereza',
   'preview.ui2.noSuggestions': 'Uliza swali lingine ukiwa tayari.',
   'preview.ui2.feedbackNotSaved': 'Maoni yako hayakuhifadhiwa. Tafadhali jaribu tena.',
-  'preview.ui2.whoAreYou': 'Ni ipi kati ya hizi inakuelezea?',
-  'preview.starter2.trainerVerified': 'Ninathibitishwaje kama Trainer Binafsi?',
-  'preview.starter2.ownerAttendance': 'Ninaonaje mahudhurio ya gym yangu?',
+  'preview.ui2.whoAreYou': 'Ni ipi inakuhusu kati ya hizi?',
+  'preview.starter2.trainerVerified': 'Nawezaje kuthibitishwa kama trainer?',
+  'preview.starter2.ownerAttendance': 'Nawezaje kuona mahudhurio ya gym yangu?',
   'preview.starter2.partnerEnquiry': 'Tunawezaje kushirikiana na FitFlex?',
 });
 

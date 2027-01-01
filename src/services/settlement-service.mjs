@@ -150,7 +150,7 @@ export function createSettlementService({ db = defaultDb, configService, now = (
           },
           visits: subVisits.map((c) => ({
             checkinId: c.id, memberId: c.memberId, cycleId: c.subscriptionId, gymId: c.gymId, timestamp: iso(c.timestamp),
-            status: c.status, visitConsumed: c.visitConsumed, subscriptionType: c.subscriptionType, gymTier: c.gymTier,
+            status: c.status, visitConsumed: c.visitConsumed, subscriptionType: c.subscriptionType, gymTier: c.gymTier, passVisit: c.passVisit ?? null,
           })),
           gymRates,
         };

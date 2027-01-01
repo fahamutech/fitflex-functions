@@ -339,6 +339,32 @@ export const NOTIFICATION_TEXTS = Object.freeze({
     sw: ({ label, challengeName, note }) => ({ title: 'Zawadi haijaidhinishwa', body: `${label} kutoka ${challengeName ?? sw.yourChallenge}: ${note}` }),
   },
 
+  // ── Shop orders collected at a gym (GYM_PARCELS). Names, gyms and products pass through. SW: needs native review ──
+  gym_parcel_on_the_way: {
+    en: ({ ref, items, gym }) => ({ title: 'A parcel is on its way', body: `Order ${ref} (${items}) is coming to ${gym}. Tap "I have received it" when it arrives.` }),
+    sw: ({ ref, items, gym }) => ({ title: 'Parcel iko njiani', body: `Oda ${ref} (${items}) inakuja ${gym}. Bonyeza "Nimepokea" ikifika.` }),
+  },
+  shop_parcel_at_gym: {
+    en: ({ ref, items, gym, code }) => ({ title: 'Your parcel has arrived', body: `Order ${ref} (${items}) is at ${gym}. Your pickup code is ${code}. Give it to the front desk.` }),
+    sw: ({ ref, items, gym, code }) => ({ title: 'Parcel yako imefika', body: `Oda ${ref} (${items}) ipo ${gym}. Code yako ya kuchukua ni ${code}. Mpe staff wa reception.` }),
+  },
+  shop_parcel_collected: {
+    en: ({ ref, gym, by }) => ({ title: 'Your parcel was collected', body: `Order ${ref} was handed over at ${gym}${by ? ` to ${by}` : ''}. If that was not you, tell FitFlex.` }),
+    sw: ({ ref, gym, by }) => ({ title: 'Parcel yako imechukuliwa', body: `Oda ${ref} imekabidhiwa ${gym}${by ? ` kwa ${by}` : ''}. Kama si wewe, tuambie FitFlex.` }),
+  },
+  vendor_parcel_at_gym: {
+    en: ({ ref, gym }) => ({ title: 'The gym has your parcel', body: `${gym} has received order ${ref}. The buyer has been told.` }),
+    sw: ({ ref, gym }) => ({ title: 'Gym imepokea parcel yako', body: `${gym} imepokea oda ${ref}. Mteja ameambiwa.` }),
+  },
+  vendor_parcel_collected: {
+    en: ({ ref, gym }) => ({ title: 'Your parcel was collected', body: `The buyer has collected order ${ref} at ${gym}.` }),
+    sw: ({ ref, gym }) => ({ title: 'Parcel imechukuliwa', body: `Mteja amechukua oda ${ref} ${gym}.` }),
+  },
+  vendor_parcel_problem: {
+    en: ({ ref, gym, reason }) => ({ title: 'A problem with your parcel', body: `${gym} reported a problem with order ${ref}: ${{ wrong_item: 'wrong item', damaged: 'damaged', missing: 'something is missing' }[reason] ?? 'see the order'}. The buyer has not taken it.` }),
+    sw: ({ ref, gym, reason }) => ({ title: 'Kuna tatizo na parcel yako', body: `${gym} imeripoti tatizo la oda ${ref}: ${{ wrong_item: 'bidhaa si sahihi', damaged: 'imeharibika', missing: 'kuna kitu hakipo' }[reason] ?? 'angalia oda'}. Mteja hajaichukua.` }),
+  },
+
   // ── Refunds. `amount` arrives formatted ("TSh 10,000"). ──────────────────
   refund_on_its_way: {
     en: ({ amount }) => ({ title: 'Refund on its way', body: `Your refund of ${amount} is approved. FitFlex will send it to the account you paid from.` }),

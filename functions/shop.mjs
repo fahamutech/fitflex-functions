@@ -3,7 +3,7 @@ import { PRODUCT_CATEGORIES } from '../src/shared/product-categories.mjs';
 import '../src/bootstrap/init.mjs';
 import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { areaHeaderOf, areaRedactGuard, redactAreaId } from '../src/shared/area-request.mjs';
-import { users, shopService, shopHomeService, vendorSettlementService, shopReconciliationService, productStatsRecomputeService, vendorCustomerService, vendorDocumentService, vendorTaxService } from '../src/bootstrap/services.mjs';
+import { users, shopService, gymParcelService, gymService, moderationGate, shopHomeService, vendorSettlementService, shopReconciliationService, productStatsRecomputeService, vendorCustomerService, vendorDocumentService, vendorTaxService } from '../src/bootstrap/services.mjs';
 import { buyerOrderView } from '../src/services/shop-service.mjs';
 import { identityFlag, vendorStockLedgerOn, vendorToolsOptions, vendorPortalOn, vendorCustomersOn, vendorDocumentsOn, vendorPurchasesOn, vendorBarcodesOn } from '../src/shared/feature-flags.mjs';
 import { createVendorLimiter } from '../src/shared/vendor-rate-limit.mjs';
@@ -487,11 +487,24 @@ export const createShopOrder = {
   }
 };
 
+export const shopPickupGyms = {
+  created, method: 'get', path: '/shop/pickup-gyms',
+  description: 'Any signed-in user (GYM_PARCELS; off → 404 feature_disabled): the gyms a shop order can be collected at, those whose owner agreed to hold parcels: { gyms [{ id, name, location, coordinates }] }. Apps offer these in place of GET /gyms at checkout; an order for any other gym is refused with 409 gym_no_parcels.',
+  onGuard: routeGuard('get', requireAuth()),
+  onRequest: async (_req, res) => {
+    if (!gymParcelService.enabled()) return res.status(404).json({ error: 'feature_disabled' });
+    const blocked = await moderationGate.blocked('gym');
+    const rows = (await gymService.listActiveAsync()).filter(g => !blocked.has(g.id));
+    const ok = await gymParcelService.pickupGymIds(rows.map(g => g.id));
+    return res.json({ gyms: rows.filter(g => ok.has(g.id)).map(g => ({ id: g.id, name: g.name, location: g.location ?? null, coordinates: g.coordinates ?? null })) });
+  },
+};
+
 export const myShopOrders = {
   created, method: 'get', path: '/me/shop-orders',
-  description: 'Any signed-in user: list own shop orders. Each order carries `paymentRequestId`: the pending payment request it waits on (pay it with POST /me/payments/:id/mobile-money | bank | checkout-page), or null once it is paid, cancelled or free.',
+  description: 'Any signed-in user: list own shop orders. Each order carries `paymentRequestId`: the pending payment request it waits on (pay it with POST /me/payments/:id/mobile-money | bank | checkout-page), or null once it is paid, cancelled or free. GYM_PARCELS: an order a gym holds or will hold also carries pickup { gym { id, name, location }, code (six digits while a parcel waits at the gym, else null), parcels [{ items [{ name, variant, qty }], status: expected | at_gym | collected, arrivedAt, collectedAt, collectorName }] }, one parcel for each seller.',
   onGuard: routeGuard('get', requireAuth()),
-  onRequest: async (req, res) => res.json(await shopService.myOrders(req.user.sub))
+  onRequest: async (req, res) => res.json(await gymParcelService.forBuyer(await shopService.myOrders(req.user.sub)))
 };
 
 export const vendorOrders = {

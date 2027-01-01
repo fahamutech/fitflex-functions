@@ -9,13 +9,13 @@
  },
  "existingHumanDraftsChanged": 0,
  "automaticallyApproved": 0,
- "findings": 28,
+ "findings": 20,
  "byCheck": {
   "placeholders": 0,
-  "length": 19,
+  "length": 14,
   "ruled_out_term": 0,
-  "glossary": 2,
-  "english_screen_label": 6
+  "glossary": 4,
+  "english_screen_label": 0
  },
  "revisedAlternatives": 5,
  "entries": {
@@ -131,6 +131,38 @@
    },
    "reviewerNote": "A button. The draft is twice the length of the English and may not fit on a phone. The existing human draft \"Wasiliana na msaada\" is shorter and is preserved; this is a second short option."
   },
+  "knowledge.reply.moneyRefundStatus#ai": {
+   "key": "knowledge.reply.moneyRefundStatus",
+   "origin": "ai2d4_workbook",
+   "priority": "P1",
+   "about": "AI-generated draft",
+   "english": "I can't see refunds from here, so I can't tell you where one stands or when it will arrive. Please contact FitFlex support through the support page.",
+   "kiswahili": "Kwenye chat hii siwezi kuona marejesho ya pesa, kwa hiyo siwezi kukuambia yamefikia wapi wala yatafika lini. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada.",
+   "checks": [
+    {
+     "check": "glossary",
+     "note": "English says \"refund\"; the draft does not use \"marejesho ya fedha\""
+    }
+   ],
+   "revisedAlternative": null,
+   "reviewerNote": null
+  },
+  "knowledge.reply.paymentRefund#ai": {
+   "key": "knowledge.reply.paymentRefund",
+   "origin": "ai2d4_workbook",
+   "priority": "P1",
+   "about": "AI-generated draft",
+   "english": "I can't check payments or decide refunds from here, and this chat does not start a refund request. Please contact FitFlex support through the support page about a refund.",
+   "kiswahili": "Kwenye chat hii siwezi kuangalia malipo wala kuamua kuhusu refund, na chat hii haianzishi ombi la kurejeshewa pesa. Tafadhali wasiliana na huduma kwa wateja ya FitFlex kupitia ukurasa wa msaada kuhusu kurejeshewa pesa.",
+   "checks": [
+    {
+     "check": "glossary",
+     "note": "English says \"refund\"; the draft does not use \"marejesho ya fedha\""
+    }
+   ],
+   "revisedAlternative": null,
+   "reviewerNote": null
+  },
   "assistant.copy.unsupported#existing": {
    "key": "assistant.copy.unsupported",
    "origin": "ai2d4_workbook",
@@ -186,14 +218,8 @@
    "priority": "P2",
    "about": "AI-generated draft",
    "english": "FitFlex for Business",
-   "kiswahili": "FitFlex for Business (FitFlex kwa makampuni)",
-   "checks": [
-    {
-     "check": "length",
-     "ratio": 2.2,
-     "note": "A short label or title much longer than the English: check it fits on a phone."
-    }
-   ],
+   "kiswahili": "FitFlex for Business",
+   "checks": [],
    "revisedAlternative": {
     "text": "FitFlex for Business",
     "writtenBy": "AI assistant (engineering session)",
@@ -252,23 +278,6 @@
    "revisedAlternative": null,
    "reviewerNote": null
   },
-  "article.upgrade-pass.title#ai": {
-   "key": "article.upgrade-pass.title",
-   "origin": "ai2d4_workbook",
-   "priority": "P2",
-   "about": "AI-generated draft",
-   "english": "Upgrade your pass",
-   "kiswahili": "Pandisha daraja la pasi yako",
-   "checks": [
-    {
-     "check": "length",
-     "ratio": 1.65,
-     "note": "A short label or title much longer than the English: check it fits on a phone."
-    }
-   ],
-   "revisedAlternative": null,
-   "reviewerNote": null
-  },
   "article.contact-support.question#ai": {
    "key": "article.contact-support.question",
    "origin": "ai2d4_workbook",
@@ -298,136 +307,6 @@
      "check": "length",
      "ratio": 1.62,
      "note": "A short label or title much longer than the English: check it fits on a phone."
-    }
-   ],
-   "revisedAlternative": null,
-   "reviewerNote": null
-  },
-  "article.trainer-plans.question#ai": {
-   "key": "article.trainer-plans.question",
-   "origin": "ai2d4_workbook",
-   "priority": "P2",
-   "about": "AI-generated draft",
-   "english": "How do training plans from a trainer work?",
-   "kiswahili": "Mipango ya mazoezi kutoka kwa Trainer Binafsi inafanyaje kazi?",
-   "checks": [
-    {
-     "check": "length",
-     "ratio": 1.48,
-     "note": "Much longer than the English."
-    }
-   ],
-   "revisedAlternative": null,
-   "reviewerNote": null
-  },
-  "article.upgrade-pass.question#ai": {
-   "key": "article.upgrade-pass.question",
-   "origin": "ai2d4_workbook",
-   "priority": "P2",
-   "about": "AI-generated draft",
-   "english": "How do I upgrade my pass?",
-   "kiswahili": "Nawezaje kupandisha daraja la pasi yangu?",
-   "checks": [
-    {
-     "check": "length",
-     "ratio": 1.64,
-     "note": "A short label or title much longer than the English: check it fits on a phone."
-    }
-   ],
-   "revisedAlternative": null,
-   "reviewerNote": null
-  },
-  "article.event-results.answer#ai": {
-   "key": "article.event-results.answer",
-   "origin": "ai2d4_workbook",
-   "priority": "P2",
-   "about": "AI-generated draft",
-   "english": "Open the event in the app and look at Your result. Results appear once the organizer publishes them. If you finished and there is no result for you, ask the organizer.",
-   "kiswahili": "Fungua tukio kwenye app na uangalie Your result. Matokeo huonekana mara mwandaaji anapoyachapisha. Kama ulimaliza na huoni matokeo yako, muulize mwandaaji.",
-   "checks": [
-    {
-     "check": "english_screen_label",
-     "note": "Quotes a screen label in English (\"Your result\"). In the Kiswahili app the label is in Kiswahili: use the label the app shows."
-    }
-   ],
-   "revisedAlternative": null,
-   "reviewerNote": null
-  },
-  "article.owner-photos.answer#ai": {
-   "key": "article.owner-photos.answer",
-   "origin": "ai2d4_workbook",
-   "priority": "P2",
-   "about": "AI-generated draft",
-   "english": "Open Home photo and logo in your settings and add or replace the photo. It shows on your home straight away. FitFlex checks new photos and may take one down if it breaks the photo rules shown on that screen; we tell you why.",
-   "kiswahili": "Fungua Home photo and logo kwenye mipangilio yako na uongeze au ubadilishe picha. Huonekana kwenye ukurasa wako wa mwanzo papo hapo. FitFlex hukagua picha mpya na inaweza kuiondoa picha inayokiuka kanuni za picha zinazoonyeshwa kwenye skrini hiyo; tutakueleza sababu.",
-   "checks": [
-    {
-     "check": "english_screen_label",
-     "note": "Quotes a screen label in English (\"Home photo and logo\"). In the Kiswahili app the label is in Kiswahili: use the label the app shows."
-    }
-   ],
-   "revisedAlternative": null,
-   "reviewerNote": null
-  },
-  "article.payment-failed.answer#ai": {
-   "key": "article.payment-failed.answer",
-   "origin": "ai2d4_workbook",
-   "priority": "P2",
-   "about": "AI-generated draft",
-   "english": "What to do depends on what the app shows.\n- Payment did not go through: the app tells you no money was taken. You can try again.\n- The payment request has ended: it was not approved on your phone, or it timed out. You can send the request again.\n- Still waiting: do not start a second payment. If you approved it, your plan updates shortly.\n- We received your payment: it needs a check by our team. You do not need to pay again.\nIf money has already left your account and the app does not show the payment, do not pay again: tap Contact support in the app.",
-   "kiswahili": "Cha kufanya kinategemea kile app inachoonyesha.\n- Payment did not go through: app inakuambia hakuna pesa iliyochukuliwa. Unaweza kujaribu tena.\n- The payment request has ended: ombi halikuidhinishwa kwenye simu yako, au muda wake uliisha. Unaweza kutuma ombi tena.\n- Still waiting: usianzishe malipo ya pili. Kama uliyaidhinisha, mpango wako utasasishwa muda mfupi ujao.\n- We received your payment: yanahitaji kukaguliwa na timu yetu. Huhitaji kulipa tena.\nKama pesa imeshatoka kwenye akaunti yako na app haionyeshi malipo hayo, usilipe tena: bonyeza Contact support kwenye app.",
-   "checks": [
-    {
-     "check": "english_screen_label",
-     "note": "Quotes a screen label in English (\"Payment did not go through\"). In the Kiswahili app the label is in Kiswahili: use the label the app shows."
-    }
-   ],
-   "revisedAlternative": null,
-   "reviewerNote": null
-  },
-  "article.shop-order-track.answer#ai": {
-   "key": "article.shop-order-track.answer",
-   "origin": "ai2d4_workbook",
-   "priority": "P2",
-   "about": "AI-generated draft",
-   "english": "Open My orders in the shop and tap the order. Order progress shows where it is: Pending, Accepted, Being prepared, Packed, then On the way or Ready for pickup, and Delivered. Your order goes to the vendor once your payment is confirmed.",
-   "kiswahili": "Fungua My orders dukani na ubonyeze oda husika. Order progress huonyesha imefikia wapi: Pending, Accepted, Being prepared, Packed, kisha On the way au Ready for pickup, na Delivered. Oda yako hupelekwa kwa muuzaji mara malipo yako yanapothibitishwa.",
-   "checks": [
-    {
-     "check": "english_screen_label",
-     "note": "Quotes a screen label in English (\"My orders\"). In the Kiswahili app the label is in Kiswahili: use the label the app shows."
-    }
-   ],
-   "revisedAlternative": null,
-   "reviewerNote": null
-  },
-  "article.vendor-orders.answer#ai": {
-   "key": "article.vendor-orders.answer",
-   "origin": "ai2d4_workbook",
-   "priority": "P2",
-   "about": "AI-generated draft",
-   "english": "Open your orders in your vendor tools. An order reaches you once the member's payment is confirmed; until then it shows as awaiting payment confirmation. Then move the order through its steps as you work on it: Accepted, Being prepared, Packed, then On the way or Ready for pickup, and Delivered. The member sees each step.",
-   "kiswahili": "Fungua oda zako kwenye zana zako za muuzaji. Oda hukufikia mara malipo ya mwanachama yanapothibitishwa; hadi hapo huonyesha kuwa inasubiri uthibitisho wa malipo. Kisha isogeze oda kwenye hatua zake kadri unavyoishughulikia: Accepted, Being prepared, Packed, kisha On the way au Ready for pickup, na Delivered. Mwanachama huona kila hatua.",
-   "checks": [
-    {
-     "check": "english_screen_label",
-     "note": "Quotes a screen label in English (\"Accepted\"). In the Kiswahili app the label is in Kiswahili: use the label the app shows."
-    }
-   ],
-   "revisedAlternative": null,
-   "reviewerNote": null
-  },
-  "article.verification-code-not-received.answer#ai": {
-   "key": "article.verification-code-not-received.answer",
-   "origin": "ai2d4_workbook",
-   "priority": "P2",
-   "about": "AI-generated draft",
-   "english": "Check that the email address or mobile number is correct, then ask for a new one.\n1. For email, look in your inbox and your spam folder.\n2. Tap Resend the link, or Send a new code. You may have to wait a short moment before you can ask again.\n3. Enter the newest code. An older code may have expired.\n4. If the app says too many codes were requested, try again later.\nIf it still does not arrive, tap Contact support in the app.",
-   "kiswahili": "Hakikisha barua pepe au namba ya simu ni sahihi, kisha omba mpya.\n1. Kwa barua pepe, angalia kwenye kikasha chako na kwenye folda ya spam.\n2. Bonyeza Resend the link, au Send a new code. Huenda ukalazimika kusubiri kidogo kabla ya kuomba tena.\n3. Weka namba mpya kabisa uliyotumiwa. Namba ya zamani huenda imeisha muda.\n4. Kama app inasema namba nyingi mno zimeombwa, jaribu tena baadaye.\nKama bado haifiki, bonyeza Contact support kwenye app.",
-   "checks": [
-    {
-     "check": "english_screen_label",
-     "note": "Quotes a screen label in English (\"Resend the link\"). In the Kiswahili app the label is in Kiswahili: use the label the app shows."
     }
    ],
    "revisedAlternative": null,
@@ -483,23 +362,6 @@
    ],
    "revisedAlternative": null,
    "reviewerNote": null
-  },
-  "preview.ui.contactSupport#ai": {
-   "key": "preview.ui.contactSupport",
-   "origin": "ai3b_addition",
-   "priority": "P1",
-   "about": "AI-generated draft",
-   "english": "Contact support",
-   "kiswahili": "Wasiliana na huduma kwa wateja",
-   "checks": [
-    {
-     "check": "length",
-     "ratio": 2,
-     "note": "A short label or title much longer than the English: check it fits on a phone."
-    }
-   ],
-   "revisedAlternative": null,
-   "reviewerNote": null
   }
  },
  "termSplits": [
@@ -510,12 +372,12 @@
     {
      "form": "pesa",
      "existingDrafts": 0,
-     "aiDrafts": 7
+     "aiDrafts": 9
     },
     {
      "form": "fedha",
      "existingDrafts": 0,
-     "aiDrafts": 4
+     "aiDrafts": 2
     }
    ]
   },
@@ -526,7 +388,7 @@
     {
      "form": "check-in",
      "existingDrafts": 0,
-     "aiDrafts": 12
+     "aiDrafts": 11
     },
     {
      "form": "kuhakiki mahudhurio",
@@ -558,12 +420,12 @@
     {
      "form": "huduma kwa wateja",
      "existingDrafts": 0,
-     "aiDrafts": 20
+     "aiDrafts": 19
     },
     {
      "form": "msaada",
      "existingDrafts": 6,
-     "aiDrafts": 21
+     "aiDrafts": 28
     }
    ]
   },
@@ -579,7 +441,7 @@
     {
      "form": "PIN",
      "existingDrafts": 1,
-     "aiDrafts": 5
+     "aiDrafts": 6
     }
    ]
   }

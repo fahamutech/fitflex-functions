@@ -4,6 +4,7 @@
     "flexi-knowledge-drafts-batch-1.json",
     "flexi-knowledge-drafts-batch-1-revision-1.json",
     "flexi-knowledge-drafts-batch-1-revision-2.json",
+    "flexi-knowledge-drafts-batch-1-revision-3.json",
     "flexi-knowledge-drafts-wave-1.json"
   ],
   "counts": {
@@ -374,9 +375,9 @@
       "capability": "explain",
       "requiredFlags": [],
       "requiredCommercialStatus": "None beyond the product being available",
-      "sourceRef": "Proposed draft AI-2D1 · app wording: lang.title, role.welcomeSubtitle, auth.signUp, auth.continueWithGoogle, auth.verifyEmailBody, auth.phoneSignUpUnavailable, onboarding.title",
-      "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
-      "sourceCheckedOn": "2026-12-27",
+      "sourceRef": "Proposed draft AI-2D1, revised · app wording: lang.title, role.welcomeSubtitle, auth.signUp, auth.continueWithGoogle, auth.phoneSignUpUnavailable, onboarding.title, pin.codeSentTo, pin.chooseTitle",
+      "sourceVersion": "fitflexmobile main 6e40261 (lib/shared/i18n.dart, English)",
+      "sourceCheckedOn": "2026-12-30",
       "sourceVerifiedAt": null,
       "businessOwner": "Product",
       "review": "Standard: author and a different reviewer",
@@ -389,9 +390,10 @@
         "role.welcomeSubtitle",
         "auth.signUp",
         "auth.continueWithGoogle",
-        "auth.verifyEmailBody",
         "auth.phoneSignUpUnavailable",
-        "onboarding.title"
+        "onboarding.title",
+        "pin.codeSentTo",
+        "pin.chooseTitle"
       ],
       "openPoints": [
         "Product to confirm the sign-up methods offered to customers today: the app also contains a PIN and SMS-code sign-up that may not be switched on.",
@@ -401,7 +403,7 @@
         "locale": "en",
         "title": "Create a FitFlex account",
         "question": "How do I create an account?",
-        "answer": "Open the FitFlex app and sign up with your email address or with Google.\n1. Choose your language.\n2. Tell us who you are: gym member, gym owner, personal trainer or fitness vendor.\n3. Tap Sign up, then enter your email address or tap Continue with Google.\n4. If you signed up with email, open the verification link we send you, then come back to the app and continue.\n5. Complete your profile.\nSigning up with only a mobile number is not available yet.",
+        "answer": "Open the FitFlex app and sign up with your email address or with Google.\n1. Choose your language.\n2. Tell us who you are: gym member, gym owner, personal trainer or fitness vendor.\n3. Tap Sign up, then enter your email address or tap Continue with Google.\n4. If you signed up with email, we email you a 6-digit code. Go back to FitFlex where you started signing up, enter the code there, then choose your PIN.\n5. Complete your profile.\nSigning up with only a mobile number is not available yet.",
         "alternativeQuestions": [
           "How do I sign up as a gym member?",
           "How do I register a personal FitFlex account as a member?",
@@ -416,40 +418,45 @@
         ]
       },
       "revision": {
-        "number": 2,
+        "number": 3,
         "changed": true,
-        "reason": "Owner decision (AI-3B.2 §2). The three alternative questions \"How do I sign up?\", \"How do I register?\" and \"How do I join FitFlex?\" did not say who is registering, and conflicted with the decision that a generic request to register must ask which journey is meant. They are reworded to concern members explicitly. The title, question and answer are unchanged.",
-        "supportingSource": "AI-3B.2 brief §2; AI-3B.1 evaluation (alt.create-account.1 to .3).",
+        "reason": "Owner decision, 30 December 2026. Signing up with email now sends a 6-digit code, not a link, and the code is typed where the sign-up was started. Step 4 says so. The title, the question, the alternative questions and every other step are unchanged.",
+        "supportingSource": "pin.codeSentTo (\"We sent a 6-digit code to {to}. Enter it below.\"), pin.chooseTitle; EMAIL.md on main (email codes, 30 December 2026).",
         "remainingApproval": "Business owner approval by a second person; Kiswahili from a native speaker. This revision approves nothing.",
-        "enhancedApproval": false,
-        "previousAlternativeQuestions": [
-          "How do I sign up?",
-          "How do I register?",
-          "How do I join FitFlex?",
-          "Can I sign up with my phone number?"
-        ]
+        "enhancedApproval": false
       },
       "draftVersion": {
         "set": "batch-1",
-        "revision": 2,
-        "ref": "batch-1.r2",
-        "file": "flexi-knowledge-drafts-batch-1-revision-2.json",
-        "sourceHash": "a9b4a170c93c186be49f8e5087752af021abf8456590cd9383a066a3fbaa8b40",
+        "revision": 3,
+        "ref": "batch-1.r3",
+        "file": "flexi-knowledge-drafts-batch-1-revision-3.json",
+        "sourceHash": "89721b0caa061c06eb1a8216859ea153c7b060428c0dda2b662668e1dbdb655b",
         "fieldHashes": {
           "title": "dbf1d7985b9ec13dda4b9a89981dba2944cae2f54854351a3b7968af37c6a7e6",
           "question": "99935c067cffbf06d182a0e4edb8066b88cc69be2da2551411d8d8568e692445",
-          "answer": "773fb6927ec465811ced5b748e02edd3f94393fd90a2f4487905769beafeea66"
+          "answer": "d3dbef93c7f579d3576b815e39228f49471bdab941665437b45973a430fabf2a"
         },
         "supersedes": [
           {
             "ref": "batch-1.r0",
             "sourceHash": "a9b4a170c93c186be49f8e5087752af021abf8456590cd9383a066a3fbaa8b40",
-            "changedFields": []
+            "changedFields": [
+              "answer"
+            ]
           },
           {
             "ref": "batch-1.r1",
             "sourceHash": "a9b4a170c93c186be49f8e5087752af021abf8456590cd9383a066a3fbaa8b40",
-            "changedFields": []
+            "changedFields": [
+              "answer"
+            ]
+          },
+          {
+            "ref": "batch-1.r2",
+            "sourceHash": "a9b4a170c93c186be49f8e5087752af021abf8456590cd9383a066a3fbaa8b40",
+            "changedFields": [
+              "answer"
+            ]
           }
         ]
       }
@@ -1751,9 +1758,9 @@
       "capability": "explain",
       "requiredFlags": [],
       "requiredCommercialStatus": "None beyond the product being available",
-      "sourceRef": "Proposed draft AI-2D1 · app wording: staff.title, staff.addStaff, staff.noStaffBody, staff.editStaff, staff.removeStaff",
-      "sourceVersion": "fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)",
-      "sourceCheckedOn": "2026-12-27",
+      "sourceRef": "Proposed draft AI-2D1, revised · app wording: staff.title, staff.addStaff, staff.noStaffBody, staff.editStaff, staff.removeStaff, invite.send, invite.copyLink, invite.sheetBody",
+      "sourceVersion": "fitflexmobile main 6e40261 (lib/shared/i18n.dart, English)",
+      "sourceCheckedOn": "2026-12-30",
       "sourceVerifiedAt": null,
       "businessOwner": "Partnerships",
       "review": "Standard: author and a different reviewer",
@@ -1766,16 +1773,19 @@
         "staff.addStaff",
         "staff.noStaffBody",
         "staff.editStaff",
-        "staff.removeStaff"
+        "staff.removeStaff",
+        "invite.send",
+        "invite.copyLink",
+        "invite.sheetBody"
       ],
       "openPoints": [
-        "Product to confirm how a new staff member signs in today (an invitation they accept, or a starting PIN given by the owner): the app contains both."
+        "The invitation is sent only while organisation invitations are switched on for the app; Product to confirm before this answer is published."
       ],
       "en": {
         "locale": "en",
         "title": "Add staff to your gym",
         "question": "How do I add staff to my gym?",
-        "answer": "Open Manage staff and tap Add staff. Enter the person's details, create a 4-digit login PIN for them, and choose which owner features they can access.\nA staff member can use only the features you choose. You can change what they can access, or remove them, at any time from the same screen.",
+        "answer": "Open Manage staff and tap Add staff. Enter the person's phone number or email, choose which owner features they can access, then tap Send invitation.\nThey open FitFlex from the invitation link and join with their own account; you never set a PIN for them. A staff member can use only the features you choose. You can change what they can access, or remove them, at any time from the same screen.",
         "alternativeQuestions": [
           "How do I add a receptionist?",
           "Give my staff access",
@@ -1789,29 +1799,36 @@
         ]
       },
       "revision": {
-        "number": 1,
+        "number": 3,
         "changed": true,
-        "reason": "Brief §5.8: the answer now says that access is limited to what the owner grants, and names the PIN step the screen requires. It does not list individual permissions, which change with the product.",
-        "supportingSource": "staff.title, staff.addStaff, staff.pin, staff.pinRequired, staff.permissions, staff.permissionsHint (\"Choose which owner features this staff member can access\"), staff.editStaff, staff.removeStaff.",
-        "remainingApproval": "Business owner approval by a second person; Kiswahili from a native speaker.",
+        "reason": "Owner decision, 30 December 2026. The owner sends a staff member an invitation and does not create a PIN for them; the person opens FitFlex from the link in the invitation. The title, the question and the alternative questions are unchanged.",
+        "supportingSource": "invite.send (\"Send invitation\"), invite.copyLink (\"Copy invitation link\"), invite.sheetBody (\"They join with their own FitFlex account. You never set a PIN or password for them.\"), staff.permissionsHint.",
+        "remainingApproval": "Business owner approval by a second person; Kiswahili from a native speaker. This revision approves nothing.",
         "enhancedApproval": false,
         "note": "Audience is gym owners only. Staff members asking what they may do should be told to ask the gym owner, not given a list."
       },
       "draftVersion": {
         "set": "batch-1",
-        "revision": 1,
-        "ref": "batch-1.r1",
-        "file": "flexi-knowledge-drafts-batch-1-revision-1.json",
-        "sourceHash": "df9ea8630020ec754fe0dab48c1c4ab994ac9ee6102fdcfeae560a7aebd40b0e",
+        "revision": 3,
+        "ref": "batch-1.r3",
+        "file": "flexi-knowledge-drafts-batch-1-revision-3.json",
+        "sourceHash": "822044bfbf2ea48f555217622017c5fc9bbdadf36b41a2069f2050e8e32f5e60",
         "fieldHashes": {
           "title": "9af7398d7fdcf2b45d707f783b66724f3b32499d59e9c2fe3182828dbd8d619b",
           "question": "4eafd520d8223a8372f8ecb61f8ae90e990b7afef366b4f2f6b5212b7bd2e26a",
-          "answer": "0e45ec6619cac9a694098c263a144cecb89bb72689bbc2ed8d8bd4e7701d628c"
+          "answer": "c627d6603a57a99a7ccc2b5a074fadaeea4645743512e22f6cc7739839cf7467"
         },
         "supersedes": [
           {
             "ref": "batch-1.r0",
             "sourceHash": "ddad17463580b06e7dacf65314c3dc947c46b844d5c11611d65ab622a4ae45ff",
+            "changedFields": [
+              "answer"
+            ]
+          },
+          {
+            "ref": "batch-1.r1",
+            "sourceHash": "df9ea8630020ec754fe0dab48c1c4ab994ac9ee6102fdcfeae560a7aebd40b0e",
             "changedFields": [
               "answer"
             ]

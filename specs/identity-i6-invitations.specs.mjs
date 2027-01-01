@@ -13,7 +13,7 @@ import { ownerCreateTrainer } from '../functions/owner-gyms.mjs';
 import { users, trainers } from '../src/bootstrap/services.mjs';
 import { db } from '../src/infra/knex-store.mjs';
 import { sign } from '../src/auth/jwt.mjs';
-import { maskName } from '../src/services/invitation-service.mjs';
+import { shortName } from '../src/services/invitation-service.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
 
 const uniq = p => `${p}_${randomUUID().slice(0, 8)}`;
@@ -92,7 +92,7 @@ test('flag off: no invitation routes, and the legacy trainer create still works'
 
 // ── Lookup ─────────────────────────────────────────────────────────────────
 
-test('lookup answers only found + a masked name, and only for verified identifiers', async () => {
+test('lookup answers only found + a short name, and only for verified identifiers', async () => {
   await on(async () => {
     const o = await makeOwner();
     const { email } = await verifiedPerson();
@@ -100,7 +100,7 @@ test('lookup answers only found + a masked name, and only for verified identifie
     const look = body => call(gymPeopleLookup, o.claims, { params: { gymId: o.gymId }, body });
 
     const hit = await look({ email: email.toUpperCase() });
-    assert.deepEqual(hit.body, { found: true, maskedName: 'N**** A*******' });
+    assert.deepEqual(hit.body, { found: true, maskedName: 'Neema A.' });
     const miss = await look({ email: `${uniq('nobody')}@example.com` });
     const unverifiedMatch = await look({ email: unverified.email });
     assert.deepEqual(unverifiedMatch.body, miss.body, 'an unverified match is indistinguishable from no match');
@@ -115,7 +115,7 @@ test('lookup answers only found + a masked name, and only for verified identifie
     assert.equal(log[0].identifierHash, createHash('sha256').update(email).digest('hex'));
     assert.equal(JSON.stringify(log).includes(email), false, 'the identifier itself is never stored');
   });
-  assert.equal(maskName('  asha  '), 'A***');
+  assert.deepEqual(['  Asha  ', 'Neema Juma Abdallah', 'asha m', '0712345678', 'a@b.com', '', null].map(shortName), ['Asha', 'Neema A.', 'Asha M.', '0*********', 'a******', null, null]);
 });
 
 test('lookups are rate-limited per person and pause after repeated misses', async () => {

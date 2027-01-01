@@ -377,7 +377,8 @@ export function createMobileMoneyService({
     if (request.status !== 'pending') return fail('payment_not_pending', 409);
     // A request that carries a transaction ID someone typed (an organisation's payment notice, or a
     // payment made by hand before 2026-11-17) is checked by staff: a prompt now would charge twice.
-    if (request.memberReference) return fail('manual_payment_submitted', 409);
+    // So is one the member says they paid to the Lipa Namba, whatever they sent to show it.
+    if (request.memberReference || request.proofAt) return fail('manual_payment_submitted', 409);
     const product = await productOf(request);
     if (!payable().has(product)) return fail('not_payable_this_way', 409);
     // B6a: a trainer pays only their own trainer pass; a member never pays a trainer pass.

@@ -19,6 +19,8 @@ INV = {i['number']: i for i in json.load(open(P('src/assistant/planning/faq-inve
 DECISIONS = json.load(open(P('src/assistant/planning/knowledge-decisions.json')))['decisions']
 DEC_OF = {n: d['id'] for d in DECISIONS for n in d['questions']}
 REV = json.load(open(P('docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1-revision-1.json')))
+# Answers changed after revision 1 (owner decisions of 30 Dec 2026). The pack must show the latest English of every article.
+REV3 = {a['articleKey']: a for a in json.load(open(P('docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1-revision-3.json')))['articles']}
 CHECKED = '2026-12-27'
 APP = 'fitflexmobile main 5e3dda5 (lib/shared/i18n.dart, English)'
 DIRECTION = 'Owner drafting direction, AI-2D3 brief §5 (27 Dec 2026)'
@@ -209,12 +211,12 @@ def restriction(a):
     return base + who + " Like every article: not servable until approved and published, and there is no customer channel."
 def rows():
     out = []
-    for a in REV['articles']:
-        r = a.get('revision', {})
-        out.append({'FAQ ID': a['number'], 'Article key': a['articleKey'], 'Batch': 'Batch 1 (revision 1)', 'Product': PRODUCT_NAME.get(a['productKey'], a['productKey']),
+    for a in (REV3.get(x['articleKey'], x) for x in REV['articles']):
+        r = a.get('revision', {}); later = a['articleKey'] in REV3
+        out.append({'FAQ ID': a['number'], 'Article key': a['articleKey'], 'Batch': f"Batch 1 (revision {3 if later else 1})", 'Product': PRODUCT_NAME.get(a['productKey'], a['productKey']),
             'Audience': a['audience'] if a['audience'] == 'public' else f"{a['audience']}: {', '.join(a.get('authorisedRoles') or [])}".rstrip(': '),
             'Primary question': a['en']['question'], 'Proposed final English answer': a['en']['answer'], 'Alternative questions': a['en']['alternativeQuestions'],
-            'Evidence source': a['sourceRef'], 'Evidence verification date': f"{CHECKED} (re-checked: every cited app string is still present; the wording file is unchanged since {a['sourceVersion'].split(' (')[0]})",
+            'Evidence source': a['sourceRef'], 'Evidence verification date': a['sourceCheckedOn'] if later else f"{CHECKED} (re-checked: every cited app string is still present; the wording file is unchanged since {a['sourceVersion'].split(' (')[0]})",
             'Commercial sensitivity': a['sensitivity'], 'Existing restriction': restriction(a),
             'Business decision required': '; '.join(a.get('openPoints') or []) or 'None beyond approval.',
             'Proposed reviewer': a['businessOwner'] + ('' if a['sensitivity'] == 'public' else ' + a named commercial approver'),
@@ -235,7 +237,7 @@ def pack_md():
     R = rows(); need = [r for r in R if r['needsInput']]
     o = [f'''# Flexi · knowledge review pack for business review (AI-2D3)
 
-Prepared {CHECKED}. {len(R)} English drafts: 31 from batch 1 (revision 1) and {len(WAVE1_ARTICLES)} from Wave 1. **None is approved or published, and none can reach a customer.** No Kiswahili has been written.
+Prepared {CHECKED}. {len(R)} English drafts: 31 from batch 1 (revision 1, two answers in revision 3) and {len(WAVE1_ARTICLES)} from Wave 1. **None is approved or published, and none can reach a customer.** No Kiswahili has been written.
 
 How to use it: read the question and the proposed answer; where "Your input" is shown, that is the only thing we need from you for that article. A spreadsheet version with the same columns is beside this file.
 

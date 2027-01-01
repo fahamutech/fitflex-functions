@@ -40,7 +40,8 @@ test('tampered reference, expiry or signature is invalid_intent', () => {
   const forge = patch => Buffer.from(JSON.stringify({ ...decode(token), ...patch })).toString('base64url');
   assert.equal(verifyIntent(`${forge({ gymRef: 'gymB-ref' })}.${sig}`, { now: NOW }).failure, 'invalid_intent');
   assert.equal(verifyIntent(`${forge({ exp: decode(token).exp + 86_400 })}.${sig}`, { now: NOW }).failure, 'invalid_intent');
-  assert.equal(verifyIntent(`${part}.${sig.slice(0, -2)}AA`, { now: NOW }).failure, 'invalid_intent');
+  // Change the first character: a signature can really end in "AA", about once in a thousand runs.
+  assert.equal(verifyIntent(`${part}.${sig[0] === 'A' ? 'B' : 'A'}${sig.slice(1)}`, { now: NOW }).failure, 'invalid_intent');
   assert.equal(verifyIntent(`${part}.`, { now: NOW }).failure, 'invalid_intent');
 });
 

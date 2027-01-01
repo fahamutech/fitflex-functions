@@ -21,11 +21,11 @@ export const myQr = {
 
 export const memberScanGymQr = {
   created, method: 'post', path: '/me/checkins/scan',
-  description: 'Member scans the static QR at the gym entrance (member-scans-gym mode). POST { gymQr } → same BL-012 result as a staff scan.',
+  description: 'Member scans the static QR at the gym entrance (member-scans-gym mode). POST { gymQr } → same BL-012 result as a staff scan. With { preview: true } nothing is recorded: the answer says whether the visit would be accepted and, on a pass that opens every gym level (PASS_ALL_GYMS), what it would leave. With GYM_PAYMENT_QR on, gymQr may also be a payment QR that staff linked to a gym: preview first, then send it again with confirmGymId (the gym the member confirmed), else 409 confirm_gym; 404 payment_qr_unknown when it is not linked.',
   requestSample: { gymQr: 'fitflex:gym:gym_001:signature' },
   onGuard: requireAuth('member', 'trainer'),
   onRequest: async (req, res) => {
-    const result = await operatorService.memberScanGym({ memberId: req.user.sub, gymQr: req.body?.gymQr });
+    const result = await operatorService.memberScanGym({ memberId: req.user.sub, gymQr: req.body?.gymQr, preview: req.body?.preview === true, confirmGymId: req.body?.confirmGymId ?? null });
     res.status(result.status).json(result.body);
   }
 };

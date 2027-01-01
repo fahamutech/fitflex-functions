@@ -32,7 +32,7 @@ export const logMyActivity = {
 
 export const syncMyDeviceActivities = {
   created, method: 'post', path: '/me/device-activities',
-  description: 'Member app: sync readings from this phone (step sensor) or a health platform. { records: [{ devicePlatform, externalId, type: walking, startedAt, steps, deviceName? }] } — upserted by (devicePlatform, externalId); a day\'s steps only ever go up.',
+  description: 'Member app: sync readings from this phone (step sensor) or a health platform. { records: [{ devicePlatform, externalId, type, startedAt, … deviceName? }] }. A day\'s steps: externalId steps:yyyy-mm-dd, type walking, steps, distanceKm? — one record per day across sources, the higher count, only ever going up. A workout (health platforms only): any other externalId, any activity type, durationMinutes, distanceKm?, calories? — upserted by (devicePlatform, externalId), private.',
   requestSample: { records: [{ devicePlatform: 'phone_sensor', externalId: 'steps:2026-09-24', type: 'walking', startedAt: '2026-09-23T21:00:00.000Z', steps: 4210 }] },
   onGuard: requireAuth('member'),
   onRequest: async (req, res) => send(res, await activityService.syncDevice(req.user.sub, req.body || {}))

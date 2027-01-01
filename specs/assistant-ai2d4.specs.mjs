@@ -15,42 +15,53 @@ import { translationStatus } from '../src/assistant/planning/translation-status.
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const json = f => JSON.parse(read(f));
 const BEFORE = json(FILES.before);
+/** Every answer whose English differs from the first batch: the 14 of revision 1, and `create-account` since revision 3. */
+const REVISED_ANSWERS = [...BEFORE.changed, 'create-account.answer'].sort();
 const workbook = () => parseCsv(read(FILES.workbook));
 const realInputs = () => ({ currentText: read(CURRENT_FILE), inventoryCsv: read(FILES.inventory), p1p2Csv: read(FILES.p1p2), workbookCsv: read(FILES.workbook),
   reviewPacks: FILES.reviewPacks.filter(b => fs.existsSync(path.join(ROOT, `${b}.csv`))).map(base => ({ base, csv: read(`${base}.csv`), md: read(`${base}.md`) })) });
 
-test('the latest version of each draft wins: 43 articles, the 14 revised answers come from revision 1; revision 2 rewords one article\'s alternative questions', () => {
+test('the latest version of each draft wins: 43 articles, the 14 revised answers come from revision 1; revision 2 rewords one article\'s alternative questions; revision 3 changes two answers', () => {
   const drafts = currentDrafts();
   assert.equal(drafts.length, 43);
   assert.equal(new Set(drafts.map(a => a.articleKey)).size, 43);
   const first = new Map(json('docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1.json').articles.map(a => [a.articleKey, a]));
   const revised = drafts.filter(a => first.has(a.articleKey) && ARTICLE_FIELDS.some(f => a.en[f] !== first.get(a.articleKey).en[f]));
-  assert.equal(revised.length, 14);
-  assert.deepEqual(revised.map(a => `${a.articleKey}.answer`).sort(), [...BEFORE.changed].sort(), 'exactly the answers the AI-2D3 workbook had in their first wording');
+  // `create-account.answer` joined them in revision 3 (owner decision, 30 December 2026).
+  assert.equal(revised.length, 15);
+  assert.deepEqual(revised.map(a => `${a.articleKey}.answer`).sort(), REVISED_ANSWERS, 'the answers the AI-2D3 workbook had in their first wording, and the one changed since');
   for (const a of drafts) {
     assert.equal(a.draftVersion.sourceHash, textHash(a.en), 'the version reference is the hash the knowledge base stores on a translation');
-    assert.match(a.draftVersion.ref, /^(batch-1\.r1|batch-1\.r2|wave-1\.r0)$/);
+    assert.match(a.draftVersion.ref, /^(batch-1\.r1|batch-1\.r3|wave-1\.r0)$/);
   }
-  assert.equal(drafts.filter(a => a.draftVersion.ref === 'batch-1.r1').length, 30);
+  assert.equal(drafts.filter(a => a.draftVersion.ref === 'batch-1.r1').length, 29);
   // AI-3B.2 (owner decision §2): revision 2 changes ONE article, and in it only the three alternative questions that did
   // not say who registers. The title, the question and the answer are the ones of revision 1, and revision 1 is kept.
-  const r2 = drafts.filter(a => a.draftVersion.ref === 'batch-1.r2');
+  const r2 = json('docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1-revision-2.json').articles;
   assert.deepEqual(r2.map(a => a.articleKey), ['create-account']);
   const r1 = json('docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1-revision-1.json').articles.find(a => a.articleKey === 'create-account');
   for (const f of ARTICLE_FIELDS) assert.equal(r2[0].en[f], r1.en[f]);
   assert.deepEqual(r1.en.alternativeQuestions, ['How do I sign up?', 'How do I register?', 'How do I join FitFlex?', 'Can I sign up with my phone number?'], 'the earlier wording is preserved in its own file');
   assert.deepEqual(r2[0].en.alternativeQuestions, ['How do I sign up as a gym member?', 'How do I register a personal FitFlex account as a member?', 'How do I join FitFlex to access gyms?', 'Can I sign up with my phone number?']);
-  assert.deepEqual(r2[0].draftVersion.supersedes.map(s => s.ref), ['batch-1.r0', 'batch-1.r1']);
+  // Revision 3 (owner decisions of 30 December 2026): email sign-up sends a code, not a link, and staff get an invitation,
+  // not a PIN. Two answers change; every title, question and alternative question stays.
+  const r3 = drafts.filter(a => a.draftVersion.ref === 'batch-1.r3');
+  assert.deepEqual(r3.map(a => a.articleKey), ['create-account', 'owner-add-staff']);
+  const staff = json('docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1-revision-1.json').articles.find(a => a.articleKey === 'owner-add-staff');
+  for (const [now, was] of [[r3[0], r2[0]], [r3[1], staff]]) { const { answer: a, ...rest } = now.en; const { answer: b, ...before } = was.en; assert.notEqual(a, b); assert.deepEqual(rest, before, now.articleKey); }
+  assert.match(r3[0].en.answer, /6-digit code/); assert.doesNotMatch(r3[0].en.answer, /verification link/);
+  assert.match(r3[1].en.answer, /Send invitation/); assert.doesNotMatch(r3[1].en.answer, /create a 4-digit login PIN/);
+  assert.deepEqual(r3.map(a => a.draftVersion.supersedes.map(s => s.ref)), [['batch-1.r0', 'batch-1.r1', 'batch-1.r2'], ['batch-1.r0', 'batch-1.r1']]);
   assert.equal(drafts.filter(a => a.draftVersion.ref === 'wave-1.r0').length, 12);
 });
 
 test('a later revision file is picked up without touching any generator; a broken history is refused', () => {
-  const files = [...DRAFT_FILES, { file: 'rev2.json', set: 'batch-1', revision: 3 }];
+  const files = [...DRAFT_FILES, { file: 'rev2.json', set: 'batch-1', revision: 4 }];
   const real = f => json(`docs/ai/knowledge-drafts/${f}`);
   const load = f => (f === 'rev2.json' ? { articles: [{ ...real(DRAFT_FILES[1].file).articles[0], en: { ...real(DRAFT_FILES[1].file).articles[0].en, answer: 'A later synthetic wording.' } }] } : real(f));
   const a = currentDrafts(load, files).find(x => x.number === 1);
   assert.equal(a.en.answer, 'A later synthetic wording.');
-  assert.equal(a.draftVersion.ref, 'batch-1.r3');
+  assert.equal(a.draftVersion.ref, 'batch-1.r4');
   assert.deepEqual(a.draftVersion.supersedes.map(s => s.ref), ['batch-1.r0', 'batch-1.r1']);
   assert.throws(() => draftHistory(f => (f === 'rev2.json' ? { articles: [real(DRAFT_FILES.find(d => d.set === 'wave-1').file).articles[0]] } : real(f)), files), /in two sets/);
   assert.throws(() => draftHistory(f => ({ articles: [real(DRAFT_FILES[0].file).articles[0], real(DRAFT_FILES[0].file).articles[0]] }), [DRAFT_FILES[0]]), /twice/);
@@ -74,12 +85,12 @@ test('the AI-2D3 fault is detected: a workbook built from the first-batch file f
   const first = new Map(json('docs/ai/knowledge-drafts/flexi-knowledge-drafts-batch-1.json').articles.map(a => [a.articleKey, a]));
   const rows = workbook().map(r => { const m = /^article\.([^.]+)\.answer$/.exec(r['Unique key']); return m && first.has(m[1]) ? { ...r, 'English wording': first.get(m[1]).en.answer } : r; });
   const stale = reconcile(currentDrafts(), [{ name: 'stale', fields: ARTICLE_FIELDS, records: articleRecords(rows, 'English wording') }]).results[0];
-  assert.deepEqual([...stale.changed].sort(), [...BEFORE.changed].sort());
+  assert.deepEqual([...stale.changed].sort(), REVISED_ANSWERS);
   // And the generator's --check refuses it: a stale workbook on disk fails, by file name.
   const inputs = realInputs();
   const bad = reconcile(currentDrafts(), targets({ ...inputs, workbookCsv: toCsv(Object.keys(rows[0]), rows) }));
-  assert.equal(bad.totals.changed, 14);
-  assert.ok(bad.results.find(t => /Translation review workbook/.test(t.name)).unresolved === 14);
+  assert.equal(bad.totals.changed, 15);
+  assert.ok(bad.results.find(t => /Translation review workbook/.test(t.name)).unresolved === 15);
   // Missing and duplicated rows are caught as well.
   const articles = workbook().filter(r => r.Priority === 'P2');
   const short = reconcile(currentDrafts(), [{ name: 'short', fields: ARTICLE_FIELDS, records: articleRecords(articles.slice(1).concat(articles[5]), 'English wording') }]).results[0];
@@ -111,7 +122,7 @@ test('the corrected workbook keeps all 199 keys, every existing draft, every pla
   assert.equal(rows.filter(r => r['Translation state'] === STATE.MISSING).length, 140);
   for (const r of rows) {
     assert.equal(r['English source hash'], fieldHash(r['English wording']).slice(0, 12), r['Unique key']);
-    assert.match(r['English source version'], /^(code|batch-1\.r1|wave-1\.r0)$/);
+    assert.match(r['English source version'], /^(code|batch-1\.r1|batch-1\.r3|wave-1\.r0)$/);
     assert.doesNotMatch(r['Approval status'], /(^|_)approved$/);
     assert.equal(r['Review state'], REVIEW.NONE);
     assert.equal(r['Reviewer decision (accept / correct / reject)'], '');

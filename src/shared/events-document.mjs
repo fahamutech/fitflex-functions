@@ -12,8 +12,10 @@
 import { normalizePhone } from './identifiers.mjs';
 import { parseParticipantFields, effectiveFields, DUPLICATE_POLICIES, FIELD_POLICIES, PARTICIPANT_FIELD_KEYS } from './events-participants.mjs';
 import { POLICY_PRESETS, normalisePolicy, validatePolicy, describePolicy } from './events-refund-policy.mjs';
+import { RUNNING_EVENT_TYPES, ALL_EVENT_TYPES, typeProfile, isMoreType } from './events-types.mjs';
 
-export const EVENT_TYPES = Object.freeze(['road', 'trail', 'fun', 'charity', 'virtual']);
+/** The types every client knows. The others (events-types.mjs) exist only while EVENTS_MORE_TYPES is on. */
+export const EVENT_TYPES = RUNNING_EVENT_TYPES;
 // S4 adds the two machine-evaluable presets (full_until_days, tiered); published events with the S2 presets keep working.
 export const REFUND_PRESETS = POLICY_PRESETS;
 export const CANCEL_REASONS = Object.freeze(['weather', 'permit', 'safety', 'low_turnout', 'organizer_decision', 'other']);
@@ -248,6 +250,9 @@ export function parseEventPatch(body = {}) {
 
 // ── Validation (spec §6.2 rules; codes = §10 events.validation.* suffixes) ──
 
+/** Is anything in this document sold for money? */
+export const hasPaidTicket = doc => (Array.isArray(doc?.categories) ? doc.categories : []).some(c => c?.status !== 'inactive' && (c?.ticketTypes || []).some(t => t?.status !== 'inactive' && Number(t?.priceTzs) > 0));
+
 /**
  * `doc` is the document as stored, joined: event columns plus `categories` (each with `ticketTypes`) and
  * `collectionPoints` (store rows: distanceMeters, startTime, openingWindows …).
@@ -270,6 +275,9 @@ export function validateEvent(doc, { mode = 'patch', now = new Date(), imageHost
     length(`${path}.en`, value.en, 1, max); length(`${path}.sw`, value.sw, 1, max);
   };
   const virtual = doc.eventType === 'virtual';
+  const profile = typeProfile(doc.eventType);
+  // An added type with no paid ticket has no sales to pay out and no money to give back, so neither is asked for.
+  const freeLight = isMoreType(doc.eventType) && !hasPaidTicket(doc);
 
   // 1 Basics
   if (required('title', doc.title)) length('title', doc.title, 3, 80);
@@ -279,7 +287,7 @@ export function validateEvent(doc, { mode = 'patch', now = new Date(), imageHost
     if (typeof doc.participantFields !== 'object' || Array.isArray(doc.participantFields)) add('participantFields', 'required');
     else for (const [k, v] of Object.entries(doc.participantFields)) if (!PARTICIPANT_FIELD_KEYS.includes(k) || !FIELD_POLICIES.includes(v)) add(`participantFields.${k}`, 'required');
   }
-  if (required('type', doc.eventType) && filled(doc.eventType) && !EVENT_TYPES.includes(doc.eventType)) add('type', 'required');
+  if (required('type', doc.eventType) && filled(doc.eventType) && !ALL_EVENT_TYPES.includes(doc.eventType)) add('type', 'required');
   for (const lang of ['en', 'sw']) {
     const v = lang === 'en' ? doc.description : doc.descriptionSw;
     if (required(`description.${lang}`, v)) length(`description.${lang}`, v, 40, 4000);
@@ -325,7 +333,7 @@ export function validateEvent(doc, { mode = 'patch', now = new Date(), imageHost
     if (required(`${p}.name`, c.name)) length(`${p}.name`, c.name, 1, 60);
     if (filled(c.name)) { const k = c.name.trim().toLowerCase(); if (names.has(k)) add(`${p}.name`, 'unique'); names.add(k); }
     const distance = c.distanceMeters ?? c.distanceM;
-    if (required(`${p}.distanceM`, distance, v => Number.isFinite(Number(v)) && Number(v) > 0)) range(`${p}.distanceM`, num(distance), 500, 250000);
+    if (profile.distance === 'required') { if (required(`${p}.distanceM`, distance, v => Number.isFinite(Number(v)) && Number(v) > 0)) range(`${p}.distanceM`, num(distance), 500, 250000); } else if (profile.distance === 'optional') range(`${p}.distanceM`, num(distance), 500, 250000);
     const cs = ms(c.startTime ?? c.startsAt);
     if (cs && starts && ends && (cs < starts || cs > ends)) add(`${p}.startsAt`, 'withinEvent');
     range(`${p}.capacity`, num(c.capacity), 1, 100000);
@@ -353,7 +361,7 @@ export function validateEvent(doc, { mode = 'patch', now = new Date(), imageHost
 
   // S5 (D33): required at submit, not at create; an invalid value is refused wherever it is sent.
   if (doc.payoutSchedule !== undefined && doc.payoutSchedule !== null && !PAYOUT_SCHEDULES.includes(doc.payoutSchedule)) add('payoutSchedule', 'invalid');
-  else if (full && (doc.payoutSchedule === undefined || doc.payoutSchedule === null)) add('payoutSchedule', 'required');
+  else if (full && !freeLight && (doc.payoutSchedule === undefined || doc.payoutSchedule === null)) add('payoutSchedule', 'required');
 
   // 5 Kit & collection points
   const points = Array.isArray(doc.collectionPoints) ? doc.collectionPoints : [];
@@ -379,7 +387,7 @@ export function validateEvent(doc, { mode = 'patch', now = new Date(), imageHost
   // 6 Terms & refund policy, contacts, sponsors, schedule
   for (const lang of ['en', 'sw']) if (required(`terms.${lang}`, doc.terms?.[lang])) length(`terms.${lang}`, doc.terms?.[lang], 100, 20000);
   const preset = doc.refundPolicy?.preset;
-  if (required('refundPolicy.preset', preset) && filled(preset) && !REFUND_PRESETS.includes(preset)) add('refundPolicy.preset', 'required');
+  if ((freeLight || required('refundPolicy.preset', preset)) && filled(preset) && !REFUND_PRESETS.includes(preset)) add('refundPolicy.preset', 'required');
   // S4: the structured fields of the evaluable presets (only when the preset is chosen; a draft may be incomplete).
   if (full && filled(preset) && REFUND_PRESETS.includes(preset)) {
     for (const problem of validatePolicy(doc.refundPolicy)) add(problem.field, problem.code, problem.min !== undefined ? { min: problem.min, max: problem.max } : undefined);
@@ -485,8 +493,9 @@ export function diffOf(before, after, paths) {
 
 // S7: a ticket type with a live waitlist reads as exhausted even when a place is free (the places are for the line, §4.6), so an old app build
 // shows "Sold out" instead of an error. `waitlistQueued` is set by the catalogue store only while EVENTS_WAITLIST is on.
-const exhausted = t => (t.sold ?? 0) + (t.held ?? 0) >= (t.capacity ?? 0) || t.waitlistQueued === true;
-const physicallyExhausted = t => (t.sold ?? 0) + (t.held ?? 0) >= (t.capacity ?? 0);
+// `categoryFull` is set by the catalogue store when the category's own limit is reached: no ticket type in it can sell another place.
+const physicallyExhausted = t => (t.sold ?? 0) + (t.held ?? 0) >= (t.capacity ?? 0) || t.categoryFull === true;
+const exhausted = t => physicallyExhausted(t) || t.waitlistQueued === true;
 
 /**
  * S7 (§4.9): the waitlist state of one ticket type for the apps: 'open' (a member can join or is queued), 'closed' (sold out but the
@@ -585,6 +594,16 @@ const iso = v => (v ? new Date(v).toISOString() : null);
 const capacityOut = c => (c === null || c === undefined || Number(c) >= UNLIMITED_CAPACITY ? null : Number(c));
 const numOrNull = v => (v === null || v === undefined ? null : Number(v));
 
+/**
+ * Places left in a category row with its ticket types, or null when it has no limit of its own. Every ticket type counts,
+ * switched-off ones included: their places are still taken (src/infra/event-category-capacity.mjs counts the same way).
+ */
+export function categoryPlacesLeft(c) {
+  const capacity = capacityOut(c?.capacity);
+  if (capacity === null) return null;
+  return Math.max(capacity - (c.ticketTypes || []).reduce((n, t) => n + Number(t.sold ?? 0) + Number(t.held ?? 0), 0), 0);
+}
+
 /** The ticket types of all categories (rows), for availability and prices. */
 const allTickets = categories => categories.flatMap(c => c.ticketTypes || []);
 
@@ -608,7 +627,7 @@ export function summaryView(joined, { now = new Date(), closingSoonHours = DEFAU
     availability: availabilityOf(e, allTickets(live), { now, closingSoonHours }),
     venue: { name: e.venueName ?? null, city: e.venueCity ?? null, region: e.venueRegion ?? null },
     heroThumbUrl: e.heroThumbUrl ?? e.heroImageUrl ?? null, heroImageAlt: e.heroImageAlt ?? null,
-    distancesM: [...new Set(live.map(c => Number(c.distanceMeters)))].sort((a, b) => a - b),
+    distancesM: [...new Set(live.filter(c => c.distanceMeters !== null && c.distanceMeters !== undefined).map(c => Number(c.distanceMeters)))].sort((a, b) => a - b),
     fromPriceTzs: fromPriceOf(live), currency: 'TZS',
     organizer: organizer ? { id: organizer.id, name: organizer.name, verified: organizer.status === 'active' } : null,
     ...(typeof saved === 'boolean' ? { isSaved: saved } : {}),
@@ -629,10 +648,9 @@ function ticketView(t, opts, cat = null) {
 function categoryView(c, eventAvailability, opts) {
   const tickets = (c.ticketTypes || []).filter(t => t.status !== 'inactive');
   const capacity = capacityOut(c.capacity);
-  const sold = tickets.reduce((n, t) => n + (t.sold ?? 0) + (t.held ?? 0), 0);
-  const remaining = capacity === null ? null : Math.max(capacity - sold, 0);
+  const remaining = categoryPlacesLeft(c);
   return {
-    id: c.id, name: c.name, distanceM: Number(c.distanceMeters), startsAt: iso(c.startTime), capacity,
+    id: c.id, name: c.name, distanceM: numOrNull(c.distanceMeters), startsAt: iso(c.startTime), capacity,
     availability: categoryAvailability(eventAvailability, tickets, opts),
     remaining: remaining !== null && remaining <= 10 ? remaining : null,
     eligibility: { en: c.eligibility?.en ?? null, sw: c.eligibility?.sw ?? null }, minAge: c.minAge ?? null,

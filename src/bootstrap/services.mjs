@@ -46,6 +46,7 @@ import { azampayPaymentsOn, azampayTrainerProductsOn, azampayShopOrdersOn, azamp
 import { orgOnlySponsorsOn, identityFlag, trainerSessionOutcomesOn, vendorVatOn, eventsModuleOn } from '../shared/feature-flags.mjs';
 import { createPgEventStore } from '../infra/event-store-pg.mjs';
 import { createPaymentReferenceStore } from '../infra/payment-reference-store.mjs';
+import { createLipaNambaService } from '../services/lipa-namba-service.mjs';
 import { smsSender as plainSmsSender, emailSender } from '../infra/verification-senders.mjs';
 import { createSmsProvider } from '../integrations/sms/provider.mjs';
 import { createSmsService } from '../services/sms-service.mjs';
@@ -55,6 +56,13 @@ import { registerOrgMembershipLookup } from '../auth/org-authz.mjs';
 import { createSubscriptionService } from '../services/subscription-service.mjs';
 import { createAccountService } from '../services/account-service.mjs';
 import { TERMINAL as ORDER_TERMINAL_STATUSES } from '../shared/order-lifecycle.mjs';
+import { createGymPaymentQrService } from '../services/gym-payment-qr-service.mjs';
+import { createStravaService } from '../services/strava-service.mjs';
+import { createStravaStore } from '../infra/strava-store-pg.mjs';
+import { stravaConfig } from '../shared/strava.mjs';
+import { createGymPassSaleService } from '../services/gym-pass-sale-service.mjs';
+import { createGymCashBookService } from '../services/gym-cash-book-service.mjs';
+import { createGymParcelService } from '../services/gym-parcel-service.mjs';
 import { createOperatorService } from '../services/operator-service.mjs';
 import { createOwnerGymService } from '../services/owner-gym-service.mjs';
 import { createOwnerStaffService, GYM_STAFF_ACL_SCOPES } from '../services/owner-staff-service.mjs';
@@ -116,7 +124,8 @@ import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-s
 import { createLoyaltyRedemptionCaseService } from '../services/loyalty-redemption-case-service.mjs';
 import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
-import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymClaimsOn, gymDemandOn, gymDirectoryOn, gymImportOn } from '../shared/feature-flags.mjs';
+import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymCashBookOn, gymClaimsOn, gymCustomPassesOn, gymDemandOn, gymDirectoryOn, gymImportOn, gymParcelsOn, gymPaymentQrOn } from '../shared/feature-flags.mjs';
+import { lipaNambaPaymentsOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -264,7 +273,7 @@ import {
   eventsApiTokenTtlSeconds, eventsApiMaxClients, eventsApiDefaultRate, eventsApiAllowlist, eventsWebhookMaxEndpoints, eventsWebhookTimeoutMs, eventsWebhookMaxAttempts,
   eventsWebhookBatch, eventsFeedLagSeconds, eventsExportMaxRows,
 } from '../shared/events-config.mjs';
-import { eventsFavouritesOn, eventsRegistrationOn, eventsPlaceHandoverOn, eventsClosingSoonHours, eventAutoCompleteGraceHours } from '../shared/feature-flags.mjs';
+import { eventsFavouritesOn, eventsMoreTypesOn, eventsRegistrationOn, eventsPlaceHandoverOn, eventsClosingSoonHours, eventAutoCompleteGraceHours } from '../shared/feature-flags.mjs';
 import { mustChangeStartCredential } from '../shared/credential-change.mjs';
 import { createHeroImageService } from '../services/hero-image-service.mjs';
 import { createPgHeroImageStore } from '../infra/hero-image-store-pg.mjs';
@@ -498,7 +507,17 @@ export const flashSaleService = createFlashSaleService({
   // shopService is defined just below; this only runs later.
   notifyVendor: (vendorId, type, data) => shopService.notifyVendor(vendorId, type, data),
 });
+// Shop orders collected at a gym (GYM_PARCELS, off by default; docs/gym-parcels.md).
+export const gymParcelService = createGymParcelService({
+  db, enabled: gymParcelsOn, secret: process.env.JWT_SECRET || 'fitflex-dev-secret-change-me',
+  // These are defined further down; they only run later.
+  moveOrder: move => shopService.updateOrderStatus(move),
+  gymGate: { check: (gymId, purpose) => gymGate.check(gymId, purpose) },
+  notify: (userId, message) => notificationService.notify(userId, message),
+  gymPeople: gymId => partnerNotifier.gymPeople(gymId, { scope: 'checkins' }),
+});
 export const shopService = createShopService({
+  parcels: gymParcelService,
   products, shopOrders, users, auditLog, paymentRequests,
   // Reached lazily: the gate is defined further down and only runs at request time.
   gymGate: { check: (gymId, purpose) => gymGate.check(gymId, purpose) },
@@ -806,6 +825,10 @@ export const authService = createAuthService({
 });
 
 export const paymentReferenceStore = createPaymentReferenceStore({ db });
+// Paying FitFlex's own Lipa Namba by hand, checked by staff (LIPA_NAMBA_PAYMENTS, off by default).
+export const lipaNambaService = createLipaNambaService({
+  db, references: q => createPaymentReferenceStore({ db: q }), settings: () => settingsService.adminGet(), enabled: lipaNambaPaymentsOn,
+});
 // A renewal paid before the member's current plan ended is stored 'scheduled' and becomes
 // active when its start comes: on the member's next read or check-in, or by the sweep job.
 // When it starts the member is told and the usual activation events run (they did not run
@@ -847,7 +870,13 @@ const accountErasure = createAccountErasure({
 });
 export const accountService = createAccountService({
   users, trainers, trainerBookings, checkins, approvalStatusForRole,
-  eraseAccount: (userId, options) => accountErasure.erase(userId, options),
+  // The Strava connection goes with the account; once it has, Strava is told that FitFlex's permission has ended.
+  eraseAccount: async (userId, options) => {
+    const endStrava = await stravaService.beforeDeletion(userId);
+    const erased = await accountErasure.erase(userId, options);
+    if (erased.ok) await endStrava();
+    return erased;
+  },
   initFirebaseAdmin: () => portalFirebaseAdmin.init(), getAdminAuth: () => portalFirebaseAdmin.auth(),
   firebaseConfigured: () => portalFirebaseAdmin.configured(),
   memberDobGuard: args => personalDetailsService.assertMemberProfileAge(args),
@@ -956,6 +985,18 @@ export const memberManagement = createMemberManagementService({
   onManualVisit: row => programmeCheckins.recordCheckin(row),
   gymGate,
 });
+// A gym's own payment QR, linked by staff, checks members in too (GYM_PAYMENT_QR, off by default).
+export const gymPaymentQrService = createGymPaymentQrService({ db, enabled: gymPaymentQrOn });
+// A gym owner's own book of money in and out (GYM_CASH_BOOK, off by default).
+export const gymCashBookService = createGymCashBookService({
+  db, enabled: gymCashBookOn, customPassesOn: gymCustomPassesOn,
+  // The invitation service is built further down; it is only called later.
+  passSales: createGymPassSaleService({
+    db, gymGate, onMembershipActivated: lifecycle.activated, registerMember: args => memberManagement.registerMember(args), invitesOn: () => identityFlag('V2_INVITES'),
+    invitations: { recognise: args => invitationService.recognise(args), create: args => invitationService.create(args), cancel: args => invitationService.cancel(args), markRefunded: args => invitationService.markRefunded(args) },
+  }),
+});
+
 export const operatorService = createOperatorService({
   users, gyms, subscriptions, checkins, checkInService, publicUserId, settingsService, memberManagement,
   accountSuspended,
@@ -966,6 +1007,8 @@ export const operatorService = createOperatorService({
   gymGate,
   // Defined further down; read at call time.
   passLabels: ids => gymPassStore.passLabels(ids),
+  paymentQrs: gymPaymentQrService,
+  paymentQrOn: gymPaymentQrOn,
 });
 
 export const ownerGymService = createOwnerGymService({
@@ -1301,6 +1344,12 @@ export const gymPassService = createGymPassService({
 export const activityService = createActivityService({
   activities, users, routes: activityRoutes,
   resolveShare: (memberId, raw) => socialService.resolveShare(memberId, raw),
+});
+// A member's own runs, to their own Strava, when they tap (STRAVA_SEND, off by default).
+export const stravaService = createStravaService({
+  store: createStravaStore({ db }), activities, routes: activityRoutes, config: stravaConfig,
+  signState: userId => signPurpose('strava_connect', { sub: userId }, '10m'),
+  readState: state => (typeof state === 'string' ? verifyPurpose(state, 'strava_connect')?.sub ?? null : null),
 });
 export const goalService = createGoalService({ goals, trainers });
 export const workoutService = createWorkoutService({
@@ -1720,6 +1769,7 @@ export const eventsOrganizerService = createEventsOrganizerService({
   closingSoonHours: eventsClosingSoonHours, autoCompleteGraceHours: eventAutoCompleteGraceHours,
   // S3: the overview counters (eventsRegistrationService is defined below; only called later).
   registrationTotals: organizerId => eventsRegistrationService.organizerTotals(organizerId),
+  moreTypes: eventsMoreTypesOn,
 });
 // S5: a bilingual in-app notice to an organizer's owner and admins (payout schedule changed, API client events, webhook auto-disabled).
 const notifyOrganizerTeam = async (organizerId, { id, type, en, sw, roles = ['owner', 'admin'] }) => {
@@ -1733,7 +1783,7 @@ const notifyOrganizerTeam = async (organizerId, { id, type, en, sw, roles = ['ow
 export const eventsAdminService = createEventsAdminService({ db, catalogue: eventCatalogueStore, organizerService: eventsOrganizerService, closingSoonHours: eventsClosingSoonHours, getRefunds: () => eventsRefundsService, notifyTeam: notifyOrganizerTeam });
 export const eventsDiscoveryService = createEventsDiscoveryService({
   catalogue: eventCatalogueStore, closingSoonHours: eventsClosingSoonHours,
-  flags: { module: eventsModuleOn, favourites: eventsFavouritesOn, registration: eventsRegistrationOn },
+  flags: { module: eventsModuleOn, favourites: eventsFavouritesOn, registration: eventsRegistrationOn, moreTypes: eventsMoreTypesOn },
   // S5: the ops switches the apps and the portal read (webhooks is false without EVENTS_WEBHOOK_SECRET_KEY: fail closed).
   waitlistView: () => (eventsWaitlistOn() ? eventsWaitlistService.view() : null),
   opsOptions: () => ({ kit: eventsKitOpsOn(), api: eventsOrganizerApiOn(), webhooks: eventsWebhooksOn() && Boolean(webhookKeyRing()), kitOffline: eventsKitOfflineOn() && Boolean(eventTicketKeyRing()) }),
