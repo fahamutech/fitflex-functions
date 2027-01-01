@@ -1,11 +1,15 @@
 // What a gym owner may write in the gym's book of money in and out (docs/gym-cash-book.md). Pure: no database, no clock.
+import { normalizeEmail, normalizePhone } from './identifiers.mjs';
+
 export const IN_CATEGORIES = ['pass', 'drinks', 'products', 'studio_rent', 'parking', 'other'];
 export const OUT_CATEGORIES = ['electricity', 'water', 'rent', 'salaries', 'cleaning', 'maintenance', 'equipment', 'internet', 'security', 'tax_licences', 'marketing', 'other'];
 export const METHODS = ['cash', 'mobile_money', 'bank', 'other'];
 /** daily / weekly / monthly: the gym's standard plans. custom: one of its own passes. other: a pass that is on no list. */
 export const PASS_KINDS = ['daily', 'weekly', 'monthly', 'custom', 'other'];
 export const MAX_AMOUNT_TZS = 1_000_000_000;
-export const MAX_QUANTITY = 1000;
+/** How long a pass that is on no list may run. */
+export const MAX_DURATION = { days: 730, weeks: 104, months: 24 };
+const STANDARD_UNIT = { daily: 'days', weekly: 'weeks', monthly: 'months' };
 export const MAX_NOTE = 200;
 export const FIRST_DAY = '2020-01-01';
 
@@ -39,33 +43,44 @@ export function readMonth(value, today) {
 /** The passes a gym can record a sale of: its standard plans ({ daily, weekly, monthly } prices, 0 = not for sale), then its own. */
 export function passesOnSale(rates, customPlans = []) {
   return [
-    ...['daily', 'weekly', 'monthly'].map(kind => ({ kind, planId: null, name: null, priceTzs: Math.round(Number(rates?.[kind] || 0)) })).filter(p => p.priceTzs > 0),
-    ...customPlans.map(p => ({ kind: 'custom', planId: p.id, name: p.name, priceTzs: p.priceTzs })),
+    ...Object.entries(STANDARD_UNIT).map(([kind, durationUnit]) => ({ kind, planId: null, name: null, priceTzs: Math.round(Number(rates?.[kind] || 0)), durationValue: 1, durationUnit, people: 1 })).filter(p => p.priceTzs > 0),
+    ...customPlans.map(p => ({ kind: 'custom', planId: p.id, name: p.name, priceTzs: p.priceTzs, durationValue: p.durationValue, durationUnit: p.durationUnit, people: p.beneficiaryLimit })),
   ];
 }
 
-/**
- * The pass that was sold. Its name and price come from the gym's rate card, never from the app. `before` is the pass the
- * entry already has: correcting the number sold keeps the price of that day, and a pass since taken off sale.
- */
-function readPass(raw, passes, before) {
+/** The pass that was sold. Its name, price and length come from the gym's rate card, never from the app. */
+function readPass(raw, passes) {
   if (!raw || typeof raw !== 'object' || !PASS_KINDS.includes(raw.kind)) return invalid('pass');
-  const quantity = raw.quantity ?? 1;
-  if (!wholeIn(quantity, MAX_QUANTITY)) return invalid('pass.quantity', { max: MAX_QUANTITY });
   if (raw.kind === 'other') {
     const name = line(raw.name);
     if (name.length < 2 || name.length > 80) return invalid('pass.name');
-    return { pass: { kind: 'other', planId: null, name, unitPriceTzs: null, quantity } };
+    if (!Object.hasOwn(MAX_DURATION, String(raw.durationUnit))) return invalid('pass.durationUnit');
+    if (!wholeIn(raw.durationValue, MAX_DURATION[raw.durationUnit])) return invalid('pass.durationValue', { max: MAX_DURATION[raw.durationUnit] });
+    return { pass: { kind: 'other', planId: null, name, unitPriceTzs: null, durationValue: raw.durationValue, durationUnit: raw.durationUnit } };
   }
   const planId = raw.kind === 'custom' ? raw.planId : null;
-  if (before && before.kind === raw.kind && (before.planId ?? null) === planId) return { pass: { ...before, quantity } };
   const plan = passes.find(p => p.kind === raw.kind && p.planId === planId);
   if (!plan) return { error: 'plan_not_offered', status: 409 };
-  return { pass: { kind: plan.kind, planId: plan.planId, name: plan.name, unitPriceTzs: plan.priceTzs, quantity } };
+  return { pass: { kind: plan.kind, planId: plan.planId, name: plan.name, unitPriceTzs: plan.priceTzs, durationValue: plan.durationValue, durationUnit: plan.durationUnit } };
 }
 
-/** The fields of an entry → { fields } | error. Every field is sent each time, also on a correction. */
-export function readEntry(body, { direction, today, passes = [], before = null }) {
+/** Who bought the pass: { id } for a member of the gym, or { name, phone | email } for someone new → { buyer } | error. */
+export function readBuyer(raw) {
+  if (!raw || typeof raw !== 'object') return invalid('member');
+  if (raw.id !== undefined) return typeof raw.id === 'string' && raw.id ? { buyer: { id: raw.id } } : invalid('member');
+  const name = line(raw.name);
+  if (name.length < 2 || name.length > 80) return invalid('member.name');
+  const email = normalizeEmail(raw.email);
+  const phone = raw.phone ? normalizePhone(raw.phone) : null;
+  if (Boolean(raw.phone) === Boolean(email) || (raw.phone && !phone) || (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))) return invalid('member.contact');
+  return { buyer: { name, ...(phone ? { phone } : { email }) } };
+}
+
+/**
+ * The fields of an entry → { fields } | error. Every field is sent each time, also on a correction. `sale`: the pass a
+ * sale already has, which a correction never changes.
+ */
+export function readEntry(body, { direction, today, passes = [], sale = null }) {
   const b = body && typeof body === 'object' ? body : {};
   if (direction !== 'in' && direction !== 'out') return invalid('direction');
   if (!(direction === 'in' ? IN_CATEGORIES : OUT_CATEGORIES).includes(b.category)) return invalid('category');
@@ -77,12 +92,12 @@ export function readEntry(body, { direction, today, passes = [], before = null }
   if (note && note.length > MAX_NOTE) return invalid('note', { max: MAX_NOTE });
   let pass = null;
   if (b.category === 'pass') {
-    const read = readPass(b.pass, passes, before?.pass ?? null);
+    const read = sale ? { pass: sale } : readPass(b.pass, passes);
     if (read.error) return read;
     pass = read.pass;
   }
   // The rate card's price unless the owner says what was really paid (a discount, a round sum).
-  const amountTzs = b.amountTzs ?? (pass?.unitPriceTzs ? pass.unitPriceTzs * pass.quantity : undefined);
+  const amountTzs = b.amountTzs ?? pass?.unitPriceTzs ?? undefined;
   if (!wholeIn(amountTzs, MAX_AMOUNT_TZS)) return invalid('amountTzs', { max: MAX_AMOUNT_TZS });
   return { fields: { direction, category: b.category, amountTzs, onDate: b.onDate, method: b.method, note, pass } };
 }

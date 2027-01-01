@@ -122,7 +122,7 @@ export function createInvitationService({
   const canManage = (actor, inv) => isOwner(actor, inv.orgType) || inv.role === 'member';
 
   /** Validated plan + desk payment for a member invitation, or { error }. */
-  function memberPayload(body) {
+  function memberPayload(body, paymentId = null) {
     const { durationUnit, startDate, endDate, tier, paidAmount } = body || {};
     if (!['D', 'W', 'M'].includes(durationUnit)) return { error: 'durationUnit_must_be_D_W_or_M', status: 400 };
     const start = toDate(startDate);
@@ -134,7 +134,7 @@ export function createInvitationService({
       payload: {
         plan: { tier: tier || 'basic', durationUnit, startDate: start.toISOString(), endDate: end.toISOString() },
         // The plan runs from the day it was paid for, whenever it is accepted.
-        ...(amount ? { payment: { amountTzs: amount, paidAt: start.toISOString() } } : {}),
+        ...(amount ? { payment: { amountTzs: amount, paidAt: start.toISOString(), ...(paymentId ? { id: paymentId } : {}) } } : {}),
       },
     };
   }
@@ -243,7 +243,8 @@ export function createInvitationService({
 
   // ── Organisation side ────────────────────────────────────────────────────
 
-  async function create({ actor, orgType, orgId, body = {} }) {
+  /** `paymentId`: the id the desk payment gets when the person accepts. Never from a request: a pass sold in the owner's book names it. */
+  async function create({ actor, orgType, orgId, body = {}, paymentId = null }) {
     const role = String(body.role || '');
     if (!INVITABLE_ROLES[orgType]?.includes(role)) {
       return { error: 'role_not_invitable', status: 400, allowed: INVITABLE_ROLES[orgType] || [] };
@@ -253,7 +254,7 @@ export function createInvitationService({
     if (!identifier) return { error: 'one_phone_or_email_required', status: 400 };
     const extra = orgType === 'vendor' ? vendorStaffAccess(body)
       : orgType === 'organizer' ? organizerStaffAccess(body)
-        : role === 'member' ? memberPayload(body) : { payload: null };
+        : role === 'member' ? memberPayload(body, paymentId) : { payload: null };
     if (extra.error) return extra;
     const aclPermissions = extra.aclPermissions ?? (role === 'staff' ? [...new Set(body.aclPermissions || [])] : []);
     if (orgType === 'gym') {
@@ -748,7 +749,7 @@ export function createInvitationService({
     await activateDirectMembership({
       memberId: member.id, gymId: inv.gymId, tier: plan.tier,
       startDate: plan.startDate, endDate: plan.endDate,
-      paidAmount: payment?.amountTzs ?? 0, paidAt: payment?.paidAt ?? null,
+      paidAmount: payment?.amountTzs ?? 0, paidAt: payment?.paidAt ?? null, paymentId: payment?.id ?? null,
     });
     return { personaId: member.id };
   }

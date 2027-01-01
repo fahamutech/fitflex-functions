@@ -5,23 +5,34 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { db } from '../src/infra/knex-store.mjs';
 import { gyms, paymentRequests, subscriptions, users } from '../src/bootstrap/collections.mjs';
+import { invitationService, memberManagement } from '../src/bootstrap/services.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
 import { createGymCashBookService } from '../src/services/gym-cash-book-service.mjs';
-import { missingDays, monthRange, passesOnSale, readEntry } from '../src/shared/gym-cash-book.mjs';
+import { createGymPassSaleService } from '../src/services/gym-pass-sale-service.mjs';
+import { missingDays, monthRange, passesOnSale, readBuyer, readEntry } from '../src/shared/gym-cash-book.mjs';
 import * as routes from '../functions/gym-cash-book.mjs';
 
 const uid = p => `${p}_gcb_${randomUUID().slice(0, 8)}`;
 const made = { gyms: [], users: [], subs: [], pays: [], purchases: [] };
 const at = () => new Date().toISOString();
 const NOW = '2027-01-15T09:00:00+03:00';
-let clock = NOW; let customOn = true;
-const svc = createGymCashBookService({ db, enabled: () => true, customPassesOn: () => customOn, now: () => new Date(clock) });
-beforeEach(() => { process.env.GYM_CASH_BOOK = 'true'; clock = NOW; customOn = true; });
+let clock = NOW; let customOn = true; let invitesOn = false; let activated = [];
+const passSales = createGymPassSaleService({
+  db, registerMember: memberManagement.registerMember, invitations: invitationService, invitesOn: () => invitesOn, onMembershipActivated: async sub => { activated.push(sub.memberId); },
+});
+const svc = createGymCashBookService({ db, passSales, enabled: () => true, customPassesOn: () => customOn, now: () => new Date(clock) });
+beforeEach(() => { process.env.GYM_CASH_BOOK = 'true'; clock = NOW; customOn = true; invitesOn = false; activated = []; });
 after(async () => {
   delete process.env.GYM_CASH_BOOK;
   await db('Invoice').whereIn('gymId', made.gyms).del();
   await db('GymPassPurchase').whereIn('id', made.purchases).del();
+  await db('Invitation').whereIn('gymId', made.gyms).del();
+  const sold = await db('GymCashEntry as e').join('PaymentRequest as p', 'p.id', 'e.paymentRequestId').whereIn('e.gymId', made.gyms).select('p.id', 'p.memberId');
+  await db('PaymentRequest').whereIn('id', sold.map(p => p.id)).del();
+  await db('Checkin').whereIn('gymId', made.gyms).del();
+  await db('Subscription').whereIn('homeGymId', made.gyms).del();
+  made.users.push(...sold.map(p => p.memberId));
   for (const id of made.pays) await paymentRequests.removeAsync(p => p.id === id);
   for (const id of made.subs) await subscriptions.removeAsync(s => s.id === id);
   for (const id of made.users) await users.removeAsync(u => u.id === id);
@@ -46,14 +57,17 @@ async function setup(extra) {
   const owner = await person('gym_operator', { gymIds: [gymId] });
   return { gymId, owner, actor: { sub: owner.id } };
 }
-const plan = async (gymId, name, priceTzs, status = 'active') => {
+const plan = async (gymId, name, priceTzs, status = 'active', over = {}) => {
   const id = uid('pln');
-  await db('GymPassPlan').insert({ id, gymId, name, category: 'individual', durationValue: 10, durationUnit: 'days', beneficiaryLimit: 1, priceTzs, status, createdBy: 'spec' });
+  await db('GymPassPlan').insert({ id, gymId, name, category: 'individual', durationValue: 10, durationUnit: 'days', beneficiaryLimit: 1, priceTzs, status, createdBy: 'spec', ...over });
   return id;
 };
 const ref = () => `ref-${randomUUID()}`;
 const spend = { direction: 'out', category: 'electricity', amountTzs: 320000, onDate: '2027-01-10', method: 'mobile_money' };
-const sold = (pass, extra = {}) => ({ direction: 'in', category: 'pass', onDate: '2027-01-10', method: 'cash', pass, ...extra });
+const phone = () => `+2557${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
+const someone = (extra = {}) => ({ name: 'Asha Mfano', phone: phone(), ...extra });
+const sold = (pass, extra = {}) => ({ direction: 'in', category: 'pass', onDate: '2027-01-10', method: 'cash', pass, member: someone(), ...extra });
+const membership = async id => { const s = await db('Subscription').where({ memberId: id }).orderBy('startedAt', 'desc'); return s.map(x => [x.status, new Date(x.expiresAt).toISOString().slice(0, 10)]); };
 const add = (s, body) => svc.add({ ...s, body: { clientRef: ref(), ...body } });
 const ok = r => { assert.equal(r.error, undefined, JSON.stringify(r)); return r; };
 const no = (r, error, status, extra = {}) => assert.deepEqual(r, { error, status, ...extra });
@@ -86,20 +100,21 @@ test('GCB-02 what may be written: every field is checked', () => {
 
 // ── passes ──────────────────────────────────────────────────────────────────
 
-test('GCB-03 a daily, weekly, monthly, custom or unlisted pass: name and price come from the rate card', async () => {
+test('GCB-03 a daily, weekly, monthly, custom or unlisted pass: name, price and length come from the rate card', async () => {
   const s = await setup(); const custom = await plan(s.gymId, 'Siku 10', 90000); await plan(s.gymId, 'Ya zamani', 1000, 'inactive');
-  const offered = ok(await svc.month(s)).passes;
-  assert.deepEqual(offered, [
-    { kind: 'daily', planId: null, name: null, priceTzs: 15000 }, { kind: 'weekly', planId: null, name: null, priceTzs: 50000 },
-    { kind: 'monthly', planId: null, name: null, priceTzs: 150000 }, { kind: 'custom', planId: custom, name: 'Siku 10', priceTzs: 90000 }]);
-  const pass = async (p, extra) => { const e = ok(await add(s, sold(p, extra))).entry; return [e.amountTzs, e.pass.kind, e.pass.name, e.pass.unitPriceTzs, e.pass.quantity]; };
-  assert.deepEqual(await pass({ kind: 'daily', quantity: 3 }), [45000, 'daily', null, 15000, 3]);
-  assert.deepEqual(await pass({ kind: 'weekly' }), [50000, 'weekly', null, 50000, 1]);
-  assert.deepEqual(await pass({ kind: 'monthly', quantity: 2 }, { amountTzs: 280000 }), [280000, 'monthly', null, 150000, 2], 'a discount: what was really paid');
-  assert.deepEqual(await pass({ kind: 'custom', planId: custom, quantity: 2, name: 'Jina la uongo', unitPriceTzs: 1 }), [180000, 'custom', 'Siku 10', 90000, 2], 'never the price the app sends');
-  assert.deepEqual(await pass({ kind: 'other', name: 'Pass ya wanafunzi' }, { amountTzs: 30000 }), [30000, 'other', 'Pass ya wanafunzi', null, 1]);
+  const family = await plan(s.gymId, 'Familia', 200000, 'active', { category: 'group', beneficiaryLimit: 4, durationValue: 2, durationUnit: 'weeks' });
+  const standard = (kind, priceTzs, durationUnit) => ({ kind, planId: null, name: null, priceTzs, durationValue: 1, durationUnit, people: 1 });
+  assert.deepEqual(ok(await svc.month(s)).passes, [standard('daily', 15000, 'days'), standard('weekly', 50000, 'weeks'), standard('monthly', 150000, 'months'),
+    { kind: 'custom', planId: custom, name: 'Siku 10', priceTzs: 90000, durationValue: 10, durationUnit: 'days', people: 1 },
+    { kind: 'custom', planId: family, name: 'Familia', priceTzs: 200000, durationValue: 2, durationUnit: 'weeks', people: 4 }]);
+  const pass = async (p, extra) => { const r = ok(await add(s, sold(p, extra))); return [r.entry.amountTzs, r.entry.pass.kind, r.entry.pass.name, r.entry.pass.unitPriceTzs, r.membershipEndsAt.slice(0, 10)]; };
+  assert.deepEqual(await pass({ kind: 'daily' }), [15000, 'daily', null, 15000, '2027-01-11']);
+  assert.deepEqual(await pass({ kind: 'weekly' }), [50000, 'weekly', null, 50000, '2027-01-17']);
+  assert.deepEqual(await pass({ kind: 'monthly' }, { amountTzs: 140000 }), [140000, 'monthly', null, 150000, '2027-02-10'], 'a discount: what was really paid');
+  assert.deepEqual(await pass({ kind: 'custom', planId: custom, name: 'Jina la uongo', unitPriceTzs: 1, durationValue: 700 }), [90000, 'custom', 'Siku 10', 90000, '2027-01-20'], 'never the price or the length the app sends');
+  assert.deepEqual(await pass({ kind: 'other', name: 'Pass ya wanafunzi', durationValue: 3, durationUnit: 'weeks' }, { amountTzs: 30000 }), [30000, 'other', 'Pass ya wanafunzi', null, '2027-01-31']);
   const month = ok(await svc.month(s));
-  assert.deepEqual(month.in.recorded, [{ category: 'pass', totalTzs: 585000, count: 5 }]);
+  assert.deepEqual([month.in.recorded, month.in.desk, month.in.totalTzs], [[{ category: 'pass', totalTzs: 325000, count: 5 }], { totalTzs: 0, count: 0 }, 325000], 'counted once: here, not again as a desk payment');
 });
 
 test('GCB-04 a pass the gym does not sell is refused, and so is another gym\'s', async () => {
@@ -110,9 +125,11 @@ test('GCB-04 a pass the gym does not sell is refused, and so is another gym\'s',
   customOn = true;
   no(await add(s, sold({ kind: 'yearly' })), 'invalid_field', 400, { field: 'pass' });
   no(await add(s, sold(undefined)), 'invalid_field', 400, { field: 'pass' });
-  no(await add(s, sold({ kind: 'daily', quantity: 0 })), 'invalid_field', 400, { field: 'pass.quantity', max: 1000 });
-  no(await add(s, sold({ kind: 'other', name: 'x' }, { amountTzs: 5000 })), 'invalid_field', 400, { field: 'pass.name' });
-  no(await add(s, sold({ kind: 'other', name: 'Bila bei' })), 'invalid_field', 400, { field: 'amountTzs', max: 1_000_000_000 });
+  const loose = { kind: 'other', name: 'Ya wanafunzi', durationValue: 2, durationUnit: 'weeks' };
+  no(await add(s, sold({ ...loose, name: 'x' }, { amountTzs: 5000 })), 'invalid_field', 400, { field: 'pass.name' });
+  no(await add(s, sold({ ...loose, durationUnit: 'years' }, { amountTzs: 5000 })), 'invalid_field', 400, { field: 'pass.durationUnit' });
+  no(await add(s, sold({ ...loose, durationValue: 105 }, { amountTzs: 5000 })), 'invalid_field', 400, { field: 'pass.durationValue', max: 104 });
+  no(await add(s, sold(loose)), 'invalid_field', 400, { field: 'amountTzs', max: 1_000_000_000 });
 });
 
 test('GCB-04b a gym that sells only its own passes is not offered day, week and month', async () => {
@@ -124,17 +141,123 @@ test('GCB-04b a gym that sells only its own passes is not offered day, week and 
   } finally { if (before === undefined) delete process.env.GYM_CUSTOM_PASSES; else process.env.GYM_CUSTOM_PASSES = before; }
 });
 
-test('GCB-05 correcting a sale keeps the price of that day, also after the rate card changed or the pass stopped', async () => {
-  const s = await setup(); const custom = await plan(s.gymId, 'Siku 10', 90000);
-  const daily = ok(await add(s, sold({ kind: 'daily', quantity: 3 }))).entry; const mine = ok(await add(s, sold({ kind: 'custom', planId: custom }))).entry;
+test('GCB-05 correcting a sale changes what was paid, on the payment too, and never the pass, the member or the day', async () => {
+  const s = await setup(); const e = ok(await add(s, sold({ kind: 'weekly' }))).entry;
   clock = '2027-01-15T10:00:00+03:00';
-  await db('Gym').where({ id: s.gymId }).update({ ratePerDay: 20000 }); await db('GymPassPlan').where({ id: custom }).update({ status: 'inactive', priceTzs: 99000 });
-  const fixed = ok(await svc.correct({ ...s, id: daily.id, body: sold({ kind: 'daily', quantity: 2 }) })).entry;
-  assert.deepEqual([fixed.amountTzs, fixed.pass.unitPriceTzs, fixed.changed], [30000, 15000, true]);
-  assert.equal(ok(await svc.correct({ ...s, id: mine.id, body: sold({ kind: 'custom', planId: custom, quantity: 2 }) })).entry.amountTzs, 180000);
-  assert.equal(ok(await add(s, sold({ kind: 'daily' }))).entry.amountTzs, 20000, 'a new sale takes the new price');
-  const drinks = ok(await svc.correct({ ...s, id: daily.id, body: { category: 'drinks', amountTzs: 8000, onDate: '2027-01-11', method: 'cash' } })).entry;
-  assert.deepEqual([drinks.category, drinks.pass, drinks.onDate], ['drinks', null, '2027-01-11']);
+  await db('Gym').where({ id: s.gymId }).update({ ratePerWeek: 70000 });
+  const fixed = ok(await svc.correct({ ...s, id: e.id, body: { amountTzs: 45000, method: 'bank', note: 'Punguzo', category: 'drinks', onDate: '2027-01-02', pass: { kind: 'monthly' }, member: someone() } })).entry;
+  assert.deepEqual([fixed.amountTzs, fixed.method, fixed.note, fixed.category, fixed.onDate, fixed.pass, fixed.member, fixed.changed], [45000, 'bank', 'Punguzo', 'pass', '2027-01-10', e.pass, e.member, true]);
+  const pay = await db('PaymentRequest').where({ memberId: e.member.id }).first();
+  assert.deepEqual([pay.amountTzs, pay.status, pay.provider], [45000, 'approved', 'admin_manual']);
+  const drink = ok(await add(s, { direction: 'in', category: 'drinks', amountTzs: 8000, onDate: '2027-01-11', method: 'cash' })).entry;
+  no(await svc.correct({ ...s, id: drink.id, body: sold({ kind: 'daily' }) }), 'invalid_field', 400, { field: 'category' });
+});
+
+// ── who a pass is sold to ───────────────────────────────────────────────────
+
+test('GCB-12 a pass is never sold to nobody', async () => {
+  const s = await setup(); const pass = { kind: 'daily' };
+  for (const member of [undefined, null, 'Asha', { id: '' }]) no(await add(s, sold(pass, { member })), 'invalid_field', 400, { field: 'member' });
+  no(await add(s, sold(pass, { member: { phone: phone() } })), 'invalid_field', 400, { field: 'member.name' });
+  for (const contact of [{}, { phone: '12' }, { email: 'asha' }, { phone: phone(), email: 'a@example.com' }]) no(await add(s, sold(pass, { member: { name: 'Asha', ...contact } })), 'invalid_field', 400, { field: 'member.contact' });
+  assert.deepEqual(readBuyer({ name: ' Asha  Mfano ', phone: '0712 345 678' }).buyer, { name: 'Asha Mfano', phone: '+255712345678' });
+  const stranger = await person('member'); const other = await setup(); const theirs = ok(await add(other, sold(pass))).entry.member.id;
+  for (const id of [stranger.id, theirs, s.owner.id, 'usr_none']) no(await add(s, sold(pass, { member: { id } })), 'not_your_member', 403);
+  assert.equal(ok(await svc.month(s)).entries.length, 0);
+});
+
+test('GCB-13 someone new becomes a member who can scan, with one payment, however often it is sent', async () => {
+  const s = await setup(); const body = { clientRef: ref(), ...sold({ kind: 'weekly' }, { onDate: '2027-01-15' }) };
+  const all = await Promise.all([1, 2].map(() => svc.add({ ...s, body }))); all.push(await svc.add({ ...s, body }));
+  assert.deepEqual([new Set(all.map(r => ok(r).entry.id)).size, all.filter(r => !r.already).length], [1, 1]);
+  const { member } = all[0].entry;
+  assert.deepEqual([member.name, member.state], ['Asha Mfano', 'member']);
+  assert.deepEqual(await membership(member.id), [['active', '2027-01-22']]);
+  assert.equal((await db('PaymentRequest').where({ memberId: member.id })).length, 1);
+  assert.deepEqual(activated, [member.id], 'reminders and welcome messages start as for any member');
+  const list = await memberManagement.listMembers({ owner: s.owner, query: { search: 'asha' } });
+  assert.deepEqual(list.members.map(m => [m.id, m.memberType, m.phone]), [[member.id, 'direct', body.member.phone]]);
+  no(await add(s, sold({ kind: 'daily' }, { member: { name: 'Asha tena', phone: body.member.phone } })), 'already_a_member', 409);
+});
+
+test('GCB-14 a member\'s days are never lost: a pass sold early is added to the end', async () => {
+  const s = await setup(); const id = ok(await add(s, sold({ kind: 'monthly' }))).entry.member.id;
+  const sell = (pass, extra = {}) => add(s, sold(pass, { member: { id }, onDate: '2027-01-15', ...extra }));
+  ok(await sell({ kind: 'weekly' }));
+  assert.deepEqual(await membership(id), [['active', '2027-02-17']]);
+  clock = '2027-03-10T09:00:00+03:00'; // ended weeks ago: it starts again on the day it was sold
+  ok(await sell({ kind: 'daily' }, { onDate: '2027-03-10' }));
+  assert.deepEqual(await membership(id), [['active', '2027-03-11']]);
+  await db('User').where({ id }).update({ accountStatus: 'suspended' });
+  no(await sell({ kind: 'daily' }, { onDate: '2027-03-10' }), 'member_suspended', 409);
+});
+
+test('GCB-14b a pass bought in the app is not touched: the new one waits for it to end', async () => {
+  const s = await setup(); const m = await person('member'); const purchaseId = uid('gpp'); made.purchases.push(purchaseId);
+  await db('GymPassPurchase').insert({ id: purchaseId, gymId: s.gymId, purchaserId: m.id, status: 'active', snapshot: '{}' });
+  const own = { id: uid('sub'), memberId: m.id, type: 'direct_sub', status: 'active', homeGymId: s.gymId, startedAt: '2027-01-05T00:00:00Z', cycleStartedAt: '2027-01-05T00:00:00Z', renewsAt: '2027-01-25T00:00:00Z', expiresAt: '2027-01-25T00:00:00Z', createdAt: at(), passPurchaseId: purchaseId };
+  await db('Subscription').insert(own);
+  ok(await add(s, sold({ kind: 'weekly' }, { member: { id: m.id } })));
+  assert.deepEqual(await membership(m.id), [['scheduled', '2027-02-01'], ['active', '2027-01-25']]);
+  assert.deepEqual(activated, [], 'not started yet');
+});
+
+test('GCB-15 removing a sale takes back what it did, unless the membership changed since', async () => {
+  const s = await setup(); const sell = (member, pass) => add(s, sold(pass, { member, onDate: '2027-01-15' }));
+  const first = ok(await sell(someone(), { kind: 'weekly' })).entry; const id = first.member.id;
+  const second = ok(await sell({ id }, { kind: 'monthly' })).entry;
+  assert.deepEqual(await membership(id), [['active', '2027-02-22']]);
+  assert.equal(ok(await svc.remove({ ...s, id: second.id })).membership, 'restored');
+  assert.deepEqual(await membership(id), [['active', '2027-01-22']]);
+  assert.equal(ok(await svc.remove({ ...s, id: first.id })).membership, 'ended');
+  assert.deepEqual(await membership(id), [], 'no visit, so nothing is left of it');
+  assert.deepEqual((await db('PaymentRequest').where({ memberId: id })).map(p => p.status), ['cancelled', 'cancelled']);
+  const m = ok(await svc.month(s));
+  assert.deepEqual([m.in.totalTzs, m.entries.length, m.removed.length], [0, 0, 2]);
+
+  const third = ok(await sell(someone(), { kind: 'weekly' })).entry; const later = ok(await sell({ id: third.member.id }, { kind: 'weekly' })).entry;
+  assert.equal(ok(await svc.remove({ ...s, id: third.id })).membership, 'kept', 'another sale is on top of it');
+  await db('Checkin').insert({ id: uid('chk'), memberId: third.member.id, gymId: s.gymId, timestamp: new Date(clock), method: 'gym_scanned', subscriptionType: 'direct_sub', gymTier: 'standard', visitConsumed: true, status: 'valid', subscriptionId: (await db('Subscription').where({ memberId: third.member.id }).first()).id });
+  assert.equal(ok(await svc.remove({ ...s, id: later.id })).membership, 'restored');
+  assert.equal(ok(await svc.remove({ ...s, id: ok(await add(s, { direction: 'in', category: 'drinks', amountTzs: 1, onDate: '2027-01-15', method: 'cash' })).entry.id })).membership, null);
+});
+
+test('GCB-16 with invitations on, someone new is invited: the money counts now, the membership starts when they accept', async () => {
+  invitesOn = true;
+  const s = await setup(); const body = { clientRef: ref(), ...sold({ kind: 'monthly' }, { onDate: '2027-01-15' }) };
+  const r = ok(await svc.add({ ...s, body }));
+  assert.ok(r.invitation.token, 'a link the owner can share');
+  assert.deepEqual([r.entry.member, r.membershipEndsAt], [{ id: null, name: 'Asha Mfano', state: 'invited' }, undefined]);
+  assert.equal(ok(await svc.add({ ...s, body })).already, true);
+  no(await add(s, { ...body, clientRef: ref() }), 'already_invited', 409);
+  ok(await svc.correct({ ...s, id: r.entry.id, body: { amountTzs: 120000, method: 'cash' } }));
+  const inv = () => db('Invitation').where({ id: r.invitation.id }).first();
+  const { payload } = await inv();
+  assert.deepEqual([payload.payment.amountTzs, payload.plan.durationUnit, payload.plan.endDate.slice(0, 10)], [120000, 'M', '2027-02-15']);
+  assert.equal(ok(await svc.month(s)).in.totalTzs, 120000);
+
+  // Accepting makes the payment with the id the sale gave it (identity-i6b covers who may accept).
+  const m = await person('member');
+  await memberManagement.activateDirectMembership({ memberId: m.id, gymId: s.gymId, startDate: payload.plan.startDate, endDate: payload.plan.endDate, paidAmount: payload.payment.amountTzs, paidAt: payload.payment.paidAt, paymentId: payload.payment.id });
+  await db('Invitation').where({ id: r.invitation.id }).update({ status: 'accepted' });
+  const month = ok(await svc.month(s));
+  assert.deepEqual([month.in.totalTzs, month.in.desk.count, month.entries[0].member.id, month.entries[0].member.state], [120000, 0, m.id, 'member'], 'still counted once');
+  assert.equal(ok(await svc.remove({ ...s, id: r.entry.id })).membership, 'ended');
+
+  const open = ok(await add(s, sold({ kind: 'daily' })));
+  assert.equal(ok(await svc.remove({ ...s, id: open.entry.id })).membership, 'not_started');
+  assert.equal((await db('Invitation').where({ id: open.invitation.id }).first()).status, 'cancelled');
+  const lapsed = ok(await add(s, sold({ kind: 'daily' })));
+  await db('Invitation').where({ id: lapsed.invitation.id }).update({ status: 'expired' });
+  assert.equal(ok(await svc.month(s)).entries[0].member.state, 'lapsed');
+  ok(await svc.remove({ ...s, id: lapsed.entry.id }));
+  assert.equal((await db('Invitation').where({ id: lapsed.invitation.id }).first()).payload.resolution.type, 'refunded', 'the gym is not asked about it again');
+});
+
+test('GCB-17 a gym that may not sell now sells no pass here either', async () => {
+  const s = await setup({ status: 'suspended' });
+  const r = await add(s, sold({ kind: 'daily' }));
+  assert.deepEqual([r.error, r.status], ['gym_not_available', 409]);
 });
 
 // ── the month ───────────────────────────────────────────────────────────────
@@ -178,7 +301,7 @@ test('GCB-07 a live statement waits while it is approved and counts once it is p
   const s = await setup(); const undo = Symbol('undo');
   // A paid statement can never be deleted, so this one is never committed.
   await db.transaction(async (trx) => {
-    const book = createGymCashBookService({ db: trx, enabled: () => true, now: () => new Date(clock) });
+    const book = createGymCashBookService({ db: trx, passSales, enabled: () => true, now: () => new Date(clock) });
     const read = async () => { const m = ok(await book.month(s)); return [m.in.fitflexPaidTzs, m.waitingTzs]; };
     const make = async (mode, period, tzs) => {
       const runId = uid('run'); const id = uid('gs'); const [periodStartDate, periodEndDate] = period;
