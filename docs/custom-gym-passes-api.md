@@ -68,6 +68,24 @@ moment the payment is **approved**, not from the request.
 * A payment that is rejected / cancelled / put back to pending stops access (purchase `cancelled` / `pending_payment`,
   child subscriptions `cancelled`); approving it again re-activates the same rows.
 
+## Rate card: standard plans, own passes, or both
+
+Any gym may design its own passes: there is no eligibility rule, no approval and no extra charge in the code. A gym sells
+its daily / weekly / monthly plans **and** its own passes, unless its owner chose **own passes only**
+(`Gym.ownPassesOnly`, sent on `PUT /owner/gyms/:gymId`, `POST /owner/gyms` and per gym on `POST /gym-owner/register`;
+default `false`). Then:
+
+* `POST /subscriptions` for a standard plan answers `400 plan_not_offered`, and a trainer is not offered the member plans.
+* The public gym (`GET /gyms`, `/gyms/:id`, discovery) has `ownPassesOnly: true` and its three rates read `0`, so an
+  older app offers no standard plan. The public gym page lists no standard plan either.
+* Plans already bought run to their end.
+* The stored rates are kept: switching back offers the same plans at the same prices.
+* **The day price is still needed.** It is what a FitFlex Pass visit is valued at (gym level, settlement, company
+  visits) and what the partner's rate card check looks at. Nobody can buy it. Settlement's draft rate cards also need a
+  weekly and a monthly price: a gym without them is listed as `retail_rates_missing`, as before, and staff enter its card.
+
+With `GYM_CUSTOM_PASSES` off the choice has no effect (the gym would sell nothing) and the standard plans are on sale.
+
 ## Privacy and abuse limits
 
 * **Nobody learns whether a typed contact has an account.** A person the buyer attached reads `status: "invited"` (and no name) in
