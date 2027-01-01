@@ -113,8 +113,8 @@ test('LN-04 the details staff save: digits, a name, and a lasting TANQR or none'
   for (const [input, field] of [[{ accountName: 'FitFlex' }, 'lipaNamba'], [{ lipaNamba: 'M-PESA', accountName: 'FitFlex' }, 'lipaNamba'], [{ lipaNamba: NUMBER }, 'accountName'], [{ lipaNamba: NUMBER, accountName: 'FitFlex', qr: 'https://example.com' }, 'qr'], [{ lipaNamba: NUMBER, accountName: 'FitFlex', qr: paymentQr('12') }, 'qr'], ['5123456', 'manualPayment']]) {
     assert.equal(validateLipaNambaSettings(input).field, field, JSON.stringify(input));
   }
-  // Like every payment setting, it needs a reason.
-  assert.ok((await settingsService.adminUpdate({ body: { manualPayment: null }, actorId: STAFF.sub })).error);
+  // It always needs a reason: members' money goes there.
+  assert.equal((await settingsService.adminUpdate({ body: { manualPayment: null }, actorId: STAFF.sub })).error, 'reason_required');
   assert.equal(settingsService.adminGet().manualPayment.lipaNamba, NUMBER);
 });
 
