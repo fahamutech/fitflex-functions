@@ -607,6 +607,15 @@ export function eventsFavouritesOn() {
   return eventsModuleOn() && on('EVENTS_FAVOURITES');
 }
 
+/**
+ * Events beyond running races (docs/events-more-types.md): meet-up, indoor cycling, group workout, jogging and walks, cycling,
+ * hiking, and copying an event. Off by default; needs EVENTS_MODULE. While off an organizer cannot choose an added type, the
+ * options probe does not mention them and no public list returns one.
+ */
+export function eventsMoreTypesOn() {
+  return eventsModuleOn() && on('EVENTS_MORE_TYPES');
+}
+
 /** S3 (read here for the options probe only): member registration. Needs EVENTS_MODULE too. */
 export function eventsRegistrationOn() {
   return eventsModuleOn() && on('EVENTS_REGISTRATION');
@@ -672,6 +681,12 @@ export function eventAutoCompleteGraceHours() {
 /** The route guard every events route but GET /events/options uses: 404 feature_disabled while the module is off. */
 export function requireEventsModule(req, res, next) {
   if (!eventsModuleOn()) return res.status(404).json({ error: 'feature_disabled' });
+  next();
+}
+
+/** Copying an event: 404 feature_disabled unless EVENTS_MORE_TYPES (with EVENTS_MODULE) is on. */
+export function requireEventsMoreTypes(req, res, next) {
+  if (!eventsMoreTypesOn()) return res.status(404).json({ error: 'feature_disabled' });
   next();
 }
 
@@ -1015,6 +1030,47 @@ export const gymDemandOn = () => gymDirectoryOn() && on('GYM_DIRECTORY_PUBLIC') 
  * GYM_DIRECTORY too. Off: 404 feature_disabled.
  */
 export const gymImportOn = () => gymDirectoryOn() && on('GYM_IMPORT');
+
+/**
+ * Every FitFlex Pass opens every gym level, with fewer visits at the higher ones (PASS_ALL_GYMS; docs/pass-all-gyms.md).
+ * A tier follows it only when its Settings row also has `allGyms`. Off, or without that setting: a pass opens the levels
+ * its gymAccess covers and every visit counts once, as before.
+ */
+export const passAllGymsOn = () => on('PASS_ALL_GYMS');
+
+/**
+ * A gym's own payment QR also checks members in (GYM_PAYMENT_QR; docs/gym-payment-qr.md): staff link it once, and a member
+ * who scans it confirms the gym and checks in. Off: the admin routes answer 404 feature_disabled and a scanned payment QR is
+ * refused as before (invalid_gym_qr).
+ */
+export const gymPaymentQrOn = () => on('GYM_PAYMENT_QR');
+
+/**
+ * Members may pay FitFlex's own Lipa Namba by hand and send the SMS, a receipt or the transaction ID; staff check it and
+ * approve (LIPA_NAMBA_PAYMENTS; docs/lipa-namba-payments.md). Needs the Lipa Namba in Settings too. Meant for the time
+ * before AzamPay is live. Off: GET /payments/options has no `lipaNamba` block and the member's routes answer 404 feature_disabled.
+ */
+export const lipaNambaPaymentsOn = () => on('LIPA_NAMBA_PAYMENTS');
+
+/**
+ * A gym owner's own book of money in and out (GYM_CASH_BOOK; docs/gym-cash-book.md). Off: every route answers
+ * 404 feature_disabled and nothing else reads or writes the book.
+ */
+export const gymCashBookOn = () => on('GYM_CASH_BOOK');
+
+/**
+ * Shop orders collected at a gym (GYM_PARCELS; docs/gym-parcels.md): the gym takes the parcel in, the buyer shows a code and
+ * the gym hands it over. Off: every route answers 404 feature_disabled, and sellers mark pickup orders ready and delivered
+ * themselves, as before.
+ */
+export const gymParcelsOn = () => on('GYM_PARCELS');
+
+/**
+ * A member sends their own recorded runs to their own Strava (STRAVA_SEND; docs/strava-send.md). Off: every route
+ * answers 404 feature_disabled and nothing is ever sent to Strava. The routes are also off while a Strava setting is
+ * missing (stravaConfig in strava.mjs).
+ */
+export const stravaSendOn = () => on('STRAVA_SEND');
 
 /**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo

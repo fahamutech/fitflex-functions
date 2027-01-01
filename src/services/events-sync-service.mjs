@@ -181,7 +181,7 @@ export function createEventsSyncService({ db, now = () => new Date(), feedLagSec
     ]);
     const items = slice.map(e => ({
       id: e.id, title: e.title, slug: e.slug, status: e.status, startsAt: iso(e.startsAt), endsAt: iso(e.endsAt), timezone: e.timezone,
-      categories: cats.filter(x => x.eventId === e.id).map(x => ({ id: x.id, name: x.name, distanceM: Number(x.distanceMeters) })),
+      categories: cats.filter(x => x.eventId === e.id).map(x => ({ id: x.id, name: x.name, distanceM: x.distanceMeters === null ? null : Number(x.distanceMeters) })),
       collectionPoints: points.filter(x => x.eventId === e.id).map(x => ({ id: x.id, name: x.name })),
     }));
     const last = slice[slice.length - 1];

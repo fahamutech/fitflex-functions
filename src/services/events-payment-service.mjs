@@ -19,6 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import { storeRefusal } from '../infra/event-store-pg.mjs';
 import { billingRecipients } from '../infra/event-money-store-pg.mjs';
+import { categoryShortfall } from '../infra/event-category-capacity.mjs';
 import {
   canonicalFingerprint, IDEMPOTENCY_KEY_RE, localTimeIn, localHourMinuteIn,
 } from '../shared/events-participants.mjs';
@@ -36,6 +37,7 @@ import {
 } from '../shared/events-config.mjs';
 import { eventsApproverGateOpen, eventsKitOpsOn } from '../shared/feature-flags.mjs';
 import { kitStateOf, scanningOf, participantKitState } from '../shared/events-kit-view.mjs';
+import { isDoorCheckIn } from '../shared/events-types.mjs';
 import { ORG_BILLING_ROLES } from './events-roster-service.mjs';
 
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
@@ -695,6 +697,9 @@ export function createEventsPaymentService({
         const t = await db('EventTicketType').where({ id: l.ticketTypeId }).first('capacity', 'sold', 'held');
         if (!t || Number(t.capacity) - Number(t.sold) - Number(t.held) < l.quantity) return 'would_refund';
       }
+      const own = await db('EventOrderLine as l').join('EventTicketType as t', 't.id', 'l.ticketTypeId').join('EventCategory as c', 'c.id', 't.categoryId')
+        .where('l.orderId', order.id).whereNotNull('c.capacity').select('l.ticketTypeId', 'l.quantity', 't.categoryId', 'c.capacity');
+      if (await categoryShortfall(db, new Map(own.map(l => [l.categoryId, Number(l.capacity)])), own)) return 'would_refund';
       return 'would_rehold';
     }
     if (order.status === 'awaiting_payment' && eventGone) return 'would_refund';
@@ -907,9 +912,9 @@ export function createEventsPaymentService({
       const tt = names.tickets.get(r.ticketTypeId);
       items.push({
         registrationId: r.id, ticketId: t.id, displayCode: t.displayCode ?? null, state: t.status === 'active' ? 'active' : 'revoked',
-        event: R().summaryOf(j), category: c ? { name: c.name, distanceM: Number(c.distanceMeters), startsAt: iso(c.startTime) } : null, ticketType: tt ? { name: tt.name } : null,
+        event: R().summaryOf(j), category: c ? { name: c.name, distanceM: c.distanceMeters === null ? null : Number(c.distanceMeters), startsAt: iso(c.startTime) } : null, ticketType: tt ? { name: tt.name } : null,
         participant: { firstName: r.firstName, lastName: r.lastName }, relation: relationOf(r, userId), orderReference: orders.get(r.orderId) ?? null, issuedAt: iso(t.issuedAt),
-        ...(eventsKitOpsOn() ? { kit: { state: participantKitState(kitStateOf({ reg: r, hasActiveTicket: t.status === 'active', event: j.event })) }, bibNumber: r.bibNumber ?? null } : { kit: { state: r.kitStatus === 'exception' ? 'not_ready' : r.kitStatus } }),
+        ...(eventsKitOpsOn() ? { kit: { state: participantKitState(kitStateOf({ reg: r, hasActiveTicket: t.status === 'active', event: j.event })) }, bibNumber: r.bibNumber ?? null, ...(isDoorCheckIn(j.event) ? { doorCheckIn: true } : {}) } : { kit: { state: r.kitStatus === 'exception' ? 'not_ready' : r.kitStatus } }),
       });
     }
     // Soonest event first; revoked after; past last.
@@ -936,7 +941,7 @@ export function createEventsPaymentService({
       id: p.id, name: p.name, address: p.address ?? null, lat: p.lat == null ? null : Number(p.lat), lng: p.lng == null ? null : Number(p.lng),
       windows: Array.isArray(p.openingWindows) ? p.openingWindows : [], instructions: { en: p.instructions?.en ?? null, sw: p.instructions?.sw ?? null },
     }));
-    return { scanning: scanningOf(j.event, true), kit, bibNumber: reg.bibNumber ?? null, collectionPoints: points };
+    return { scanning: scanningOf(j.event, true), kit, bibNumber: reg.bibNumber ?? null, collectionPoints: points, ...(isDoorCheckIn(j.event) ? { doorCheckIn: true } : {}) };
   }
 
   async function ticketBody(reg, ticket, userId) {
@@ -956,7 +961,7 @@ export function createEventsPaymentService({
     return {
       ticket: { id: ticket.id, displayCode: ticket.displayCode ?? displayCodeOf(ticket.id, reg.id), state: 'active', issuedAt: iso(ticket.issuedAt), rotatedAt: iso(ticket.rotatedAt) },
       token, qrPayload: qrPayloadOf(token), event: R().summaryOf(j), ticketType: names.tickets.get(reg.ticketTypeId) ? { id: reg.ticketTypeId, name: names.tickets.get(reg.ticketTypeId).name } : null,
-      category: c ? { id: c.id, name: c.name, distanceM: Number(c.distanceMeters), startsAt: iso(c.startTime) } : null,
+      category: c ? { id: c.id, name: c.name, distanceM: c.distanceMeters === null ? null : Number(c.distanceMeters), startsAt: iso(c.startTime) } : null,
       participant: { firstName: reg.firstName, lastName: reg.lastName }, relation: relationOf(reg, userId),
       ...(await kitFields(reg, ticket, j)),
     };

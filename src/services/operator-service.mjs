@@ -6,12 +6,14 @@ import { withoutDirectoryFields } from '../shared/gym-state.mjs';
 import { GYM_PURPOSES, LEGACY_GYM_GATE, gymRefusal } from '../shared/gym-eligibility.mjs';
 import { resolveOperatorGymSelection, operatorGymIds } from '../shared/operator-gym-selection.mjs';
 import { CHECKIN_STATUS, publicCheckin } from '../shared/checkin-status.mjs';
-import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
+import { validateCheckIn, pickSubscriptionForGym, validateTrainerHomeEntry, fundedBySubscription, passPlanFor, visitNeedsVerifiedGym, CHECKIN_FAILURE } from '../shared/check-in-rules.mjs';
 import { issue as issueQr, verify as verifyQrToken, issueGymQr, verifyGymQr } from '../auth/qr-token.mjs';
+import { looksLikePaymentQr } from '../shared/payment-qr.mjs';
 import { extractQrPayload } from './web-gym-profile-service.mjs';
 import { gymCustomPassesOn } from '../shared/feature-flags.mjs';
 import { effectiveSubscriptionStatus } from '../shared/subscription-status.mjs';
 import { daysLeft } from '../shared/member-status.mjs';
+import { cycleUsageOf, higherLevelDrops, passLevelOf, passVisitSummary } from '../shared/pass-visits.mjs';
 
 function sameEatDate(a, b) {
   const fmt = new Intl.DateTimeFormat('en-CA', {
@@ -34,6 +36,9 @@ export function createOperatorService({
   accountSuspended = async (user) => user?.accountStatus === 'suspended',
   // May this gym take a visit / print its entrance QR now? (R-05) Same gate as the check-in.
   gymGate = LEGACY_GYM_GATE,
+  // Payment QRs staff linked to a gym (GYM_PAYMENT_QR): { find(scannedText) → { gymId, id } | null }, and the switch.
+  paymentQrs = null,
+  paymentQrOn = () => false,
 }) {
   // B2B lookups must never break scanning: on any error, behave as before.
   const sponsored = async (fn) => {
@@ -91,6 +96,7 @@ export function createOperatorService({
     let reason = 'no_active_pass';
     let visitsUsed = 0;
     let visitCap = null;
+    let everyGym = {};   // PASS_ALL_GYMS: { passVisits, passLevel, drops }
     if (gymSelection.requiresGymSelection) {
       reason = 'select_gym';
     } else if (!gym) {
@@ -119,17 +125,27 @@ export function createOperatorService({
       const since = +new Date(sub.cycleStartedAt);
       const own = fundedBySubscription(sub);
       const allCheckins = await checkins.filterAsync(c => c.memberId === member.id && c.visitConsumed && c.status !== CHECKIN_STATUS.VOIDED && +new Date(c.timestamp) >= since && own(c));
-      visitsUsed = allCheckins.length;
+      const cycleUsage = cycleUsageOf(allCheckins);
+      const tierConfig = settingsService.getTierConfig(sub.tier);
+      visitsUsed = cycleUsage.visitsUsedInCycle;
       visitCap = settingsService.visitCapForTier(sub.tier);
+      const plan = passPlanFor(sub, tierConfig);
+      const passLevel = plan ? passLevelOf(gym) : null;
+      if (passLevel) {
+        const passVisits = passVisitSummary(plan, cycleUsage);
+        everyGym = { passVisits, passLevel, drops: higherLevelDrops(passVisits, passLevel) };
+        // Older scanners show visitCap - visitsUsed: the visits left at THIS gym.
+        visitCap = visitsUsed + passVisits.levels.find(l => l.level === passLevel).left;
+      }
       const now = new Date();
       const allTodaysCheckins = await checkins.filterAsync(c => c.memberId === member.id && sameEatDate(c.timestamp, now) && c.status !== CHECKIN_STATUS.VOIDED && own(c));
       const validation = validateCheckIn({
         subscription: sub,
         gym,
         todaysCheckins: allTodaysCheckins,
-        cycleUsage: { visitsUsedInCycle: visitsUsed },
+        cycleUsage,
         now,
-        tierConfig: settingsService.getTierConfig(sub.tier),
+        tierConfig,
       });
       if (validation.ok) {
         eligible = true;
@@ -152,6 +168,7 @@ export function createOperatorService({
         reason,
         visitsUsed,
         visitCap,
+        ...everyGym,
       },
     };
   }
@@ -368,19 +385,48 @@ export function createOperatorService({
   /**
    * Member-scans-gym mode (Tech Brief §5): the member scans the static QR
    * posted at the entrance. Same BL-012 validation and logging as a staff
-   * scan, recorded as method 'member_scanned'.
+   * scan, recorded as method 'member_scanned'. With `preview`, nothing is
+   * recorded: only what the visit would do (check-in-service probe).
    */
-  async function memberScanGym({ memberId, gymQr }) {
+  async function memberScanGym({ memberId, gymQr, preview = false, confirmGymId = null }) {
+    if (paymentQrOn() && looksLikePaymentQr(gymQr)) return memberScanPaymentQr({ memberId, qr: gymQr, preview, confirmGymId });
     // The signed payload itself (printed before) or the https URL carrying it as ?q= (web QR). Old codes keep working.
     const claim = verifyGymQr(extractQrPayload(gymQr));
     if (!claim) return { status: 400, body: { ok: false, failure: 'invalid_gym_qr' } };
     const gym = gyms.find(g => g.id === claim.gymId);
     if (!gym) return { status: 404, body: { ok: false, failure: 'gym_not_found' } };
-    const performed = await checkInService.perform({ memberId, gymId: gym.id, method: 'member_scanned' });
+    return preview ? previewVisit({ memberId, gym }) : recordVisit({ memberId, gym });
+  }
+
+  const shortGym = gym => ({ id: gym.id, name: gym.name, tier: gym.tier });
+
+  async function previewVisit({ memberId, gym, extra = {} }) {
+    const seen = await checkInService.probe({ memberId, gymId: gym.id });
+    return { status: seen.ok ? 200 : 409, body: { ...seen, preview: true, gym: { ...shortGym(gym), ...extra } } };
+  }
+
+  async function recordVisit({ memberId, gym, meta }) {
+    const performed = await checkInService.perform({ memberId, gymId: gym.id, method: 'member_scanned', ...(meta ? { meta } : {}) });
     // An idempotent repeat can return a web check-in row: strip its bookkeeping like every other response.
     const result = performed.checkin ? { ...performed, checkin: publicCheckin(performed.checkin) } : performed;
-    if (!result.ok) return { status: 409, body: { ...result, gym: { id: gym.id, name: gym.name, tier: gym.tier } } };
-    return { status: 200, body: { ...result, gym: { id: gym.id, name: gym.name, tier: gym.tier } } };
+    return { status: result.ok ? 200 : 409, body: { ...result, gym: shortGym(gym) } };
+  }
+
+  /**
+   * GYM_PAYMENT_QR: the member scanned the payment QR on the gym's counter. It says which gym it was linked to, not where
+   * the member is, and it can be moved or copied, so a visit is recorded only for a gym the member has seen and named back:
+   * preview first ({ gym with its place }), then the same scan with confirmGymId. Every check-in rule stays the same.
+   */
+  async function memberScanPaymentQr({ memberId, qr, preview, confirmGymId }) {
+    const link = await paymentQrs.find(qr);
+    const gym = link && ((await gyms.findByIdAsync?.(link.gymId)) || gyms.find(g => g.id === link.gymId));
+    if (!gym) return { status: 404, body: { ok: false, failure: 'payment_qr_unknown' } };
+    if (preview) {
+      const lat = Number.parseFloat(gym.coordinates?.lat); const lng = Number.parseFloat(gym.coordinates?.lng);
+      return previewVisit({ memberId, gym, extra: { location: gym.location ?? null, coordinates: Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null } });
+    }
+    if (confirmGymId !== gym.id) return { status: 409, body: { ok: false, failure: 'confirm_gym', gym: shortGym(gym) } };
+    return recordVisit({ memberId, gym, meta: { clientMeta: { channel: 'app', code: 'payment_qr', paymentQrId: link.id } } });
   }
 
   /** The printable entrance QR for a gym the operator manages (or any gym, for admins). */

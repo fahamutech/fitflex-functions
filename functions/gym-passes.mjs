@@ -86,7 +86,7 @@ export const gymPassPurchase = {
 
 export const gymPassCancelPurchase = {
   created, method: 'post', path: '/me/gym-pass-purchases/:purchaseId/cancel',
-  description: `Member: withdraw a pass that is still waiting for payment (the payment request is cancelled with it). → { purchase }. 404 not_found; 409 not_cancellable | payment_in_progress. ${FLAG}`,
+  description: `Member: withdraw a pass that is still waiting for payment (the payment request is cancelled with it). → { purchase }. 404 not_found; 409 not_cancellable | payment_in_progress | manual_payment_submitted (a proof of payment is waiting for staff). ${FLAG}`,
   onGuard: memberGuard('post'),
   onRequest: async (req, res) => send(res, await gymPassService.cancelPurchase({ memberId: req.user.sub, purchaseId: req.params.purchaseId })),
 };

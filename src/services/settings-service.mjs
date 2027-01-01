@@ -8,6 +8,9 @@ import { randomUUID } from 'node:crypto';
 import { defaultSubscriptionTiers } from '../shared/default-subscription-tiers.mjs';
 import { PASS_GYM_ACCESS } from '../shared/check-in-rules.mjs';
 import { checkReason } from '../shared/admin-reason.mjs';
+import { passAllGymsOn } from '../shared/feature-flags.mjs';
+import { validateLipaNambaSettings } from '../shared/lipa-namba.mjs';
+import { PASS_BUDGET_MAX, PASS_BUDGET_MIN, PASS_MAX_VISITS_LIMIT, passPlanOf, visitsByLevel } from '../shared/pass-visits.mjs';
 
 const DEFAULT_SPECIALTIES = [
   'Yoga', 'Cardio', 'Aerobics', 'Weight Loss', 'Muscle Gain', 'Dance',
@@ -16,7 +19,9 @@ const DEFAULT_SPECIALTIES = [
   'Kickboxing', 'Calisthenics', 'Martial Arts',
 ];
 
-export function createSettingsService({ platformSettings, auditLog, tierHolders = async () => 0, transaction = null }) {
+export function createSettingsService({ platformSettings, auditLog, tierHolders = async () => 0, transaction = null,
+  // PASS_ALL_GYMS: passes with an `allGyms` setting open every gym level (shared/pass-visits.mjs).
+  allGymsOn = passAllGymsOn }) {
   function ensureDefaultSettings() {
     const existing = platformSettings.find(s => s.id === 'platform');
     if (existing) return existing;
@@ -63,7 +68,10 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
     return (settings.subscriptionTiers || []).find(t => t?.key === tierKey) ?? null;
   }
 
-  function normalise(row, tierKey, visitCap) {
+  /** The tier's every-gym plan while PASS_ALL_GYMS is on: null = none, false = set but unusable. */
+  const planOf = (row) => (allGymsOn() ? passPlanOf(row) : null);
+
+  function normalise(row, tierKey, visitCap, plan) {
     const price = Number(row.monthlyPrice);
     return {
       key: tierKey,
@@ -72,6 +80,8 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
       visitCap,
       gymAccess: row.gymAccess,
       multiGymPerDay: tierKey !== 'basic',
+      // Only a FitFlex Pass follows it; a gym's own plan carrying a tier label keeps visitCap and gymAccess.
+      ...(plan ? { allGyms: plan } : {}),
     };
   }
 
@@ -89,7 +99,9 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
     if (!PASS_GYM_ACCESS.includes(row.gymAccess)) return null;
     const visitCap = visitCapOf(row);
     if (visitCap === null) return null;
-    return normalise(row, tierKey, visitCap);
+    const plan = planOf(row);
+    if (plan === false) return null;   // half a setting is not a pass (fail closed)
+    return normalise(row, tierKey, visitCap, plan);
   }
 
   /**
@@ -123,13 +135,19 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
   /** The member-facing catalogue: only tiers that may be sold today. */
   function publicTiers() {
     const settings = ensureDefaultSettings();
-    return (settings.subscriptionTiers || []).filter(t => t?.key && isTierSellable(t.key)).map(t => ({
-      key: t.key,
-      label: t.label,
-      monthlyPrice: t.monthlyPrice,
-      visits: t.visits,
-      gymAccess: t.gymAccess,
-    }));
+    return (settings.subscriptionTiers || []).filter(t => t?.key && isTierSellable(t.key)).map(t => {
+      const plan = planOf(t);
+      const levels = plan ? visitsByLevel(plan) : null;
+      return {
+        key: t.key,
+        label: t.label,
+        monthlyPrice: t.monthlyPrice,
+        // App builds from before PASS_ALL_GYMS read only these two: every gym, and the most visits the pass can give.
+        visits: levels ? Math.max(...levels.map(l => l.visits)) : t.visits,
+        gymAccess: levels ? 'luxury_executive' : t.gymAccess,
+        ...(levels ? { visitsByLevel: levels } : {}),
+      };
+    });
   }
 
   function adminGet() {
@@ -158,6 +176,9 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
       if (row.monthlyPrice === null || row.monthlyPrice === '' || !Number.isInteger(price) || price <= 0) return bad(tier, 'monthlyPrice');
       if (visitCapOf(row) === null) return bad(tier, 'visits', { hint: '-1 for unlimited, or a whole number above 0' });
       if (!PASS_GYM_ACCESS.includes(row.gymAccess)) return bad(tier, 'gymAccess', { allowed: PASS_GYM_ACCESS });
+      if (passPlanOf(row) === false) {
+        return bad(tier, 'allGyms', { hint: `budget ${PASS_BUDGET_MIN} to ${PASS_BUDGET_MAX} and maxVisits 1 to ${PASS_MAX_VISITS_LIMIT}, whole numbers; maxLuxury 1 to ${PASS_MAX_VISITS_LIMIT} or absent` });
+      }
     }
     // Same effect as an empty list: every row switched off (active/enabled false).
     if (rows.every(switchedOff)) return bad(null, 'subscriptionTiers', { reason: 'none_on_sale' });
@@ -185,7 +206,7 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
   }
 
   // Cosmetic settings (trainer specialties) need no reason; pricing, payout and payment settings do.
-  const REASONED_KEYS = ['subscriptionTiers', 'payoutBands', 'paymentPeriodDays', 'payoutModel', 'currency'];
+  const REASONED_KEYS = ['subscriptionTiers', 'payoutBands', 'paymentPeriodDays', 'payoutModel', 'currency', 'manualPayment'];
 
   async function adminUpdate({ body, actorId }) {
     const sensitive = REASONED_KEYS.some(k => body[k] !== undefined);
@@ -197,6 +218,11 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
       const inUse = await tierTakenAway(body.subscriptionTiers);
       if (inUse) return inUse;
     }
+    // The Lipa Namba members pay by hand (LIPA_NAMBA_PAYMENTS). Saved here whether or not the switch is on.
+    const lipaNamba = body.manualPayment === undefined ? null : validateLipaNambaSettings(body.manualPayment);
+    if (lipaNamba?.error) return { ...lipaNamba, status: 400 };
+    // Members' money goes there: who changed it always says why, whatever ADMIN_REASONS_REQUIRED says.
+    if (lipaNamba && !checked.reason) return { error: 'reason_required', status: 400 };
     const current = ensureDefaultSettings();
     const before = { ...current };
     const allowed = ['subscriptionTiers', 'payoutBands', 'paymentPeriodDays', 'payoutModel', 'currency', 'trainerSpecialties'];
@@ -204,6 +230,7 @@ export function createSettingsService({ platformSettings, auditLog, tierHolders 
     for (const k of allowed) {
       if (body[k] !== undefined) updates[k] = body[k];
     }
+    if (lipaNamba) updates.manualPayment = lipaNamba.value;
     updates.updatedAt = new Date().toISOString();
     // One database transaction: the settings change and its audit row commit together or not at all
     // (the in-memory copy changes only after the commit). `transaction` is always wired in production.

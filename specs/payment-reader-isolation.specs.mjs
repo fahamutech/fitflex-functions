@@ -43,6 +43,8 @@ const READERS = {
   'src/services/shop-order-store-memory.mjs': 'by_reference',
   'src/services/tier-holders.mjs': 'by_reference',            // by tier; a partner billing request has none
   'src/services/trainer-booking-service.mjs': 'by_reference',
+  'src/services/gym-cash-book-service.mjs': 'by_reference',     // a gym's sales: JOIN Subscription ON p.subscriptionId / GymPassPurchase ON p.passPurchaseId
+  'src/services/gym-pass-sale-service.mjs': 'by_reference',     // a pass sold in the owner's book: the one payment whose id it made itself
   'src/infra/gym-pass-store-pg.mjs': 'by_reference',
   'src/infra/shop-order-store-pg.mjs': 'by_reference',
   'src/infra/trainer-slot-store-pg.mjs': 'by_reference',
@@ -52,6 +54,7 @@ const READERS = {
   'src/services/trainer-outcome-reconciliation.mjs': 'by_reference', // trainer bookings: JOIN ON b.paymentRequestId
   // The payer's own request by id, then a product allow-list (payableProducts): PARTNER_BILLING is on no list.
   'src/services/mobile-money-service.mjs': 'product_allow_list',
+  'src/services/lipa-namba-service.mjs': 'product_allow_list',   // LIPA_NAMBA_PRODUCTS: a FitFlex Pass and a gym's own plans
   // Member transaction references (R-13): every member product, never a partner billing row (separate namespace).
   // One provider transaction paying two products is refused by the database (payment_reference_cross_product_guard).
   'src/infra/payment-reference-store.mjs': 'helper',

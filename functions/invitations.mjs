@@ -45,7 +45,7 @@ export const gymPeopleLookup = {
   created, method: 'post', path: '/orgs/gym/:gymId/people/lookup',
   description: 'Gym owner or members-scope staff: does this exact phone or email belong to a FitFlex person? Answers { found, maskedName } only, for verified identifiers only. Rate-limited and logged.',
   requestSample: { phone: '0712345678' },
-  responseSample: { found: true, maskedName: 'N**** A*******' },
+  responseSample: { found: true, maskedName: 'Neema A.' },
   onGuard: ownerGuard('POST /orgs/gym/:gymId/people/lookup'),
   onRequest: async (req, res) => {
     const ctx = await gymOwnerContext(req, res);
@@ -135,7 +135,7 @@ export const vendorPeopleLookup = {
   created, method: 'post', path: '/orgs/vendor/:vendorId/people/lookup',
   description: 'Vendor: does this exact phone or email belong to a FitFlex person? Answers { found, maskedName } only, for verified identifiers only. Rate-limited and logged.',
   requestSample: { email: 'person@example.com' },
-  responseSample: { found: true, maskedName: 'N**** A*******' },
+  responseSample: { found: true, maskedName: 'Neema A.' },
   onGuard: vendorGuard,
   onRequest: async (req, res) => {
     const ctx = await vendorOwnerContext(req, res);
