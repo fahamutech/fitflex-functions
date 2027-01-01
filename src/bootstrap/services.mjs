@@ -56,6 +56,7 @@ import { createSubscriptionService } from '../services/subscription-service.mjs'
 import { createAccountService } from '../services/account-service.mjs';
 import { TERMINAL as ORDER_TERMINAL_STATUSES } from '../shared/order-lifecycle.mjs';
 import { createGymPaymentQrService } from '../services/gym-payment-qr-service.mjs';
+import { createGymCashBookService } from '../services/gym-cash-book-service.mjs';
 import { createOperatorService } from '../services/operator-service.mjs';
 import { createOwnerGymService } from '../services/owner-gym-service.mjs';
 import { createOwnerStaffService, GYM_STAFF_ACL_SCOPES } from '../services/owner-staff-service.mjs';
@@ -117,7 +118,7 @@ import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-s
 import { createLoyaltyRedemptionCaseService } from '../services/loyalty-redemption-case-service.mjs';
 import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
-import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymClaimsOn, gymDemandOn, gymDirectoryOn, gymImportOn, gymPaymentQrOn } from '../shared/feature-flags.mjs';
+import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymCashBookOn, gymClaimsOn, gymCustomPassesOn, gymDemandOn, gymDirectoryOn, gymImportOn, gymPaymentQrOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -959,6 +960,8 @@ export const memberManagement = createMemberManagementService({
 });
 // A gym's own payment QR, linked by staff, checks members in too (GYM_PAYMENT_QR, off by default).
 export const gymPaymentQrService = createGymPaymentQrService({ db, enabled: gymPaymentQrOn });
+// A gym owner's own book of money in and out (GYM_CASH_BOOK, off by default).
+export const gymCashBookService = createGymCashBookService({ db, enabled: gymCashBookOn, customPassesOn: gymCustomPassesOn });
 
 export const operatorService = createOperatorService({
   users, gyms, subscriptions, checkins, checkInService, publicUserId, settingsService, memberManagement,
