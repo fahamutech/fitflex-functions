@@ -130,7 +130,7 @@ test('trainers have no business section', async () => {
 test('document details are corrected in place while pending, and start over once reviewed', async () => {
   const p = await partner('trainer');
   let view = await svc.upsertDocumentDetails(p, 'certification', {
-    issuer: 'ACE', documentNumber: 'ace-123', issuedOn: '2024-02-01', expiresOn: '2026-12-31', details: { level: 'CPT' },
+    issuer: 'ACE', documentNumber: 'ace-123', issuedOn: '2024-02-01', expiresOn: '2098-12-31', details: { level: 'CPT' },
   }, p.actor);
   const first = view.documents[0];
   assert.equal(first.documentNumber, 'ACE123');
@@ -139,12 +139,12 @@ test('document details are corrected in place while pending, and start over once
   assert.deepEqual(first.details, { level: 'CPT' });
   assert.equal(item(view, 'professional.certification').status, 'file_missing');
 
-  view = await svc.upsertDocumentDetails(p, 'certification', { expiresOn: '2027-06-30' }, p.actor);
+  view = await svc.upsertDocumentDetails(p, 'certification', { expiresOn: '2099-06-30' }, p.actor);
   assert.equal(view.documents.length, 1);
-  assert.equal(view.documents[0].expiresOn, '2027-06-30');
+  assert.equal(view.documents[0].expiresOn, '2099-06-30');
 
   await db('PartnerDocument').where('id', first.id).update({ status: 'rejected', reviewNote: 'Unreadable' });
-  view = await svc.upsertDocumentDetails(p, 'certification', { issuer: 'ACE', documentNumber: 'ACE-999', issuedOn: '2025-01-01', expiresOn: '2027-01-01' }, p.actor);
+  view = await svc.upsertDocumentDetails(p, 'certification', { issuer: 'ACE', documentNumber: 'ACE-999', issuedOn: '2025-01-01', expiresOn: '2099-01-01' }, p.actor);
   assert.equal(view.documents.length, 2);
   const replacement = view.documents.find(d => d.id !== first.id);
   assert.equal(replacement.supersedesId, first.id);

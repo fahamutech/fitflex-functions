@@ -338,7 +338,8 @@ test('home: a 16-year-old member gets no personalisation even with orders and ta
 
 // ── review round 1 (2026-10-22) ─────────────────────────────────────────────
 
-const BYPASS_DOBS = ['2011/05/03', '03/05/2011', '2011-5-3', ' 2011-05-03', '2027-01-01', '2023-02-30', '1900-06-01'];
+const IN_TWO_DAYS = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+const BYPASS_DOBS = ['2011/05/03', '03/05/2011', '2011-5-3', ' 2011-05-03', IN_TWO_DAYS, '2023-02-30', '1900-06-01'];
 const dobOf = async id => (await db('User').where({ id }).first()).memberProfile?.dateOfBirth ?? null;
 
 test('POST /me/profile: dateOfBirth must be a real YYYY-MM-DD from 1901 to today, else 400 and nothing saved; "" clears; null keeps', async () => {
