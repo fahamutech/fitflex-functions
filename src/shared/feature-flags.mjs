@@ -1024,6 +1024,13 @@ export const gymImportOn = () => gymDirectoryOn() && on('GYM_IMPORT');
 export const passAllGymsOn = () => on('PASS_ALL_GYMS');
 
 /**
+ * A gym's own payment QR also checks members in (GYM_PAYMENT_QR; docs/gym-payment-qr.md): staff link it once, and a member
+ * who scans it confirms the gym and checks in. Off: the admin routes answer 404 feature_disabled and a scanned payment QR is
+ * refused as before (invalid_gym_qr).
+ */
+export const gymPaymentQrOn = () => on('GYM_PAYMENT_QR');
+
+/**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
  * docs/plans/rewards-m0-assessment-2026-12-16.md; owner approval 2026-12-16). ALL OFF unless set. Precedence:
  *   LOYALTY                    umbrella. Off: every /admin/loyalty*, /owner/loyalty*, /me/loyalty* and /loyalty* route
