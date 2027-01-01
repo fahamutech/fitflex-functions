@@ -144,9 +144,14 @@ export function createStravaService({
       return { connected: false };
     },
 
-    /** Account deletion: the row goes with the account; Strava is told that the permission has ended. Never throws. */
-    async forget(userId, q) {
-      try { await revoke(userId, await q('StravaConnection').where({ userId }).first()); } catch { console.warn('[strava] revoke at account deletion failed'); }
+    /**
+     * Account deletion: the row goes with the account, so it is read first. Returns what to call once the account is gone,
+     * which tells Strava that the permission has ended. Neither half ever stops a deletion.
+     */
+    async beforeDeletion(userId) {
+      let row = null;
+      try { row = await store.connection(userId); } catch (err) { console.warn('[strava] connection not read before account deletion:', err?.code ?? err?.name); }
+      return () => revoke(userId, row);
     },
 
     /** One run: { connected, state: none | processing | sent, url? }. url only when Strava has just said so. */

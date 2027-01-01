@@ -1,5 +1,3 @@
-import { stravaConfig } from './strava.mjs';
-
 // Identity V2 feature flags (decision C2). IDENTITY_V2 is the umbrella: a
 // phase flag is on only when both it and IDENTITY_V2 are on. Everything is
 // off unless set, so a deploy never changes behaviour on its own. Writes to
@@ -1054,10 +1052,11 @@ export const gymPaymentQrOn = () => on('GYM_PAYMENT_QR');
 export const gymCashBookOn = () => on('GYM_CASH_BOOK');
 
 /**
- * A member sends their own recorded runs to their own Strava (STRAVA_SEND; docs/strava-send.md). Off, or with a Strava
- * setting missing: every route answers 404 feature_disabled and nothing is ever sent to Strava.
+ * A member sends their own recorded runs to their own Strava (STRAVA_SEND; docs/strava-send.md). Off: every route
+ * answers 404 feature_disabled and nothing is ever sent to Strava. The routes are also off while a Strava setting is
+ * missing (stravaConfig in strava.mjs).
  */
-export const stravaSendOn = () => on('STRAVA_SEND') && stravaConfig() !== null;
+export const stravaSendOn = () => on('STRAVA_SEND');
 
 /**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo

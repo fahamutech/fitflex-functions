@@ -6,9 +6,10 @@ import { requireAuth } from '../src/auth/jwt.mjs';
 import { stravaService as svc } from '../src/bootstrap/services.mjs';
 import { stravaSendOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
+import { stravaConfig } from '../src/shared/strava.mjs';
 
 const created = new Date().toISOString();
-const on = (_req, res, next) => (stravaSendOn() ? next() : res.status(404).json({ error: 'feature_disabled' }));
+const on = (_req, res, next) => (stravaSendOn() && stravaConfig() ? next() : res.status(404).json({ error: 'feature_disabled' }));
 const member = (method, path, description, run) => ({
   created, method, path, description: `Member (STRAVA_SEND): ${description}`,
   onGuard: routeGuard(method, [on, requireAuth('member')]),

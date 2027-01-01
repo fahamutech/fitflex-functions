@@ -185,3 +185,15 @@ test('disconnect: the tokens go at once, and Strava is told', async () => {
   await down.svc.disconnect('u1');
   assert.equal(down.rows.connection, null);
 });
+
+test('account deletion: Strava is told only once the account is gone, and nothing here can stop it', async () => {
+  const s = setup({ answers: [new Error('down')] });
+  const end = await s.svc.beforeDeletion('u1');
+  assert.equal(s.calls.length, 0);
+  s.rows.connection = null;
+  await end();
+  assert.equal(s.calls[0].body.get('token'), 'refresh-1');
+  const none = setup({ connected: false });
+  await (await none.svc.beforeDeletion('u1'))();
+  assert.equal(none.calls.length, 0);
+});

@@ -849,13 +849,17 @@ const accountErasure = createAccountErasure({
     // Reports ABOUT the person (the account, a review they wrote, a thread they were in): open ones go, resolved
     // ones lose the reporter's words (src/services/social-report-erasure.mjs).
     (trx, { userId }) => forgetReportsAbout(trx, { userId }),
-    // Strava is told that FitFlex's permission to upload has ended; the connection itself goes with the account.
-    (trx, { userId }) => stravaService.forget(userId, trx),
   ],
 });
 export const accountService = createAccountService({
   users, trainers, trainerBookings, checkins, approvalStatusForRole,
-  eraseAccount: (userId, options) => accountErasure.erase(userId, options),
+  // The Strava connection goes with the account; once it has, Strava is told that FitFlex's permission has ended.
+  eraseAccount: async (userId, options) => {
+    const endStrava = await stravaService.beforeDeletion(userId);
+    const erased = await accountErasure.erase(userId, options);
+    if (erased.ok) await endStrava();
+    return erased;
+  },
   initFirebaseAdmin: () => portalFirebaseAdmin.init(), getAdminAuth: () => portalFirebaseAdmin.auth(),
   firebaseConfigured: () => portalFirebaseAdmin.configured(),
   memberDobGuard: args => personalDetailsService.assertMemberProfileAge(args),
