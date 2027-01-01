@@ -71,10 +71,17 @@ function parseIdentifier({ email, phone } = {}) {
   return null;
 }
 
-/** "Neema Abdallah" → "N**** A*******": enough to confirm, not to identify. */
-export function maskName(name) {
-  return String(name || '').trim().split(/\s+/).filter(Boolean)
-    .map(part => part[0].toUpperCase() + '*'.repeat(Math.max(part.length - 1, 1))).join(' ') || null;
+/**
+ * Who an exact phone or email belongs to, for someone who has that person in front of them: the first name and the last
+ * initial, "Neema S." (owner's decision, 1 January 2027: all stars could not be checked by asking "are you Neema?").
+ * A name that is really a number or an email stays hidden.
+ */
+export function shortName(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  if (/[@\d]/.test(parts.join(''))) return parts.map(p => p[0] + '*'.repeat(Math.max(p.length - 1, 1))).join(' ');
+  const first = parts[0][0].toUpperCase() + parts[0].slice(1);
+  return parts.length > 1 ? `${first} ${parts.at(-1)[0].toUpperCase()}.` : first;
 }
 
 export function createInvitationService({
@@ -238,7 +245,28 @@ export function createInvitationService({
     });
     if (!personId) return { found: false, maskedName: null };
     const persona = await db('User').where({ personId }).whereNotNull('displayName').orderBy('createdAt').first('displayName');
-    return { found: true, maskedName: maskName(persona?.displayName) };
+    return { found: true, maskedName: shortName(persona?.displayName) };
+  }
+
+  /**
+   * Before a pass is sold to someone the gym does not have: is this contact a FitFlex person already? null, or
+   * { maskedName }, which the owner confirms; or { error } when the organisation has had its answers for now. Only a
+   * match is logged and counted: no match leads to a real invitation or account, so it is not a guess.
+   * `name`: the match, where the caller found it itself.
+   */
+  async function recognise({ actor, orgType, orgId, body, name }) {
+    const identifier = parseIdentifier(body);
+    if (!identifier) return { error: 'one_phone_or_email_required', status: 400 };
+    let known = name;
+    if (known === undefined) {
+      const personId = await verifiedPerson(identifier);
+      if (!personId) return null;
+      known = (await db('User').where({ personId }).whereNotNull('displayName').orderBy('createdAt').first('displayName'))?.displayName;
+    }
+    const blocked = await lookupBlocked(actor.id, orgType, orgId);
+    if (blocked) return { error: blocked, status: 429 };
+    await db('OrgLookupLog').insert({ id: id('olk'), actorUserId: actor.id, orgType, orgId, identifierType: identifier.type, identifierHash: sha256(identifier.value), found: true });
+    return { maskedName: shortName(known) };
   }
 
   // ── Organisation side ────────────────────────────────────────────────────
@@ -779,5 +807,5 @@ export function createInvitationService({
     return { personaId: persona.id };
   }
 
-  return { lookup, create, listForOrg, cancel, resend, reissue, markRefunded, listMine, open, accept, decline, claimFor, expireDue };
+  return { lookup, recognise, create, listForOrg, cancel, resend, reissue, markRefunded, listMine, open, accept, decline, claimFor, expireDue };
 }

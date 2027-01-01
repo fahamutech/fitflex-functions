@@ -64,7 +64,10 @@ function readPass(raw, passes) {
   return { pass: { kind: plan.kind, planId: plan.planId, name: plan.name, unitPriceTzs: plan.priceTzs, durationValue: plan.durationValue, durationUnit: plan.durationUnit } };
 }
 
-/** Who bought the pass: { id } for a member of the gym, or { name, phone | email } for someone new → { buyer } | error. */
+/**
+ * Who bought the pass: { id } for a member of the gym, or { name, phone | email } for someone new to it → { buyer } | error.
+ * `existing: true`: the owner has confirmed that the FitFlex account found with that contact is theirs.
+ */
 export function readBuyer(raw) {
   if (!raw || typeof raw !== 'object') return invalid('member');
   if (raw.id !== undefined) return typeof raw.id === 'string' && raw.id ? { buyer: { id: raw.id } } : invalid('member');
@@ -73,7 +76,7 @@ export function readBuyer(raw) {
   const email = normalizeEmail(raw.email);
   const phone = raw.phone ? normalizePhone(raw.phone) : null;
   if (Boolean(raw.phone) === Boolean(email) || (raw.phone && !phone) || (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))) return invalid('member.contact');
-  return { buyer: { name, ...(phone ? { phone } : { email }) } };
+  return { buyer: { name, ...(phone ? { phone } : { email }), ...(raw.existing === true ? { existing: true } : {}) } };
 }
 
 /**

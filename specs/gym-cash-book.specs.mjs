@@ -28,6 +28,7 @@ after(async () => {
   await db('Invoice').whereIn('gymId', made.gyms).del();
   await db('GymPassPurchase').whereIn('id', made.purchases).del();
   await db('Invitation').whereIn('gymId', made.gyms).del();
+  await db('OrgLookupLog').whereIn('orgId', made.gyms).del();
   const sold = await db('GymCashEntry as e').join('PaymentRequest as p', 'p.id', 'e.paymentRequestId').whereIn('e.gymId', made.gyms).select('p.id', 'p.memberId');
   await db('PaymentRequest').whereIn('id', sold.map(p => p.id)).del();
   await db('Checkin').whereIn('gymId', made.gyms).del();
@@ -252,6 +253,46 @@ test('GCB-16 with invitations on, someone new is invited: the money counts now, 
   assert.equal(ok(await svc.month(s)).entries[0].member.state, 'lapsed');
   ok(await svc.remove({ ...s, id: lapsed.entry.id }));
   assert.equal((await db('Invitation').where({ id: lapsed.invitation.id }).first()).payload.resolution.type, 'refunded', 'the gym is not asked about it again');
+});
+
+test('GCB-16b someone new to the gym who is on FitFlex already keeps their one account, once the owner says it is them', async () => {
+  const s = await setup(); const elsewhere = await setup(); const number = phone();
+  const m = await person('member', { displayName: 'Neema Sampuli', phone: `0${number.slice(4)}` });
+  await add(elsewhere, sold({ kind: 'monthly' }, { member: { name: 'Neema', phone: number, existing: true } }));
+  const body = extra => ({ clientRef: 'same-sale-0001', ...sold({ kind: 'weekly' }, { onDate: '2027-01-15', member: { name: 'Neema', phone: number, ...extra } }) });
+  const asked = await svc.add({ ...s, body: body() });
+  assert.deepEqual([asked.error, asked.status], ['on_fitflex', 409]);
+  assert.equal(asked.maskedName, 'Neema S.', 'enough to ask "are you Neema?", not their full name');
+  assert.equal(ok(await svc.month(s)).entries.length, 0, 'nothing is sold before the owner answers');
+  const r = ok(await svc.add({ ...s, body: body({ existing: true }) }));
+  assert.deepEqual([r.entry.member.id, r.entry.member.name], [m.id, 'Neema Sampuli'], 'their own account and name');
+  const at2 = await db('Subscription').where({ memberId: m.id }).select('homeGymId');
+  assert.deepEqual(at2.map(x => x.homeGymId).sort(), [s.gymId, elsewhere.gymId].sort(), 'the other gym\'s membership stays as it was');
+  assert.equal((await db('User').where({ userType: 'member' }).whereIn('phone', [number, `0${number.slice(4)}`])).length, 1);
+  assert.equal(ok(await svc.remove({ ...s, id: r.entry.id })).membership, 'ended');
+  assert.ok(await db('User').where({ id: m.id }).first('id'));
+
+  const mail = `gcb_${randomUUID().slice(0, 8)}@example.com`; const e = await person('member', { email: mail });
+  const to = extra => sold({ kind: 'daily' }, { member: { name: 'Email Mfano', email: mail, ...extra } });
+  assert.equal((await add(s, to())).error, 'on_fitflex');
+  assert.equal(ok(await add(s, to({ existing: true }))).entry.member.id, e.id);
+});
+
+test('GCB-16c with invitations on, they are asked about too, and the invitation goes to the person they are', async () => {
+  invitesOn = true;
+  const s = await setup(); const number = phone(); const personId = uid('per');
+  await db('Person').insert({ id: personId, status: 'active' });
+  await db('LoginIdentifier').insert({ id: uid('lid'), personId, type: 'phone', value: number, normalizedValue: number, status: 'active', verifiedAt: at() });
+  try {
+    const sale = extra => sold({ kind: 'weekly' }, { onDate: '2027-01-15', member: { name: 'Neema Sampuli', phone: number, ...extra } });
+    assert.equal((await add(s, sale())).error, 'on_fitflex');
+    const r = ok(await add(s, sale({ existing: true })));
+    assert.equal((await db('Invitation').where({ id: r.invitation.id }).first()).targetPersonId, personId);
+  } finally {
+    await db('Invitation').where({ gymId: s.gymId }).del();
+    await db('LoginIdentifier').where({ personId }).del();
+    await db('Person').where({ id: personId }).del();
+  }
 });
 
 test('GCB-17 a gym that may not sell now sells no pass here either', async () => {
