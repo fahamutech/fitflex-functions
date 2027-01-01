@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import { parseToken, verifyToken, sha256hex, QR_PREFIX } from '../shared/events-ticket-token.mjs';
 import { kitStateOf, KIT_OPEN_STATUSES, insideWindows } from '../shared/events-kit-view.mjs';
+import { isDoorCheckIn } from '../shared/events-types.mjs';
 import {
   normaliseBib, cardName, encodeCursor, decodeCursor, parseLimit, fingerprintOf, idempotencyKeyValid, parseCsv, neutralise, bulkNumbers,
   MANUAL_REASONS, REVOKE_REASONS, BULK_MAX, sha256hex as sha, BIB_RE,
@@ -134,14 +135,14 @@ export function createEventsOpsService({ db, eventStore, ticketRing = () => null
     const kit = { state: kitStateOf({ reg: r, hasActiveTicket: ticket?.status === 'active', event }) };
     if (taken) { kit.collectedAt = iso(taken.collectedAt); kit.collectionPointName = c.pointName.get(taken.collectionPointId) ?? null; }
     return {
-      displayName: cardName(r.firstName, r.lastName), assignmentId: c.bibAssignmentId.get(r.id) ?? null, ticketCode: ticket?.displayCode ?? null, categoryName: cat?.name ?? null, distanceM: cat ? Number(cat.distanceMeters) : null,
+      displayName: cardName(r.firstName, r.lastName), assignmentId: c.bibAssignmentId.get(r.id) ?? null, ticketCode: ticket?.displayCode ?? null, categoryName: cat?.name ?? null, distanceM: cat && cat.distanceMeters !== null ? Number(cat.distanceMeters) : null,
       ticketTypeName: c.types.get(r.ticketTypeId) ?? null, teamName: c.teamBy.get(r.id) ?? null, bibNumber: r.bibNumber ?? null, kitSize: r.kitSize ?? null, kit, payment: paymentOf(r),
     };
   }
 
   function warningsOf(event, r, c, { point = null, at = stamp() } = {}) {
     const w = [];
-    if (!r.bibNumber) w.push('bib_missing');
+    if (!r.bibNumber && !isDoorCheckIn(event)) w.push('bib_missing');
     if (event.kitProvided === true && !r.kitSize) w.push('kit_size_missing');
     if (point && !insideWindows(point.openingWindows, at)) w.push('outside_collection_window');
     const taken = c.collectedBy.get(r.id);
@@ -455,7 +456,9 @@ export function createEventsOpsService({ db, eventStore, ticketRing = () => null
 
   const noticeKit = (event, r) => notice(recipientOf(r), {
     id: `ntf_evkit_${r.id}`, type: 'event_kit_collected',
-    en: { title: 'Kit collected', body: `You collected your kit for ${event.title}.` }, sw: { title: 'Vifaa vimechukuliwa', body: `Umechukua vifaa vya mbio vya ${event.title}.` },
+    ...(isDoorCheckIn(event)
+      ? { en: { title: "You're checked in", body: `You checked in to ${event.title}.` }, sw: { title: 'Check-in imekamilika', body: `Check-in yako ya ${event.title} imekamilika.` } }
+      : { en: { title: 'Kit collected', body: `You collected your kit for ${event.title}.` }, sw: { title: 'Vifaa vimechukuliwa', body: `Umechukua vifaa vya mbio vya ${event.title}.` } }),
     data: { registrationId: r.id, eventId: event.id, route: ticketRoute(r) },
   });
   const noticeBib = (event, r, bibNumber) => notice(recipientOf(r), {

@@ -1,6 +1,7 @@
 // Trainer interface business rules — gym access for trainers (trainer passes
 // with a member-plan fallback), social handles and the bookable schedule.
 // Pure logic — no I/O.
+import { standardPlanRates } from './gym-standard-plans.mjs';
 
 export const TRAINER_PASS_PERIODS = Object.freeze(['daily', 'weekly', 'monthly']);
 export const SOCIAL_PLATFORMS = Object.freeze(['instagram', 'facebook', 'twitter']);
@@ -47,7 +48,7 @@ export function trainerPassOptions(gym) {
 
 /** The gym's own member plans (direct_sub) — the fallback when no trainer pass is sold. */
 export function memberPlanOptions(gym) {
-  const rates = { daily: gym?.ratePerDay, weekly: gym?.ratePerWeek, monthly: gym?.ratePerMonth };
+  const rates = standardPlanRates(gym);
   return TRAINER_PASS_PERIODS
     .filter(p => positiveTzs(rates[p]))
     .map(period => ({ kind: 'member_plan', period, feeTzs: positiveTzs(rates[period]) }));

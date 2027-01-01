@@ -26,6 +26,7 @@ import { encodeCursor, decodeCursor, parseLimit, normaliseBib, cardName, neutral
 import { createIdempotency } from '../shared/organizer-idempotency.mjs';
 import { enqueueAwardTask, enqueueAwardTasks } from '../shared/events-award-queue.mjs';
 import { COPY } from '../shared/events-results-copy.mjs';
+import { typeProfile, typesOfDiscipline, hasResults } from '../shared/events-types.mjs';
 
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const plain = row => (row ? JSON.parse(JSON.stringify(row, (_, v) => (typeof v === 'bigint' ? Number(v) : v))) : null);
@@ -86,6 +87,9 @@ export function createEventsResultsService({
     const categories = (await conn('EventCategory').where({ eventId: event.id }).orderBy('distanceMeters', 'desc').orderBy('name')).map(plain);
     return { event, categories };
   }
+
+  /** A session, a meet-up or a hike has no finish times: nothing can be imported, entered or released for it. */
+  const noResults = () => fail('results_not_applicable', 409);
 
   const releaseRowsOf = async (q, eventId) => (await q('EventResultRelease').where({ eventId }).orderBy('seq')).map(plain);
 
@@ -438,6 +442,7 @@ export function createEventsResultsService({
     if (!allowed(actor, 'submit')) return fail('forbidden_role', 403);
     const ctx = await load({ organizerId, eventId });
     if (!ctx) return fail('event_not_found', 404);
+    if (!hasResults(ctx.event.eventType)) return noResults();
     const refused = await guardOpen(ctx.event);
     if (refused) return refused;
     const src = importSource(body);
@@ -469,6 +474,7 @@ export function createEventsResultsService({
     if (!allowed(actor, 'submit')) return fail('forbidden_role', 403);
     const ctx = await load({ organizerId, eventId });
     if (!ctx) return fail('event_not_found', 404);
+    if (!hasResults(ctx.event.eventType)) return noResults();
     const src = importSource(body);
     if (src.error) return src.error;
     const parsed = parseResultsCsv(body.csv, { maxRows: importMaxRows() });
@@ -549,6 +555,7 @@ export function createEventsResultsService({
     if (!allowed(actor, 'submit')) return fail('insufficient_scope', 403, { requiredScope: 'results:write' });
     const ctx = await load({ organizerId, eventId });
     if (!ctx) return fail('event_not_found', 404);
+    if (!hasResults(ctx.event.eventType)) return noResults();
     const rows = Array.isArray(body.rows) ? body.rows : null;
     if (!rows || !rows.length || rows.length > 500) return fail('validation_failed', 422, { fields: [{ path: 'rows', code: rows && rows.length > 500 ? 'too_many' : 'required' }] });
     const src = importSource({ sourceType: 'timing_provider', sourceLabel: body.sourceLabel, timeBasis: body.timeBasis });
@@ -598,6 +605,7 @@ export function createEventsResultsService({
     if (!allowed(actor, 'submit') || actor.kind === 'api') return fail('forbidden_role', 403);
     const ctx = await load({ organizerId, eventId });
     if (!ctx) return fail('event_not_found', 404);
+    if (!hasResults(ctx.event.eventType)) return noResults();
     const refused = await guardOpen(ctx.event);
     if (refused) return refused;
     const finishStatus = String(body.finishStatus ?? '');
@@ -966,6 +974,7 @@ export function createEventsResultsService({
     if (!allowed(actor, 'decide')) return fail('forbidden_role', 403);
     const ctx = await load({ organizerId, eventId });
     if (!ctx) return fail('event_not_found', 404);
+    if (!hasResults(ctx.event.eventType)) return noResults();
     if (!['provisional', 'official'].includes(body.stage)) return fail('validation_failed', 422, { fields: [{ path: 'stage', code: 'invalid' }] });
     const scope = await releaseScope(db, ctx.event, ctx.categories, body.categoryId ?? null, body.stage);
     if (scope.error) return scope;
@@ -977,6 +986,7 @@ export function createEventsResultsService({
     if (!allowed(actor, 'decide')) return fail('forbidden_role', 403);
     const ctx = await load({ organizerId, eventId });
     if (!ctx) return fail('event_not_found', 404);
+    if (!hasResults(ctx.event.eventType)) return noResults();
     const stage = body.stage;
     if (!['provisional', 'official'].includes(stage)) return fail('validation_failed', 422, { fields: [{ path: 'stage', code: 'invalid' }] });
     if (typeof body.previewHash !== 'string' || !body.previewHash) return fail('validation_failed', 422, { fields: [{ path: 'previewHash', code: 'required' }] });
@@ -1093,6 +1103,7 @@ export function createEventsResultsService({
     if (!allowed(actor, 'decide')) return fail('forbidden_role', 403);
     const ctx = await load({ organizerId, eventId });
     if (!ctx) return fail('event_not_found', 404);
+    if (!hasResults(ctx.event.eventType)) return noResults();
     const v = validateSettings(body);
     if (v.fields) return fail('validation_failed', 422, { fields: v.fields });
     if (ctx.event.status === 'cancelled') return fail('event_cancelled', 409);
@@ -1221,7 +1232,9 @@ export function createEventsResultsService({
 
   async function personalBest(userId, event, category, row) {
     if (!row || row.finishStatus !== 'finished' || !['verified', 'corrected'].includes(row.verificationStatus)) return null;
-    const others = (await db('EventResult as e').join('EventRegistration as r', 'r.id', 'e.registrationId').join('EventCategory as c', 'c.id', 'r.categoryId')
+    const others = (await db('EventResult as e').join('EventRegistration as r', 'r.id', 'e.registrationId').join('EventCategory as c', 'c.id', 'r.categoryId').join('Event as pbev', 'pbev.id', 'r.eventId')
+      // Only results of the same discipline: 10 km on a bike is never a best over 10 km on foot.
+      .whereIn('pbev.eventType', typesOfDiscipline(typeProfile(event.eventType).discipline))
       .where('r.participantUserId', userId).where('r.status', 'confirmed').whereNot('r.id', row.registrationId).where('e.isCurrent', true)
       .whereIn('e.verificationStatus', ['verified', 'corrected']).where('e.finishStatus', 'finished').where('c.distanceMeters', category.distanceMeters).whereRaw('c."routeType" IS NOT DISTINCT FROM ?', [category.routeType ?? null])
       .whereExists(function official() { this.select(db.raw('1')).from('EventResultRelease as x').whereRaw('x."eventId" = r."eventId"').where('x.stage', 'official').where('x.action', 'release').where(function scope() { this.whereRaw('x."categoryId" = r."categoryId"').orWhereNull('x.categoryId'); }); })

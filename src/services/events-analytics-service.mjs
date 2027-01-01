@@ -12,6 +12,7 @@
 // device id, no IP, no free text. Unknown names and keys are dropped; values outside a closed set become 'other'.
 import { randomUUID } from 'node:crypto';
 import { shapeEvent, dimsKeyOf, darDay, counterFromAudit, APP_EVENT_NAMES, ANALYTICS_EVENTS } from '../shared/events-analytics-rules.mjs';
+import { categoryHasRoomSql } from '../infra/event-category-capacity.mjs';
 
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const num = v => Number(v) || 0;
@@ -309,9 +310,9 @@ export function createEventsAnalyticsService({
     });
     await attempt(async () => {
       const stuckBefore = new Date(+at - rule('A7', 'minutes', 15) * 60_000);
-      const a7 = await db('EventWaitlistEntry as w').join('EventTicketType as t', 't.id', 'w.ticketTypeId').join('Event as e', 'e.id', 'w.eventId')
+      const a7 = await db('EventWaitlistEntry as w').join('EventTicketType as t', 't.id', 'w.ticketTypeId').join('Event as e', 'e.id', 'w.eventId').join('EventCategory as c', 'c.id', 't.categoryId')
         .where('w.status', 'waiting').whereNull('w.blockedReason').where('w.joinedAt', '<', stuckBefore).where('e.status', 'published')
-        .whereRaw('t.capacity - t.sold - t.held >= 1').groupBy('w.ticketTypeId').select('w.ticketTypeId').count({ n: '*' });
+        .whereRaw('t.capacity - t.sold - t.held >= 1').whereRaw(categoryHasRoomSql('c')).groupBy('w.ticketTypeId').select('w.ticketTypeId').count({ n: '*' });
       for (const r of a7) push('A7', r.ticketTypeId, 'high', 'R1', { waiting: num(r.n) });
     });
     await attempt(async () => {

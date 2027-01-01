@@ -72,7 +72,7 @@ export function matchCategory(cell, categories) {
   if (d) {
     const n = parseFloat(d[1].replace(',', '.'));
     const metres = !d[2] || d[2].startsWith('k') ? n * 1000 : n;
-    const exact = live.filter(c => Math.abs(Number(c.distanceMeters) - metres) <= 150);
+    const exact = live.filter(c => c.distanceMeters !== null && Math.abs(Number(c.distanceMeters) - metres) <= 150);
     if (exact.length === 1) return exact[0];
     const bucket = distanceBucket(metres);
     const same = bucket === 'other' ? [] : live.filter(c => distanceBucket(c.distanceMeters) === bucket);
