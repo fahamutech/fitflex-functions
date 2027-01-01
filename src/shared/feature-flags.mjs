@@ -1,5 +1,3 @@
-import { isDay } from './gym-cash-book.mjs';
-
 // Identity V2 feature flags (decision C2). IDENTITY_V2 is the umbrella: a
 // phase flag is on only when both it and IDENTITY_V2 are on. Everything is
 // off unless set, so a deploy never changes behaviour on its own. Writes to
@@ -1060,12 +1058,9 @@ export const gymCashBookOn = () => on('GYM_CASH_BOOK');
 export const gymPlanSalesOn = () => on('GYM_PLAN_SALES');
 /**
  * The first EAT day whose sales count (GYM_PLAN_SALES_FROM, YYYY-MM-DD), so that sales made while testing are never shown
- * as money for the gym. Null when it is missing or is no real day: the page then stays off, whatever GYM_PLAN_SALES says.
+ * as money for the gym. As it was written: when it is no real day the service stays off, whatever GYM_PLAN_SALES says.
  */
-export function gymPlanSalesFrom() {
-  const day = String(process.env.GYM_PLAN_SALES_FROM ?? '').trim();
-  return isDay(day) ? day : null;
-}
+export const gymPlanSalesFrom = () => String(process.env.GYM_PLAN_SALES_FROM ?? '').trim();
 
 /**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo

@@ -55,7 +55,8 @@ async function sale(gymId, amountTzs, paidAt, { type = 'direct_sub', plan = 'wee
   made.pays.push(id); await paymentRequests.insertAsync(row);
   return { id, buyer: m };
 }
-const refund = (s, amountTzs, status) => db('Refund').insert({ id: uid('ref'), memberId: s.buyer.id, kind: 'subscription', paymentRequestId: s.id, amountTzs, reasonCode: 'other', status });
+const refund = (s, amountTzs, status) => db('Refund').insert({ id: uid('ref'), memberId: s.buyer.id, kind: 'subscription', paymentRequestId: s.id, amountTzs, reasonCode: 'other', status,
+  ...(status === 'rejected' ? { decisionNote: 'spec' } : {}), ...(status === 'paid' ? { paidAt: new Date(), paymentReference: uid('rfr') } : {}) });
 const rate = (gymId, pct, effectiveFrom) => db('GymPlanCommission').insert({ id: uid('gpc'), gymId, pct, effectiveFrom, setBy: 'spec' });
 const ok = r => { assert.equal(r.error, undefined, JSON.stringify(r)); return r; };
 const no = (r, error, status, extra = {}) => assert.deepEqual(r, { error, status, ...extra });

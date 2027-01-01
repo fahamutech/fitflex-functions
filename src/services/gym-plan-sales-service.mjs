@@ -1,13 +1,13 @@
 // An owner sees each of the gym's own plans and passes sold in the app, FitFlex's commission and what is left for the gym
 // (GYM_PLAN_SALES, off by default; docs/gym-plan-sales.md). It only reads: it pays nobody and changes no payment.
 import { operatorGymIds } from '../shared/operator-gym-selection.mjs';
-import { eatDay, monthRange, readMonth } from '../shared/gym-cash-book.mjs';
+import { eatDay, isDay, monthRange, readMonth } from '../shared/gym-cash-book.mjs';
 import { commissionAt, planOf, splitSale, totalsOf } from '../shared/gym-plan-sales.mjs';
 
 export const MAX_LISTED = 500;
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 
-/** @param startsOn () => 'YYYY-MM-DD' (EAT), the first day whose sales count, or null when none was set: then it stays off */
+/** @param startsOn () => 'YYYY-MM-DD' (EAT), the first day whose sales count, and anything else when none was set: then it stays off */
 export function createGymPlanSalesService({ db, enabled = () => false, startsOn = () => null, now = () => new Date() }) {
   /** Payments FitFlex received for this gym's own plans. A membership paid at the desk went to the gym and is not one. */
   const sold = (gymId, from, to) => db('PaymentRequest as p')
@@ -21,7 +21,7 @@ export function createGymPlanSalesService({ db, enabled = () => false, startsOn 
 
   async function month({ owner, gymId, query = {} }) {
     const first = startsOn();
-    if (!enabled() || !first) return fail('feature_disabled', 404);
+    if (!enabled() || !isDay(first)) return fail('feature_disabled', 404);
     if (!operatorGymIds(owner).includes(String(gymId))) return fail('not_your_gym', 403);
     const gym = await db('Gym').where({ id: String(gymId) }).first('id', 'name');
     if (!gym) return fail('gym_not_found', 404);
