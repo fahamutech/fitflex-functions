@@ -1052,6 +1052,13 @@ export const gymPaymentQrOn = () => on('GYM_PAYMENT_QR');
 export const gymCashBookOn = () => on('GYM_CASH_BOOK');
 
 /**
+ * Shop orders collected at a gym (GYM_PARCELS; docs/gym-parcels.md): the gym takes the parcel in, the buyer shows a code and
+ * the gym hands it over. Off: every route answers 404 feature_disabled, and sellers mark pickup orders ready and delivered
+ * themselves, as before.
+ */
+export const gymParcelsOn = () => on('GYM_PARCELS');
+
+/**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo
  * docs/plans/rewards-m0-assessment-2026-12-16.md; owner approval 2026-12-16). ALL OFF unless set. Precedence:
  *   LOYALTY                    umbrella. Off: every /admin/loyalty*, /owner/loyalty*, /me/loyalty* and /loyalty* route

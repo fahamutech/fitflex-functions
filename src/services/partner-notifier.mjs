@@ -31,10 +31,11 @@ export function createPartnerNotifier({
 
   const runsGym = (u, gymId) => (Array.isArray(u.gymIds) ? u.gymIds.includes(gymId) : u.gymId === gymId);
 
-  /** The people of a gym: its owner(s), and its staff unless `ownersOnly`. */
-  async function gymPeople(gymId, { ownersOnly = false } = {}) {
+  /** The people of a gym: its owner(s), and its staff unless `ownersOnly`; with `scope`, only staff who have that permission. */
+  async function gymPeople(gymId, { ownersOnly = false, scope = null } = {}) {
     const roles = ownersOnly ? ['gym_operator'] : ['gym_operator', 'gym_staff'];
-    const rows = await users.filterAsync(u => roles.includes(u.userType) && u.accountStatus !== 'suspended' && runsGym(u, gymId));
+    const rows = await users.filterAsync(u => roles.includes(u.userType) && u.accountStatus !== 'suspended' && runsGym(u, gymId)
+      && (!scope || u.userType === 'gym_operator' || (u.aclPermissions || []).includes(scope)));
     return rows.map(u => u.id);
   }
 
