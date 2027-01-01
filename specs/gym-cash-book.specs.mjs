@@ -12,7 +12,7 @@ import { missingDays, monthRange, passesOnSale, readEntry } from '../src/shared/
 import * as routes from '../functions/gym-cash-book.mjs';
 
 const uid = p => `${p}_gcb_${randomUUID().slice(0, 8)}`;
-const made = { gyms: [], users: [], subs: [], pays: [], runs: [], purchases: [] };
+const made = { gyms: [], users: [], subs: [], pays: [], purchases: [] };
 const at = () => new Date().toISOString();
 const NOW = '2027-01-15T09:00:00+03:00';
 let clock = NOW; let customOn = true;
@@ -20,8 +20,6 @@ const svc = createGymCashBookService({ db, enabled: () => true, customPassesOn: 
 beforeEach(() => { process.env.GYM_CASH_BOOK = 'true'; clock = NOW; customOn = true; });
 after(async () => {
   delete process.env.GYM_CASH_BOOK;
-  await db('GymSettlement').whereIn('runId', made.runs).del();
-  await db('SettlementRun').whereIn('id', made.runs).del();
   await db('Invoice').whereIn('gymId', made.gyms).del();
   await db('GymPassPurchase').whereIn('id', made.purchases).del();
   for (const id of made.pays) await paymentRequests.removeAsync(p => p.id === id);
@@ -129,6 +127,7 @@ test('GCB-04b a gym that sells only its own passes is not offered day, week and 
 test('GCB-05 correcting a sale keeps the price of that day, also after the rate card changed or the pass stopped', async () => {
   const s = await setup(); const custom = await plan(s.gymId, 'Siku 10', 90000);
   const daily = ok(await add(s, sold({ kind: 'daily', quantity: 3 }))).entry; const mine = ok(await add(s, sold({ kind: 'custom', planId: custom }))).entry;
+  clock = '2027-01-15T10:00:00+03:00';
   await db('Gym').where({ id: s.gymId }).update({ ratePerDay: 20000 }); await db('GymPassPlan').where({ id: custom }).update({ status: 'inactive', priceTzs: 99000 });
   const fixed = ok(await svc.correct({ ...s, id: daily.id, body: sold({ kind: 'daily', quantity: 2 }) })).entry;
   assert.deepEqual([fixed.amountTzs, fixed.pass.unitPriceTzs, fixed.changed], [30000, 15000, true]);
@@ -145,12 +144,6 @@ async function desk(gymId, amountTzs, decidedAt, over = {}, subOver = {}) {
   await subscriptions.insertAsync({ id: subId, memberId: m.id, type: 'direct_sub', status: 'active', homeGymId: gymId, startedAt: decidedAt, cycleStartedAt: decidedAt, renewsAt: '2027-03-01T00:00:00Z', expiresAt: '2027-03-01T00:00:00Z', createdAt: at(), ...subOver });
   await paymentRequests.insertAsync({ id: payId, memberId: m.id, subscriptionId: subId, tier: 'basic', amountTzs, status: 'approved', provider: 'admin_manual', requestedAt: decidedAt, decidedAt, ...over });
 }
-async function statement(gymId, finalNetTzs, status, period, paidAt = null) {
-  const runId = uid('run'); made.runs.push(runId);
-  const [periodStartDate, periodEndDate] = period;
-  await db('SettlementRun').insert({ id: runId, mode: 'shadow', periodStartDate, periodEndDate, status: 'draft', engineVersion: 'settlement-engine/1', createdBy: 'system' });
-  return db('GymSettlement').insert({ id: uid('gs'), runId, mode: 'shadow', gymId, periodStartDate, periodEndDate, preliminaryTzs: finalNetTzs, finalNetTzs, status, submittedBy: 'a', approvedBy: 'b', ...(paidAt ? { paidAt, paidBy: 'c', paymentReference: 'made-up' } : {}) });
-}
 const invoice = (gymId, amount, status, paidAt = null) => db('Invoice').insert({ id: uid('inv'), gymId, gymName: 'Made up', amount, status, paidAt, createdBy: 'spec' });
 
 test('GCB-06 what FitFlex knows fills itself in; app sales and unpaid money are shown but never counted', async () => {
@@ -158,7 +151,6 @@ test('GCB-06 what FitFlex knows fills itself in; app sales and unpaid money are 
   await invoice(s.gymId, 1_240_000, 'paid', '2027-01-05T10:00:00+03:00');
   await invoice(s.gymId, 777, 'paid', '2026-12-31T23:59:00+03:00'); // the month before, in EAT
   await invoice(s.gymId, 300_000, 'unpaid');
-  await statement(s.gymId, 999_999, 'paid', ['2026-12-01', '2027-01-01'], '2027-01-06T10:00:00+03:00'); // a shadow run is never money
   await desk(s.gymId, 150_000, '2027-01-01T00:30:00+03:00'); // 31 December in UTC
   await desk(s.gymId, 50_000, '2027-01-12T10:00:00+03:00', { status: 'rejected' });
   await desk(other.gymId, 88_000, '2027-01-12T10:00:00+03:00');
@@ -182,15 +174,30 @@ test('GCB-06 what FitFlex knows fills itself in; app sales and unpaid money are 
   for (const month of ['2027-02', '2027-13', '2019-12', 'x']) no(await svc.month({ ...s, query: { month } }), 'invalid_field', 400, { field: 'month' });
 });
 
-test('GCB-07 a live statement counts once it is paid, and waits while it is only approved', async () => {
-  const s = await setup(); const runId = uid('run'); made.runs.push(runId);
-  await db('SettlementRun').insert({ id: runId, mode: 'live', periodStartDate: '2021-03-01', periodEndDate: '2021-04-01', status: 'draft', engineVersion: 'settlement-engine/1', createdBy: 'system' });
-  const id = uid('gs');
-  await db('GymSettlement').insert({ id, runId, mode: 'live', gymId: s.gymId, periodStartDate: '2021-03-01', periodEndDate: '2021-04-01', preliminaryTzs: 30_000, finalNetTzs: 30_000, status: 'approved', submittedBy: 'a', approvedBy: 'b' });
-  const read = async () => { const m = ok(await svc.month(s)); return [m.in.fitflexPaidTzs, m.waitingTzs]; };
-  assert.deepEqual(await read(), [0, 30_000]);
-  await db('GymSettlement').where({ id }).update({ status: 'paid', paidAt: new Date('2027-01-08T10:00:00+03:00'), paidBy: 'c', paymentReference: 'made-up' });
-  assert.deepEqual(await read(), [30_000, 0]);
+test('GCB-07 a live statement waits while it is approved and counts once it is paid; a shadow one never does', async () => {
+  const s = await setup(); const undo = Symbol('undo');
+  // A paid statement can never be deleted, so this one is never committed.
+  await db.transaction(async (trx) => {
+    const book = createGymCashBookService({ db: trx, enabled: () => true, now: () => new Date(clock) });
+    const read = async () => { const m = ok(await book.month(s)); return [m.in.fitflexPaidTzs, m.waitingTzs]; };
+    const make = async (mode, period, tzs) => {
+      const runId = uid('run'); const id = uid('gs'); const [periodStartDate, periodEndDate] = period;
+      await trx('SettlementRun').insert({ id: runId, mode, periodStartDate, periodEndDate, status: 'draft', engineVersion: 'settlement-engine/1', createdBy: 'system' });
+      await trx('GymSettlement').insert({ id, runId, mode, gymId: s.gymId, periodStartDate, periodEndDate, preliminaryTzs: tzs, finalNetTzs: tzs });
+      return patch => trx('GymSettlement').where({ id }).update(patch);
+    };
+    const live = await make('live', ['2021-03-01', '2021-04-01'], 30_000);
+    const shadow = await make('shadow', ['2021-03-01', '2021-04-01'], 999_999);
+    for (const move of [live, shadow]) await move({ status: 'submitted', submittedBy: 'maker', submittedAt: new Date() });
+    assert.deepEqual(await read(), [0, 0], 'not checked yet, so not promised');
+    for (const move of [live, shadow]) await move({ status: 'approved', approvedBy: 'checker', approvedAt: new Date() });
+    assert.deepEqual(await read(), [0, 30_000]);
+    await live({ status: 'payable', payableAt: new Date(), destinationSnapshot: JSON.stringify({ kind: 'verified_account', accountLast4: '5678', accountId: 'acc-1' }) });
+    assert.deepEqual(await read(), [0, 30_000]);
+    await live({ status: 'paid', paidBy: 'payer', paidAt: new Date('2027-01-08T10:00:00+03:00'), paymentReference: 'made-up' });
+    assert.deepEqual(await read(), [30_000, 0]);
+    throw undo;
+  }).catch((err) => { if (err !== undo) throw err; });
 });
 
 test('GCB-08 missing days start when the book does, end yesterday, and can be answered "none"', async () => {

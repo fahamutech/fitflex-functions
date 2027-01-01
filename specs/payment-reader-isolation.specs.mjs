@@ -43,6 +43,7 @@ const READERS = {
   'src/services/shop-order-store-memory.mjs': 'by_reference',
   'src/services/tier-holders.mjs': 'by_reference',            // by tier; a partner billing request has none
   'src/services/trainer-booking-service.mjs': 'by_reference',
+  'src/services/gym-cash-book-service.mjs': 'by_reference',     // a gym's sales: JOIN Subscription ON p.subscriptionId / GymPassPurchase ON p.passPurchaseId
   'src/infra/gym-pass-store-pg.mjs': 'by_reference',
   'src/infra/shop-order-store-pg.mjs': 'by_reference',
   'src/infra/trainer-slot-store-pg.mjs': 'by_reference',
