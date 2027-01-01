@@ -240,6 +240,8 @@ export function visitNeedsVerifiedGym({ subscription, gym, homeTrainer = false }
  *   not_your_gym                  the staff member does not manage this gym
  *   operator_not_assigned_to_gym  the staff member manages no gym
  *   invalid_gym_qr                the entrance QR the member scanned is invalid
+ *   payment_qr_unknown            the payment QR the member scanned is not linked to a gym (GYM_PAYMENT_QR)
+ *   confirm_gym                   a payment QR was scanned and the member has not confirmed its gym yet (GYM_PAYMENT_QR)
  *   active_subscription_required  no active pass or benefit, so no member QR is issued
  */
 export const CHECKIN_REFUSAL_CODES = Object.freeze([...new Set([
@@ -252,6 +254,8 @@ export const CHECKIN_REFUSAL_CODES = Object.freeze([...new Set([
   'not_your_gym',
   'operator_not_assigned_to_gym',
   'invalid_gym_qr',
+  'payment_qr_unknown',
+  'confirm_gym',
   'active_subscription_required',
 ])]);
 
