@@ -328,7 +328,7 @@ test('GCB-06 what FitFlex knows fills itself in; app sales and unpaid money are 
   ok(await add(s, spend)); ok(await add(s, { ...spend, category: 'rent', amountTzs: 1_200_000 })); ok(await add(s, { ...spend, onDate: '2026-12-20', amountTzs: 500 }));
 
   const m = ok(await svc.month(s));
-  assert.deepEqual(m.in, { totalTzs: 1_408_000, fitflexPaidTzs: 1_240_000, desk: { totalTzs: 150_000, count: 1 }, recorded: [{ category: 'drinks', totalTzs: 18_000, count: 1 }] });
+  assert.deepEqual(m.in, { totalTzs: 1_408_000, fitflexPaidTzs: 1_240_000, plansPaid: { totalTzs: 0, count: 0 }, desk: { totalTzs: 150_000, count: 1 }, recorded: [{ category: 'drinks', totalTzs: 18_000, count: 1 }] });
   assert.deepEqual(m.out, { totalTzs: 1_520_000, recorded: [{ category: 'rent', totalTzs: 1_200_000, count: 1 }, { category: 'electricity', totalTzs: 320_000, count: 1 }] });
   assert.deepEqual([m.leftTzs, m.waitingTzs, m.appSales], [-112_000, 300_000, { count: 2, paidByMembersTzs: 150_000 }]);
   assert.deepEqual(m.previous, { month: '2026-12', inTzs: 777, outTzs: 500 });

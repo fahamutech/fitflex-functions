@@ -1,5 +1,6 @@
 // A gym owner's own book of money in and out (GYM_CASH_BOOK, off by default; docs/gym-cash-book.md).
-//   - What FitFlex already knows fills itself in: FitFlex Pass money paid to the gym, and memberships paid at the desk.
+//   - What FitFlex already knows fills itself in: FitFlex Pass money and app sales of the gym's own plans once the gym is paid
+//     for them, and memberships paid at the desk.
 //   - The owner writes down the rest: passes sold to a member (gym-pass-sale-service.mjs), other income, and every expense.
 //   - It is the gym's private book. It pays nobody, feeds no FitFlex report, and only the gym's owners can read it.
 import { randomUUID } from 'node:crypto';
@@ -20,7 +21,9 @@ const view = r => ({
   changed: +new Date(r.updatedAt) !== +new Date(r.createdAt), ...(r.deletedAt ? { deletedAt: new Date(r.deletedAt).toISOString() } : {}),
 });
 
-export function createGymCashBookService({ db, passSales, enabled = () => false, customPassesOn = () => false, now = () => new Date() }) {
+/** @param plansToCome (gymId) => the gym's share of its app sales that FitFlex has not paid yet, or null while there are no
+ *  statements for them (GYM_PLAN_STATEMENTS) */
+export function createGymCashBookService({ db, passSales, enabled = () => false, customPassesOn = () => false, plansToCome = async () => null, now = () => new Date() }) {
   const off = () => fail('feature_disabled', 404);
   const day = (q, col) => q.raw('to_char(??, \'YYYY-MM-DD\')', [col]);
   const columns = q => ['e.id', 'e.gymId', 'e.direction', 'e.category', 'e.amountTzs', 'e.method', 'e.note', 'e.pass', 'e.createdAt', 'e.updatedAt', 'e.deletedAt', q.raw('to_char("e"."onDate", \'YYYY-MM-DD\') as "onDate"'), 'u.displayName as by',
@@ -38,9 +41,11 @@ export function createGymCashBookService({ db, passSales, enabled = () => false,
   /** Money in and out in one month. What FitFlex knows is read where it is kept and never copied into the book. */
   async function totals(gymId, r) {
     const within = (q, col) => q.where(col, '>=', r.start).where(col, '<', r.end);
-    const [statements, invoices, desk, written] = await Promise.all([
+    const [statements, invoices, plans, desk, written] = await Promise.all([
       within(db('GymSettlement').where({ gymId, mode: 'live', status: 'paid' }).where('finalNetTzs', '>', 0), 'paidAt').sum({ n: 'finalNetTzs' }).first(),
       within(db('Invoice').where({ gymId, status: 'paid' }), 'paidAt').sum({ n: 'amount' }).first(),
+      // The gym's own plans sold in the app: what it was really paid, after commission and refunds.
+      within(db('GymPlanStatement').where({ gymId, status: 'paid' }), 'paidAt').sum({ n: 'finalNetTzs' }).count({ c: '*' }).first(),
       within(db('PaymentRequest as p').join('Subscription as s', 's.id', 'p.subscriptionId').where({ 's.homeGymId': gymId, 's.type': 'direct_sub', 'p.status': 'approved', 'p.provider': 'admin_manual' })
         // A pass sold in the book is counted there.
         .whereNotExists(db('GymCashEntry as own').whereRaw('own."paymentRequestId" = p.id')), 'p.decidedAt').sum({ n: 'p.amountTzs' }).count({ c: '*' }).first(),
@@ -50,9 +55,10 @@ export function createGymCashBookService({ db, passSales, enabled = () => false,
     const by = d => written.filter(w => w.direction === d).map(w => ({ category: w.category, totalTzs: Number(w.totalTzs), count: Number(w.count) })).sort((a, b) => b.totalTzs - a.totalTzs || a.category.localeCompare(b.category));
     const fitflexPaidTzs = Number(statements.n ?? 0) + Number(invoices.n ?? 0);
     const deskTzs = Number(desk.n ?? 0);
+    const plansTzs = Number(plans.n ?? 0);
     const recorded = by('in'); const spent = by('out');
     return {
-      in: { totalTzs: fitflexPaidTzs + deskTzs + sum(recorded), fitflexPaidTzs, desk: { totalTzs: deskTzs, count: Number(desk.c) }, recorded },
+      in: { totalTzs: fitflexPaidTzs + plansTzs + deskTzs + sum(recorded), fitflexPaidTzs, plansPaid: { totalTzs: plansTzs, count: Number(plans.c) }, desk: { totalTzs: deskTzs, count: Number(desk.c) }, recorded },
       out: { totalTzs: sum(spent), recorded: spent },
     };
   }
@@ -64,14 +70,16 @@ export function createGymCashBookService({ db, passSales, enabled = () => false,
     return Number(s.n ?? 0) + Number(i.n ?? 0);
   }
 
-  /** The gym's plans and passes bought in the app: paid to FitFlex, so what members paid is shown and never counted as money in. */
+  /** The gym's plans and passes bought in the app: members pay FitFlex, so this is shown and never counted as money in. It counts when
+   *  FitFlex pays the gym (`plansPaid`). `gymToComeTzs`: what it has not paid yet, whatever month they were bought in. */
   async function appSales(gymId, r) {
     const row = await db('PaymentRequest as p')
       .leftJoin('Subscription as s', 's.id', 'p.subscriptionId').leftJoin('GymPassPurchase as g', 'g.id', 'p.passPurchaseId')
       .where('p.status', 'approved').whereNot('p.provider', 'admin_manual').where('p.decidedAt', '>=', r.start).where('p.decidedAt', '<', r.end)
       .where(w => w.where('g.gymId', gymId).orWhere(x => x.whereNull('p.passPurchaseId').where({ 's.homeGymId': gymId, 's.type': 'direct_sub' })))
       .sum({ n: 'p.amountTzs' }).count({ c: '*' }).first();
-    return { count: Number(row.c), paidByMembersTzs: Number(row.n ?? 0) };
+    const gymToComeTzs = await plansToCome(gymId);
+    return { count: Number(row.c), paidByMembersTzs: Number(row.n ?? 0), ...(gymToComeTzs === null ? {} : { gymToComeTzs }) };
   }
 
   async function month({ owner, gymId, query = {} }) {

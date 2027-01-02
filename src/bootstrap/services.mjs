@@ -1000,7 +1000,7 @@ export const gymPlanSalesService = createGymPlanSalesService({
 });
 // A gym owner's own book of money in and out (GYM_CASH_BOOK, off by default).
 export const gymCashBookService = createGymCashBookService({
-  db, enabled: gymCashBookOn, customPassesOn: gymCustomPassesOn,
+  db, enabled: gymCashBookOn, customPassesOn: gymCustomPassesOn, plansToCome: id => gymPlanStatementService.toComeOf(id),
   // The invitation service is built further down; it is only called later.
   passSales: createGymPassSaleService({
     db, gymGate, onMembershipActivated: lifecycle.activated, registerMember: args => memberManagement.registerMember(args), invitesOn: () => identityFlag('V2_INVITES'),

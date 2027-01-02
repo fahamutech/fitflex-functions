@@ -60,6 +60,8 @@ The database holds the same rules whatever the code does: figures add up and are
 
 An owner sees a statement from the moment it is sent for approval, without staff names, hold or void reasons. While this is on, each sale on the owner's page of sales also says where its money is: `payout` (`waiting`, `in_statement`, `part_paid`, `paid`), `paidTzs`, `inStatementTzs` and `parts`.
 
+In the owner's book of money in and out (docs/gym-cash-book.md) a statement counts as money in on the day it was paid. What is still to come is shown there and not counted. This is step 3 of the plan.
+
 ## Before it is turned on
 
 - The gym partner terms need the 17% commission, the weekly payment and the monthly payment of long passes.
