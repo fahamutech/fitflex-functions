@@ -68,8 +68,10 @@ test('in-person event: a run is EVIDENCE only, no result is created, the share s
 
 test('virtual event: a run becomes a PENDING fitflex_gps result for the organizer; the organizer never sees the route; verify marks the link matched', async () => {
   const { f, a, u, reg, o } = await setup({ virtual: true });
-  const out = await svc.createAndLink({ userId: u, registrationId: reg.id, body: { clientRef: 'cref-virtual-01', segments: track({ startMs: startOf(f), meters: 5100 }) } });
+  const out = await svc.createAndLink({ userId: u, registrationId: reg.id, body: { clientRef: 'cref-virtual-01', segments: track({ startMs: startOf(f), meters: 5100 }), steps: 5230 } });
   assert.equal(out.status, 201, JSON.stringify(out));
+  const ran = await db('Activity').where({ id: out.activity.id }).first();
+  assert.deepEqual([ran.runSteps, ran.steps], [5230, null], 'the run keeps its steps, apart from the day');
   assert.equal(out.link.linkType, 'event_run');
   const row = await h.current(reg.id);
   assert.deepEqual([row.sourceType, row.verificationStatus, row.activityLinkId], ['fitflex_gps', 'pending_verification', out.link.id]);
