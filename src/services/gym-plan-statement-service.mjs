@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { operatorGymIds } from '../shared/operator-gym-selection.mjs';
 import { addDays, eatDay, isDay } from '../shared/gym-cash-book.mjs';
-import { commissionAt, planOf } from '../shared/gym-plan-sales.mjs';
+import { commissionAt, planOf, splitSale } from '../shared/gym-plan-sales.mjs';
 import { nextLine, owedBy, partsOf, statementTotals } from '../shared/gym-plan-statement.mjs';
 import { createStatementWorkflow, fail, weekToPrepare, STATEMENT_STATUSES, VISIBLE_TO_PARTNER } from './partner-statement-workflow.mjs';
 import { plansSold } from './gym-plan-sales-service.mjs';
@@ -189,9 +189,38 @@ export function createGymPlanStatementService({ db, enabled = () => false, start
     return held;
   }
 
+  /**
+   * For the owner's book of money in and out: the gym's share of all its app sales so far that has not been paid to it, on a statement
+   * or not. A refund of a sale it was already paid for takes money off, so this is below zero when the gym owes more than it is owed.
+   * null while statements are off.
+   */
+  async function toComeOf(gymId) {
+    if (!ready()) return null;
+    const [sales, rates] = await Promise.all([
+      plansSold(db, { gymId, from: startOf(startsOn()), to: startOf(addDays(eatDay(now()), 1)), alsoIds: db(LINES).where({ gymId, voided: false }).select('paymentRequestId') }),
+      db('GymPlanCommission').where({ gymId }).orWhereNull('gymId').select('gymId', 'pct', 'effectiveFrom'),
+    ]);
+    const held = new Map();
+    if (sales.length) {
+      for (const l of await db(`${LINES} as l`).join(`${TABLE} as s`, 's.id', 'l.statementId').where('l.voided', false).whereIn('l.paymentRequestId', sales.map(p => p.id))
+        .select('l.paymentRequestId', 'l.gymId', 'l.commissionPct', 'l.payoutTzs', 's.status')) {
+        const sum = held.get(l.paymentRequestId) ?? { gymId: l.gymId, pct: Number(l.commissionPct), paidTzs: 0 };
+        if (l.status === 'paid') sum.paidTzs += l.payoutTzs;
+        held.set(l.paymentRequestId, sum);
+      }
+    }
+    return sales.reduce((n, p) => {
+      const before = held.get(p.id);
+      // A sale stays with the gym and the rate it was first put on a statement with.
+      if (before && before.gymId !== gymId) return n;
+      const gymTzs = p.status !== 'approved' ? 0 : splitSale({ priceTzs: Number(p.amountTzs), refundedTzs: Number(p.refundedTzs), pct: before?.pct ?? commissionAt(rates, p.decidedAt) }).gymTzs;
+      return n + gymTzs - (before?.paidTzs ?? 0);
+    }, 0);
+  }
+
   const { submit, reject, hold, release, markPayable, requestVoid, cancelVoidRequest, voidStatement } = workflow;
   return {
     prepare, submit, reject, hold, release, markPayable, requestVoid, cancelVoidRequest, voidStatement,
-    approve: telling(workflow.approve, 'approved'), pay: telling(workflow.pay, 'paid'), list, get, listForOwner, getForOwner, payoutsOf,
+    approve: telling(workflow.approve, 'approved'), pay: telling(workflow.pay, 'paid'), list, get, listForOwner, getForOwner, payoutsOf, toComeOf,
   };
 }

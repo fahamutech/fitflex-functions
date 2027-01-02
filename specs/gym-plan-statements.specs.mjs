@@ -7,6 +7,7 @@ import { db } from '../src/infra/knex-store.mjs';
 import { gyms, paymentRequests, subscriptions, users } from '../src/bootstrap/collections.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
+import { createGymCashBookService } from '../src/services/gym-cash-book-service.mjs';
 import { createGymPlanSalesService } from '../src/services/gym-plan-sales-service.mjs';
 import { createGymPlanStatementService } from '../src/services/gym-plan-statement-service.mjs';
 import { monthsAfter, nextLine, owedBy, partsDue, partsOf, payoutState } from '../src/shared/gym-plan-statement.mjs';
@@ -22,6 +23,7 @@ let clock; let on; let payout; const told = [];
 const payoutEligibility = { forGym: async (gymId, { ownerId = null } = {}) => ({ ...payout, asked: ownerId }) };
 const svc = createGymPlanStatementService({ db, enabled: () => on, startsOn: () => '2031-01-06', payoutEligibility, onStep: async (s, action) => { told.push([s.gymId, action]); }, now: () => clock });
 const sales = createGymPlanSalesService({ db, enabled: () => true, startsOn: () => '2031-01-06', payouts: ids => svc.payoutsOf(ids), now: () => clock });
+const book = createGymCashBookService({ db, passSales: {}, enabled: () => true, plansToCome: id => svc.toComeOf(id), now: () => clock });
 const clearEnv = () => { for (const k of ['GYM_PLAN_SALES', 'GYM_PLAN_SALES_FROM', 'GYM_PLAN_STATEMENTS']) delete process.env[k]; };
 /** Monday 9 AM after the week that starts on `monday`. */
 const after9 = monday => new Date(`${new Date(Date.parse(`${monday}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10)}T09:00:00+03:00`);
@@ -271,6 +273,37 @@ async function call(route, as, { params = {}, body = {}, query = {} } = {}) {
   return out;
 }
 const staff = (...aclPermissions) => ({ sub: uid('adm'), userType: 'admin', portalUser: true, aclPermissions });
+
+test('GST-09 in the owner\'s book of money in and out: to come until the gym is paid, then money in, once', async () => {
+  const s = await setup();
+  const read = async (month) => { const m = ok(await book.month({ ...s, query: { month } })); return [m.in.plansPaid.totalTzs, m.in.plansPaid.count, m.in.totalTzs, m.appSales.gymToComeTzs]; };
+  const first = await sale(s.gymId, 50_000, '2031-01-07T10:00:00+03:00');
+  await sale(s.gymId, 600_000, '2031-01-08T10:00:00+03:00', { pass: { name: 'Nusu mwaka', durationValue: 6, durationUnit: 'months' } });
+  await sale(s.gymId, 50_000, '2031-01-05T10:00:00+03:00'); // before the first day that counts
+  await sale(s.gymId, 50_000, '2031-01-08T10:00:00+03:00', { provider: 'admin_manual' }); // paid at the desk: the gym has it
+  assert.deepEqual(await read('2031-01'), [0, 0, 50_000, 539_500], '41,500 and 498,000');
+
+  const w1 = await week(s, W1);
+  assert.equal(w1.statement.finalNetTzs, 124_500, 'the long pass: one of its six months');
+  assert.deepEqual(await read('2031-01'), [0, 0, 50_000, 539_500], 'a draft changes nothing');
+  clock = new Date('2031-01-31T23:30:00+03:00');
+  await payOut(w1.statement.id);
+  assert.deepEqual(await read('2031-01'), [124_500, 1, 174_500, 415_000]);
+  clock = new Date('2031-02-01T00:30:00+03:00');
+  assert.deepEqual(await read('2031-02'), [0, 0, 0, 415_000], 'counted in the month it was paid; the rest is still to come');
+
+  // A refund of a sale the gym was paid for comes off what is to come, and never changes a month that is over.
+  await refund(first, 50_000);
+  assert.deepEqual(await read('2031-02'), [0, 0, 0, 373_500]);
+  assert.deepEqual((await read('2031-01')).slice(0, 2), [124_500, 1]);
+
+  const other = await setup(); const undone = await sale(other.gymId, 50_000, '2031-01-07T10:00:00+03:00');
+  await payOut((await week(other, W1)).statement.id);
+  await db('PaymentRequest').where({ id: undone.id }).update({ status: 'cancelled' });
+  assert.equal(ok(await book.month({ ...other, query: { month: '2031-01' } })).appSales.gymToComeTzs, -41_500, 'paid for a sale that was undone: the gym owes it');
+  on = false;
+  assert.equal('gymToComeTzs' in ok(await book.month({ ...other, query: { month: '2031-01' } })).appSales, false, 'off: as before');
+});
 
 test('GST-08 off until all of it is on; then each route for who it is meant for', async () => {
   const s = await setup(); const owner = { sub: s.owner.id, userType: 'gym_operator' };

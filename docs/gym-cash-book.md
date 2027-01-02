@@ -9,12 +9,14 @@ The owner sees one month of the gym's money on one page: what came in, what went
 | Amount | From | In the totals |
 |---|---|---|
 | Paid by FitFlex | `GymSettlement` (live, `paid`) and `Invoice` (`paid`), by the day it was paid | yes |
+| App sales of the gym's own plans, `plansPaid` | `GymPlanStatement` (`paid`), by the day it was paid: what the gym really got, after commission and refunds (docs/gym-plan-statements.md) | yes |
 | Memberships at the desk | approved `PaymentRequest` with provider `admin_manual` for a `direct_sub` of this gym, except the payments of passes sold in the book | yes |
 | Written by the owner | `GymCashEntry` | yes |
 | `waitingTzs` | statements approved or payable, and unpaid invoices | **no**: the gym does not have it yet |
-| `appSales` | plans and passes members bought in the app, as the members paid | **no**: FitFlex received it, and no record yet says when or how much of it reached the gym |
+| `appSales` | plans and passes members bought in the app, as the members paid | **no**: FitFlex received it. It counts when FitFlex pays the gym |
+| `appSales.gymToComeTzs` | the gym's share of those sales that it has not been paid, whatever month they were bought in. Only while `GYM_PLAN_STATEMENTS` is on | **no**. Below zero when refunds took back more than the gym is owed |
 
-What FitFlex knows is read where it is kept and never copied into the book, so a payment that is reversed leaves the month by itself.
+What FitFlex knows is read where it is kept and never copied into the book, so a payment that is reversed leaves the month by itself. An app sale is never counted twice: what the member paid is never in a total, and a pass the owner sold at the desk is never on a statement.
 
 ## A pass sold at the desk
 
