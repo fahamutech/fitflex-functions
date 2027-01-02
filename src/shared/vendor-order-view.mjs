@@ -77,9 +77,10 @@ export function contactWindow(order, vendorId, now = new Date()) {
  * @param ctx.contactOn    VENDOR_ORDER_BUYER_CONTACT
  * @param ctx.buyerForgotten  the buyer's account is gone (deleted; vendor customer records forgotten)
  * @param ctx.gymConfirms  GYM_PARCELS: the gym says "ready" and "delivered" for this order, not the seller
+ * @param ctx.gymWaiting   GYM_PARCELS: no gym has agreed to take it yet, so it must not be sent
  * @param ctx.now
  */
-export function vendorOrderView(order, vendorId, { customerId = null, buyer = null, gym = null, seesMoney = false, contactOn = false, customerLinked = false, buyerForgotten = false, gymConfirms = false, now = new Date() } = {}) {
+export function vendorOrderView(order, vendorId, { customerId = null, buyer = null, gym = null, seesMoney = false, contactOn = false, customerLinked = false, buyerForgotten = false, gymConfirms = false, gymWaiting = false, now = new Date() } = {}) {
   const mine = ownLines(order, vendorId);
   const own = fulfilmentsOf(order).find(f => f.vendorId === vendorId);
   const status = own?.status || order.status;
@@ -103,8 +104,8 @@ export function vendorOrderView(order, vendorId, { customerId = null, buyer = nu
     createdAt: order.createdAt ?? null,
     status,
     orderStatus: order.status,
-    nextStatuses: order.status === 'cancelled' || order.paymentStatus !== 'paid' ? [] : nextStatuses(status, order.deliveryMethod).filter(s => !(gymConfirms && GYM_ONLY_STATUSES.has(s))),
-    ...(gymConfirms ? { gymConfirms: true } : {}),
+    nextStatuses: order.status === 'cancelled' || order.paymentStatus !== 'paid' ? [] : nextStatuses(status, order.deliveryMethod).filter(s => !(gymConfirms && GYM_ONLY_STATUSES.has(s)) && !(gymWaiting && s === 'dispatched')),
+    ...(gymConfirms ? { gymConfirms: true } : {}), ...(gymWaiting ? { gymWaiting: true } : {}),
     timeline: timelineSource.map(entry => ({ status: entry.status, at: entry.at ?? null, ...(entry.reason ? { reason: String(entry.reason) } : {}) })),
     items,
     totalTzs: items.reduce((sum, item) => sum + item.priceTzs * item.qty, 0),

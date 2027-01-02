@@ -91,8 +91,8 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
   publicGate = OPEN_PUBLIC_GATE,
   // Gym directory Phase 1: may a new order be collected at this gym? null = not wired (in-memory specs): not checked.
   gymGate = null,
-  // Shop orders collected at a gym (GYM_PARCELS, docs/gym-parcels.md): { enabled(), accepts(gymId), orderPaid(order),
-  // heldFor(vendorId, orderIds) → Set, onTheWay({ orderId, vendorId }) }. null, or off: sellers mark pickup orders themselves.
+  // Shop orders collected at a gym (GYM_PARCELS, docs/gym-parcels.md): { enabled(), choice(gymId) → 'yes'|'ask'|'no',
+  // orderPaid(order), heldFor(vendorId, orderIds) → Map orderId → 'held'|'waiting', onTheWay({ orderId, vendorId }) }. null, or off: sellers mark pickup orders themselves.
   parcels = null,
   // A paid order was cancelled and the money is owed back: ({ order, amountTzs, reasonCode, actorId, role }) → refund.
   // Returns the refund; throws if it could not be raised (the failure is recorded). null = nothing configured.
@@ -1003,8 +1003,8 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
       const pickup = await gymGate.check(body.pickupGymId, GYM_PURPOSES.SHOP_PICKUP);
       if (!pickup.allowed && pickup.code !== 'gym_not_found') return gymRefusal(pickup);
     }
-    // GYM_PARCELS: only a gym whose owner agreed to hold parcels.
-    if (parcels?.enabled() && deliveryMethod === 'gym_pickup' && !(await parcels.accepts(body.pickupGymId))) return { error: 'gym_no_parcels', status: 409 };
+    // GYM_PARCELS: a gym that holds parcels, or whose owner can be asked to once this is paid.
+    if (parcels?.enabled() && deliveryMethod === 'gym_pickup' && (await parcels.choice(body.pickupGymId)) === 'no') return { error: 'gym_no_parcels', status: 409 };
     // Reserving stock costs other customers: an unpaid order holds it until paid or expired, so one
     // buyer may not hold an unbounded number of them.
     if (paymentRequests) {
@@ -1378,9 +1378,9 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
     // S4 (contract check #224): true only when a customer record exists, so the client's link opens.
     const linked = customersOn() && typeof buyerRefs.linkedCustomerIds === 'function'
       ? await buyerRefs.linkedCustomerIds(vendorId, [...refs.values()]) : new Set();
-    const held = parcels ? await parcels.heldFor(vendorId, orders.filter(o => o.deliveryMethod === 'gym_pickup').map(o => o.id)) : new Set();
+    const held = parcels ? await parcels.heldFor(vendorId, orders.filter(o => o.deliveryMethod === 'gym_pickup').map(o => o.id)) : new Map();
     return orders.map(order => vendorOrderView(order, vendorId, {
-      gymConfirms: held.has(order.id),
+      gymConfirms: held.has(order.id), gymWaiting: held.get(order.id) === 'waiting',
       customerId: refs.get(String(order.buyerId)) ?? null, buyer: buyers.get(order.buyerId) || null,
       customerLinked: linked.has(refs.get(String(order.buyerId))),
       // No account row any more = the buyer deleted their account (account deletion removes the User row).
@@ -1456,7 +1456,11 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
       const vendor = await users.findByIdAsync(actorId);
       if (vendor?.accountStatus === 'suspended') return { error: 'vendor_suspended', status: 403 };
       target = actorId;
-      if (parcels && order.deliveryMethod === 'gym_pickup' && GYM_ONLY_STATUSES.has(canonicalStatus(status)) && (await parcels.heldFor(target, [orderId])).has(orderId)) return { error: 'gym_confirms_pickup', status: 409 };
+      if (parcels && order.deliveryMethod === 'gym_pickup' && (GYM_ONLY_STATUSES.has(canonicalStatus(status)) || status === 'dispatched')) {
+        const held = (await parcels.heldFor(target, [orderId])).get(orderId);
+        if (held === 'waiting') return { error: 'gym_not_accepted', status: 409 };
+        if (held && status !== 'dispatched') return { error: 'gym_confirms_pickup', status: 409 };
+      }
     } else if (vendorId) {
       if (!vendors.includes(vendorId)) return { error: 'vendor_not_in_order', status: 404 };
       target = vendorId;

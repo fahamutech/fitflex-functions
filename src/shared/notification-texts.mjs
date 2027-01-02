@@ -344,6 +344,30 @@ export const NOTIFICATION_TEXTS = Object.freeze({
     en: ({ ref, items, gym }) => ({ title: 'A parcel is on its way', body: `Order ${ref} (${items}) is coming to ${gym}. Tap "I have received it" when it arrives.` }),
     sw: ({ ref, items, gym }) => ({ title: 'Parcel iko njiani', body: `Oda ${ref} (${items}) inakuja ${gym}. Bonyeza "Nimepokea" ikifika.` }),
   },
+  gym_parcel_request: {
+    en: ({ items, gym }) => ({ title: 'A member wants to collect an order at your gym', body: `They chose ${gym} for: ${items}. Do you accept? Your yes is for every member. Open Parcels to answer.` }),
+    sw: ({ items, gym }) => ({ title: 'Member anataka kuchukua oda kwenye gym yako', body: `Amechagua ${gym} kwa: ${items}. Unakubali? Ukikubali, ni kwa members wote. Fungua Parcels ujibu.` }),
+  },
+  shop_gym_accepted: {
+    en: ({ ref, gym }) => ({ title: 'The gym said yes', body: `${gym} will hold order ${ref} for you. We will tell you when it arrives.` }),
+    sw: ({ ref, gym }) => ({ title: 'Gym imekubali', body: `${gym} itakupokelea oda ${ref}. Tutakuambia ikifika.` }),
+  },
+  shop_gym_declined: {
+    en: ({ ref, gym }) => ({ title: 'Choose another place for your order', body: `${gym} cannot hold order ${ref}. Open the order and choose another gym, or enter your home address. Your payment is safe.` }),
+    sw: ({ ref, gym }) => ({ title: 'Chagua sehemu nyingine ya kupokea oda', body: `${gym} haiwezi kupokea oda ${ref}. Fungua oda uchague gym nyingine, au uandike address ya nyumbani. Malipo yako yapo salama.` }),
+  },
+  shop_gym_silent: {
+    en: ({ ref, gym }) => ({ title: 'The gym has not answered yet', body: `${gym} has not answered about order ${ref}. You can wait, or open the order and choose another gym or your home address.` }),
+    sw: ({ ref, gym }) => ({ title: 'Gym bado haijajibu', body: `${gym} bado haijajibu kuhusu oda ${ref}. Unaweza kusubiri, au fungua oda uchague gym nyingine au address ya nyumbani.` }),
+  },
+  vendor_gym_accepted: {
+    en: ({ ref, gym }) => ({ title: 'You can send this order', body: `${gym} will receive order ${ref}. Send it there when it is ready.` }),
+    sw: ({ ref, gym }) => ({ title: 'Unaweza kutuma oda hii', body: `${gym} itapokea oda ${ref}. Itume huko ikiwa tayari.` }),
+  },
+  vendor_delivery_home: {
+    en: ({ ref }) => ({ title: 'Deliver this order to a home address', body: `The buyer of order ${ref} chose home delivery. The address is on the order.` }),
+    sw: ({ ref }) => ({ title: 'Peleka oda hii nyumbani', body: `Mteja wa oda ${ref} amechagua kuletewa nyumbani. Address ipo kwenye oda.` }),
+  },
   shop_parcel_at_gym: {
     en: ({ ref, items, gym, code }) => ({ title: 'Your parcel has arrived', body: `Order ${ref} (${items}) is at ${gym}. Your pickup code is ${code}. Give it to the front desk.` }),
     sw: ({ ref, items, gym, code }) => ({ title: 'Parcel yako imefika', body: `Oda ${ref} (${items}) ipo ${gym}. Code yako ya kuchukua ni ${code}. Mpe staff wa reception.` }),

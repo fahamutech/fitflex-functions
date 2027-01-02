@@ -8,6 +8,14 @@ export const PARCEL_PROBLEMS = Object.freeze(new Set(['wrong_item', 'damaged', '
 /** Wrong codes and numbers one person may type before a pause, and how long the count looks back. */
 export const MAX_WRONG_TRIES = 8;
 export const WRONG_TRIES_MINUTES = 15;
+/** ShopOrderParcel.answer while no gym has agreed to take it. */
+export const UNANSWERED = Object.freeze(['waiting', 'no']);
+/** After an owner's no, how long until members may ask that gym again. */
+export const ASK_AGAIN_DAYS = 30;
+/** How long a gym may stay silent before its buyer is told that they can choose again. */
+export const SILENT_HOURS = 48;
+/** As at checkout (MAX_TEXT in shop-service.mjs). */
+export const MAX_ADDRESS = 300;
 
 /**
  * The buyer's six digits for one order at one gym. Worked out again from the server's secret each time, so no table

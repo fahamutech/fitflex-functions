@@ -39,6 +39,12 @@ export function createPartnerNotifier({
     return rows.map(u => u.id);
   }
 
+  /** The gyms that have an owner's account in use. */
+  async function gymsWithOwner() {
+    const rows = await users.filterAsync(u => u.userType === 'gym_operator' && u.accountStatus !== 'suspended');
+    return new Set(rows.flatMap(u => (Array.isArray(u.gymIds) ? u.gymIds : [u.gymId])).filter(Boolean).map(String));
+  }
+
   async function toGym(gymId, message, opts) {
     if (!gymId) return;
     try {
@@ -472,5 +478,5 @@ export function createPartnerNotifier({
     }
   }
 
-  return { gymCheckin, gymMemberJoined, gymTrainerRequest, gymReview, gymStatement, gymPlanStatement, vendorEvent, gymPeople };
+  return { gymCheckin, gymMemberJoined, gymTrainerRequest, gymReview, gymStatement, gymPlanStatement, vendorEvent, gymPeople, gymsWithOwner };
 }
