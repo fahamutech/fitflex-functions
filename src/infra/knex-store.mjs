@@ -785,7 +785,7 @@ const ALLOWED_FIELDS = {
   trainer_reviews:  new Set(['id','trainerId','memberId','rating','text','status','moderatedBy','moderatedAt','createdAt','updatedAt']),
   device_tokens:    new Set(['id','userId','token','platform','createdAt','lastSeenAt']),
   notifications:    new Set(['id','userId','type','title','body','data','readAt','createdAt','category','gymId','campaignId','clickedAt']),
-  activities:       new Set(['id','userId','type','source','startedAt','durationMinutes','distanceKm','steps','activeMinutes','calories','intensity','workoutId','gymId','trainerId','notes','devicePlatform','externalId','deviceName','movingSeconds','elevationGainM','splits','hasRoute','shareWith','createdAt']),
+  activities:       new Set(['id','userId','type','source','startedAt','durationMinutes','distanceKm','steps','activeMinutes','calories','intensity','workoutId','gymId','trainerId','notes','devicePlatform','externalId','deviceName','movingSeconds','elevationGainM','splits','hasRoute','runSteps','shareWith','createdAt']),
   activity_routes:  new Set(['id','userId','segments','createdAt']),
   follows:          new Set(['id','followerId','followeeId','createdAt']),
   friend_invitations: new Set(['id','inviterId','recipientUserId','identifierType','identifierValue','tokenHash','status','notificationId','expiresAt','respondedAt','sentAt','sentVia','waMessageId','waState','createdAt','updatedAt']),

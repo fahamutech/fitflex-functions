@@ -60,6 +60,18 @@ export function stepLengthM(heightCm) {
 export function estimateWalkKm(steps, heightCm) {
   return Math.round(steps * stepLengthM(heightCm) / 10) / 100;
 }
+// Nobody takes more steps a minute than this, sprinting included.
+const MAX_STEPS_PER_MINUTE = 300;
+/**
+ * The steps the phone counted during a run, or null when it sent none or a
+ * number nobody could have run. It never refuses the run: the track is what
+ * matters, and a missing count is only a missing count.
+ */
+export function plausibleRunSteps(steps, movingSeconds) {
+  if (!Number.isInteger(steps) || steps <= 0) return null;
+  // A minute more than the track, which starts and ends on a GPS fix.
+  return steps <= (movingSeconds / 60 + 1) * MAX_STEPS_PER_MINUTE ? steps : null;
+}
 // Platforms that count steps only; their distance is estimated from steps.
 const STEP_ONLY_PLATFORMS = new Set(['phone_sensor']);
 
@@ -239,7 +251,8 @@ export function createActivityService({ activities, users = null, routes = null,
    * are worked out here from the track (distance, moving time, per-km
    * splits, climb) plus estimated calories from the member's weight — so
    * what's stored is what the track shows. The track itself is kept
-   * separately and only the member can read it.
+   * separately and only the member can read it. `steps` is the phone's own
+   * count during the run, when the member counts steps with it.
    */
   async function recordRun(memberId, body = {}) {
     const type = body.type ?? 'running';
@@ -264,6 +277,7 @@ export function createActivityService({ activities, users = null, routes = null,
 
     const weightKg = users ? (await users.findByIdAsync(memberId))?.memberProfile?.weightKg : null;
     const minutes = Math.max(1, Math.round(m.movingSeconds / 60));
+    const runSteps = plausibleRunSteps(body.steps, m.movingSeconds);
     const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : null;
     const shared = await shareFor(memberId, body.shareWith);
     if (shared.error) return shared;
@@ -278,8 +292,10 @@ export function createActivityService({ activities, users = null, routes = null,
       durationMinutes: minutes,
       activeMinutes: minutes,
       distanceKm: m.distanceKm,
-      // Steps during the run are already in the phone's daily count.
+      // Steps during the run are already in the phone's daily count, so they
+      // are kept as runSteps, which nothing adds up.
       steps: null,
+      ...(runSteps != null && { runSteps }),
       calories: runCalories({ distanceKm: m.distanceKm, movingSeconds: m.movingSeconds, weightKg }),
       intensity: null, workoutId: null, gymId: null, trainerId: null,
       notes: notes || null,
