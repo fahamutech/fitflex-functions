@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import { channelAllowed } from '../shared/communications.mjs';
 import { maskPhone } from '../shared/phone.mjs';
 import { addDays, eatToday, slotStartMs } from '../shared/trainer-access.mjs';
+import { serviceWords } from '../shared/whatsapp-service-templates.mjs';
 import { ERRORS, validateRecipient } from '../integrations/sms/provider.mjs';
 import { beemCredentialShape, beemDeliveryReport, beemSettings } from '../integrations/sms/beem.mjs';
 
@@ -77,12 +78,27 @@ const REMINDERS = {
   },
 };
 
+// The same reminders as WhatsApp templates, and how long WhatsApp has to
+// deliver before the SMS goes: a session is hours away, a pass days.
+const WHATSAPP_REMINDERS = {
+  booking: (row, { trainer, time, gym }, locale) => ({
+    key: 'session_reminder', smsAfterMinutes: 45,
+    values: { member_name: firstName(row.memberName, 'Rafiki'), trainer_name: trainer || serviceWords(locale).trainer, session_time: time, gym_name: gym || serviceWords(locale).gym },
+  }),
+  renewal: (row, { date }) => ({
+    key: 'pass_ending', smsAfterMinutes: 12 * 60,
+    values: { member_name: firstName(row.memberName, 'Rafiki'), expiry_date: date },
+  }),
+};
+
 export function createSmsService({
   db,
   provider,
   auditLog = null,
   // Gyms whose own expiry reminders replace FitFlex's (automation service).
   gymsWithReminders = async () => new Set(),
+  // Service messages on WhatsApp (whatsapp-service-messages.mjs), or null: () => service. Reminders try it first.
+  whatsapp = () => null,
   env = process.env,
   now = () => new Date(),
   logger = console,
@@ -218,13 +234,28 @@ export function createSmsService({
     return new Map(rows.map(p => [p.id, p]));
   }
 
-  // A reminder to one member, in their language, unless they switched SMS off.
+  // A reminder to one member, in their language: by WhatsApp where that is on
+  // and can reach them, otherwise by SMS unless they switched SMS off.
   async function remind(kind, row, prefs, values, dedupeKey) {
-    if (row.accountStatus === 'suspended') return { sent: 0, failed: 0, skipped: 1 };
-    if (!channelAllowed(prefs, 'sms', 'transactional').allowed) return { sent: 0, failed: 0, skipped: 1 };
+    const skipped = { sent: 0, failed: 0, skipped: 1 };
+    if (row.accountStatus === 'suspended') return skipped;
     const write = REMINDERS[kind][prefs?.locale] || REMINDERS[kind].sw;
+    const text = write({ name: firstName(row.memberName, 'Rafiki'), ...values });
+    const wa = whatsapp();
+    if (wa) {
+      // Handled by WhatsApp on an earlier run, even if it has been switched off since.
+      if (await wa.exists(dedupeKey)) return skipped;
+      if (wa.on()) {
+        // Texted before WhatsApp was switched on: once is enough.
+        if (await db('SmsLog').where({ dedupeKey }).whereNot({ status: 'failed' }).first('id')) return skipped;
+        const r = await wa.send({ ...WHATSAPP_REMINDERS[kind](row, values, prefs?.locale), phone: row.phone, userId: row.memberId, prefs, locale: prefs?.locale, dedupeKey, smsText: text });
+        if (r.sent) return { sent: 1, failed: 0, skipped: 0 };
+        if (r.reason === 'duplicate') return skipped;
+      }
+    }
+    if (!channelAllowed(prefs, 'sms', 'transactional').allowed) return skipped;
     return send({
-      category: 'reminder', text: write({ name: firstName(row.memberName, 'Rafiki'), ...values }),
+      category: 'reminder', text,
       recipients: [{ phone: row.phone, userId: row.memberId, dedupeKey }],
     });
   }
@@ -238,7 +269,7 @@ export function createSmsService({
    */
   async function sendDueReminders() {
     const summary = { bookings: { sent: 0, failed: 0, skipped: 0 }, renewals: { sent: 0, failed: 0, skipped: 0 } };
-    if (!provider.configured) return { skipped: ERRORS.notConfigured, ...summary };
+    if (!provider.configured && !whatsapp()?.on()) return { skipped: ERRORS.notConfigured, ...summary };
     const add = (into, r) => { into.sent += r.sent; into.failed += r.failed; into.skipped += r.skipped; };
     const at = now();
 

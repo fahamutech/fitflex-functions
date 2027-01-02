@@ -13,6 +13,7 @@
 //   result.
 import { randomUUID } from 'node:crypto';
 import { SYSTEM_TEMPLATES } from '../../shared/communication-templates.mjs';
+import { SERVICE_TEMPLATES } from '../../shared/whatsapp-service-templates.mjs';
 import { variablesIn } from '../../shared/communications.mjs';
 import { ERRORS, parseStandardWebhook, validateRecipient } from './provider.mjs';
 
@@ -20,7 +21,9 @@ export function fakeApprovedTemplates() {
   return SYSTEM_TEMPLATES.flatMap(t => Object.entries(t.bodies).map(([language, b]) => ({
     name: t.whatsapp.name, language, category: t.whatsapp.category, status: 'approved',
     variables: variablesIn(b.body),
-  })));
+  }))).concat(SERVICE_TEMPLATES.flatMap(t => Object.keys(t.bodies).map(language => ({
+    name: t.name, language, category: t.category, status: 'approved', variables: t.variables,
+  }))));
 }
 
 export function createFakeWhatsAppProvider({ templates = fakeApprovedTemplates() } = {}) {

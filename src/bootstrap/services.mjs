@@ -176,6 +176,7 @@ import { createAutomationService } from '../services/automation-service.mjs';
 import { createCommunicationAnalyticsService } from '../services/communication-analytics-service.mjs';
 import { createCommunicationAccess } from '../services/communication-access.mjs';
 import { whatsappParameter } from '../shared/message-render.mjs';
+import { createWhatsAppServiceMessages } from '../services/whatsapp-service-messages.mjs';
 import { createWhatsAppProvider } from '../integrations/whatsapp/provider.mjs';
 import { createPartnerKycService } from '../services/partner-kyc-service.mjs';
 import { createPartnerProgressService } from '../services/partner-progress-service.mjs';
@@ -1430,6 +1431,8 @@ export const notificationService = createNotificationService({
   // The member's chosen message language: every text the server builds through
   // shared/notification-texts.mjs (and trainer_booking_no_show) is sent in it.
   localeOf: async userId => (await communicationPreferences.findByIdAsync(userId))?.locale ?? null,
+  // A notice no phone took as a push may go by WhatsApp (WHATSAPP_SERVICE_MESSAGES, off by default).
+  onPushMissed: (userId, notice) => whatsappServiceMessages.notice(userId, notice),
 });
 
 // Refunds: raised by cancellations the terms allow or by request; paid by FitFlex staff.
@@ -1565,6 +1568,7 @@ export const smsService = createSmsService({
   db, provider: smsProvider, auditLog,
   // automationService is defined further down; this only runs later.
   gymsWithReminders: () => automationService.gymsWithReminders(),
+  whatsapp: () => whatsappServiceMessages,
 });
 // Verification codes keep their own sender (VERIFICATION_SMS_PROVIDER); each
 // send is also written, redacted, to the SMS log. Hoisted: the identity
@@ -1574,7 +1578,17 @@ function smsSender() { return smsService.verificationSender(plainSmsSender()); }
 // (credentials from the environment only), "not configured" by default.
 // Available when a provider is configured and the admin kill switch is on.
 export const whatsAppProvider = createWhatsAppProvider();
-export const whatsappChannelService = createWhatsAppChannelService({ db, provider: whatsAppProvider, auditLog });
+export const whatsappChannelService = createWhatsAppChannelService({ db, provider: whatsAppProvider, auditLog, serviceMessages: () => whatsappServiceMessages });
+// One message to one person about their own session, pass or order
+// (WHATSAPP_SERVICE_MESSAGES). Its SMS goes through the shared SMS service
+// under the reminder's own key, so a reminder is never texted twice.
+export const whatsappServiceMessages = createWhatsAppServiceMessages({
+  db, channel: whatsappChannelService,
+  sendSms: async ({ phone, userId, text, dedupeKey }) => {
+    const r = await smsService.send({ category: 'reminder', text, recipients: [{ phone, userId, dedupeKey }] });
+    return r.results[0];
+  },
+});
 whatsappChannelService.isEnabled().catch(() => {});
 // Communications audiences: who a gym (its direct members only) or FitFlex
 // can message.

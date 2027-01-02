@@ -259,6 +259,12 @@ export const adminWhatsAppTemplateUpdate = waRoute('patch', '/templates/:id', 'c
 export const adminWhatsAppTemplateSync = waRoute('post', '/templates/sync', 'pull template approval statuses from the provider into the registry.',
   async (actor, _req, res) => send(res, await whatsappChannelService.syncTemplates(actor)));
 
+export const adminWhatsAppTemplateSubmit = waRoute('post', '/templates/submit', 'send the service templates (reminders, payment, sessions, orders) that the provider does not have yet, in English and Swahili, for approval. Nothing is sent to any member.',
+  async (actor, _req, res) => send(res, await whatsappChannelService.submitServiceTemplates(actor)));
+
+export const adminWhatsAppConnect = waRoute('post', '/connect', 'connect the sending number: registers it with the provider and turns its receipts and replies on. POST { pin } — six digits chosen by the admin, never stored. The number must no longer be used in the WhatsApp app.',
+  async (actor, req, res) => send(res, await whatsappChannelService.connectNumber(actor, req.body || {})));
+
 export const adminWhatsAppTest = waRoute('post', '/test', 'send one approved template to a phone number — the go-live check. POST { phone, templateName, language, parameters: [..] }',
   async (actor, req, res) => send(res, await whatsappChannelService.sendTest(actor, req.body || {})));
 

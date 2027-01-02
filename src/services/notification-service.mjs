@@ -24,6 +24,7 @@ export function createNotificationService({
   users, deviceTokens, notifications,
   getMessaging = null,       // () => firebase-admin Messaging, or null to disable push
   whatsApp = null,           // whatsAppService (optional)
+  onPushMissed = null,       // (userId, { noticeKey, params, dedupeKey }) → a notice no phone took as a push; may go by WhatsApp
   logger = console,
   onOpened = async () => {},  // (notifications[]) → after a member reads them
   onClicked = async () => {}, // (notification, { via }) → after a member taps its button
@@ -145,6 +146,13 @@ export function createNotificationService({
       push = await sendPush(userId, { title: pushTitle ?? title, body: pushBody ?? body, data: { ...(pushData || data), type, notificationId: row.id } });
     } catch (err) {
       logger.warn?.(`[notify] push failed for ${userId}/${type}: ${err.message}`);
+    }
+    if (onPushMissed && text?.key && !push?.sent) {
+      try {
+        await onPushMissed(userId, { noticeKey: text.key, params: text.params, dedupeKey: row.id });
+      } catch (err) {
+        logger.warn?.(`[notify] whatsapp failed for ${userId}/${type}: ${err.message}`);
+      }
     }
     if (whatsapp && whatsApp?.enabled) {
       try {

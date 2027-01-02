@@ -19,6 +19,7 @@ import { SYSTEM_TEMPLATES } from '../shared/communication-templates.mjs';
 import { maskPhone, storedDigitVariants } from '../shared/phone.mjs';
 import { ERRORS } from '../integrations/whatsapp/provider.mjs';
 import { whatsappParameter } from '../shared/message-render.mjs';
+import { SERVICE_TEMPLATES, SERVICE_VARIABLES, WHATSAPP_FOOTER } from '../shared/whatsapp-service-templates.mjs';
 
 export const WHATSAPP_CATEGORIES = ['utility', 'marketing', 'authentication'];
 export const APPROVAL_STATUSES = ['pending', 'approved', 'rejected', 'paused'];
@@ -41,12 +42,16 @@ const RANK = { queued: 0, sending: 0, sent: 1, delivered: 2, read: 3, clicked: 4
 const TEMPLATE_NAME_RE = /^[a-z0-9_]{1,512}$/;
 const PROVIDER_NAME_RE = /^[a-z0-9_]{1,40}$/;
 const id = (p) => `${p}_${randomUUID().slice(0, 12)}`;
+// Variables a registered template may use: the campaign ones and the service ones.
+const KNOWN_VARIABLES = [...new Set([...TEMPLATE_VARIABLES, ...SERVICE_VARIABLES])];
 const keyword = (text) => String(text || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
 
 export function createWhatsAppChannelService({
   db,
   provider,
   auditLog = null,
+  // Service messages (whatsapp-service-messages.mjs), or null: () => service. Receipts for them are passed on.
+  serviceMessages = () => null,
   env = process.env,
   now = () => new Date(),
   settingsTtlMs = 30_000,
@@ -223,7 +228,7 @@ export function createWhatsAppChannelService({
     }
     const stats = { statuses: 0, unknown: 0, optedOut: 0, optedIn: 0, ignored: 0 };
     for (const s of parsed.statuses || []) {
-      if (await applyStatus(s)) stats.statuses += 1;
+      if (await applyStatus(s) || await serviceMessages()?.applyStatus(s)) stats.statuses += 1;
       else stats.unknown += 1;
     }
     for (const m of parsed.inbound || []) {
@@ -267,6 +272,8 @@ export function createWhatsAppChannelService({
       members: { withPhone, marketingOptedIn, optedOut },
       templates: Object.fromEntries(APPROVAL_STATUSES.map(s => [s, Number(byApproval.find(r => r.approvalStatus === s)?.n || 0)])),
       last7Days: Object.fromEntries(byStatus.map(r => [r.status, Number(r.n)])),
+      service: (await serviceMessages()?.stats()) ?? null,
+      number: provider.configured && provider.numberInfo ? await numberInfo() : null,
     };
   }
 
@@ -292,7 +299,68 @@ export function createWhatsAppChannelService({
         registered: row ? { id: row.id, approvalStatus: row.approvalStatus } : null,
       };
     }));
-    return { provider: provider.name, templates: rows.map(registryView), expected };
+    const service = SERVICE_TEMPLATES.flatMap(t => Object.entries(t.bodies).map(([language, body]) => {
+      const row = current.find(r => r.providerTemplateName === t.name && r.language === language);
+      return {
+        templateKey: t.key, providerTemplateName: t.name, language, category: t.category, variables: t.variables, body,
+        registered: row ? { id: row.id, approvalStatus: row.approvalStatus } : null,
+      };
+    }));
+    return { provider: provider.name, templates: rows.map(registryView), expected, service, canSubmit: Boolean(provider.configured && provider.createTemplate) };
+  }
+
+  // ── going live ─────────────────────────────────────────────────────────
+
+  async function numberInfo() {
+    try {
+      const r = await provider.numberInfo();
+      return r.error ? { error: r.error } : r;
+    } catch {
+      return { error: ERRORS.unavailable };
+    }
+  }
+
+  /**
+   * Connects the sending number: registers it with the provider under a
+   * 6 digit PIN the admin chooses, and asks for receipts and replies on the
+   * webhook. The PIN is passed on, never stored, logged or audited.
+   */
+  async function connectNumber(actorId, { pin } = {}) {
+    if (!provider.configured) return { error: ERRORS.notConfigured, status: 409 };
+    if (!provider.registerNumber) return { error: 'not_supported', status: 409 };
+    if (!/^\d{6}$/.test(typeof pin === 'string' ? pin : '')) return { error: 'invalid_pin', status: 400 };
+    const registered = await provider.registerNumber({ pin });
+    audit(actorId, 'whatsapp_number_connected', 'whatsapp', null, { ok: Boolean(registered.ok), error: registered.error || null });
+    if (!registered.ok) return { error: registered.error, status: 502, detail: registered.detail };
+    const subscribed = await provider.subscribeWebhook();
+    return { ok: true, webhook: Boolean(subscribed.ok), number: await numberInfo() };
+  }
+
+  /**
+   * Sends the service templates to the provider for approval: each one, in
+   * each language, that it does not have yet. Approval comes later (sync).
+   */
+  async function submitServiceTemplates(actorId) {
+    if (!provider.configured) return { error: ERRORS.notConfigured, status: 409 };
+    if (!provider.createTemplate) return { error: 'not_supported', status: 409 };
+    // What the provider really has, not only what the registry remembers.
+    const synced = await syncTemplates(actorId);
+    if (synced.error) return synced;
+    const at = now();
+    const submitted = [];
+    const failed = [];
+    for (const t of synced.service.filter(x => !x.registered)) {
+      const tpl = SERVICE_TEMPLATES.find(x => x.key === t.templateKey);
+      const r = await provider.createTemplate({ name: tpl.name, language: t.language, category: tpl.category, body: t.body, footer: WHATSAPP_FOOTER[t.language], examples: tpl.examples });
+      if (!r.ok) { failed.push({ name: tpl.name, language: t.language, error: r.error, detail: r.detail ?? null }); continue; }
+      const fields = { category: tpl.category, variables: tpl.variables, approvalStatus: APPROVAL_STATUSES.includes(r.status) ? r.status : 'pending', updatedAt: at };
+      await db('WhatsAppTemplate')
+        .insert({ id: id('wat'), provider: provider.name, providerTemplateName: tpl.name, language: t.language, ...fields, createdAt: at })
+        .onConflict(['provider', 'providerTemplateName', 'language']).merge(fields);
+      submitted.push({ name: tpl.name, language: t.language });
+    }
+    audit(actorId, 'whatsapp_templates_submitted', 'whatsapp', null, { submitted: submitted.length, failed: failed.length });
+    return { submitted, failed, ...(await registry()) };
   }
 
   function templateFields(body, { partial }) {
@@ -310,7 +378,7 @@ export function createWhatsAppChannelService({
       out.category = body.category;
     }
     if (body.variables !== undefined) {
-      if (!Array.isArray(body.variables) || !body.variables.every(v => TEMPLATE_VARIABLES.includes(v))) {
+      if (!Array.isArray(body.variables) || !body.variables.every(v => KNOWN_VARIABLES.includes(v))) {
         return { error: 'invalid_variables', status: 400 };
       }
       out.variables = body.variables;
@@ -362,7 +430,7 @@ export function createWhatsAppChannelService({
       const fields = {
         approvalStatus: APPROVAL_STATUSES.includes(t.status) ? t.status : 'pending',
         category: WHATSAPP_CATEGORIES.includes(t.category) ? t.category : 'utility',
-        ...(Array.isArray(t.variables) && t.variables.every(v => TEMPLATE_VARIABLES.includes(v)) ? { variables: t.variables } : {}),
+        ...(Array.isArray(t.variables) && t.variables.every(v => KNOWN_VARIABLES.includes(v)) ? { variables: t.variables } : {}),
         lastSyncedAt: at, updatedAt: at,
       };
       await db('WhatsAppTemplate')
@@ -393,5 +461,6 @@ export function createWhatsAppChannelService({
   return {
     provider, available, isEnabled, setEnabled, deliver, handleWebhook,
     optOutMembers, status, registry, registerTemplate, updateTemplate, syncTemplates, sendTest,
+    connectNumber, submitServiceTemplates,
   };
 }
