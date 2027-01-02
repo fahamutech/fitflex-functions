@@ -7,7 +7,7 @@
 // best-effort.
 
 import { formatTsh } from '../shared/money-display.mjs';
-import { eatDate } from '../shared/eat-time.mjs';
+import { eatDate, eatParts } from '../shared/eat-time.mjs';
 
 const tzs = formatTsh;
 
@@ -182,6 +182,35 @@ export function createPartnerNotifier({
         : `Your statement for ${period} is approved: ${tzs(statement.finalNetTzs)} to be paid.`,
       data: { gymId: statement.gymId, statementId: statement.id },
     }, { ownersOnly: true });
+  }
+
+  /**
+   * A gym's weekly statement for its own plans sold in the app (GYM_PLAN_STATEMENTS): its owners hear when it is approved and when
+   * it was paid, each in their own language (Swahili unless they chose English). The types are those of the other gym statements,
+   * which every app version already opens under Earnings.
+   */
+  async function gymPlanStatement(s, action) {
+    if (!s?.gymId || !['approved', 'paid'].includes(action)) return;
+    const paid = action === 'paid';
+    try {
+      const gym = await gymName(s.gymId);
+      const week = [s.periodStartDate, s.periodEndDate].map(d => eatParts(`${d}T12:00:00+03:00`).date).join(' – ');
+      const en = paid
+        ? { title: 'Plan sales paid', body: `${tzs(s.finalNetTzs)} for ${gym}'s plan sales, ${week}, has been sent. Reference: ${s.paymentReference}.` }
+        : { title: 'Plan sales statement ready', body: `${gym}'s plan sales, ${week}: ${tzs(s.finalNetTzs)} to be paid.` };
+      const sw = paid
+        ? { title: 'Mauzo ya plans yamelipwa', body: `${tzs(s.finalNetTzs)} za mauzo ya plans za ${gym}, ${week}, zimetumwa. Reference: ${s.paymentReference}.` }
+        : { title: 'Statement ya plans iko tayari', body: `Mauzo ya plans za ${gym}, ${week}: utalipwa ${tzs(s.finalNetTzs)}.` };
+      for (const userId of await gymPeople(s.gymId, { ownersOnly: true })) {
+        const text = (await localeOf(userId)) === 'en' ? en : sw;
+        await send(userId, {
+          id: `ntf_${String(s.id).slice(0, 36)}_${action}_${String(userId).slice(-10)}`.replace(/[^A-Za-z0-9_]/g, ''), type: paid ? 'gym_payout_paid' : 'gym_statement_approved',
+          title: text.title, body: text.body, data: { gymId: s.gymId, planStatementId: s.id, titleSw: sw.title, bodySw: sw.body },
+        });
+      }
+    } catch (err) {
+      logger.warn?.(`[partner-notify] plan statement ${action} for gym ${s.gymId} failed: ${err?.message}`);
+    }
   }
 
   // ── Vendors ───────────────────────────────────────────────────────────────
@@ -443,5 +472,5 @@ export function createPartnerNotifier({
     }
   }
 
-  return { gymCheckin, gymMemberJoined, gymTrainerRequest, gymReview, gymStatement, vendorEvent, gymPeople };
+  return { gymCheckin, gymMemberJoined, gymTrainerRequest, gymReview, gymStatement, gymPlanStatement, vendorEvent, gymPeople };
 }

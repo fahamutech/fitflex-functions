@@ -149,6 +149,20 @@ test('a trainer\'s request and money matters go to the owner only', async () => 
   assert.notEqual(s.sent[1].id, s.sent[2].id);
 });
 
+test('a gym\'s statement for its own plan sales: owners only, each in their language, once per step', async () => {
+  const s = setup();
+  const statement = { id: 'gps_1', gymId: 'g1', periodStartDate: '2031-01-06', periodEndDate: '2031-01-12', finalNetTzs: 240700, paymentReference: 'CRDB-77' };
+  await s.notifier.gymPlanStatement(statement, 'approved');
+  s.preferences.rows.push({ id: 'owner_1', locale: 'en' });
+  await s.notifier.gymPlanStatement(statement, 'paid');
+  await s.notifier.gymPlanStatement(statement, 'submitted'); // internal step: not told
+  assert.deepEqual(s.sent.map(m => [m.userId, m.type]), [['owner_1', 'gym_statement_approved'], ['owner_1', 'gym_payout_paid']]);
+  assert.match(s.sent[0].body, /06\/01\/2031 – 12\/01\/2031: utalipwa TSh 240,700/);
+  assert.match(s.sent[1].body, /^TSh 240,700 for Kilimanjaro Fitness's plan sales, 06\/01\/2031 – 12\/01\/2031, has been sent\. Reference: CRDB-77\.$/);
+  assert.deepEqual([s.sent[1].data.planStatementId, s.sent[1].data.gymId], ['gps_1', 'g1']);
+  assert.notEqual(s.sent[0].id, s.sent[1].id);
+});
+
 test('a new review tells the gym', async () => {
   const s = setup();
   await s.notifier.gymReview({ id: 'rev-1', gymId: 'g1', memberId: 'm1', rating: 4 });

@@ -79,7 +79,7 @@ export function maskName(name) {
 
 /**
  * First name and last initial, "Neema S.", for someone who has that person in front of them: the gym's desk for shop orders
- * (GYM_PARCELS). A name that is really a number or an email stays hidden.
+ * (GYM_PARCELS), and an owner selling a pass in their own book (GYM_CASH_BOOK). A name that is really a number or an email stays hidden.
  */
 export function shortName(name) {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -134,7 +134,7 @@ export function createInvitationService({
   const canManage = (actor, inv) => isOwner(actor, inv.orgType) || inv.role === 'member';
 
   /** Validated plan + desk payment for a member invitation, or { error }. */
-  function memberPayload(body) {
+  function memberPayload(body, paymentId = null) {
     const { durationUnit, startDate, endDate, tier, paidAmount } = body || {};
     if (!['D', 'W', 'M'].includes(durationUnit)) return { error: 'durationUnit_must_be_D_W_or_M', status: 400 };
     const start = toDate(startDate);
@@ -146,7 +146,7 @@ export function createInvitationService({
       payload: {
         plan: { tier: tier || 'basic', durationUnit, startDate: start.toISOString(), endDate: end.toISOString() },
         // The plan runs from the day it was paid for, whenever it is accepted.
-        ...(amount ? { payment: { amountTzs: amount, paidAt: start.toISOString() } } : {}),
+        ...(amount ? { payment: { amountTzs: amount, paidAt: start.toISOString(), ...(paymentId ? { id: paymentId } : {}) } } : {}),
       },
     };
   }
@@ -253,9 +253,31 @@ export function createInvitationService({
     return { found: true, maskedName: maskName(persona?.displayName) };
   }
 
+  /**
+   * Before a pass is sold to someone the gym does not have: is this contact a FitFlex person already? null, or
+   * { maskedName }, which the owner confirms; or { error } when the organisation has had its answers for now. Only a
+   * match is logged and counted: no match leads to a real invitation or account, so it is not a guess.
+   * `name`: the match, where the caller found it itself.
+   */
+  async function recognise({ actor, orgType, orgId, body, name }) {
+    const identifier = parseIdentifier(body);
+    if (!identifier) return { error: 'one_phone_or_email_required', status: 400 };
+    let known = name;
+    if (known === undefined) {
+      const personId = await verifiedPerson(identifier);
+      if (!personId) return null;
+      known = (await db('User').where({ personId }).whereNotNull('displayName').orderBy('createdAt').first('displayName'))?.displayName;
+    }
+    const blocked = await lookupBlocked(actor.id, orgType, orgId);
+    if (blocked) return { error: blocked, status: 429 };
+    await db('OrgLookupLog').insert({ id: id('olk'), actorUserId: actor.id, orgType, orgId, identifierType: identifier.type, identifierHash: sha256(identifier.value), found: true });
+    return { maskedName: shortName(known) };
+  }
+
   // ── Organisation side ────────────────────────────────────────────────────
 
-  async function create({ actor, orgType, orgId, body = {} }) {
+  /** `paymentId`: the id the desk payment gets when the person accepts. Never from a request: a pass sold in the owner's book names it. */
+  async function create({ actor, orgType, orgId, body = {}, paymentId = null }) {
     const role = String(body.role || '');
     if (!INVITABLE_ROLES[orgType]?.includes(role)) {
       return { error: 'role_not_invitable', status: 400, allowed: INVITABLE_ROLES[orgType] || [] };
@@ -265,7 +287,7 @@ export function createInvitationService({
     if (!identifier) return { error: 'one_phone_or_email_required', status: 400 };
     const extra = orgType === 'vendor' ? vendorStaffAccess(body)
       : orgType === 'organizer' ? organizerStaffAccess(body)
-        : role === 'member' ? memberPayload(body) : { payload: null };
+        : role === 'member' ? memberPayload(body, paymentId) : { payload: null };
     if (extra.error) return extra;
     const aclPermissions = extra.aclPermissions ?? (role === 'staff' ? [...new Set(body.aclPermissions || [])] : []);
     if (orgType === 'gym') {
@@ -760,7 +782,7 @@ export function createInvitationService({
     await activateDirectMembership({
       memberId: member.id, gymId: inv.gymId, tier: plan.tier,
       startDate: plan.startDate, endDate: plan.endDate,
-      paidAmount: payment?.amountTzs ?? 0, paidAt: payment?.paidAt ?? null,
+      paidAmount: payment?.amountTzs ?? 0, paidAt: payment?.paidAt ?? null, paymentId: payment?.id ?? null,
     });
     return { personaId: member.id };
   }
@@ -790,5 +812,5 @@ export function createInvitationService({
     return { personaId: persona.id };
   }
 
-  return { lookup, create, listForOrg, cancel, resend, reissue, markRefunded, listMine, open, accept, decline, claimFor, expireDue };
+  return { lookup, recognise, create, listForOrg, cancel, resend, reissue, markRefunded, listMine, open, accept, decline, claimFor, expireDue };
 }
