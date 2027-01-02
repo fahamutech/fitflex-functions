@@ -40,7 +40,7 @@ export const syncMyDeviceActivities = {
 
 export const recordMyRun = {
   created, method: 'post', path: '/me/activities/runs',
-  description: 'Member app: save a run recorded with GPS. { type: running, segments: [[[lat, lng, altitudeM, timeMs, accuracyM], …], …], notes? } — one segment per stretch between pauses. Distance, moving time, splits, climb and estimated calories are worked out from the track.',
+  description: 'Member app: save a run recorded with GPS. { type: running, segments: [[[lat, lng, altitudeM, timeMs, accuracyM], …], …], notes?, steps? } — one segment per stretch between pauses; steps is what the phone counted during the run, kept as runSteps and never added to the day. Distance, moving time, splits, climb and estimated calories are worked out from the track.',
   onGuard: requireAuth('member'),
   onRequest: async (req, res) => {
     const result = await activityService.recordRun(req.user.sub, req.body || {});

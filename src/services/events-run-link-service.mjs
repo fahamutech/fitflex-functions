@@ -218,7 +218,7 @@ export function createEventsRunLinkService({ db, results, recordRun, now = () =>
       activity = plain(await db('Activity').where({ userId, source: 'fitflex', startedAt: new Date(firstT) }).whereNotIn('id', db('EventActivityLink').whereNotNull('activityId').select('activityId')).first());
     }
     if (!activity) {
-      const saved = await recordRun(userId, { type: 'running', segments: body.segments, notes: body.notes, shareWith: body.shareWith });
+      const saved = await recordRun(userId, { type: 'running', segments: body.segments, notes: body.notes, shareWith: body.shareWith, steps: body.steps });
       if (saved.error) { if (!existing) await db('EventActivityLink').where({ id: linkId }).del(); return fail(saved.error, saved.status || 400); }
       activity = saved.activity;
       recordedHere = true;
