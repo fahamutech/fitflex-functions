@@ -1057,11 +1057,34 @@ export const passAllGymsOn = () => on('PASS_ALL_GYMS');
 export const gymPaymentQrOn = () => on('GYM_PAYMENT_QR');
 
 /**
+ * A gym owner sees the gym's own plans sold in the app, FitFlex's commission and the gym's share (GYM_PLAN_SALES;
+ * docs/gym-plan-sales.md). Off: the route answers 404 feature_disabled.
+ */
+export const gymPlanSalesOn = () => on('GYM_PLAN_SALES');
+/**
+ * The first EAT day whose sales count (GYM_PLAN_SALES_FROM, YYYY-MM-DD), so that sales made while testing are never shown
+ * as money for the gym. As it was written: when it is no real day the service stays off, whatever GYM_PLAN_SALES says.
+ */
+export const gymPlanSalesFrom = () => String(process.env.GYM_PLAN_SALES_FROM ?? '').trim();
+/**
+ * The weekly statement that pays a gym for those sales (GYM_PLAN_STATEMENTS; docs/gym-plan-statements.md). Needs GYM_PLAN_SALES
+ * and its first day too. Off: every route answers 404 feature_disabled, the weekly job does nothing, and the owner's page of
+ * sales says nothing about being paid.
+ */
+export const gymPlanStatementsOn = () => on('GYM_PLAN_STATEMENTS');
+
+/**
  * Shop orders collected at a gym (GYM_PARCELS; docs/gym-parcels.md): the gym takes the parcel in, the buyer shows a code and
  * the gym hands it over. Off: every route answers 404 feature_disabled, and sellers mark pickup orders ready and delivered
  * themselves, as before.
  */
 export const gymParcelsOn = () => on('GYM_PARCELS');
+
+/**
+ * A gym owner's own book of money in and out (GYM_CASH_BOOK; docs/gym-cash-book.md). Off: every route answers
+ * 404 feature_disabled and nothing else reads or writes the book.
+ */
+export const gymCashBookOn = () => on('GYM_CASH_BOOK');
 
 /**
  * FitFlex Rewards (internal name Loyalty) · M1 foundation (docs/loyalty-m1-foundation.md; parent repo

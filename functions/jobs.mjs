@@ -1,10 +1,11 @@
 // Scheduled jobs.
 import '../src/bootstrap/init.mjs';
-import { subscriptions, notificationService, challengeRewardService, deliveryService, automationService, partnerKycService, b2bProgramService, b2bBillingService, b2bConsumptionService, b2bSponsorRefundService, b2bFinanceService, b2bCollectionsService, b2bAnalyticsService, opsService, settlementService, settlementClawbackService, refundClawbackService, trainerSettlementService, vendorSettlementService, smsService, shopService, shopReconciliationService, friendInvitationService, vendorCustomerService, shopBannerService, flashSaleService, vendorImportService } from '../src/bootstrap/services.mjs';
+import { subscriptions, notificationService, challengeRewardService, deliveryService, automationService, partnerKycService, b2bProgramService, b2bBillingService, b2bConsumptionService, b2bSponsorRefundService, b2bFinanceService, b2bCollectionsService, b2bAnalyticsService, opsService, settlementService, settlementClawbackService, refundClawbackService, trainerSettlementService, vendorSettlementService, gymPlanStatementService, smsService, shopService, shopReconciliationService, friendInvitationService, vendorCustomerService, shopBannerService, flashSaleService, vendorImportService } from '../src/bootstrap/services.mjs';
 import { shopBannersOn, shopFlashSalesOn, eventsModuleOn, eventsRegistrationOn, eventsWebhooksOn, eventsRewardsOn, eventsAnalyticsOn, eventsKitOfflineOn, eventsWaitlistOn } from '../src/shared/feature-flags.mjs';
 import { b2bPrograms } from '../src/bootstrap/collections.mjs';
 import { promoteStartedPlans } from '../src/bootstrap/services.mjs';
 import { SCHEDULED, sameProduct, scheduledHasStarted } from '../src/shared/subscription-status.mjs';
+import { gymPlanStatementsOn } from '../src/shared/feature-flags.mjs';
 import { refundStatementClawbackOn, trainerStatementDraftsOn, vendorStatementDraftsOn } from '../src/shared/feature-flags.mjs';
 
 const created = new Date().toISOString();
@@ -123,6 +124,17 @@ export const vendorSettlementDrafts = {
     const r = await vendorSettlementService.prepare({ actorId: 'system:weekly-vendor-statements' });
     if (r.error) console.warn(`[vendor-settlements] ${r.error}`);
     else if (r.prepared || r.rebuilt) console.log(`[vendor-settlements] ${r.periodStartDate}: prepared=${r.prepared} rebuilt=${r.rebuilt} skipped=${r.skipped}`);
+  }
+};
+
+export const gymPlanStatementDrafts = {
+  created, rule: '10 3 * * 1', // every Monday 03:10 UTC = 06:10 EAT, once the week has ended
+  description: 'A gym\'s own plans sold in the app: prepare draft statements for the week that ended on Sunday. Drafts only; staff submit, approve and pay. Safe to rerun: drafts are rebuilt, submitted statements are left alone. Does nothing unless GYM_PLAN_STATEMENTS and GYM_PLAN_SALES are on; the first run after that picks up every sale since GYM_PLAN_SALES_FROM.',
+  onJob: async () => {
+    if (!gymPlanStatementsOn()) return;
+    const r = await gymPlanStatementService.prepare({ actorId: 'system:weekly-gym-plan-statements' });
+    if (r.error) console.warn(`[gym-plan-statements] ${r.error}`);
+    else if (r.prepared || r.rebuilt || r.carried.length) console.log(`[gym-plan-statements] ${r.periodStartDate}: prepared=${r.prepared} rebuilt=${r.rebuilt} skipped=${r.skipped} carried=${r.carried.length}`);
   }
 };
 
