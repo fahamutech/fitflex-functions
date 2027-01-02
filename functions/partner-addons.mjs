@@ -22,7 +22,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerAddOnService as addOns, partnerPlanService as plans } from '../src/bootstrap/services.mjs';
 import { partnerAddOnsOn, partnerAddOnsSelfServiceOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { partnerContract, partnerAddOnOffers, partnerAddOnHeld, partnerAddOnPreview } from '../src/shared/partner-response-contract.mjs';
+import { partnerContract, partnerErrorBody, partnerAddOnOffers, partnerAddOnHeld, partnerAddOnPreview } from '../src/shared/partner-response-contract.mjs';
 
 const created = new Date().toISOString();
 const BASE = '/admin/partner-addons';
@@ -61,7 +61,7 @@ export const partnerAddOnAvailable = get('/available/:subjectType/:subjectId', '
 export const partnerAddOnCreate = post('/catalogue', 'Body { key, name, nameSw?, description?, familyKey?, partnerTypes }: a new add-on product. Sells nothing until a version is approved. 409 addon_key_taken.', configure, (req, actor) => addOns.createAddOn({ ...body(req), actor }));
 export const partnerAddOnDraft = post('/catalogue/:addOnId/versions', 'Body { kind, grants { features, limits }, mergeMethod, billingModel, billingPeriod?, expiryPolicy?, durationDays?, renewalPolicy?, minQuantity?, maxQuantity?, billingAlignment?: independent | subscription, firstPeriodPolicy?: full_period | future_activation | initial_price, eligibility?: [{ kind: plan | min_plan_rank | max_plan_rank | cohort | account | requires_feature, refId?, value?, effect: allow | deny }], dependencies?: [{ kind: requires | incompatible, otherAddOnId }], taxPolicyRef?, agreementRef? }: a draft version, checked against the feature registry. 400 invalid_addon_version { field }.', configure, (req, actor) => addOns.saveDraft({ addOnId: req.params.addOnId, body: body(req), actor }));
 export const partnerAddOnDraftUpdate = post('/catalogue/:addOnId/versions/:versionId', 'Replace a draft version (same body). An approved version is never edited: 409 addon_version_not_draft.', configure, (req, actor) => addOns.saveDraft({ addOnId: req.params.addOnId, versionId: req.params.versionId, body: body(req), actor }));
-export const partnerAddOnOrder = post('/orders', 'Body { subjectType, subjectId | billingAccountId, addOnVersionId, quantity?, billingPeriod?, startsAt? }: order an add-on for a partner (no paid subscription is needed unless the add-on follows the subscription: 409 subscription_required) → the add-on (payment_pending), its charge and a draft invoice. Active only after a verified, approved payment. 409 addon_not_deliverable | addon_already_included | addon_already_unlimited | addon_overlaps_pending | addon_exceeds_operational_cap | addon_feature_required | addon_not_eligible | addon_dependency_missing | addon_incompatible | addon_quantity_exceeded | invalid_quantity | price_not_set | addon_not_for_sale | tax_configuration_missing.', operate, (req, actor) => addOns.order({ ...body(req), actor, role: 'admin' }));
+export const partnerAddOnOrder = post('/orders', 'Body { subjectType, subjectId | billingAccountId, addOnVersionId, quantity?, billingPeriod?, startsAt? }: order an add-on for a partner (no paid subscription is needed unless the add-on follows the subscription: 409 subscription_required) → the add-on (payment_pending), its charge and a draft invoice. Active only after a verified, approved payment. 409 addon_not_deliverable | addon_already_included | addon_already_unlimited | addon_overlaps_pending | addon_exceeds_operational_cap | addon_feature_required | addon_not_eligible | addon_dependency_missing | addon_incompatible | addon_quantity_exceeded | invalid_quantity | price_not_set | addon_not_for_sale | tax_configuration_missing.', operate, (req, actor) => addOns.order({ ...body(req), actor, role: 'admin', authorize: null }));
 export const partnerAddOnCancel = post('/instances/:id/cancel', 'Body { reason }: withdraw an unpaid order (invoice still a draft), or book the end of a recurring add-on for its period end. Ending an add-on NOW is an approved addon_end request. 409 invoice_open | not_cancellable.', operate, (req, actor) => addOns.cancel({ id: req.params.id, reason: body(req).reason, actor }));
 export const partnerAddOnResume = post('/instances/:id/resume', 'Withdraw a booked cancellation before the period ends.', operate, (req, actor) => addOns.resume({ id: req.params.id, actor }));
 
@@ -91,8 +91,16 @@ async function authorised(subject, { usageOrderOf = null } = {}) {
   if (a.scope?.usageOnly && usageOrderOf && await addOns.isUsageOnlyVersion(usageOrderOf)) return null;
   return { error: a.reason, status: 409 };
 }
+// P7.0 L-2: the same authority, read again INSIDE the add-on transaction (under the gym billing-owner locks). A usage-only
+// pack order (OD-1) accepts usage-scoped authority; everything else needs full authority. For an order it answers a
+// Promise (the catalogue is read once to decide whether the version is usage-only); the route awaits it.
+function guardFor(subject, usageVersionId = null) {
+  if (typeof plans.authorityGuard !== 'function') return null;
+  if (!usageVersionId) return plans.authorityGuard(subject);
+  return addOns.isUsageOnlyVersion(usageVersionId).then(usageOnly => plans.authorityGuard(subject, { usageOnly }));
+}
 // P6.1 §4: every partner answer passes an explicit partner response contract (`view`).
-const own = (work, view = partnerContract, { commercial = false, usageOrder = false } = {}) => async (req, res) => {
+const own = (work, view = o => partnerContract(o, 'addons'), { commercial = false, usageOrder = false } = {}) => async (req, res) => {
   try {
     const subject = await mine(req);
     if (subject.error) return res.status(subject.status).json({ error: subject.error });
@@ -100,7 +108,7 @@ const own = (work, view = partnerContract, { commercial = false, usageOrder = fa
       const refused = await authorised(subject, { usageOrderOf: usageOrder ? body(req).addOnVersionId : null });
       if (refused) return res.status(refused.status).json({ error: refused.error });
     }
-    return await answer(res, async () => { const o = await work(req, subject); return o?.error ? o : view(o); });
+    return await answer(res, async () => { const o = await work(req, subject); return o?.error ? partnerErrorBody(o) : view(o); });
   } catch (err) {
     console.error('[partner-addons] failed:', err?.message);
     return res.status(503).json({ error: 'partner_addons_unavailable' });
@@ -114,7 +122,7 @@ export const partnerOwnAddOns = {
 export const partnerOwnAddOnOrder = {
   created, method: 'post', path: '/partner/addons/orders',
   description: 'PARTNER_ADDONS. Purchase intent. Body { addOnVersionId, quantity?, billingPeriod?, startsAt? }: the caller orders an add-on for their own account. 409 self_service_disabled unless PARTNER_ADDONS_SELF_SERVICE is on (it is not: live partner purchases are not authorised). Creates a draft invoice; nothing is active until a payment is verified and approved.',
-  onGuard: partner('post'), onRequest: own((req, subject) => addOns.order({ ...body(req), subjectType: subject.subjectType, subjectId: subject.subjectId, billingAccountId: null, actor: req.user.sub, role: 'partner' }), partnerAddOnHeld, { commercial: true, usageOrder: true }),
+  onGuard: partner('post'), onRequest: own(async (req, subject) => addOns.order({ ...body(req), subjectType: subject.subjectType, subjectId: subject.subjectId, billingAccountId: null, actor: req.user.sub, role: 'partner', authorize: await guardFor(subject, body(req).addOnVersionId) }), partnerAddOnHeld, { commercial: true, usageOrder: true }),
 };
 
 const ownInstance = (work, opts = { commercial: true }) => own(async (req, subject) => work(req, (await addOns.ownAccountId(subject)) || '-', subject), partnerAddOnHeld, opts);
@@ -131,15 +139,15 @@ export const partnerOwnAddOnPreview = {
 export const partnerOwnAddOnCancel = {
   created, method: 'post', path: '/partner/addons/:id/cancel',
   description: 'PARTNER_ADDONS. Body { reason }: the caller withdraws their unpaid order, or books the end of their recurring add-on for the period end. Another account\'s add-on: 404.',
-  onGuard: partner('post'), onRequest: ownInstance((req, accountId) => addOns.cancel({ id: req.params.id, reason: body(req).reason, actor: req.user.sub, billingAccountId: accountId })),
+  onGuard: partner('post'), onRequest: ownInstance((req, accountId, subject) => addOns.cancel({ id: req.params.id, reason: body(req).reason, actor: req.user.sub, billingAccountId: accountId, authorize: guardFor(subject) })),
 };
 export const partnerOwnAddOnResume = {
   created, method: 'post', path: '/partner/addons/:id/resume',
   description: 'PARTNER_ADDONS. The caller withdraws a booked cancellation before the period ends. Another account\'s add-on: 404.',
-  onGuard: partner('post'), onRequest: ownInstance((req, accountId) => addOns.resume({ id: req.params.id, actor: req.user.sub, billingAccountId: accountId })),
+  onGuard: partner('post'), onRequest: ownInstance((req, accountId, subject) => addOns.resume({ id: req.params.id, actor: req.user.sub, billingAccountId: accountId, authorize: guardFor(subject) })),
 };
 export const partnerOwnAddOnRenew = {
   created, method: 'post', path: '/partner/addons/:id/renew',
   description: 'PARTNER_ADDONS. Early renewal of the caller\'s own add-on. 409 self_service_disabled unless PARTNER_ADDONS_SELF_SERVICE is on.',
-  onGuard: partner('post'), onRequest: ownInstance((req, accountId) => (partnerAddOnsSelfServiceOn() ? addOns.renewNow({ id: req.params.id, actor: req.user.sub, billingAccountId: accountId }) : { error: 'self_service_disabled', status: 409 })),
+  onGuard: partner('post'), onRequest: ownInstance((req, accountId, subject) => (partnerAddOnsSelfServiceOn() ? addOns.renewNow({ id: req.params.id, actor: req.user.sub, billingAccountId: accountId, authorize: guardFor(subject) }) : { error: 'self_service_disabled', status: 409 })),
 };

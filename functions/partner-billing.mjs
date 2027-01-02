@@ -19,7 +19,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerBillingService as billing, partnerBillingLifecycle as lifecycle, partnerPlanService as plans } from '../src/bootstrap/services.mjs';
 import { partnerBillingOn, partnerBillingJobsOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { partnerContract } from '../src/shared/partner-response-contract.mjs';
+import { partnerContract, partnerErrorBody } from '../src/shared/partner-response-contract.mjs';
 import { csvDocument } from '../src/shared/csv-export.mjs';
 import { CONFIG_REQUEST_KINDS, FINANCIAL_REQUEST_KINDS, PROPOSED_TEST_POLICY, SUBSCRIPTION_TRANSITIONS, PAYMENT_METHODS, TAX_TREATMENTS, BILLING_PERIODS } from '../src/shared/partner-billing.mjs';
 import { renderPartnerInvoicePdf } from '../src/shared/partner-invoice-pdf.mjs';
@@ -172,8 +172,8 @@ export const partnerBillingExport = {
 // ── Billing administrator ────────────────────────────────────────────────────
 const act = (path, description, guard, work) => ({ created, method: 'post', path: `${BASE}${path}`, description: `PARTNER_BILLING. ${description}`, onGuard: guard('post'), onRequest: (req, res) => answer(res, () => work(req, req.user.sub)) });
 export const partnerBillingTaxJurisdiction = act('/accounts/tax-jurisdiction', 'Body { subjectType, subjectId | billingAccountId, jurisdiction | null }: which approved tax configuration applies to the partner. Without one nothing can be charged (409 tax_configuration_missing).', operate, (req, actor) => lifecycle.setTaxJurisdiction({ ...body(req), actor }));
-export const partnerBillingTrial = act('/subscriptions/trial', 'Body { subjectType, subjectId, planVersionId, billingPeriod }: start the one standard trial of a billing account. No charge. 409 trial_already_used | subscription_exists | billing_policy_missing | price_not_set | simulation_plan.', operate, (req, actor) => lifecycle.startTrial({ ...body(req), actor }));
-export const partnerBillingSubscribe = act('/subscriptions', 'Body { subjectType, subjectId, planVersionId, billingPeriod }: a paid subscription request → payment_pending subscription, its activation charge and a draft invoice. Active only after a verified, approved payment. With a live lower plan this is an upgrade. 409 not_an_upgrade | already_on_plan | payment_already_pending | covered_by_commercial_arrangement | tax_configuration_missing.', operate, (req, actor) => lifecycle.subscribe({ ...body(req), actor }));
+export const partnerBillingTrial = act('/subscriptions/trial', 'Body { subjectType, subjectId, planVersionId, billingPeriod }: start the one standard trial of a billing account. No charge. 409 trial_already_used | subscription_exists | billing_policy_missing | price_not_set | simulation_plan.', operate, (req, actor) => lifecycle.startTrial({ ...body(req), actor, authorize: null }));
+export const partnerBillingSubscribe = act('/subscriptions', 'Body { subjectType, subjectId, planVersionId, billingPeriod }: a paid subscription request → payment_pending subscription, its activation charge and a draft invoice. Active only after a verified, approved payment. With a live lower plan this is an upgrade. 409 not_an_upgrade | already_on_plan | payment_already_pending | covered_by_commercial_arrangement | tax_configuration_missing.', operate, (req, actor) => lifecycle.subscribe({ ...body(req), actor, authorize: null }));
 export const partnerBillingCancel = act('/subscriptions/:id/cancel', 'Body { reason }: cancel at the period end (an unpaid request ends now). 409 invoice_open | not_cancellable.', operate, (req, actor) => lifecycle.cancel({ id: req.params.id, reason: body(req).reason, actor }));
 export const partnerBillingResume = act('/subscriptions/:id/resume', 'Withdraw a scheduled cancellation before the period ends.', operate, (req, actor) => lifecycle.resume({ id: req.params.id, actor }));
 export const partnerBillingScheduleChange = act('/subscriptions/:id/scheduled-change', 'Body { planVersionId | null }: book a lower plan for the period end, or clear it. 409 not_a_downgrade.', operate, (req, actor) => lifecycle.scheduleChange({ id: req.params.id, planVersionId: body(req).planVersionId ?? null, actor }));
@@ -260,7 +260,8 @@ export const partnerInvoiceDetailView = d => (d.error ? d : {
   creditNotes: (d.creditNotes || []).map(c => pick(c, ['id', 'number', 'totalTzs', 'netTzs', 'taxTzs', 'disposition', 'issuedAt'])),
 });
 // P6.1 §4: partner answers also pass the partner response contract (defence in depth over the explicit views above).
-const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o); });
+const GROUP = 'billing'; // P7.0 §5 allow-list family
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? partnerErrorBody(o) : partnerContract(o, GROUP); });
 const ownInvoice = async (mine, id) => {
   if (mine.empty) return { error: 'not_found', status: 404 };
   const detail = await billing.invoiceDetail(id);

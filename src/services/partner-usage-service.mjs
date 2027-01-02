@@ -694,6 +694,29 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
       },
     },
     usage_allowance_set: {
+      // Re-review L-2: an allowance given to one account (or a cohort) is free usage for it: usage-scoped authority (OD-1).
+      // Allowances that belong to a plan or add-on version are catalogue configuration and follow that product's own rules.
+      commitment: async (q, prepared) => {
+        const p = prepared.payload;
+        let accountId = p.sourceType === 'account' ? p.sourceId : null;
+        let cohortId = p.sourceType === 'cohort' ? p.sourceId : null;
+        if (p.sourceType === 'arrangement') {
+          const arr = await q('PartnerCommercialArrangement').where({ id: p.sourceId }).first('billingAccountId', 'cohortId');
+          accountId = arr?.billingAccountId ?? null; cohortId = arr?.cohortId ?? null;
+        }
+        if (accountId) {
+          const a = await q('PartnerBillingAccount').where({ id: accountId }).first('subjectType', 'subjectId');
+          return a ? { subjectType: a.subjectType, subjectId: a.subjectId, usageOnly: true } : null;
+        }
+        if (cohortId) {
+          await q.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner_cohort:${cohortId}`]);
+          const at = new Date();
+          const rows = await q('PartnerCohortMember as m').join('PartnerBillingAccount as a', 'a.id', 'm.billingAccountId').where('m.cohortId', cohortId)
+            .where('a.subjectType', 'gym_owner').where(b => b.whereNull('m.endsAt').orWhere('m.endsAt', '>', at)).orderBy('a.subjectId').select('a.subjectType', 'a.subjectId');
+          return rows.map(r => ({ ...r, usageOnly: true }));
+        }
+        return null;
+      },
       async prepare(q, p) {
         const meter = await q('PartnerUsageMeter').where({ id: String(p.meterId || '') }).first();
         if (!meter) refuse('not_found', 404);
@@ -765,6 +788,15 @@ export function createPartnerUsageService({ db, plans, billing, usageOn = partne
           const done = await trx('PartnerUsageOverageAuthorization').where({ id: p.authorizationId, status: 'active' }).update({ status: 'revoked', revokedAt: now(), revokedBy: approver, revokeRequestId: r.id });
           if (!done) refuse('not_active', 409);
           return { refType: 'usage_overage_authorization', refId: p.authorizationId };
+        }
+        // P7.0 L-2: the obligation is created here, so a gym owner's billing authority is read again now, inside this
+        // transaction and under the gym billing-owner locks. Usage-scoped authority (designated at one or more gyms) is
+        // enough: usage is only ever funded at designated gyms. Trainers and vendors are their own account.
+        await lockAccount(trx, p.billingAccountId);
+        const acc = await trx('PartnerBillingAccount').where({ id: p.billingAccountId }).first('subjectType', 'subjectId');
+        if (acc?.subjectType === 'gym_owner' && typeof plans?.authorityGuard === 'function') {
+          const denied = await plans.authorityGuard({ self: true, subjectType: acc.subjectType, subjectId: acc.subjectId }, { usageOnly: true })(trx);
+          if (denied) refuse(denied.error, denied.status);
         }
         const id = uid('puoa');
         await trx('PartnerUsageOverageAuthorization').insert({ id, billingAccountId: p.billingAccountId, meterId: p.meterId, capTzs: p.capTzs, startsAt: p.startsAt, expiresAt: p.expiresAt, partnerReference: p.partnerReference, includesTax: p.includesTax !== false, status: 'active', requestId: r.id, recordedBy: r.requestedBy, approvedBy: approver, isTest: true });

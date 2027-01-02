@@ -31,6 +31,22 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     if (!price) refuse('price_not_set', 409, { planVersionId, billingPeriod });
     return { ...vp, price };
   }
+  // P7.0 L-2: an optional guard the caller passes (partner self-service) that re-reads billing authority inside this
+  // transaction, after the account or subscription lock. Admin actions pass none and are unchanged.
+  async function authorised(trx, authorize) {
+    const denied = typeof authorize === 'function' ? await authorize(trx) : null;
+    if (denied) refuse(denied.error, denied.status || 409);
+  }
+  // P7.0 final integration §2 (30 Dec 2026): an admin who starts a trial or a paid subscription for a gym owner is held to
+  // the same billing authority (plans.commitmentAuthority, read here under the account lock and the gym billing-owner
+  // locks). The partner_billing permission is not commercial ownership. Without the check available, nothing is created.
+  const commitmentGuard = account => trx => (typeof plans?.commitmentAuthority === 'function'
+    ? plans.commitmentAuthority(account.subjectType, account.subjectId, { trx })
+    : { error: 'billing_authority_unavailable', status: 409 });
+  // Independent re-review H-1: a guard is only ever a function passed by FitFlex code (the partner routes). Anything else,
+  // such as a value an admin request body carries, never replaces the check.
+  const guardOr = (authorize, fallback) => (typeof authorize === 'function' ? authorize : fallback);
+  const accountOfSub = (trx, sub) => trx('PartnerBillingAccount').where({ id: sub.billingAccountId }).first('subjectType', 'subjectId');
   const liveSub = (q, accountId) => q('PartnerSubscription').where({ billingAccountId: accountId }).whereIn('status', LIVE_SUBSCRIPTION_STATUSES).forUpdate().first();
   async function move(trx, sub, to, patch, { actor = SYSTEM, kind, data = {} }) {
     if (!canTransition(sub.status, to)) throw new Error(`subscription ${sub.id}: ${sub.status} → ${to} is not a permitted transition`);
@@ -43,10 +59,11 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
 
   // ── Admin actions ────────────────────────────────────────────────────────
   /** One standard trial per billing account. No charge, no invoice. */
-  async function startTrial({ subjectType, subjectId, planVersionId, billingPeriod, actor, source = 'admin' }) {
+  async function startTrial({ subjectType, subjectId, planVersionId, billingPeriod, actor, source = 'admin', authorize = null }) {
     if (!flags.billing()) return off();
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { subjectType, subjectId }, actor);
+      await authorised(trx, guardOr(authorize, commitmentGuard(account)));
       const policy = await policyAt(now(), trx);
       if (!policy) refuse('billing_policy_missing', 409);
       if (policy.rules.trialDays < 1) refuse('trials_not_offered', 409);
@@ -74,10 +91,11 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
    * Nothing is active until the invoice is settled by a verified, approved payment. With a live plan of a
    * lower rank this is an upgrade; with a higher or equal one it is refused (downgrades are scheduled).
    */
-  async function subscribe({ subjectType, subjectId, planVersionId, billingPeriod, actor, source = 'admin' }) {
+  async function subscribe({ subjectType, subjectId, planVersionId, billingPeriod, actor, source = 'admin', authorize = null }) {
     if (!flags.billing()) return off();
     const out = await run(async (trx) => {
       const account = await accountFrom(trx, { subjectType, subjectId }, actor);
+      await authorised(trx, guardOr(authorize, commitmentGuard(account)));
       const policy = await policyAt(now(), trx);
       if (!policy) refuse('billing_policy_missing', 409);
       const target = await sellable(planVersionId, billingPeriod, trx);
@@ -120,13 +138,14 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
   }
 
   /** Cancel at the period end (the plan keeps running until then). A request that was never paid ends now. */
-  async function cancel({ id, reason, actor }) {
+  async function cancel({ id, reason, actor, authorize = null }) {
     if (!flags.billing()) return off();
     const why = str(reason);
     if (!why || why.length < 5) return fail('reason_required', 400);
     const out = await run(async (trx) => {
       const sub = await trx('PartnerSubscription').where({ id }).forUpdate().first();
       if (!sub) refuse('not_found', 404);
+      await authorised(trx, authorize);
       const at = now();
       if (sub.status === 'payment_pending') {
         const invoice = await trx('PartnerInvoice').where({ subscriptionId: id }).whereNot({ status: 'void' }).forUpdate().first();
@@ -152,11 +171,13 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     plans.invalidate?.();
     return out;
   }
-  async function resume({ id, actor }) {
+  async function resume({ id, actor, authorize = null }) {
     if (!flags.billing()) return off();
     return run(async (trx) => {
       const sub = await trx('PartnerSubscription').where({ id }).forUpdate().first();
       if (!sub) refuse('not_found', 404);
+      // Withdrawing a booked cancellation renews a commitment (re-review M-2): the same authority as the partner's own.
+      await authorised(trx, guardOr(authorize, commitmentGuard(await accountOfSub(trx, sub))));
       if (!['active', 'trialing'].includes(sub.status) || !sub.cancelAtPeriodEnd) refuse('nothing_to_resume', 409);
       if (new Date(sub.currentPeriodEnd) <= now()) refuse('period_already_ended', 409);
       const [updated] = await trx('PartnerSubscription').where({ id }).update({ cancelAtPeriodEnd: false, cancelReason: null, updatedAt: now() }).returning('*');
@@ -166,11 +187,13 @@ export function createPartnerBillingLifecycle({ db, plans, billing, addOns = () 
     });
   }
   /** Book a lower plan for the period end (null clears it). An upgrade is `subscribe`: it needs a verified payment. */
-  async function scheduleChange({ id, planVersionId, actor }) {
+  async function scheduleChange({ id, planVersionId, actor, authorize = null }) {
     if (!flags.billing()) return off();
     return run(async (trx) => {
       const sub = await trx('PartnerSubscription').where({ id }).forUpdate().first();
       if (!sub) refuse('not_found', 404);
+      // Booking a lower plan reduces; clearing a booked downgrade keeps the higher price (re-review M-2): authority needed.
+      await authorised(trx, guardOr(authorize, planVersionId == null ? commitmentGuard(await accountOfSub(trx, sub)) : null));
       if (sub.status !== 'active') refuse('subscription_not_active', 409, { subscriptionStatus: sub.status });
       if (planVersionId == null) {
         const [cleared] = await trx('PartnerSubscription').where({ id }).update({ pendingPlanVersionId: null, updatedAt: now() }).returning('*');

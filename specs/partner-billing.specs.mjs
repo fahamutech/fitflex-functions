@@ -41,7 +41,7 @@ const C = '/admin/partner-commercial';
 const B = '/admin/partner-billing';
 const today = () => new Date().toISOString().slice(0, 10);
 
-const made = { users: [], plans: [] };
+const made = { users: [], plans: [], gyms: [] };
 async function user(userType, extra = {}) {
   const id = uid(userType.slice(0, 3));
   await db('User').insert({ id, userType, displayName: `PB ${userType} ${id.slice(-4)}`, accountStatus: 'active', updatedAt: new Date(), ...extra });
@@ -85,11 +85,23 @@ async function pricedPlan(partnerType, rank, prices) {
   for (const [billingPeriod, priceTzs] of Object.entries(prices)) await approved('plan_price_set', { planVersionId: draft.body.version.id, billingPeriod, priceTzs }, { config: true });
   return { planId: created.body.plan.id, versionId: draft.body.version.id };
 }
-const partner = async (userType, jurisdiction = 'TZ-TEST') => {
-  const id = await user(userType, userType === 'vendor' ? { approvalStatus: 'approved' } : {});
+/**
+ * A partner with its own billing account. P7.0 final integration §2 (30 Dec 2026): an admin may only start a plan, charge or
+ * add-on for a gym owner who holds billing authority, so a gym owner here owns one TEST gym and is designated as its billing
+ * owner through the approved two-person request (`designated: false` leaves the owner undesignated).
+ */
+const partner = async (userType, jurisdiction = 'TZ-TEST', { designated = true } = {}) => {
+  let gymId = null;
+  if (userType === 'gym_operator') {
+    gymId = uid('gym');
+    await db('Gym').insert({ id: gymId, name: `PB gym ${gymId.slice(-4)}`, tier: 'standard', location: 'Dar es Salaam', updatedAt: new Date() });
+    made.gyms.push(gymId);
+  }
+  const id = await user(userType, userType === 'vendor' ? { approvalStatus: 'approved' } : gymId ? { gymId, gymIds: [gymId] } : {});
+  if (gymId && designated) { await commercial('billing_owner_set', { gymId, ownerUserId: id, commitmentsReviewed: true }); partnerPlanService.invalidate(); }
   const subjectType = { trainer: 'trainer', vendor: 'vendor', gym_operator: 'gym_owner' }[userType];
   if (jurisdiction) ok(await post('/accounts/tax-jurisdiction', { subjectType, subjectId: id, jurisdiction }));
-  return { subjectType, subjectId: id, claims: { sub: id, userType } };
+  return { subjectType, subjectId: id, claims: { sub: id, userType }, ...(gymId ? { gymId } : {}) };
 };
 const accountId = async p => (await db('PartnerBillingAccount').where({ subjectType: p.subjectType, subjectId: p.subjectId }).first()).id;
 const subscribe = (p, versionId, billingPeriod = 'monthly') => post('/subscriptions', { subjectType: p.subjectType, subjectId: p.subjectId, planVersionId: versionId, billingPeriod });
@@ -193,6 +205,7 @@ after(async () => {
   await db('PartnerSubscriptionEvent').where(b => b.whereIn('actor', staff).orWhereIn('approver', staff).orWhereIn('requestId', comReq)).del();
   await db('PartnerCommercialArrangement').whereIn('requestedBy', staff).del();
   await db('PartnerSubscription').whereIn('billingAccountId', accounts).del();
+  await db('PartnerGymBillingOwner').whereIn('gymId', made.gyms).del();
   await db('PartnerTaxPolicyVersion').whereIn('requestedBy', staff).del();
   await db('PartnerBillingPolicyVersion').whereIn('requestedBy', staff).del();
   await db('PartnerFinancialRequest').whereIn('id', finReq).del();
@@ -203,6 +216,7 @@ after(async () => {
   await db('PartnerPlan').whereIn('id', made.plans).del();
   await db('AuditLog').whereIn('actor', staff).del();
   await db('User').whereIn('id', made.users).del();
+  await db('Gym').whereIn('id', made.gyms).del();
   await new Promise(resolve => server.close(resolve));
   await db.destroy();
 });
@@ -981,7 +995,10 @@ test('partners see and pay only their own invoices; staff, members and other par
   // Only the sender withdraws it.
   assert.equal((await api('POST', `/partner/billing/payment-notices/${sent.body.notice.id}/withdraw`, theirs.claims)).status, 404);
   assert.equal((await api('POST', `/partner/billing/payment-notices/${sent.body.notice.id}/withdraw`, mine.claims)).body.notice.status, 'withdrawn');
-  assert.equal((await db('PaymentRequest').where({ id: sent.body.notice.paymentRequestId }).first()).status, 'cancelled');
+  // Independent re-review M-2: the partner never sees the internal PaymentRequest id; read it from the notice row.
+  assert.equal('paymentRequestId' in sent.body.notice, false);
+  const sentRow = await db('PartnerPaymentNotice').where({ id: sent.body.notice.id }).first('paymentRequestId');
+  assert.equal((await db('PaymentRequest').where({ id: sentRow.paymentRequestId }).first()).status, 'cancelled');
   // Members, staff and the signed-out get nothing.
   assert.equal((await api('GET', '/partner/billing/invoices', { sub: await user('member'), userType: 'member' })).status, 404);
   assert.equal((await api('GET', '/partner/billing/invoices', null)).status, 401);
@@ -1799,6 +1816,27 @@ test('re-review N2: "repaid" must cover owed and held; paying the reversed invoi
   const r2 = await ask('reversal_reconcile', { noticeId: over.notice.id, resolution: 'repaid', resolutionRef: again.notice.id });
   assert.deepEqual([r2.status, r2.body.error], [409, 'used_credit_needs_debit_adjustment']);
   assert.equal((await obligationOf(over.notice.id)).status, 'open');
+});
+
+test('P7.0 §2 re-review M-1: restoring what a reversal left owed needs no new authority, up to that amount; more is a new commitment', async () => {
+  const full = await partner('gym_operator');
+  const { gymId, ...p } = full;
+  const { invoice } = await invoiced(p, PLAN.gymGrowth.versionId);
+  const paid = await pay(invoice.id, invoice.totalTzs + 11800);
+  const inv2 = await secondInvoice(p);
+  ok(await post(`/invoices/${inv2.id}/apply-credit`, { amountTzs: 11800 }));
+  await reverse(paid.notice.id);
+  // The owner's designation ends with no successor: no new commitment may be made for them.
+  await db('PartnerGymBillingOwner').where({ gymId }).whereNull('endsAt').update({ endsAt: new Date() });
+  partnerPlanService.invalidate();
+  const extra = await post('/requests', { kind: 'debit_adjustment', payload: { ...p, description: 'TEST beyond what is owed', amountTzs: 11801, reversalNoticeId: paid.notice.id }, reason: 'Spec beyond' }, A.adjMaker);
+  assert.deepEqual([extra.status, extra.body.error], [409, 'billing_owner_not_designated']);
+  assert.deepEqual((await post('/requests', { kind: 'debit_adjustment', payload: { ...p, description: 'TEST new debit', amountTzs: 500 }, reason: 'Spec new' }, A.adjMaker)).body.error, 'billing_owner_not_designated');
+  const restored = await approved('debit_adjustment', { ...p, description: 'TEST recover used credit', amountTzs: 11800, reversalNoticeId: paid.notice.id });
+  // Once it is restored, a second debit against the same reversal is a new commitment; after the case closes it is refused outright.
+  assert.deepEqual((await post('/requests', { kind: 'debit_adjustment', payload: { ...p, description: 'TEST again', amountTzs: 100, reversalNoticeId: paid.notice.id }, reason: 'Spec again' }, A.adjMaker)).body.error, 'billing_owner_not_designated');
+  await reconcile(paid.notice.id, 'debit_adjustment', restored.result.refId);
+  assert.equal((await post('/requests', { kind: 'debit_adjustment', payload: { ...p, description: 'TEST closed', amountTzs: 100, reversalNoticeId: paid.notice.id }, reason: 'Spec closed' }, A.adjMaker)).status, 400);
 });
 
 test('re-review N3: a debit adjustment counts by its live charge; once it closed an obligation that charge cannot be cancelled or voided', async () => {

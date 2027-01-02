@@ -18,7 +18,7 @@ import { requireAuth, requireAcl } from '../src/auth/jwt.mjs';
 import { partnerCentreService as svc } from '../src/bootstrap/services.mjs';
 import { partnerCentreOn } from '../src/shared/feature-flags.mjs';
 import { routeGuard } from '../src/shared/route-guard.mjs';
-import { partnerContract } from '../src/shared/partner-response-contract.mjs';
+import { partnerContract, partnerErrorBody } from '../src/shared/partner-response-contract.mjs';
 import { PARTNER_PLAN_ROLES } from '../src/shared/partner-plans.mjs';
 
 const created = new Date().toISOString();
@@ -45,7 +45,8 @@ async function answer(res, work) {
   }
 }
 // P6.1 §4: every partner answer goes through the partner response contract; admin answers do not.
-const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? o : partnerContract(o); });
+const GROUP = 'centre'; // P7.0 §5 allow-list family
+const answerP = (res, work) => answer(res, async () => { const o = await work(); return o?.error ? partnerErrorBody(o) : partnerContract(o, GROUP); });
 const text = v => (typeof v === 'string' ? v : undefined);
 const body = req => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 
@@ -142,6 +143,11 @@ export const adminPartnerEnquiryClose = {
   description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`): close an enquiry.',
   onGuard: adminWrite('post'), onRequest: (req, res) => answer(res, () => svc.adminClose(req.params.id, req.user.sub)),
 };
+export const adminPartnerEnquiryPriority = {
+  created, method: 'post', path: '/admin/partner-billing/enquiries/:id/priority',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`). Body { priority: standard|duplicate_charge|unauthorised_charge|paid_not_applied, reason }: FitFlex\'s INTERNAL priority and response target (P7.0 closure §6). Never shown to the partner; sends nothing; changes no financial record. 409 enquiry_closed.',
+  onGuard: adminWrite('post'), onRequest: (req, res) => answer(res, () => svc.adminSetPriority(req.params.id, body(req), req.user.sub)),
+};
 
 // ── Billing-account setup (P6.1 §6) ──────────────────────────────────────────
 export const partnerCentreBillingSetup = {
@@ -170,4 +176,12 @@ export const adminPartnerBillingSetupApprove = {
   onGuard: adminWrite('post'),
   // Security re-review M-1: the tax request is filed only by a reviewer who may file commercial configuration requests.
   onRequest: (req, res) => answer(res, () => svc.adminSetupApprove(req.params.id, req.user.sub, { canFileJurisdiction: !req.user?.portalUser || (Array.isArray(req.user.aclPermissions) && req.user.aclPermissions.includes('partner_commercial')) })),
+};
+// P7.0 L-3: recovery for an approved setup whose tax configuration was not filed. Idempotent: an existing pending or
+// approved request is returned, a matching pending request is linked, never a second one.
+export const adminPartnerBillingSetupFileJurisdiction = {
+  created, method: 'post', path: '/admin/partner-billing/setups/:id/file-jurisdiction',
+  description: 'PARTNER_COMMERCIAL_CENTRE. Admin (`partner_billing`; filing needs `partner_commercial`): file the tax configuration an approved setup asked for, once. 409 setup_not_approved. Reconcile with GET /admin/partner-billing/setups?status=needs_filing.',
+  onGuard: adminWrite('post'),
+  onRequest: (req, res) => answer(res, () => svc.adminSetupFileJurisdiction(req.params.id, req.user.sub, { canFileJurisdiction: !req.user?.portalUser || (Array.isArray(req.user.aclPermissions) && req.user.aclPermissions.includes('partner_commercial')) })),
 };

@@ -647,7 +647,7 @@ test('OD-1 / P7.0 §4: a gym\'s usage is funded only while that gym is designate
   // Authority: refused for the account-wide products, with a usage-only scope naming the designated gym.
   const a = await partnerPlanService.commercialAuthorityOf({ subjectType: 'gym_owner', subjectId: o, self: true });
   assert.equal(a.authorised, false); assert.equal(a.reason, 'billing_owner_not_designated');
-  assert.deepEqual(a.scope, { usageOnly: true, gymIds: [g1] });
+  assert.deepEqual(a.scope, { usageOnly: true, gymIds: [g1], excluded: [{ gymId: g2, reason: 'billing_owner_not_designated' }] });
   // g2 has no designation: billing attribution falls back to o (oldest owner), but that is attribution, not authority.
   assert.deepEqual(await partnerPlanService.billingOwnerOfGym(g2, { detail: true }).then(b => [b.ownerId, b.basis]), [o, 'oldest_owner']);
   await authorise(p, 100_000);
@@ -668,6 +668,18 @@ test('OD-1 / P7.0 §4: a gym\'s usage is funded only while that gym is designate
     const ov = await api('POST', '/partner/usage/overage-authorizations', p.claims, { capTzs: 5000, expiresAt: new Date(Date.now() + 10 * DAY).toISOString() });
     assert.ok([200, 201].includes(ov.status), JSON.stringify(ov.body));
     const pack = await addOnPack({ [m.key]: 100 }, ['gym']);
+    // P7.0 closure §3: the server names the scope the apps show before confirmation (they never decide it).
+    process.env.PARTNER_COMMERCIAL_CENTRE = '1'; partnerPlanService.invalidate();
+    try {
+      const ov2 = ok(await api('GET', '/partner/centre', p.claims));
+      assert.equal(ov2.viewer.usagePurchasingOnly, true);
+      assert.deepEqual(ov2.viewer.usageScope.eligibleGyms.map(x => x.id), [g1]);
+      assert.deepEqual(ov2.viewer.usageScope.excludedGyms.map(x => [x.id, x.reason]), [[g2, 'billing_owner_not_designated']]);
+      assert.ok(ov2.viewer.usageScope.eligibleGyms[0].name.startsWith('PU gym'));
+    } finally { delete process.env.PARTNER_COMMERCIAL_CENTRE; partnerPlanService.invalidate(); }
+    const offers = ok(await api('GET', '/partner/addons', p.claims)).addOns;
+    const packOffer = offers.find(x => x.version?.id === pack.versionId);
+    assert.ok(packOffer, 'the pack is offered'); assert.equal(packOffer.usageOnly, true, 'a usage pack is marked usage-only');
     const packOrder = await api('POST', '/partner/addons/orders', p.claims, { addOnVersionId: pack.versionId });
     assert.notEqual(packOrder.body.error, 'billing_owner_not_designated', 'authority passed for a usage-only pack');
     assert.equal(packOrder.body.error, 'addon_not_for_sale', 'then the ordinary checks run (this spec pack is complimentary)');
@@ -676,6 +688,8 @@ test('OD-1 / P7.0 §4: a gym\'s usage is funded only while that gym is designate
     const cv = ok(await api('POST', `${X}/catalogue/${cap.id}/versions`, A.cfgMaker, { kind: 'additive_capacity', grants: { limits: { 'gym.staff_seats': 2 } }, mergeMethod: 'add', billingModel: 'complimentary', durationDays: 30 }), 201).version;
     await approved('addon_version_publish', { versionId: cv.id });
     assert.equal((await api('POST', '/partner/addons/orders', p.claims, { addOnVersionId: cv.id })).body.error, 'billing_owner_not_designated', 'an entitlement add-on would reach every gym: refused');
+    const capOffer = ok(await api('GET', '/partner/addons', p.claims)).addOns.find(x => x.version?.id === cv.id);
+    assert.ok(capOffer, 'the capacity add-on is offered'); assert.equal(capOffer.usageOnly, false, 'an entitlement add-on is account-wide, never usage-only');
   } finally { delete process.env.PARTNER_ADDONS_SELF_SERVICE; }
   // Once g2 is designated to o, its new usage is funded normally; the held event stays held for finance to resolve.
   await commercial('billing_owner_set', { gymId: g2, ownerUserId: o, commitmentsReviewed: true });

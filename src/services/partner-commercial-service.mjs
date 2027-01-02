@@ -421,6 +421,36 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     return [{ code: 'affected_partners', count: members.filter(m => membershipIsLive(m, now())).length }];
   }
 
+  // P7.0 final integration §2 (owner instruction, 30 Dec 2026): a request that creates or increases a partner's commercial
+  // commitment (a granted plan, a feature or capacity grant, a grant to a cohort, joining a granting cohort) declares
+  // `commitment(q, prepared)` → the subjects it commits. Each gym owner among them must hold full billing authority
+  // (plans.commitmentAuthority), checked when it is asked for and again in the approving transaction under the gym
+  // billing-owner locks. The partner_commercial permission is not commercial ownership. Ending, shortening, reducing and
+  // discounts are not commitments and are unaffected; so are existing grants.
+  const GRANT_KINDS = ['plan_grant', 'grandfather', 'feature_grant'];
+  const one = prepared => (prepared?.subjectType && prepared?.subjectId ? [{ subjectType: prepared.subjectType, subjectId: prepared.subjectId }] : []);
+  async function cohortOwners(q, cohortId) {
+    // Re-review M-4: a grant to a cohort and a member joining it are serialised on the cohort, so neither check can miss
+    // the other's uncommitted change.
+    await lockCohort(q, cohortId);
+    const at = now();
+    return q('PartnerCohortMember as m').join('PartnerBillingAccount as a', 'a.id', 'm.billingAccountId')
+      .where('m.cohortId', cohortId).where('a.subjectType', 'gym_owner')
+      .where(b => b.whereNull('m.endsAt').orWhere('m.endsAt', '>', at)).orderBy('a.subjectId').select('a.subjectType', 'a.subjectId');
+  }
+  const lockCohort = (q, cohortId) => (typeof q.raw === 'function' && q.isTransaction ? q.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`partner_cohort:${cohortId}`]) : null);
+  async function commitmentRefusal(q, kind, prepared, trx = null) {
+    const h = handlers[kind];
+    if (typeof h?.commitment !== 'function') return null;
+    const subjects = await h.commitment(q, prepared);
+    for (const c of subjects || []) {
+      if (typeof plans?.commitmentAuthority !== 'function') return fail('billing_authority_unavailable', 409);
+      const denied = await plans.commitmentAuthority(c.subjectType, c.subjectId, { trx });
+      if (denied) return fail(denied.error, denied.status || 409, subjects.length > 1 || c.subjectId !== prepared.subjectId ? { cohortMembersRefused: true } : {});
+    }
+    return null;
+  }
+
   const handlers = {
     plan_version_publish: {
       async prepare(p, { q }) {
@@ -495,6 +525,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     },
 
     subscription_grant: {
+      // P7.0 final integration §2: a complimentary, promotional or grandfathered plan is a new account-wide commitment.
+      commitment: (q, prepared) => one(prepared),
       async prepare(p, { q }) {
         if (!GRANTED_SOURCES.includes(p.source)) return fail('invalid_request', 400, { field: 'source' });
         const s = await partnerSubject(p, q);
@@ -541,6 +573,7 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       },
     },
     subscription_extend: {
+      commitment: (q, prepared) => one(prepared),
       async prepare(p, { q }) {
         const sub = await q('PartnerSubscription').where({ id: p.subscriptionId }).first();
         if (!sub) return fail('not_found', 404);
@@ -584,6 +617,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     },
 
     arrangement_create: {
+      commitment: (q, prepared) => (!GRANT_KINDS.includes(prepared.payload.kind) ? []
+        : prepared.payload.scope === 'cohort' ? cohortOwners(q, prepared.payload.cohortId) : one(prepared)),
       async prepare(p, { q }) {
         if (!ARRANGEMENT_KINDS.includes(p.kind)) return fail('invalid_request', 400, { field: 'kind' });
         const title = str(p.title, 120);
@@ -690,6 +725,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     },
 
     override_grant: {
+      // Only a grant: an override that switches a feature off or sets a limit to 0 takes nothing on.
+      commitment: (q, prepared) => (prepared.payload.value === false || prepared.payload.value === 0 ? [] : one(prepared)),
       async prepare(p, { q }) {
         const s = await partnerSubject(p, q);
         if (s.error) return s;
@@ -758,6 +795,11 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     },
 
     cohort_member_add: {
+      // Joining a cohort that carries a plan or feature grant is receiving that grant.
+      commitment: async (q, prepared) => {
+        await lockCohort(q, prepared.payload.cohortId);
+        return (await q('PartnerCommercialArrangement').where({ cohortId: prepared.payload.cohortId, status: 'approved' }).whereIn('kind', GRANT_KINDS).first('id')) ? one(prepared) : [];
+      },
       async prepare(p, { q }) {
         const cohort = await q('PartnerCohort').where({ id: p.cohortId }).first();
         if (!cohort) return fail('cohort_not_found', 404);
@@ -834,6 +876,9 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       async apply(trx, r, { approver, at }) {
         const p = r.payload;
         const start = later(r.effectiveFrom ? new Date(r.effectiveFrom) : null, at);
+        // P7.0 L-2: exclusive gym billing-owner lock. A purchase in flight holds it shared and re-reads its authority
+        // under it, so this change waits for that purchase to commit, and every later purchase sees the change.
+        if (typeof plans.lockGymBillingOwner === 'function') await plans.lockGymBillingOwner(trx, p.gymId);
         const open = await trx('PartnerGymBillingOwner').where({ gymId: p.gymId }).whereNull('endsAt').forUpdate().first();
         if (open) {
           if (new Date(open.startsAt) >= start) return fail('later_transfer_exists', 409);
@@ -905,6 +950,19 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
     },
     // The only way to change what an approved arrangement says. The old row is ended and kept; a new one takes its place.
     arrangement_amend: {
+      // An amendment that changes what a grant gives, or lengthens it, is held to the same authority; shortening is not.
+      commitment: async (q, prepared) => {
+        const a = await q('PartnerCommercialArrangement').where({ id: prepared.payload.arrangementId }).first('kind', 'scope', 'cohortId', 'startBasis', 'startsAt');
+        if (!a || !GRANT_KINDS.includes(a.kind)) return [];
+        // Re-review M-3: applying ANY amendment restarts the grant on fixed dates from its effective date, so only one that
+        // just brings a known end date forward, on a grant that has already started on fixed dates, is not a commitment.
+        const c = prepared.payload.changes || {};
+        const cur = prepared.payload.currentEndsAt ? new Date(prepared.payload.currentEndsAt) : null;
+        const started = a.startBasis === 'fixed' && a.startsAt && new Date(a.startsAt) <= now();
+        const onlyShorter = !c.terms && !('durationDays' in c) && 'endsAt' in c && c.endsAt && cur && new Date(c.endsAt) < cur;
+        if (started && onlyShorter) return [];
+        return a.scope === 'cohort' ? cohortOwners(q, a.cohortId) : one(prepared);
+      },
       async prepare(p, { q, effectiveFrom }) {
         const a = await q('PartnerCommercialArrangement').where({ id: p.arrangementId }).first();
         if (!a) return fail('not_found', 404);
@@ -1074,6 +1132,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
         prepared = await handlers[body.kind].prepare(payloadIn, { q: trx, effectiveFrom });
         if (prepared.error) return prepared;
       }
+      const noAuthority = await commitmentRefusal(trx, body.kind, prepared, trx);
+      if (noAuthority) return noAuthority;
       // The same change is not asked for twice at once.
       const pending = await trx('PartnerCommercialRequest').where({ kind: body.kind, status: 'pending' });
       const same = pending.find((r) => {
@@ -1121,6 +1181,8 @@ export function createPartnerCommercialService({ db, plans, now = () => new Date
       // Checked again now: the world may have moved since it was asked for.
       const prepared = await handlers[r.kind].prepare(r.payload, { q: trx, effectiveFrom: r.effectiveFrom ? new Date(r.effectiveFrom) : null });
       if (prepared.error) throw Object.assign(new Error('refused'), { refusal: { ...prepared, error: prepared.error, stillPending: true } });
+      const noAuthority = await commitmentRefusal(trx, r.kind, prepared, trx); // still authorised now, under the locks
+      if (noAuthority) throw Object.assign(new Error('refused'), { refusal: { ...noAuthority, stillPending: true } });
       const done = await handlers[r.kind].apply(trx, r, { approver: actor, at });
       if (done.error) throw Object.assign(new Error('refused'), { refusal: { ...done, stillPending: true } });
       await trx('PartnerCommercialRequest').where({ id }).update({
