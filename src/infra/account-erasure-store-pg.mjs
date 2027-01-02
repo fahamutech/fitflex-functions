@@ -76,6 +76,8 @@ async function anonymiseSecurityIncidents(trx, id) {
 
 async function anonymiseOrders(trx, id) {
   await trx('ShopOrder').where({ buyerId: id }).update({ deliveryAddress: null, note: null });
+  // GYM_PARCELS: who collected an order for them, and what staff wrote about it.
+  await trx('ShopOrderParcel').whereIn('orderId', trx('ShopOrder').where({ buyerId: id }).select('id')).update({ collectorName: null, problemNote: null });
 }
 
 /** Stars stay, so gym, trainer and product ratings do not move; the words go. Names were never stored. */

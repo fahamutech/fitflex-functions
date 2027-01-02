@@ -56,6 +56,7 @@ import { createSubscriptionService } from '../services/subscription-service.mjs'
 import { createAccountService } from '../services/account-service.mjs';
 import { TERMINAL as ORDER_TERMINAL_STATUSES } from '../shared/order-lifecycle.mjs';
 import { createGymPaymentQrService } from '../services/gym-payment-qr-service.mjs';
+import { createGymParcelService } from '../services/gym-parcel-service.mjs';
 import { createOperatorService } from '../services/operator-service.mjs';
 import { createOwnerGymService } from '../services/owner-gym-service.mjs';
 import { createOwnerStaffService, GYM_STAFF_ACL_SCOPES } from '../services/owner-staff-service.mjs';
@@ -115,7 +116,7 @@ import { createLoyaltyRedemptionService } from '../services/loyalty-redemption-s
 import { createLoyaltyRedemptionCaseService } from '../services/loyalty-redemption-case-service.mjs';
 import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs';
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
-import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymClaimsOn, gymDemandOn, gymDirectoryOn, gymDirectoryPublicOn, gymImportOn, gymPaymentQrOn } from '../shared/feature-flags.mjs';
+import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymClaimsOn, gymDemandOn, gymDirectoryOn, gymDirectoryPublicOn, gymImportOn, gymParcelsOn, gymPaymentQrOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -484,7 +485,17 @@ export const flashSaleService = createFlashSaleService({
   // shopService is defined just below; this only runs later.
   notifyVendor: (vendorId, type, data) => shopService.notifyVendor(vendorId, type, data),
 });
+// Shop orders collected at a gym (GYM_PARCELS, off by default; docs/gym-parcels.md).
+export const gymParcelService = createGymParcelService({
+  db, enabled: gymParcelsOn, secret: process.env.JWT_SECRET || 'fitflex-dev-secret-change-me',
+  // These are defined further down; they only run later.
+  moveOrder: move => shopService.updateOrderStatus(move),
+  gymGate: { check: (gymId, purpose) => gymGate.check(gymId, purpose) },
+  notify: (userId, message) => notificationService.notify(userId, message),
+  gymPeople: gymId => partnerNotifier.gymPeople(gymId, { scope: 'checkins' }),
+});
 export const shopService = createShopService({
+  parcels: gymParcelService,
   products, shopOrders, users, auditLog, paymentRequests,
   // Reached lazily: the gate is defined further down and only runs at request time.
   gymGate: { check: (gymId, purpose) => gymGate.check(gymId, purpose) },
