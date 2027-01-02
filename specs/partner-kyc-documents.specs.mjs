@@ -125,7 +125,7 @@ test('display names keep the original name, safely', () => {
 test('an upload attaches the file privately and moves the checklist on', async () => {
   const svc = kycService();
   const t = await trainer(svc);
-  await svc.upsertDocumentDetails(t.partner, 'certification', { issuer: 'ACE', documentNumber: 'A1', issuedOn: '2024-01-01', expiresOn: '2027-01-01' }, t.actor);
+  await svc.upsertDocumentDetails(t.partner, 'certification', { issuer: 'ACE', documentNumber: 'A1', issuedOn: '2024-01-01', expiresOn: '2099-01-01' }, t.actor);
   const view = await svc.attachDocumentFile(t.partner, 'certification', { buffer: PDF, filename: 'my cert.pdf' }, t.actor);
   const doc = view.documents.find(d => d.requirementKey === 'certification');
   assert.equal(view.documents.length, 1);
