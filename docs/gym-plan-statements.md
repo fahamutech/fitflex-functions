@@ -64,4 +64,4 @@ An owner sees a statement from the moment it is sent for approval, without staff
 
 - The gym partner terms need the 17% commission, the weekly payment and the monthly payment of long passes.
 - A gym that keeps an older agreed rate needs its own row in `GymPlanCommission` first. There is no staff page for rates.
-- Paying through AzamPay instead of by hand is step 3.
+- Paying through AzamPay instead of by hand is step 4.
