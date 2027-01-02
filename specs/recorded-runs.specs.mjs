@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createActivityService } from '../src/services/activity-service.mjs';
+import { dailyTotals } from '../src/shared/member-progress.mjs';
 import { cleanTrack, elevationGainM, haversineM, runCalories, trackMetrics } from '../src/shared/run-metrics.mjs';
 
 function store(rows = []) {
@@ -120,4 +121,22 @@ test('only plausible runs are saved', async () => {
   assert.equal(await err({ segments: [run(10000, 12)] }), 'too_fast');
   assert.equal(await err({ segments: [run(2000, 30, { t0: Date.parse('2026-09-10T05:00:00Z') })] }), 'too_old');
   assert.equal(await err({ segments: [run(2000, 30, { t0: Date.parse('2026-09-26T05:00:00Z') })] }), 'started_in_future');
+});
+
+test('steps during the run are kept apart from the day, and only when a person could have run them', async () => {
+  const activities = store();
+  const svc = createActivityService({ activities, routes: store(), now: () => NOW });
+  const save = async (steps, at = T0) => (await svc.recordRun('m1', { segments: [run(5000, 36, { t0: at })], steps })).activity;
+  const a = await save(5120);
+  assert.equal(a.runSteps, 5120);
+  assert.equal(a.steps, null, 'the day\'s total already has them');
+  assert.equal(dailyTotals(activities.rows).values().next().value.steps, 0, 'nothing adds them up');
+  assert.equal((await svc.list('m1')).activities[0].runSteps, 5120, 'the member sees them on the run');
+  // No count, or one that can't be right: the run is saved without steps.
+  for (const bad of [undefined, null, 0, -5, 12.5, '5120', 9301]) {
+    const b = await save(bad);
+    assert.ok(b?.id, `saved with steps ${bad}`);
+    assert.equal(b.runSteps ?? null, null, `steps ${bad}`);
+  }
+  assert.equal((await save(9300)).runSteps, 9300, '300 a minute for 31 minutes is the most');
 });
