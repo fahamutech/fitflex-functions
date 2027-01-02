@@ -30,6 +30,8 @@ Credentials come from the environment only.
   - a confirmed trainer session starting within 3 hours;
   - a pass ending in 3 days. A gym membership whose gym has its own expiry
     reminders switched on is left to the gym.
+- With `WHATSAPP_SERVICE_MESSAGES` on, both reminders go by WhatsApp first and the
+  SMS only follows when WhatsApp can't deliver. See `WHATSAPP_SETUP.md`.
 - **Campaigns and automations** that include the `sms` channel. The text is
   `FitFlex: <body>` or `FitFlex x <gym>: <body>`, on one line, cut to two SMS
   parts (306 characters); offers end with how to stop them.

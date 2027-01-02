@@ -209,6 +209,52 @@ export function createMetaWhatsAppProvider({ env = process.env, fetchImpl = glob
       return { statuses, inbound };
     },
 
+    /**
+     * The sending number as Meta shows it. `status` must be CONNECTED before
+     * anything can be sent.
+     */
+    async numberInfo() {
+      const { res, json, error } = await call('GET', `${base}/${phoneNumberId}?fields=display_phone_number,verified_name,quality_rating,status`);
+      if (error) return { error: error.error };
+      if (!res.ok) return { error: failure(res, json).error };
+      return {
+        number: json?.display_phone_number ?? null, name: json?.verified_name ?? null,
+        status: json?.status ?? null, quality: json?.quality_rating ?? null,
+      };
+    },
+
+    /** Registers the number for the Cloud API; `pin` becomes (or must match) its two-step PIN. */
+    async registerNumber({ pin }) {
+      const { res, json, error } = await call('POST', `${base}/${phoneNumberId}/register`, { messaging_product: 'whatsapp', pin });
+      if (error) return error;
+      return res.ok && json?.success !== false ? { ok: true } : failure(res, json);
+    },
+
+    /** Asks Meta to send this business account's receipts and replies to the app's webhook. */
+    async subscribeWebhook() {
+      const { res, json, error } = await call('POST', `${base}/${businessAccountId}/subscribed_apps`);
+      if (error) return error;
+      return res.ok && json?.success !== false ? { ok: true } : failure(res, json);
+    },
+
+    /** Submits one template, with named variables, for Meta to review. */
+    async createTemplate({ name, language, category, body, footer = null, examples = {} }) {
+      const names = [...new Set([...body.matchAll(VARIABLE_RE)].map(m => m[1]))];
+      const { res, json, error } = await call('POST', `${base}/${businessAccountId}/message_templates`, {
+        name, language, category: category.toUpperCase(), parameter_format: 'named',
+        components: [
+          {
+            type: 'BODY', text: body,
+            ...(names.length ? { example: { body_text_named_params: names.map(n => ({ param_name: n, example: String(examples[n] ?? n) })) } } : {}),
+          },
+          ...(footer ? [{ type: 'FOOTER', text: footer }] : []),
+        ],
+      });
+      if (error) return error;
+      if (!res.ok) return failure(res, json);
+      return { ok: true, status: STATUS_MAP[String(json?.status || '').toUpperCase()] || 'pending' };
+    },
+
     /** Meta's GET check when the callback URL is saved: echo the challenge. */
     verifyWebhook(query = {}) {
       if (query['hub.mode'] !== 'subscribe' || !verifyToken || query['hub.verify_token'] !== verifyToken) return null;

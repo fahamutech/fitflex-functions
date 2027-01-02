@@ -1312,3 +1312,12 @@ export const requireAiKnowledgeAdmin = gate(aiKnowledgeAdminOn);
  * types answer 400 invalid_report as any unknown type does, and the route stays member-only.
  */
 export const ugcReportsExtendedOn = () => on('UGC_REPORTS_EXTENDED');
+
+/**
+ * Service messages on WhatsApp (WHATSAPP_SERVICE_MESSAGES; WHATSAPP_SETUP.md): session and pass reminders go by WhatsApp
+ * first with SMS as the way back, and some in-app notices go by WhatsApp when no phone took the push. Off unless set.
+ * It also needs a configured provider, the admin switch and Meta's approval of each template.
+ */
+export function whatsappServiceMessagesOn() {
+  return on('WHATSAPP_SERVICE_MESSAGES');
+}

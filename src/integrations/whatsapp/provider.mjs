@@ -37,6 +37,10 @@
 //   verifyWebhook(query)            (optional) → the answer to a provider's
 //                                     GET check of the webhook URL, if it
 //                                     does one
+//   numberInfo() (optional)         → { number, name, status, quality } | { error }
+//   registerNumber({ pin }), subscribeWebhook() (optional) → { ok: true } | { ok: false, error, detail? }
+//   createTemplate({ name, language, category, body, footer, examples }) (optional)
+//                                   → { ok: true, status } | { ok: false, error, detail? }
 //
 // SendResult is { ok: true, providerMessageId } or
 // { ok: false, error, retryable, detail? } where error is one of

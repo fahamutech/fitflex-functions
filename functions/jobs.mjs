@@ -1,6 +1,6 @@
 // Scheduled jobs.
 import '../src/bootstrap/init.mjs';
-import { subscriptions, notificationService, challengeRewardService, deliveryService, automationService, partnerKycService, b2bProgramService, b2bBillingService, b2bConsumptionService, b2bSponsorRefundService, b2bFinanceService, b2bCollectionsService, b2bAnalyticsService, opsService, settlementService, settlementClawbackService, refundClawbackService, trainerSettlementService, vendorSettlementService, gymPlanStatementService, smsService, shopService, shopReconciliationService, friendInvitationService, vendorCustomerService, shopBannerService, flashSaleService, vendorImportService, gymParcelService } from '../src/bootstrap/services.mjs';
+import { whatsappServiceMessages, subscriptions, notificationService, challengeRewardService, deliveryService, automationService, partnerKycService, b2bProgramService, b2bBillingService, b2bConsumptionService, b2bSponsorRefundService, b2bFinanceService, b2bCollectionsService, b2bAnalyticsService, opsService, settlementService, settlementClawbackService, refundClawbackService, trainerSettlementService, vendorSettlementService, gymPlanStatementService, smsService, shopService, shopReconciliationService, friendInvitationService, vendorCustomerService, shopBannerService, flashSaleService, vendorImportService, gymParcelService } from '../src/bootstrap/services.mjs';
 import { acquisitionGatewayOn } from '../src/shared/feature-flags.mjs';
 import { shopBannersOn, shopFlashSalesOn, eventsModuleOn, eventsRegistrationOn, eventsWebhooksOn, eventsRewardsOn, eventsAnalyticsOn, eventsKitOfflineOn, eventsWaitlistOn } from '../src/shared/feature-flags.mjs';
 import { b2bPrograms } from '../src/bootstrap/collections.mjs';
@@ -76,6 +76,15 @@ export const smsDeliveryCheck = {
   onJob: async () => {
     const r = await smsService.checkDeliveries();
     if (r.checked || r.errors) console.log(`[sms] delivery checked=${r.checked} delivered=${r.delivered} undelivered=${r.undelivered} pending=${r.pending} unknown=${r.unknown} errors=${r.errors}`);
+  }
+};
+
+export const whatsappServiceFallback = {
+  created, rule: '*/5 * * * *', // every 5 minutes
+  description: 'WhatsApp reminders: sends the SMS, once, for a reminder WhatsApp could not deliver or has not delivered in time. Does nothing while no reminder has gone by WhatsApp (WHATSAPP_SERVICE_MESSAGES). Safe to rerun and to overlap.',
+  onJob: async () => {
+    const r = await whatsappServiceMessages.runFallbacks();
+    if (r.sms) console.log(`[whatsapp] not delivered, SMS sent=${r.sms} of ${r.checked}`);
   }
 };
 

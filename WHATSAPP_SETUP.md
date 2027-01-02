@@ -1,3 +1,53 @@
+# WhatsApp through Meta (Cloud API)
+
+Everything here is off until it is set up. Order matters: the number stops
+working in the WhatsApp app at step 4.
+
+1. **Meta.** Verify the business in Meta Business, create an app with the
+   WhatsApp use case, and add a payment method. Meta bills per delivered
+   message.
+2. **Templates.** They belong to the WhatsApp Business Account, not to the
+   number, so they can be approved before the number moves. Set
+   `WHATSAPP_META_BUSINESS_ACCOUNT_ID`, `WHATSAPP_META_PHONE_NUMBER_ID` (the
+   test number Meta gives the app is enough at this point),
+   `WHATSAPP_META_ACCESS_TOKEN` (a system user's token with
+   `whatsapp_business_messaging` and `whatsapp_business_management`) and
+   `WHATSAPP_PROVIDER=meta`. Then `POST /admin/communications/whatsapp/templates/submit`
+   (the portal's WhatsApp tab) sends the service templates for approval, and
+   **Check approvals** reads the answers.
+3. **Webhook.** Set `WHATSAPP_WEBHOOK_SECRET` to a long random text. In the
+   Meta app, the callback URL is `https://<api>/webhooks/whatsapp/status?token=<secret>`,
+   the verify token is the same secret, and the field to subscribe to is
+   `messages`.
+4. **The number.** A number in use on the WhatsApp or WhatsApp Business app
+   must have that account deleted first (Settings, Account, Delete account).
+   Chats on that phone are lost, so back them up. Add the number in WhatsApp
+   Manager, put its id in `WHATSAPP_META_PHONE_NUMBER_ID`, then connect it
+   with a 6 digit PIN: `POST /admin/communications/whatsapp/connect`.
+5. **Test, then switch on.** Send a test from the portal. When it arrives, set
+   `WHATSAPP_SERVICE_MESSAGES=true`.
+
+To stop: the portal's switch (all WhatsApp, within 30 seconds), or unset
+`WHATSAPP_SERVICE_MESSAGES` (reminders go back to SMS).
+
+## Service messages
+
+| What | When | If WhatsApp can't deliver |
+|---|---|---|
+| Session reminder | 3 hours before | SMS at once when refused, or after 45 minutes undelivered |
+| Pass ending | 3 days before | SMS at once when refused, or after 12 hours undelivered |
+| Payment confirmed, session confirmed, booked or cancelled, order at the gym | Only when no phone took the push, which is free | Nothing more; it stays in the app's inbox |
+
+Wording: `src/shared/whatsapp-service-templates.mjs`. Each message is a row in
+`WhatsAppLog`. Verification codes, invitations and offers are not part of this.
+Before switching on, people must have agreed to messages from FitFlex, with
+WhatsApp named in the terms they accept.
+
+Nobody reads replies yet: the webhook acts on STOP / ACHA and START / ANZA and
+ignores everything else.
+
+---
+
 # Africa's Talking — direct WhatsApp sends (setup)
 
 > **Scope.** This covers only the direct, one-off service messages in
@@ -9,7 +59,7 @@
 > (`src/services/whatsapp-channel-service.mjs`), which checks consent,
 > records every message and has a kill switch; see
 > `COMMUNICATION_ARCHITECTURE.md` §11 in the main FitFlex repo. That module
-> has no provider yet.
+> uses Meta, above.
 >
 > The direct sends honour a member's WhatsApp opt-out (STOP) and their
 > "service updates" switch. A sign-in code is always sent.
