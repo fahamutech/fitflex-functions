@@ -489,20 +489,35 @@ export const createShopOrder = {
 
 export const shopPickupGyms = {
   created, method: 'get', path: '/shop/pickup-gyms',
-  description: 'Any signed-in user (GYM_PARCELS; off → 404 feature_disabled): the gyms a shop order can be collected at, those whose owner agreed to hold parcels: { gyms [{ id, name, location, coordinates }] }. Apps offer these in place of GET /gyms at checkout; an order for any other gym is refused with 409 gym_no_parcels.',
+  description: 'Any signed-in user (GYM_PARCELS; off → 404 feature_disabled): every active gym, with what choosing it for a shop order means: { gyms [{ id, name, location, coordinates, parcels }] }, parcels = yes (it holds parcels) | ask (its owner is asked once the order is paid, and the seller waits for the answer) | no (not now: its owner said no in the last 30 days, or nobody there can answer). Apps offer these in place of GET /gyms at checkout; an order for a gym with no is refused with 409 gym_no_parcels.',
   onGuard: routeGuard('get', requireAuth()),
   onRequest: async (_req, res) => {
     if (!gymParcelService.enabled()) return res.status(404).json({ error: 'feature_disabled' });
     const blocked = await moderationGate.blocked('gym');
     const rows = (await gymService.listActiveAsync()).filter(g => !blocked.has(g.id));
-    const ok = await gymParcelService.pickupGymIds(rows.map(g => g.id));
-    return res.json({ gyms: rows.filter(g => ok.has(g.id)).map(g => ({ id: g.id, name: g.name, location: g.location ?? null, coordinates: g.coordinates ?? null })) });
+    const choices = await gymParcelService.choices(rows.map(g => g.id));
+    return res.json({ gyms: rows.map(g => ({ id: g.id, name: g.name, location: g.location ?? null, coordinates: g.coordinates ?? null, parcels: choices.get(g.id) ?? 'no' })) });
+  },
+};
+
+export const myShopOrderDelivery = {
+  created, method: 'post', path: '/me/shop-orders/:id/delivery',
+  description: 'Buyer (GYM_PARCELS; off → 404 feature_disabled): choose again where my paid order goes, while the gym has not answered or after it said no (pickup.canChange on GET /me/shop-orders). Body: deliveryMethod gym_pickup with pickupGymId, or home_delivery with deliveryAddress (300). The price does not change. { ok, waiting } (waiting: the new gym is being asked). 400 invalid_delivery_method | pickup_gym_required | delivery_address_required | invalid_field { field }; 404 order_not_found; 409 gym_no_parcels | order_cancelled | delivery_settled (a gym has agreed, or it was sent).',
+  onGuard: routeGuard('post', requireAuth()),
+  onRequest: async (req, res) => {
+    try {
+      const { error, status, ...rest } = await gymParcelService.changeDelivery({ buyerId: req.user.sub, orderId: req.params?.id, body: req.body || {} });
+      return error ? res.status(status || 400).json({ error, ...rest }) : res.status(200).json(rest);
+    } catch (err) {
+      console.error('[gym-parcels] delivery not changed:', err?.code ?? err?.name);
+      return res.status(500).json({ error: 'gym_parcels_failed' });
+    }
   },
 };
 
 export const myShopOrders = {
   created, method: 'get', path: '/me/shop-orders',
-  description: 'Any signed-in user: list own shop orders. Each order carries `paymentRequestId`: the pending payment request it waits on (pay it with POST /me/payments/:id/mobile-money | bank | checkout-page), or null once it is paid, cancelled or free. GYM_PARCELS: an order a gym holds or will hold also carries pickup { gym { id, name, location }, code (six digits while a parcel waits at the gym, else null), parcels [{ items [{ name, variant, qty }], status: expected | at_gym | collected, arrivedAt, collectedAt, collectorName }] }, one parcel for each seller.',
+  description: 'Any signed-in user: list own shop orders. Each order carries `paymentRequestId`: the pending payment request it waits on (pay it with POST /me/payments/:id/mobile-money | bank | checkout-page), or null once it is paid, cancelled or free. GYM_PARCELS: an order a gym holds or will hold also carries pickup { gym { id, name, location }, code (six digits while a parcel waits at the gym, else null), parcels [{ items [{ name, variant, qty }], status: expected | at_gym | collected, arrivedAt, collectedAt, collectorName }], gymAnswer? (waiting: the gym has been asked to hold parcels; no: it declined) and canChange? with it (choose again with POST /me/shop-orders/:id/delivery) }, one parcel for each seller.',
   onGuard: routeGuard('get', requireAuth()),
   onRequest: async (req, res) => res.json(await gymParcelService.forBuyer(await shopService.myOrders(req.user.sub)))
 };
@@ -545,7 +560,7 @@ export const vendorOrderDetail = {
 
 export const vendorUpdateOrderStatus = {
   created, method: 'post', path: '/vendor/orders/:id/status',
-  description: 'Vendor/admin: move this vendor\'s part of an order forward: pending → accepted → [processing] → [packed] → dispatched | ready_for_pickup → delivered, or cancelled until delivered. Steps cannot be skipped except processing/packed; repeating the current status changes nothing. A vendor moves only their own lines; an admin (scope `shop`) names `vendorId` when the order has several vendors. Optional `reason` is kept in the audit trail. Legacy: confirmed = accepted, fulfilled = delivered. Cancelling restocks items and refunds a paid order. 409 invalid_transition lists the `allowed` next statuses. A vendor or their staff get the order back in the GET /vendor/orders shape (allowlisted); an admin gets the stored order. A vendor or their staff may act only on an order with a line that names them: otherwise (another vendor\'s order, older lines without a vendorId, unknown id) → 404 order_not_found. An admin keeps 404 order_not_found / 404 vendor_not_in_order / 400 vendor_required.',
+  description: 'Vendor/admin: move this vendor\'s part of an order forward: pending → accepted → [processing] → [packed] → dispatched | ready_for_pickup → delivered, or cancelled until delivered. Steps cannot be skipped except processing/packed; repeating the current status changes nothing. A vendor moves only their own lines; an admin (scope `shop`) names `vendorId` when the order has several vendors. Optional `reason` is kept in the audit trail. Legacy: confirmed = accepted, fulfilled = delivered. Cancelling restocks items and refunds a paid order. 409 invalid_transition lists the `allowed` next statuses. GYM_PARCELS: 409 gym_confirms_pickup (the gym says ready and delivered) | gym_not_accepted (no gym has agreed to take it yet: do not send it; the order carries gymWaiting: true). A vendor or their staff get the order back in the GET /vendor/orders shape (allowlisted); an admin gets the stored order. A vendor or their staff may act only on an order with a line that names them: otherwise (another vendor\'s order, older lines without a vendorId, unknown id) → 404 order_not_found. An admin keeps 404 order_not_found / 404 vendor_not_in_order / 400 vendor_required.',
   requestSample: { status: 'accepted', vendorId: 'usr_vendor_1', reason: 'optional' },
   onGuard: routeGuard('post', [requireAuth('vendor', 'vendor_staff', 'admin'), requireVendorPermission('orders'), requireAdminShopScope]),
   onRequest: async (req, res) => {

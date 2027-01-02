@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 import { randomInt, randomUUID } from 'node:crypto';
 import { db } from '../src/infra/knex-store.mjs';
 import { gyms, users } from '../src/bootstrap/collections.mjs';
-import { shopService } from '../src/bootstrap/services.mjs';
+import { gymParcelService, shopService } from '../src/bootstrap/services.mjs';
 import { sign } from '../src/auth/jwt.mjs';
 import { guardList } from '../src/shared/route-guard.mjs';
 import { MAX_WRONG_TRIES, pickupCode, readCode, readName, readOrderRef, shortRef } from '../src/shared/gym-parcels.mjs';
 import { gymParcelCheck, gymParcelHandOver, gymParcelProblem, gymParcelReceive, gymParcelSettings, gymParcels } from '../functions/gym-parcels.mjs';
-import { myShopOrders, shopPickupGyms, vendorOrderDetail, vendorUpdateOrderStatus } from '../functions/shop.mjs';
+import { myShopOrderDelivery, myShopOrders, shopPickupGyms, vendorOrderDetail, vendorUpdateOrderStatus } from '../functions/shop.mjs';
 
 const uid = p => `${p}_${randomUUID().slice(0, 8)}`;
 const made = { users: [], gyms: [], products: [], orders: [] };
@@ -125,18 +125,19 @@ test('GP-03 who: the owner and staff with `checkins`, at their own gym; only the
   no(await call(gymParcelSettings, g.owner, { params: { gymId: g.id }, body: { accepts: 'yes' } }), 400, 'invalid_field');
 });
 
-test('GP-04 only a gym that agreed is offered and accepted at checkout; agreeing and stopping both count at once', async () => {
+test('GP-04 checkout: a gym that holds parcels, one that can be asked, and one that said no; agreeing and stopping both count at once', async () => {
   const g = await gymWith({ accepts: false }); const s = await seller(); const buyer = await person('member');
   const offered = async () => ok(await call(shopPickupGyms, buyer)).gyms.find(x => x.id === g.id);
-  assert.equal(await offered(), undefined);
-  assert.equal((await order(g.id, [s], { buyer })).error, 'gym_no_parcels');
+  assert.equal((await offered()).parcels, 'ask', 'a gym nobody has asked can be chosen');
   ok(await call(gymParcelSettings, g.owner, { params: { gymId: g.id }, body: { accepts: true } }));
-  assert.deepEqual(Object.keys(await offered()).sort(), ['coordinates', 'id', 'location', 'name']);
+  assert.deepEqual(Object.keys(await offered()).sort(), ['coordinates', 'id', 'location', 'name', 'parcels']); assert.equal((await offered()).parcels, 'yes');
   const o = await order(g.id, [s], { buyer }); assert.ok(o.id);
   ok(await call(gymParcelSettings, g.owner, { params: { gymId: g.id }, body: { accepts: false } }));
-  assert.equal(await offered(), undefined);
+  assert.equal((await offered()).parcels, 'no');
   assert.equal((await order(g.id, [s], { buyer })).error, 'gym_no_parcels');
   assert.equal((await desk(g)).coming.length, 1, 'what was already ordered is still handled here');
+  await db('GymParcelSetting').where({ gymId: g.id }).update({ changedAt: new Date(Date.now() - 31 * 86_400_000) });
+  assert.equal((await offered()).parcels, 'ask', 'a month after a no, members may ask again');
 });
 
 test('GP-05 the whole way: paid, sent, taken in, code shown to the buyer alone, handed over; each told once', async () => {
@@ -281,4 +282,83 @@ test('GP-12 FitFlex can still close such an order; an order paid before the gym 
   process.env.GYM_PARCELS = 'true';
   ok(await move(old, s, 'accepted')); const ready = ok(await move(old, s, 'ready_for_pickup'));
   assert.equal(ready.gymConfirms, undefined); assert.equal(ok(await move(old, s, 'delivered')).status, 'delivered');
+});
+
+const choose = (o, body) => call(myShopOrderDelivery, o.buyer, { params: { id: o.id }, body });
+const answer = async (g, accepts) => ok(await call(gymParcelSettings, g.owner, { params: { gymId: g.id }, body: { accepts } }));
+
+test('GP-13 a gym that was never asked: the member pays, its owner is asked without a name, the seller waits; one yes is for everyone', async () => {
+  const g = await gymWith({ accepts: false }); const s = await seller(); const o = await order(g.id, [s]);
+  assert.deepEqual([await told(g.owner.sub, 'gym_parcel_request'), await told(g.desk.sub, 'gym_parcel_request')], [1, 0], 'only the owner can answer');
+  const mine = await pickupOf(o); assert.deepEqual([mine.gymAnswer, mine.canChange, mine.code], ['waiting', true, null]);
+  const seen = await desk(g, g.owner); assert.deepEqual([seen.requests.length, seen.coming.length, seen.requests[0].items.length], [1, 0, 1]);
+  assert.ok(!JSON.stringify(seen).includes('Neema'), 'who it is comes after the yes'); assert.deepEqual((await desk(g)).requests, []);
+  const accepted = ok(await move(o, s, 'accepted')); assert.equal(accepted.gymWaiting, true); assert.ok(!accepted.nextStatuses.includes('dispatched'));
+  for (const status of ['dispatched', 'ready_for_pickup', 'delivered', 'fulfilled']) no(await move(o, s, status), 409, 'gym_not_accepted');
+  const parcelId = (await db('ShopOrderParcel').where({ orderId: o.id }).first('id')).id;
+  no(await receive(g, parcelId), 409, 'gym_not_accepted');
+  const second = await order(g.id, [s]);
+
+  assert.equal((await answer(g, true)).answered, 2);
+  assert.deepEqual([await told(o.buyer.sub, 'shop_gym_accepted'), await told(second.buyer.sub, 'shop_gym_accepted'), await told(s.who.sub, 'vendor_gym_accepted')], [1, 1, 2]);
+  assert.equal((await answer(g, true)).answered, 0); assert.equal(await told(o.buyer.sub, 'shop_gym_accepted'), 1);
+  assert.equal((await pickupOf(o)).gymAnswer, undefined); assert.equal((await desk(g)).coming.length, 2);
+  no(await choose(o, { deliveryMethod: 'home_delivery', deliveryAddress: 'Masaki' }), 409, 'delivery_settled');
+  const sent = ok(await move(o, s, 'dispatched')); assert.equal(sent.gymWaiting, undefined);
+  ok(await receive(g, parcelId)); const code = (await pickupOf(o)).code;
+  ok(await give(g, { parcelIds: [parcelId], collector: 'self', code })); assert.equal(await statusOf(o), 'delivered');
+});
+
+test('GP-14 the gym says no: the member is told and chooses another gym, then a home address; each place is told once, and the price stays', async () => {
+  const [g, h] = [await gymWith({ accepts: false }), await gymWith({ accepts: false })]; const s = await seller(); const o = await order(g.id, [s]);
+  const total = async () => Number((await db('ShopOrder').where({ id: o.id }).first('totalTzs')).totalTzs); const before = await total();
+  await answer(g, false);
+  assert.equal(await told(o.buyer.sub, 'shop_gym_declined'), 1); assert.deepEqual([(await pickupOf(o)).gymAnswer, (await pickupOf(o)).canChange], ['no', true]);
+  assert.equal((await desk(g, g.owner)).requests.length, 0);
+  no(await choose(o, { deliveryMethod: 'gym_pickup', pickupGymId: g.id }), 409, 'gym_no_parcels');
+  no(await choose(o, { deliveryMethod: 'gym_pickup', pickupGymId: 'gym_none' }), 409, 'gym_no_parcels');
+  no(await choose(o, { deliveryMethod: 'gym_pickup' }), 400, 'pickup_gym_required'); no(await choose(o, { deliveryMethod: 'home_delivery', deliveryAddress: '  ' }), 400, 'delivery_address_required');
+  no(await choose(o, { deliveryMethod: 'drone' }), 400, 'invalid_delivery_method'); no(await choose(o, { deliveryMethod: 'home_delivery', deliveryAddress: 'x'.repeat(301) }), 400, 'invalid_field');
+  const stranger = await person('member'); no(await call(myShopOrderDelivery, stranger, { params: { id: o.id }, body: { deliveryMethod: 'home_delivery', deliveryAddress: 'Masaki' } }), 404, 'order_not_found');
+
+  assert.equal(ok(await choose(o, { deliveryMethod: 'gym_pickup', pickupGymId: h.id })).waiting, true);
+  assert.equal(await told(h.owner.sub, 'gym_parcel_request'), 1); assert.equal((await pickupOf(o)).gym.id, h.id);
+  ok(await choose(o, { deliveryMethod: 'gym_pickup', pickupGymId: h.id })); assert.equal(await told(h.owner.sub, 'gym_parcel_request'), 1, 'the same gym again asks nobody twice');
+  assert.equal((await answer(g, true)).answered, 0, 'the first gym no longer has it');
+
+  assert.equal(ok(await choose(o, { deliveryMethod: 'home_delivery', deliveryAddress: ' Masaki, Dar ' })).waiting, false);
+  assert.equal(await pickupOf(o), undefined); assert.equal(await told(s.who.sub, 'vendor_delivery_home'), 1); assert.equal(await total(), before);
+  const view = ok(await call(vendorOrderDetail, s.who, { params: { id: o.id } })); assert.deepEqual([view.deliveryMethod, view.deliveryAddress, view.pickupGymId, view.gymWaiting], ['home_delivery', 'Masaki, Dar', null, undefined]);
+  for (const status of ['accepted', 'dispatched', 'delivered']) ok(await move(o, s, status));
+  const row = await db('AuditLog').where({ target: o.id, action: 'shop_order_delivery_changed' }); assert.equal(row.length, 2); assert.ok(!JSON.stringify(row).includes('Masaki, Dar'));
+});
+
+test('GP-15 to a gym that already holds parcels the seller may send at once; a gym that says no after the order is placed but before it is paid', async () => {
+  const [g, h] = [await gymWith({ accepts: false }), await gymWith()]; const s = await seller();
+  const o = await order(g.id, [s]); assert.equal(ok(await choose(o, { deliveryMethod: 'gym_pickup', pickupGymId: h.id })).waiting, false);
+  assert.equal(await told(s.who.sub, 'vendor_gym_accepted'), 1); assert.equal((await desk(h)).coming.length, 1);
+  ok(await move(o, s, 'accepted')); ok(await move(o, s, 'dispatched'));
+  const late = await order(g.id, [s], { pay: false }); await answer(g, false); await shopService.applyPaymentToOrder(late.id, 'approved');
+  assert.equal((await pickupOf(late)).gymAnswer, 'no'); assert.equal(await told(late.buyer.sub, 'shop_gym_declined'), 1); assert.equal(await told(g.owner.sub, 'gym_parcel_request'), 1);
+});
+
+test('GP-16 silence: after two days the buyer is told once that they can choose again; a cancelled order waits for nothing; off, nothing is sent', async () => {
+  const g = await gymWith({ accepts: false }); const s = await seller(); const [a, b] = [await order(g.id, [s]), await order(g.id, [s])];
+  ok(await move(b, s, 'cancelled'));
+  await gymParcelService.remindUnanswered(); assert.equal(await told(a.buyer.sub, 'shop_gym_silent'), 0);
+  await db('ShopOrderParcel').whereIn('orderId', [a.id, b.id]).update({ askedAt: new Date(Date.now() - 49 * 3_600_000) });
+  delete process.env.GYM_PARCELS; assert.equal(await gymParcelService.remindUnanswered(), 0); no(await choose(a, { deliveryMethod: 'home_delivery', deliveryAddress: 'Masaki' }), 404, 'feature_disabled');
+  process.env.GYM_PARCELS = 'true';
+  await gymParcelService.remindUnanswered(); await gymParcelService.remindUnanswered();
+  assert.deepEqual([await told(a.buyer.sub, 'shop_gym_silent'), await told(b.buyer.sub, 'shop_gym_silent')], [1, 0]);
+  assert.equal((await desk(g, g.owner)).requests.length, 1); assert.equal((await answer(g, true)).answered, 1); assert.equal(await told(b.buyer.sub, 'shop_gym_accepted'), 0);
+});
+
+test('GP-17 two sellers: the owner is asked once for the order, and no seller sends before the yes', async () => {
+  const g = await gymWith({ accepts: false }); const [a, b] = [await seller(), await seller()]; const o = await order(g.id, [a, b]);
+  assert.equal(await told(g.owner.sub, 'gym_parcel_request'), 1);
+  for (const s of [a, b]) { ok(await move(o, s, 'accepted')); no(await move(o, s, 'dispatched'), 409, 'gym_not_accepted'); }
+  const [yes, moved] = await Promise.all([call(gymParcelSettings, g.owner, { params: { gymId: g.id }, body: { accepts: true } }), choose(o, { deliveryMethod: 'home_delivery', deliveryAddress: 'Masaki' })]);
+  ok(yes); const parcels = await db('ShopOrderParcel').where({ orderId: o.id });
+  assert.ok(moved.statusCode === 200 ? !parcels.length : parcels.length === 2 && parcels.every(p => p.answer === 'yes'), 'the yes and the change at once: one of them holds');
 });

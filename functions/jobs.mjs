@@ -1,6 +1,6 @@
 // Scheduled jobs.
 import '../src/bootstrap/init.mjs';
-import { subscriptions, notificationService, challengeRewardService, deliveryService, automationService, partnerKycService, b2bProgramService, b2bBillingService, b2bConsumptionService, b2bSponsorRefundService, b2bFinanceService, b2bCollectionsService, b2bAnalyticsService, opsService, settlementService, settlementClawbackService, refundClawbackService, trainerSettlementService, vendorSettlementService, gymPlanStatementService, smsService, shopService, shopReconciliationService, friendInvitationService, vendorCustomerService, shopBannerService, flashSaleService, vendorImportService } from '../src/bootstrap/services.mjs';
+import { subscriptions, notificationService, challengeRewardService, deliveryService, automationService, partnerKycService, b2bProgramService, b2bBillingService, b2bConsumptionService, b2bSponsorRefundService, b2bFinanceService, b2bCollectionsService, b2bAnalyticsService, opsService, settlementService, settlementClawbackService, refundClawbackService, trainerSettlementService, vendorSettlementService, gymPlanStatementService, smsService, shopService, shopReconciliationService, friendInvitationService, vendorCustomerService, shopBannerService, flashSaleService, vendorImportService, gymParcelService } from '../src/bootstrap/services.mjs';
 import { acquisitionGatewayOn } from '../src/shared/feature-flags.mjs';
 import { shopBannersOn, shopFlashSalesOn, eventsModuleOn, eventsRegistrationOn, eventsWebhooksOn, eventsRewardsOn, eventsAnalyticsOn, eventsKitOfflineOn, eventsWaitlistOn } from '../src/shared/feature-flags.mjs';
 import { b2bPrograms } from '../src/bootstrap/collections.mjs';
@@ -58,6 +58,15 @@ export const smsReminders = {
     const r = await smsService.sendDueReminders();
     const n = (x) => x.sent + x.failed;
     if (n(r.bookings) || n(r.renewals)) console.log(`[sms] bookings sent=${r.bookings.sent} failed=${r.bookings.failed} · renewals sent=${r.renewals.sent} failed=${r.renewals.failed}`);
+  }
+};
+
+export const gymParcelSilence = {
+  created, rule: '0 7 * * *', // every day 07:00 UTC = 10:00 EAT
+  description: 'Shop orders collected at a gym (GYM_PARCELS): a buyer whose chosen gym has not answered for 48 hours is told once that they can choose another gym or a home address. Nothing is sent while the switch is off. Safe to rerun.',
+  onJob: async () => {
+    const told = await gymParcelService.remindUnanswered();
+    if (told) console.log(`[gym-parcels] buyers told of a silent gym=${told}`);
   }
 };
 

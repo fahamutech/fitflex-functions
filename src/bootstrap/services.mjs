@@ -518,6 +518,9 @@ export const gymParcelService = createGymParcelService({
   gymGate: { check: (gymId, purpose) => gymGate.check(gymId, purpose) },
   notify: (userId, message) => notificationService.notify(userId, message),
   gymPeople: gymId => partnerNotifier.gymPeople(gymId, { scope: 'checkins' }),
+  gymOwners: gymId => partnerNotifier.gymPeople(gymId, { ownersOnly: true }),
+  gymsWithOwner: () => partnerNotifier.gymsWithOwner(),
+  openGym: async gymId => (await gymService.listActiveAsync()).some(g => g.id === gymId) && !(await moderationGate.isBlocked('gym', gymId)),
 });
 export const shopService = createShopService({
   parcels: gymParcelService,

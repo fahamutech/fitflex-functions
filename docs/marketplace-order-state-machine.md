@@ -38,7 +38,7 @@ gym_pickup      pending → accepted → [processing] → [packed] → [dispatch
 Rules:
 
 - `processing` and `packed` are optional bookkeeping stages; `accepted`, the hand-over (`dispatched` / `ready_for_pickup`) and `delivered` cannot be skipped.
-- A home-delivery order cannot be `ready_for_pickup`. A pickup order that was `dispatched` (goods sent to the gym) must pass `ready_for_pickup` before `delivered`. With `GYM_PARCELS` on, and a gym that holds parcels, those two are the gym's to say, not the seller's ([gym-parcels.md](gym-parcels.md)).
+- A home-delivery order cannot be `ready_for_pickup`. A pickup order that was `dispatched` (goods sent to the gym) must pass `ready_for_pickup` before `delivered`. With `GYM_PARCELS` on, and a gym that holds parcels, those two are the gym's to say, not the seller's, and nothing is `dispatched` before a gym has agreed to take it ([gym-parcels.md](gym-parcels.md)).
 - **Repeating** the current status is a no-op: `200`, nothing written, no second timeline or audit entry.
 - **Final**: `delivered` and `cancelled` are never left through this route. Returns and refunds of delivered orders are a separate workflow (PR 3).
 - Anything else → `409 invalid_transition` with `from`, `to` and `allowed`; `409 order_status_final` for a final fulfilment.
