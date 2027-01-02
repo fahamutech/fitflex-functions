@@ -37,9 +37,9 @@ The gym's owners only (`requireGymOwner`, their own gyms). Gym staff cannot. It 
 
 ## Route
 
-`GET /owner/gyms/:gymId/plan-sales?month=YYYY-MM`, newest first, at most 500 sales listed; the totals count them all. The state of each sale is `waiting` (not in a statement yet), `part_refunded` or `refunded`.
+`GET /owner/gyms/:gymId/plan-sales?month=YYYY-MM`, newest first, at most 500 sales listed; the totals count them all. The state of each sale is `waiting`, `part_refunded` or `refunded`. With `GYM_PLAN_STATEMENTS` on, each sale also says where its money is (docs/gym-plan-statements.md).
 
 ## Before it is turned on
 
 - The gym partner terms still say 10 to 15%. They need the new version before an owner is shown 17%. A gym that keeps an older agreed rate gets its own row first.
-- There is no staff page for rates yet. It comes with step 2, the weekly statement.
+- There is no staff page for rates yet.

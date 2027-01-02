@@ -63,6 +63,7 @@ import { stravaConfig } from '../shared/strava.mjs';
 import { createGymPassSaleService } from '../services/gym-pass-sale-service.mjs';
 import { createGymCashBookService } from '../services/gym-cash-book-service.mjs';
 import { createGymPlanSalesService } from '../services/gym-plan-sales-service.mjs';
+import { createGymPlanStatementService } from '../services/gym-plan-statement-service.mjs';
 import { createGymParcelService } from '../services/gym-parcel-service.mjs';
 import { createOperatorService } from '../services/operator-service.mjs';
 import { createOwnerGymService } from '../services/owner-gym-service.mjs';
@@ -127,7 +128,7 @@ import { reportRedemptionConfig } from '../shared/loyalty-redemption-config.mjs'
 import { partnerPlansOn as partnerPlansSwitchOn, partnerUsageOn as partnerUsageSwitchOn, partnerBillingJobsOn as partnerBillingJobsSwitchOn, partnerCostsOn as partnerCostsSwitchOn } from '../shared/feature-flags.mjs';
 import { directoryPublicationBases, directoryReverifyMonths, gymActivationOn, gymCashBookOn, gymClaimsOn, gymCustomPassesOn, gymDemandOn, gymDirectoryOn, gymImportOn, gymParcelsOn, gymPaymentQrOn } from '../shared/feature-flags.mjs';
 import { lipaNambaPaymentsOn } from '../shared/feature-flags.mjs';
-import { gymPlanSalesFrom, gymPlanSalesOn } from '../shared/feature-flags.mjs';
+import { gymPlanSalesFrom, gymPlanSalesOn, gymPlanStatementsOn } from '../shared/feature-flags.mjs';
 import { createTrainingPreferenceService } from '../services/training/training-preference-service.mjs';
 import { createRecommendationEngine } from '../services/training/recommendation-engine.mjs';
 import { createRulesRecommendationProvider } from '../services/training/rules-recommendation-provider.mjs';
@@ -990,7 +991,10 @@ export const memberManagement = createMemberManagementService({
 // A gym's own payment QR, linked by staff, checks members in too (GYM_PAYMENT_QR, off by default).
 export const gymPaymentQrService = createGymPaymentQrService({ db, enabled: gymPaymentQrOn });
 // The gym's own plans sold in the app, as its owner sees them (GYM_PLAN_SALES, off by default).
-export const gymPlanSalesService = createGymPlanSalesService({ db, enabled: gymPlanSalesOn, startsOn: gymPlanSalesFrom });
+export const gymPlanSalesService = createGymPlanSalesService({
+  db, enabled: gymPlanSalesOn, startsOn: gymPlanSalesFrom,
+  payouts: ids => gymPlanStatementService.payoutsOf(ids),
+});
 // A gym owner's own book of money in and out (GYM_CASH_BOOK, off by default).
 export const gymCashBookService = createGymCashBookService({
   db, enabled: gymCashBookOn, customPassesOn: gymCustomPassesOn,
@@ -1195,6 +1199,11 @@ export const trainerSettlementService = createTrainerSettlementService({
 export const vendorSettlementService = createVendorSettlementService({
   users, payoutEligibility,
   notify: (userId, message) => notificationService.notify(userId, message),
+});
+// What FitFlex owes a gym for its own plans sold in the app, week by week (GYM_PLAN_STATEMENTS, off by default).
+export const gymPlanStatementService = createGymPlanStatementService({
+  db, enabled: () => gymPlanSalesOn() && gymPlanStatementsOn(), startsOn: gymPlanSalesFrom, payoutEligibility,
+  onStep: (statement, action) => partnerNotifier.gymPlanStatement(statement, action),
 });
 export const settlementWorkflowService = createSettlementWorkflowService({
   payoutEligibility, onStep: (statement, action) => partnerNotifier.gymStatement(statement, action),

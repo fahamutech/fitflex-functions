@@ -1068,6 +1068,12 @@ export const gymPlanSalesOn = () => on('GYM_PLAN_SALES');
  * as money for the gym. As it was written: when it is no real day the service stays off, whatever GYM_PLAN_SALES says.
  */
 export const gymPlanSalesFrom = () => String(process.env.GYM_PLAN_SALES_FROM ?? '').trim();
+/**
+ * The weekly statement that pays a gym for those sales (GYM_PLAN_STATEMENTS; docs/gym-plan-statements.md). Needs GYM_PLAN_SALES
+ * and its first day too. Off: every route answers 404 feature_disabled, the weekly job does nothing, and the owner's page of
+ * sales says nothing about being paid.
+ */
+export const gymPlanStatementsOn = () => on('GYM_PLAN_STATEMENTS');
 
 /**
  * Shop orders collected at a gym (GYM_PARCELS; docs/gym-parcels.md): the gym takes the parcel in, the buyer shows a code and
