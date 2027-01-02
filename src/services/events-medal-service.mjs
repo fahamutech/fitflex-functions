@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { validateMedalRule, medalQualifies, bilingual, defaultArtKey, BUILT_IN_ART, MEDAL_TIERS, categoryStage, SETTLED_VERIFICATIONS } from '../shared/events-results-rules.mjs';
 import { createIdempotency } from '../shared/organizer-idempotency.mjs';
 import { enqueueAwardTask } from '../shared/events-award-queue.mjs';
+import { typesOfDiscipline } from '../shared/events-types.mjs';
 
 const fail = (error, status, extra = {}) => ({ error, status, ...extra });
 const plain = row => (row ? JSON.parse(JSON.stringify(row, (_, v) => (typeof v === 'bigint' ? Number(v) : v))) : null);
@@ -197,11 +198,11 @@ export function createEventsMedalService({ db, results, now = () => new Date(), 
     return { medals: medals.filter(x => x.status === 'awarded'), achievements: items, removed };
   }
 
-  /** The user's official, settled, finished results with the event's start and the category distance. */
+  /** The user's official, settled, finished RUNNING results with the event's start and the category distance (the achievements are for runs; a ride does not count). */
   async function finishStats(q, userId) {
     return (await q('EventRegistration as r').join('EventResult as e', function join() { this.on('e.registrationId', 'r.id').andOn('e.isCurrent', q.raw('true')); })
       .join('EventCategory as c', 'c.id', 'r.categoryId').join('Event as ev', 'ev.id', 'r.eventId')
-      .where('r.participantUserId', userId).where('r.status', 'confirmed').whereNot('ev.status', 'cancelled')
+      .where('r.participantUserId', userId).where('r.status', 'confirmed').whereNot('ev.status', 'cancelled').whereIn('ev.eventType', typesOfDiscipline('run'))
       .whereIn('e.verificationStatus', SETTLED_VERIFICATIONS).where('e.finishStatus', 'finished').where(function inTime() { this.whereNull('e.withinCutoff').orWhere('e.withinCutoff', true); })
       .whereExists(function official() { this.select(q.raw('1')).from('EventResultRelease as x').whereRaw('x."eventId" = r."eventId"').where('x.stage', 'official').where('x.action', 'release').where(function scope() { this.whereRaw('x."categoryId" = r."categoryId"').orWhereNull('x.categoryId'); }); })
       .select('c.distanceMeters', 'ev.startsAt')).map(plain);

@@ -39,6 +39,8 @@ const MIGRATIONS = [
   '20270202090100-events-kit-offline-s7.cjs',
   '20270202090200-events-waitlist-s7.cjs',
   '20270202090300-events-hardening-s7.cjs',
+  // More event types: widens Event.eventType and makes EventCategory.distanceMeters optional, so the rebuilt tables need it again.
+  '20270529090000-event-more-types.cjs',
 ].map(file => ({ file, ...require(`../db/migrations/${file}`) }));
 
 const ROLLBACK = Symbol('rollback');

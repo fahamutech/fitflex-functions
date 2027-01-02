@@ -24,7 +24,7 @@
 import { randomUUID } from 'node:crypto';
 import { repairLinkToken } from '../shared/link-token.mjs';
 import { quoteLines } from '../shared/events-pricing.mjs';
-import { summaryView, detailView, ticketAvailability, availabilityOf, DEFAULT_CLOSING_SOON_HOURS } from '../shared/events-document.mjs';
+import { summaryView, detailView, ticketAvailability, availabilityOf, categoryPlacesLeft, DEFAULT_CLOSING_SOON_HOURS } from '../shared/events-document.mjs';
 import {
   effectiveFields, checkParticipant, findDuplicatesInRequest, consentTextFor, maskName, maskFirstName, lastInitial, maskContactShort,
   canonicalFingerprint, IDEMPOTENCY_KEY_RE, newJoinCode, normaliseJoinCode, formatJoinCode, newClaimToken, hashToken, isClaimTokenShape,
@@ -180,12 +180,13 @@ export function createEventsRegistrationService({
     const out = {};
     const eventAvailability = availabilityOf(e, (joined.categories || []).flatMap(c => c.ticketTypes || []), viewOpts());
     for (const c of joined.categories || []) {
+      const inCategory = categoryPlacesLeft(c);   // null = the category has no limit of its own
       for (const t of c.ticketTypes || []) {
-        const remaining = Math.max(Number(t.capacity) - Number(t.sold ?? 0) - Number(t.held ?? 0), 0);
+        const remaining = Math.min(Math.max(Number(t.capacity) - Number(t.sold ?? 0) - Number(t.held ?? 0), 0), inCategory ?? Infinity);
         let availability = ticketAvailability(t, { ...viewOpts(), registrationClosesAt: e.registrationClosesAt });
         if (c.status === 'inactive') availability = 'closed';
         if (['closed', 'in_progress', 'sold_out', 'not_yet_open'].includes(eventAvailability) && availability === 'open') availability = eventAvailability;
-        out[t.id] = { availability, remaining: remaining <= 10 ? remaining : null, _remaining: remaining, _status: t.status, _categoryStatus: c.status };
+        out[t.id] = { availability, remaining: remaining <= 10 ? remaining : null, _remaining: remaining, _status: t.status, _categoryStatus: c.status, _categoryRemaining: inCategory };
       }
     }
     return out;
@@ -290,6 +291,15 @@ export function createEventsRegistrationService({
       else if (a.availability === 'closed' || a.availability === 'in_progress') problems.push({ code: 'sale_closed', ticketTypeId: t.id });
       if (line.quantity < t.minPerOrder || (mode !== 'corporate' && line.quantity > t.maxPerOrder)) problems.push({ code: 'quantity_out_of_range', ticketTypeId: t.id, min: t.minPerOrder, max: t.maxPerOrder });
       if (a._remaining < line.quantity) problems.push({ code: 'capacity_unavailable', ticketTypeId: t.id, requested: line.quantity, remaining: a._remaining });
+    }
+    // Two kinds of ticket of one category can each fit and still not fit together.
+    for (const categoryId of new Set(liveTicketRows.map(t => t.categoryId))) {
+      const own = lines.filter(l => names.tickets.get(l.ticketTypeId).categoryId === categoryId);
+      const left = availability[own[0].ticketTypeId]._categoryRemaining;
+      const requested = own.reduce((n, l) => n + l.quantity, 0);
+      if (own.length > 1 && left !== null && requested > left && !problems.some(p => p.code === 'capacity_unavailable' && own.some(l => l.ticketTypeId === p.ticketTypeId))) {
+        problems.push({ code: 'capacity_unavailable', ticketTypeId: own[0].ticketTypeId, categoryId, requested, remaining: left });
+      }
     }
 
     // discounts: server config only (corporate organisation percentage)
@@ -891,7 +901,7 @@ export function createEventsRegistrationService({
     return {
       id: r.id, relation: relationOf(r, me), participant: { firstName: r.firstName, lastName: r.lastName },
       categoryName: c?.name ?? null, ticketTypeName: t?.name ?? null,
-      event: summaryOf(j), category: c ? { id: c.id, name: c.name, distanceM: Number(c.distanceMeters), startsAt: iso(c.startTime) } : null,
+      event: summaryOf(j), category: c ? { id: c.id, name: c.name, distanceM: c.distanceMeters === null ? null : Number(c.distanceMeters), startsAt: iso(c.startTime) } : null,
       ticketType: t ? { name: t.name } : null, status: r.status, orderId: r.orderId, orderReference: o?.reference ?? null, orderStatus: o?.status ?? null,
       holdExpiresAt: iso(o?.holdExpiresAt), claimState: claimStateOf(r), team: teams.get(r.id) ? { id: teams.get(r.id).id, name: teams.get(r.id).name } : null,
       ...(getRosterSync() ? { bibNumber: r.bibNumber ?? null } : {}),   // S5: behind EVENTS_KIT_OPS
