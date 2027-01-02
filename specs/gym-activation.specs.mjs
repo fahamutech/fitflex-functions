@@ -214,6 +214,28 @@ test('AC-06 the list: by stage, counted; draft listings and ordinary partners ar
   refused(await call(activation.adminGymActivation, PARTNERS, { id: 'gym_nope' }), 404, 'gym_not_found');
 });
 
+test('AC-08 Rewards opens with the partnership, not before (LOYALTY_AUTO_ENABLE), and no campaign with it', async () => {
+  process.env.LOYALTY = 'true'; process.env.LOYALTY_AUTO_ENABLE = 'true';
+  const rewards = id => db('LoyaltyGymEnablement').where({ gymId: id }).first();
+  try {
+    const { id, owner } = await claimed();
+    assert.equal(await rewards(id), undefined, 'claimed');
+    must(await start(id)); await profile(id); await verify(id, owner);
+    assert.equal(await rewards(id), undefined, 'being set up');
+    must(await activate(id));
+    const row = await rewards(id);
+    assert.deepEqual([row?.enabled, row?.updatedBy], [true, 'system:loyalty-auto-enable']);
+    assert.equal(Number((await db('LoyaltyCampaign').where({ gymId: id }).count({ n: '*' }).first()).n), 0);
+  } finally {
+    delete process.env.LOYALTY; delete process.env.LOYALTY_AUTO_ENABLE;
+    // LoyaltyEvent is append-only; bypassed for teardown in this isolated CI database.
+    await db.transaction(async (trx) => {
+      await trx.raw('SET LOCAL session_replication_role = replica');
+      await trx('LoyaltyEvent').whereIn('gymId', made.gyms).del(); await trx('LoyaltyGymEnablement').whereIn('gymId', made.gyms).del();
+    });
+  }
+});
+
 test('AC-07 the rules by themselves', () => {
   assert.deepEqual(readTerms({ tier: 'standard', commissionRate: '0', ratePerDay: '5000', perVisitRate: 0 }).row, { tier: 'standard', commissionRate: 0, ratePerDay: 5000, ratePerWeek: 0, ratePerMonth: 0, perVisitRate: 0 });
   assert.equal(activatesHere({ listingOrigin: 'legacy', commercialStatus: 'suspended', ownerReviewRequired: false }), false);

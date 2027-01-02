@@ -1,8 +1,9 @@
 // FitFlex Rewards (Loyalty) · M1 — which gyms FitFlex lets run a loyalty programme, and with which member categories.
 // Admin only (ACL `loyalty`). docs/loyalty-m1-foundation.md §6.
 //
-// - A gym is off until an admin turns it on (no row = off). Turning it on needs the gym to be able to take check-ins
-//   now (the gym gate, purpose `checkin`); turning it off is always allowed.
+// - A gym is off until an admin turns it on, or loyalty-auto-enable-service does for an approved partner (no row = off).
+//   Turning it on needs the gym to be able to take check-ins now (the gym gate, purpose `checkin`); turning it off is
+//   always allowed.
 // - allowedCategories is FitFlex's ceiling for the gym (D-R01): `direct` always; `platform_pass` / `sponsored` only while
 //   their LOYALTY_* env switch is on; `trainer` never. A gym's campaigns can narrow it, never widen it.
 // - stampsEnabled pauses stamp collection at the gym. Visits made while paused never earn later (the history below is
@@ -125,7 +126,7 @@ export function createLoyaltyEnablementService({ db, gymGate, flags, now = () =>
         const toState = next.enabled ? 'enabled' : 'disabled';
         await trx('LoyaltyEvent').insert({
           id: `lev_${randomUUID().replace(/-/g, '').slice(0, 16)}`, entityType: 'enablement', entityId: gymId, gymId,
-          fromState, toState, actorId, actorRole: 'admin', reason: want.reason, data: JSON.stringify(next), at,
+          fromState, toState, actorId, actorRole: actor?.system === true ? 'system' : 'admin', reason: want.reason, data: JSON.stringify(next), at,
         });
         await trx('AuditLog').insert({
           id: `aud_${randomUUID().slice(0, 12)}`, at, actor: actorId, action: 'loyalty.gym_enablement_changed', target: gymId,
