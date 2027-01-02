@@ -77,6 +77,18 @@ export function maskName(name) {
     .map(part => part[0].toUpperCase() + '*'.repeat(Math.max(part.length - 1, 1))).join(' ') || null;
 }
 
+/**
+ * First name and last initial, "Neema S.", for someone who has that person in front of them: the gym's desk for shop orders
+ * (GYM_PARCELS). A name that is really a number or an email stays hidden.
+ */
+export function shortName(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  if (/[@\d]/.test(parts.join(''))) return parts.map(p => p[0] + '*'.repeat(Math.max(p.length - 1, 1))).join(' ');
+  const first = parts[0][0].toUpperCase() + parts[0].slice(1);
+  return parts.length > 1 ? `${first} ${parts.at(-1)[0].toUpperCase()}.` : first;
+}
+
 export function createInvitationService({
   // FBS-1.0b: puts a staff member released by a change of owner back to work; null when they are not released.
   reinstateStaff = async () => null,

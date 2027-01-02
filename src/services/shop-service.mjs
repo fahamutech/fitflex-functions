@@ -6,7 +6,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { storeNameOf } from '../shared/vendor-name.mjs';
 import { createMemoryShopOrderStore } from './shop-order-store-memory.mjs';
 import { updateIf } from '../shared/conditional-update.mjs';
-import { decideTransition, combinedStatus, fulfilmentsOf, anyAtLeast, canonicalStatus, nextStatuses, STATUSES, LEGACY_INPUTS } from '../shared/order-lifecycle.mjs';
+import { decideTransition, combinedStatus, fulfilmentsOf, anyAtLeast, canonicalStatus, nextStatuses, STATUSES, LEGACY_INPUTS, GYM_ONLY_STATUSES } from '../shared/order-lifecycle.mjs';
 import { VENDOR_COMMISSION_PCT, vendorCommissionPct, priceOrderLine, vendorShareOfOrder } from '../shared/marketplace-pricing.mjs';
 import { csvDocument } from '../shared/csv-export.mjs';
 import { hashPassword } from '../auth/password-credentials.mjs';
@@ -84,6 +84,9 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
   publicGate = OPEN_PUBLIC_GATE,
   // Gym directory Phase 1: may a new order be collected at this gym? null = not wired (in-memory specs): not checked.
   gymGate = null,
+  // Shop orders collected at a gym (GYM_PARCELS, docs/gym-parcels.md): { enabled(), accepts(gymId), orderPaid(order),
+  // heldFor(vendorId, orderIds) → Set, onTheWay({ orderId, vendorId }) }. null, or off: sellers mark pickup orders themselves.
+  parcels = null,
   // A paid order was cancelled and the money is owed back: ({ order, amountTzs, reasonCode, actorId, role }) → refund.
   // Returns the refund; throws if it could not be raised (the failure is recorded). null = nothing configured.
   onRefundDue = async () => null,
@@ -993,6 +996,8 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
       const pickup = await gymGate.check(body.pickupGymId, GYM_PURPOSES.SHOP_PICKUP);
       if (!pickup.allowed && pickup.code !== 'gym_not_found') return gymRefusal(pickup);
     }
+    // GYM_PARCELS: only a gym whose owner agreed to hold parcels.
+    if (parcels?.enabled() && deliveryMethod === 'gym_pickup' && !(await parcels.accepts(body.pickupGymId))) return { error: 'gym_no_parcels', status: 409 };
     // Reserving stock costs other customers: an unpaid order holds it until paid or expired, so one
     // buyer may not hold an unbounded number of them.
     if (paymentRequests) {
@@ -1127,6 +1132,8 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
     try { await onOrderPaid(order); } catch (err) { console.warn('[shop] order not credited to a promotion:', err?.message); }
     try { await onVendorCustomerOrder(order); } catch (err) { console.warn('[shop] app customer not recorded:', order?.id, err?.message); }
     try { await onVendorOrderInvoices(order); } catch (err) { console.warn('[shop] vendor invoices not numbered:', order?.id, err?.message); }
+    // Without its parcels the order still goes the old way: the seller marks it ready and delivered.
+    try { await parcels?.orderPaid(order); } catch (err) { console.warn('[shop] pickup parcels not made:', order?.id, err?.message); }
     for (const vendorId of new Set((order.items || []).map(item => item.vendorId))) await notifyVendor(vendorId, 'new_order', { orderId: order.id });
     await notify(order.buyerId, 'payment_received', { orderId: order.id, totalTzs: order.totalTzs });
   }
@@ -1364,7 +1371,9 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
     // S4 (contract check #224): true only when a customer record exists, so the client's link opens.
     const linked = customersOn() && typeof buyerRefs.linkedCustomerIds === 'function'
       ? await buyerRefs.linkedCustomerIds(vendorId, [...refs.values()]) : new Set();
+    const held = parcels ? await parcels.heldFor(vendorId, orders.filter(o => o.deliveryMethod === 'gym_pickup').map(o => o.id)) : new Set();
     return orders.map(order => vendorOrderView(order, vendorId, {
+      gymConfirms: held.has(order.id),
       customerId: refs.get(String(order.buyerId)) ?? null, buyer: buyers.get(order.buyerId) || null,
       customerLinked: linked.has(refs.get(String(order.buyerId))),
       // No account row any more = the buyer deleted their account (account deletion removes the User row).
@@ -1419,12 +1428,17 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
    *   (cancelling a paid one raises the refund as usual).
    * - An admin (FitFlex) names the vendor when the order has several; every move follows the same matrix.
    * - The move is decided under the order's row lock, so two requests cannot both win.
+   * - GYM_PARCELS: for a parcel a gym holds, `ready_for_pickup` and `delivered` are the gym's to say (actorRole 'gym',
+   *   passed only by gym-parcel-service, never from a request). FitFlex may still do either.
    */
   async function updateOrderStatus({ orderId, status, actorId, actorRole = 'vendor', vendorId = null, reason = null, seesMoney = false }) {
     if (!ORDER_STATUSES.has(status)) return { error: 'invalid_status', status: 400 };
     const order = await shopOrders.findByIdAsync(orderId);
     if (!order) return { error: 'order_not_found', status: 404 };
-    const isAdmin = actorRole === 'admin';
+    const isGym = actorRole === 'gym';
+    if (isGym && !GYM_ONLY_STATUSES.has(status)) return { error: 'invalid_status', status: 400 };
+    const isAdmin = actorRole === 'admin' || isGym; // names the seller, and is not the seller
+    const role = isGym ? 'gym' : isAdmin ? 'admin' : 'vendor';
     const vendors = await vendorsOfOrder(order);
     let target;
     if (!isAdmin) {
@@ -1435,6 +1449,7 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
       const vendor = await users.findByIdAsync(actorId);
       if (vendor?.accountStatus === 'suspended') return { error: 'vendor_suspended', status: 403 };
       target = actorId;
+      if (parcels && order.deliveryMethod === 'gym_pickup' && GYM_ONLY_STATUSES.has(canonicalStatus(status)) && (await parcels.heldFor(target, [orderId])).has(orderId)) return { error: 'gym_confirms_pickup', status: 409 };
     } else if (vendorId) {
       if (!vendors.includes(vendorId)) return { error: 'vendor_not_in_order', status: 404 };
       target = vendorId;
@@ -1472,7 +1487,7 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
         return { error: decision.error === 'status_is_final' ? 'order_status_final' : 'invalid_transition', status: 409, from: canonicalStatus(mine.status), to: status, allowed: decision.allowed };
       }
       if (decision.noop) return { value: { noop: true, from: mine.status, to: mine.status } };
-      const entry = { status: decision.store, at, by: isAdmin ? 'admin' : 'vendor', actorId, ...(reason ? { reason: String(reason).slice(0, 300) } : {}) };
+      const entry = { status: decision.store, at, by: role, actorId, ...(reason ? { reason: String(reason).slice(0, 300) } : {}) };
       const nextAll = all.map(f => (f.vendorId === target ? { ...f, status: decision.store, timeline: [...(f.timeline || []), entry], updatedAt: at } : f));
       return {
         patch: {
@@ -1490,9 +1505,12 @@ export function createShopService({ products, shopOrders, users, auditLog, marke
     const { from, to } = result.value;
     await auditLog.insertAsync({
       id: randomUUID(), at, actor: actorId, action: `shop_order_${to}`, target: orderId,
-      before: { status: from, vendorId: target }, after: { status: to, vendorId: target, actorRole: isAdmin ? 'admin' : 'vendor', ...(reason ? { reason: String(reason).slice(0, 300) } : {}) },
+      before: { status: from, vendorId: target }, after: { status: to, vendorId: target, actorRole: role, ...(reason ? { reason: String(reason).slice(0, 300) } : {}) },
     });
     await notify(order.buyerId, `order_${to}`, { orderId, vendorId: target });
+    if (to === 'dispatched' && order.deliveryMethod === 'gym_pickup') {
+      try { await parcels?.onTheWay({ orderId, vendorId: target }); } catch (err) { console.warn('[shop] gym not told of a parcel:', orderId, err?.message); }
+    }
     return { order: isAdmin ? result.order : (await vendorViews([result.order], target, { seesMoney }))[0] };
   }
 

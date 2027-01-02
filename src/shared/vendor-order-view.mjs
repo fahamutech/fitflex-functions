@@ -5,7 +5,7 @@
 // lines without a vendorId (older rows), fulfilments, idempotency, reservation or settlement internals.
 //
 // Pure functions: the caller looks up the buyer, the pickup gym and the vendor-scoped customer id.
-import { fulfilmentsOf, canonicalStatus, nextStatuses } from './order-lifecycle.mjs';
+import { fulfilmentsOf, canonicalStatus, nextStatuses, GYM_ONLY_STATUSES } from './order-lifecycle.mjs';
 
 const EAT_OFFSET_MS = 3 * 3_600_000; // Africa/Dar_es_Salaam, UTC+3, no daylight saving
 const DAY_MS = 86_400_000;
@@ -76,9 +76,10 @@ export function contactWindow(order, vendorId, now = new Date()) {
  * @param ctx.seesMoney    commissionTzs / vendorPayoutTzs on lines (Q-5)
  * @param ctx.contactOn    VENDOR_ORDER_BUYER_CONTACT
  * @param ctx.buyerForgotten  the buyer's account is gone (deleted; vendor customer records forgotten)
+ * @param ctx.gymConfirms  GYM_PARCELS: the gym says "ready" and "delivered" for this order, not the seller
  * @param ctx.now
  */
-export function vendorOrderView(order, vendorId, { customerId = null, buyer = null, gym = null, seesMoney = false, contactOn = false, customerLinked = false, buyerForgotten = false, now = new Date() } = {}) {
+export function vendorOrderView(order, vendorId, { customerId = null, buyer = null, gym = null, seesMoney = false, contactOn = false, customerLinked = false, buyerForgotten = false, gymConfirms = false, now = new Date() } = {}) {
   const mine = ownLines(order, vendorId);
   const own = fulfilmentsOf(order).find(f => f.vendorId === vendorId);
   const status = own?.status || order.status;
@@ -102,7 +103,8 @@ export function vendorOrderView(order, vendorId, { customerId = null, buyer = nu
     createdAt: order.createdAt ?? null,
     status,
     orderStatus: order.status,
-    nextStatuses: order.status === 'cancelled' || order.paymentStatus !== 'paid' ? [] : nextStatuses(status, order.deliveryMethod),
+    nextStatuses: order.status === 'cancelled' || order.paymentStatus !== 'paid' ? [] : nextStatuses(status, order.deliveryMethod).filter(s => !(gymConfirms && GYM_ONLY_STATUSES.has(s))),
+    ...(gymConfirms ? { gymConfirms: true } : {}),
     timeline: timelineSource.map(entry => ({ status: entry.status, at: entry.at ?? null, ...(entry.reason ? { reason: String(entry.reason) } : {}) })),
     items,
     totalTzs: items.reduce((sum, item) => sum + item.priceTzs * item.qty, 0),
