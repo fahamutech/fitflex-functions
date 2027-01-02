@@ -372,7 +372,9 @@ test('a successful change clears the mark, replaces both credentials, ends every
     assert.equal(audit.after.sessionsEnded, true);
     assert.equal(audit.after.heldPin, 'replaced');
     assert.equal(audit.after.userAgent, 'spec');
-    assert.ok(!JSON.stringify(audit).includes(NEW_PIN), 'the PIN never reaches the audit trail');
+    // Random ids and the time can hold the same four digits by chance, so what was written is looked at without them.
+    const { id: _id, at: _at, actor: _actor, target: _target, ...written } = audit;
+    assert.ok(!JSON.stringify(written).includes(NEW_PIN), 'the PIN never reaches the audit trail');
 
     // Done once: a second change is refused (the route would let a pwc session in, but this one has none).
     const again = await call(authStaffChangeStartPin, { token: out.body.token, body: { newPin: '5555' } });

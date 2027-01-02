@@ -11,7 +11,7 @@ import { gymPlanStatementService as svc, resolveRequestUser } from '../src/boots
 
 const created = new Date().toISOString();
 const on = (_req, res, next) => (gymPlanStatementsOn() ? next() : res.status(404).json({ error: 'feature_disabled' }));
-const staff = (method, ...scopes) => routeGuard(method, [on, requireAuth('admin'), requireAcl(...scopes)]);
+const staff = (method, acl) => routeGuard(method, [on, requireAuth('admin'), acl]);
 const BASE = '/admin/gym-plan-statements';
 
 /** Answers with the result; a failure never says more than its code. */
@@ -31,82 +31,82 @@ const act = fn => answer(req => fn({ reason: req.body?.reason, paymentReference:
 export const adminPrepareGymPlanStatements = {
   created, method: 'post', path: `${BASE}/prepare`,
   description: 'Admin: prepare draft statements of gyms\' own plan sales for a Monday-Sunday week that has ended (default: the last one). Body { periodStart?: "YYYY-MM-DD" (a Monday) }. Drafts of that week are made again; statements already sent on are left alone. { periodStartDate, periodEndDate, prepared, rebuilt, skipped, removed, statements, carried [{ gym, netTzs (below zero) }] }: a gym that owes more than it earned gets no statement and the debt waits. Nothing is approved or paid.',
-  onGuard: staff('post', 'settlements_prepare'),
+  onGuard: staff('post', requireAcl('settlements_prepare')),
   onRequest: answer(req => svc.prepare({ periodStart: req.body?.periodStart || null, actorId: req.user?.sub }), 201),
 };
 
 export const adminGymPlanStatements = {
   created, method: 'get', path: BASE,
   description: 'Admin: statements of gyms\' own plan sales, newest week first, at most 500. ?status=draft|submitted|approved|payable|paid|voided &gymId=',
-  onGuard: staff('get', 'payments'),
+  onGuard: staff('get', requireAcl('payments')),
   onRequest: answer(req => svc.list({ status: req.query?.status || undefined, gymId: req.query?.gymId || undefined })),
 };
 
 export const adminGymPlanStatement = {
   created, method: 'get', path: `${BASE}/:id`,
   description: 'Admin: one statement, a line for each sale, and whether the gym can be paid right now.',
-  onGuard: staff('get', 'payments'),
+  onGuard: staff('get', requireAcl('payments')),
   onRequest: answer(req => svc.get(req.params.id)),
 };
 
 export const adminSubmitGymPlanStatement = {
   created, method: 'post', path: `${BASE}/:id/submit`,
   description: 'Admin: send a draft for approval. Its amounts are fixed from then on.',
-  onGuard: staff('post', 'settlements_prepare'), onRequest: act(svc.submit),
+  onGuard: staff('post', requireAcl('settlements_prepare')), onRequest: act(svc.submit),
 };
 
 export const adminRejectGymPlanStatement = {
   created, method: 'post', path: `${BASE}/:id/reject`,
   description: 'Admin: send a submitted statement back to draft. Body { reason }.',
-  onGuard: staff('post', 'settlements_approve'), onRequest: act(svc.reject),
+  onGuard: staff('post', requireAcl('settlements_approve')), onRequest: act(svc.reject),
 };
 
 export const adminApproveGymPlanStatement = {
   created, method: 'post', path: `${BASE}/:id/approve`,
   description: 'Admin: approve a submitted statement. Whoever submitted it cannot. The gym\'s owners are told.',
-  onGuard: staff('post', 'settlements_approve'), onRequest: act(svc.approve),
+  onGuard: staff('post', requireAcl('settlements_approve')), onRequest: act(svc.approve),
 };
 
 export const adminHoldGymPlanStatement = {
   created, method: 'post', path: `${BASE}/:id/hold`,
   description: 'Admin: put a statement on hold. Body { reason }. A payable one goes back to approved.',
-  onGuard: staff('post', 'settlements_prepare'), onRequest: act(svc.hold),
+  onGuard: staff('post', requireAcl('settlements_prepare')), onRequest: act(svc.hold),
 };
 
 export const adminReleaseGymPlanStatement = {
   created, method: 'post', path: `${BASE}/:id/release`,
   description: 'Admin: lift a hold.',
-  onGuard: staff('post', 'settlements_approve'), onRequest: act(svc.release),
+  onGuard: staff('post', requireAcl('settlements_approve')), onRequest: act(svc.release),
 };
 
 export const adminPayableGymPlanStatement = {
   created, method: 'post', path: `${BASE}/:id/payable`,
   description: 'Admin: clear an approved statement for payment. 409 not_payable with the reason when the gym\'s payout account is not ready.',
-  onGuard: staff('post', 'settlements_pay'), onRequest: act(svc.markPayable),
+  onGuard: staff('post', requireAcl('settlements_pay')), onRequest: act(svc.markPayable),
 };
 
 export const adminPayGymPlanStatement = {
   created, method: 'post', path: `${BASE}/:id/pay`,
   description: 'Admin: record that a payable statement was paid by hand. Body { paymentReference, receiptUrl? }. The gym\'s owners are told.',
-  onGuard: staff('post', 'settlements_pay'), onRequest: act(svc.pay),
+  onGuard: staff('post', requireAcl('settlements_pay')), onRequest: act(svc.pay),
 };
 
 export const adminVoidRequestGymPlanStatement = {
   created, method: 'post', path: `${BASE}/:id/void-request`,
   description: 'Admin: ask for an unpaid statement to be voided. Body { reason }. A different admin confirms.',
-  onGuard: staff('post', 'settlements_prepare', 'settlements_approve'), onRequest: act(svc.requestVoid),
+  onGuard: staff('post', requireAcl('settlements_prepare', 'settlements_approve')), onRequest: act(svc.requestVoid),
 };
 
 export const adminCancelVoidRequestGymPlanStatement = {
   created, method: 'post', path: `${BASE}/:id/void-request/cancel`,
   description: 'Admin: withdraw or decline a void request. Body { reason? }.',
-  onGuard: staff('post', 'settlements_prepare', 'settlements_approve'), onRequest: act(svc.cancelVoidRequest),
+  onGuard: staff('post', requireAcl('settlements_prepare', 'settlements_approve')), onRequest: act(svc.cancelVoidRequest),
 };
 
 export const adminVoidGymPlanStatement = {
   created, method: 'post', path: `${BASE}/:id/void`,
   description: 'Admin: confirm a void somebody else asked for. Its sales go on the next statement.',
-  onGuard: staff('post', 'settlements_approve'), onRequest: act(svc.voidStatement),
+  onGuard: staff('post', requireAcl('settlements_approve')), onRequest: act(svc.voidStatement),
 };
 
 // ── The gym's owners ──────────────────────────────────────────────────────────
